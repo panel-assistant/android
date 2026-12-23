@@ -392,6 +392,6 @@ internal class PanelAssistantVoiceStream(
         private const val WIRE_END_GRACE_MS = 3_000L
 
         /** The largest Noise transport message (65 535 bytes), so the largest Sendspin message. */
-        private const val MAX_FRAME_BYTES = 65_535
+        const val MAX_FRAME_BYTES = 65_535
     }
 }

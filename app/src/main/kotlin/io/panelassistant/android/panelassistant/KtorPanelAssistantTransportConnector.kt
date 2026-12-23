@@ -99,9 +99,9 @@ internal class KtorPanelAssistantTransportConnector(
         }
     }
 
-    private companion object {
-        const val CONNECT_TIMEOUT_MS = 15_000L
-        const val AUTH_TIMEOUT_MS = 15_000L
+    companion object {
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val AUTH_TIMEOUT_MS = 15_000L
 
         /** Matches the exact-entity stream owner; Panel Assistant sends no large frame in this protocol. */
         const val MAX_INBOUND_FRAME_BYTES = 2L * 1024L * 1024L

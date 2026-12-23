@@ -124,7 +124,7 @@ internal class PanelAssistantNotifications(
     private val job = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + job)
     private val audioOrigin = audioBaseUrl.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
-    private class AudioReceipt(val url: String?)
+    internal class AudioReceipt(val url: String?)
     private data class Answer(val commandId: String, val outcome: String, val code: String?, val completedAt: Long)
     private val lock = Any()
     private val answers = LinkedHashMap<String, Answer?>()
@@ -263,7 +263,7 @@ internal class PanelAssistantNotifications(
         }
     }
 
-    private companion object {
+    internal companion object {
         private val SIGNED_TTS_PATH =
             Regex("""/api/tts_proxy/[A-Za-z0-9_-]{1,128}\.mp3\?authSig=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""")
 

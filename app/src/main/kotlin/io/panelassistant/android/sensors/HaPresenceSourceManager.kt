@@ -726,7 +726,7 @@ internal class HaPresenceSourceManager(
     }
 
     /** `presence_history` transitions (protocol section 28.5) for [requested]; an id Panel Assistant left out has none. */
-    private fun parseTransitions(
+    internal fun parseTransitions(
         answer: JSONObject,
         requested: List<String>,
         startEpochMs: Long,

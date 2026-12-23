@@ -395,8 +395,8 @@ internal object PanelAssistantTransportProtocol {
     private val VERSION = Regex("^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$")
     private val ENTRY_ID = Regex("^[0-9A-Za-z_-]{1,64}$")
     private val KEY_43 = Regex("^[A-Za-z0-9_-]{43}$")
-    private const val MAX_SESSION_TOKEN_CHARS = 64
-    private const val MAX_CAPABILITIES = 17
+    internal const val MAX_SESSION_TOKEN_CHARS = 64
+    internal const val MAX_CAPABILITIES = 17
     private val NOTIFICATION_FIELDS = setOf("kind", "command_id", "session", "deadline_ms", "notification")
 
     fun hello(
