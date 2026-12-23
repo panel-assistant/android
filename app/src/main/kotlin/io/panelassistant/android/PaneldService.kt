@@ -35,7 +35,6 @@ import io.panelassistant.android.hardware.LedFactory
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.http.PaneldServer
-import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
@@ -225,7 +224,6 @@ class PaneldService internal constructor(
     private val core: PanelStateCore get() = runtime.current().core
     // The Install tab's destructive operations, the update entities' sources and their observers.
     private val componentOperations = ServiceComponentOperations(this, scope, { config }, { core }, { profile })
-    private val mdns: MdnsAdvertiser get() = runtime.current().mdns
     @Volatile private var stateObservationTick: OwnedThread? = null
     private var approvalPrompt: ApprovalPrompt? = null
 
@@ -297,7 +295,7 @@ class PaneldService internal constructor(
     // at the points below. Not named `display`, which Context already answers.
     private val displayPower: ServiceDisplay = ServiceDisplay(
         this, scope, teardownBoundary, { config }, { profile }, { runtime }, { ::runtime.isInitialized },
-        { haLinks }, { diagnostics.sensors }, { diagnostics.sensorsReady }, { controls },
+        { network.liveSettingAuthority }, { haLinks }, { diagnostics.sensors }, { diagnostics.sensorsReady }, { controls },
     )
     // The panel's system controls: launcher and HOME, kiosk, navbar, watchdog, LEDs, volume, touch
     // sound, boot chime, Zigbee, relays, CPU, network ADB and USB debugging feedback.
@@ -622,58 +620,26 @@ class PaneldService internal constructor(
             completeLaunch = config::completeRendererLaunch,
         )
         server = PaneldServer(
-            config, cacheDir, scope, this, diagnostics.sensors, profile, controls.system, controls.volume, voiceAudio.audio::submit, network::reconfigure,
-            network::requestLiveSetting,
-            pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
-            onProximityCalibration = diagnostics::proximityCalibration,
-            pendingLiveSettings = network.liveSettingAuthority::pendingSnapshot,
-            stalledLiveSettings = network.liveSettingAuthority::pendingStalledSnapshot,
-            assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config),
-            voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
-            voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
-            voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
-            wakeClips = voiceAudio.wakeClips,
-            wakeWords = voiceAudio.wakeWordCatalog,
-            onWakeWordsChanged = { voiceAudio.restartVoice() },
+            config, cacheDir, scope, this, diagnostics.serverInputs(), profile, controls.serverInputs(), voiceAudio.serverInputs(),
+            network.serverInputs(), displayPower.serverInputs(),
             // Controller-sourced setting values (their state isn't in the config namespace) so the
             // config form/schema/dashboard show live truth. Called on Ktor IO threads (su-safe).
             configLiveValues = projection::currentConfigLiveValues,
             managementProjection = projection::managementProjection,
             recommendedDensity = profile.recommendedDensity,
             recommendedFontScale = profile.recommendedFontScale,
-            // Vendor taming: the controller and this panel's curated recommendations (picker group 1).
-            tame = controls.tame, tameProfileCandidates = profile.tameVendorCandidates,
-            // Sources of the session `logs` family. System is gated on the helper's LOGCAT capability per subscription.
-            logApp = diagnostics.logCaptureApp, logSystem = diagnostics.logCaptureSystem,
-            effectiveBrightness = { displayPower.brightness.getBrightness() },
+            // Vendor taming: this panel's curated recommendations (picker group 1).
+            tameProfileCandidates = profile.tameVendorCandidates,
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
-            powerSafety = { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) },
-            freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
-            onRepairPowerSafety = displayPower::repairPowerSafety,
-            // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
-            radioStatus = { if (profile.hasZigbeeRadio) controls.zigbeeHealth.snapshot() else null },
             camera = camera.session,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, camera.reason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
-            onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
             // unreachable. Read per request, so a push or a rename shows at the next page load.
             peers = { switcherPeers(config) },
-            // Report the current advertiser rather than a startup snapshot: DHCP may not have completed
-            // when the service began, and the operator needs to see a later failed/deferred advertisement.
-            mdnsWarningProjection = {
-                val health = mdns.health()
-                mdnsHealthWarning(health) to mdnsHealthPresentation(health)
-            },
-            configDiscoverySuggestions = {
-                val haDiscovery = runtime.current().mdns.discoverHaBaseUrlDetailed()
-                ConfigDiscoverySuggestions(haUrl = haDiscovery.value, haDiscovery = haDiscovery)
-            },
             rendererPreparation = rendererPreparation,
             entityLearning = entityLearning,
-            autoBrightnessHttpApi = displayPower.autoBrightnessHttpApi(),
-            autoSleepHttpApi = displayPower.autoSleepHttpApi(),
             companionDataOperationState = companionDataOperationState,
             profileAdmin = profileRegistry,
             profileTemplate = {
@@ -699,51 +665,35 @@ class PaneldService internal constructor(
             storageHealth = StorageHealthRuntime::snapshot,
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
-            door = { runCatching { runtime.current().commands }.getOrNull() },
-            republishState = { channel -> runtime.observe()?.value?.core?.reconcile(channel) },
         )
         storageHealth.subscribe(::onStorageHealthSnapshot)
         diagnostics.watchSensorAvailability()
     }
 
     private fun buildCore(): PanelStateCore = PanelStateCore(
-        config, displayPower.brightness, displayPower.screen, controls.led, controls.ledEffect, controls.volume, controls.system, controls.bootChime,
-        controls.zigbee, controls.relay, controls.cpu, controls.adb,
+        config, displayPower.stateInputs(), controls.stateInputs(),
         projection.accessibilityEnabled(), profile.buttonKeys(),
         projection::capabilitiesSnapshot,
-        diagnostics.sensors.hasProximity(),
-        diagnostics.sensors.hasTemperature(), diagnostics.sensors.hasHumidity(),
+        diagnostics.stateInputs(),
         profile.hasCht8305,
         // Button backlight is a distinct profiled node (TPA10), not a property of the RGB backend:
         // SMT1019 also uses SocketLedController for RGB but has no button-backlight node.
         profile.hasButtonBacklight,
         processDiagnostics = (application as HaPaneldApp).processDiagnostics,
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
-        media = voiceAudio.media.takeIf { profile.hasSpeaker },
+        audio = voiceAudio.stateInputs(),
         hasCamera = camera::settledPresence,
-        microphoneOffered = voiceAudio.microphonePresence().offered,
-        lightChannel = diagnostics.sensors::lightChannel,
         canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
-        autoSleepActivity = { displayPower.autoSleep.activitySnapshot() },
         softwareUpdateSources = componentOperations::softwareUpdateSources,
-        zigbeeHealth = controls.zigbeeHealth::snapshot,
         storageHealth = StorageHealthRuntime::snapshot,
-        wifiDiagnostics = diagnostics.wifiDiagnostics::snapshot,
-        wifiOutages = { diagnostics.wifiOutageTracker.counts() },
-        learnedProximityEligibility = diagnostics.sensors::hasLearnedProximity,
-        learnedProximityState = diagnostics.sensors::learnedProximityState,
-        usbDebugging = controls.usbDebugging::observation,
         bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
-        battery = io.panelassistant.android.sensors.AndroidBatteryTelemetry(this, batteryDeclared = profile.batteryDeclared),
-        roomClimate = diagnostics.sensors::roomClimate,
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
     }
 
     private fun buildCommands(core: PanelStateCore): PanelCommandDispatcher = PanelCommandDispatcher(
-        config, core, displayPower.brightness, displayPower.screen, controls.navigate, controls.volume, controls.system, controls.navbar,
-        controls.watchdog, controls.touchSound, controls.bootChime, controls.zigbee, controls.relay, controls.cpu, controls.adb,
+        config, core, displayPower.commandInputs(), controls.commandInputs(),
         restartApp = {
             scheduleDashboardAppRestart(
                 schedule = { delay, action -> mainHandler.postDelayed(action, delay) },
@@ -763,34 +713,16 @@ class PaneldService internal constructor(
         // SMT1019 also uses SocketLedController for RGB but has no button-backlight node.
         hasButtonBacklight = profile.hasButtonBacklight,
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
-        hasMicrophone = voiceAudio.microphonePresence().offered,
-        media = voiceAudio.media.takeIf { profile.hasSpeaker },
+        audio = voiceAudio.commandInputs(),
         hasCamera = camera::settledPresence,
-        autoBright = displayPower.autoBright,
-        onAutoBrightnessConfigChanged = { displayPower.refreshAdaptiveBrightnessInputs() },
         // A camera switch commanded from Home Assistant performs the same actuation the reconfigure
         // fan-out performs for a Configure-page change, so the owner has one authority, not two.
         onCameraEnabledChanged = { runCatching { camera.onEnabledChanged() } },
         onDashboardTargetChanged = entityLearning::onTargetConfigurationChanged,
-        kioskApply = controls.kiosk::apply,
         goBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::back,
-        kioskRecover = controls.kiosk::recoverPersistentState,
         onExternalSettingApplied = network.liveSettingAuthority::discard,
-        onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
         goRecents = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::recents,
         identify = diagnostics::identify,
-        onAutoSleepConfigChanged = {
-            acceptCommittedAutoSleepSetting(network.liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
-        },
-        onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
-        onRoomNoiseConfigChanged = { voiceAudio.roomNoiseChanged() },
-        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
-        haAreaAssigned = {
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { displayPower.autoSleepHttpApi().prerequisite() }
-            }?.eligible == true
-        },
-        applyUsbAdbPersist = controls::applyUsbAdbPersist,
         manageTable = manageTable,
         onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )

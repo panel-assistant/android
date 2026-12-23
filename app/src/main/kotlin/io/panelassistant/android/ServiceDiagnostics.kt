@@ -11,6 +11,7 @@ import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.gesture.PanelGestureRuntime
 import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.http.PaneldServer
+import io.panelassistant.android.http.ServerDiagnosticsInputs
 import io.panelassistant.android.logship.HelperRefusal
 import io.panelassistant.android.logship.LogCapture
 import io.panelassistant.android.panelassistant.PanelAssistantLogs
@@ -148,9 +149,6 @@ internal class ServiceDiagnostics(
         )
     }
 
-    /** One proximity-calibration step from the settings page; false when no wizard takes it. */
-    fun proximityCalibration(action: String, id: String): Boolean = proximityWizard?.remote(action, id) == true
-
     fun startSensors() {
         sensors.start(
             onLux = { lux ->
@@ -243,6 +241,28 @@ internal class ServiceDiagnostics(
         closeOwner("app log capture") { logCaptureApp.close() }
         closeOwner("system log capture") { logCaptureSystem.close() }
     }
+
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateSensorInputs(
+        hasProximity = sensors.hasProximity(),
+        hasTemperature = sensors.hasTemperature(),
+        hasHumidity = sensors.hasHumidity(),
+        lightChannel = sensors::lightChannel,
+        wifiDiagnostics = wifiDiagnostics::snapshot,
+        wifiOutages = { wifiOutageTracker.counts() },
+        learnedProximityEligibility = sensors::hasLearnedProximity,
+        learnedProximityState = sensors::learnedProximityState,
+        battery = io.panelassistant.android.sensors.AndroidBatteryTelemetry(service, batteryDeclared = profile().batteryDeclared),
+        roomClimate = sensors::roomClimate,
+    )
+
+    /** What the HTTP surface reads from this owner. */
+    fun serverInputs() = ServerDiagnosticsInputs(
+        sensors,
+        onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
+        // Sources of the session `logs` family. System is gated on the helper's LOGCAT capability per subscription.
+        logApp = logCaptureApp, logSystem = logCaptureSystem,
+    )
 
     private companion object {
         const val TAG = PaneldService.TAG

@@ -8,7 +8,9 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.util.Log
 import io.panelassistant.android.control.WifiDiagnosticAdmissionTracker
+import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.PaneldServer
+import io.panelassistant.android.http.ServerNetworkInputs
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
@@ -574,6 +576,28 @@ internal class ServiceNetworkLane(
         runtime().closeAdmission()
         FeatureCosts.registry.setBacklog(FeatureCostOperation.NETWORK_RECONFIGURE, 0)
     }
+
+    /** What the HTTP surface asks of this lane. */
+    fun serverInputs() = ServerNetworkInputs(
+        onReconfigure = ::reconfigure,
+        applySetting = ::requestLiveSetting,
+        pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime().current().commands, origin) },
+        pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
+        stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
+        onZigbeeJoinRetry = { runtime().current().commands.requestZigbeeJoin() },
+        // Report the current advertiser rather than a startup snapshot: DHCP may not have completed
+        // when the service began, and the operator needs to see a later failed/deferred advertisement.
+        mdnsWarningProjection = {
+            val health = runtime().current().mdns.health()
+            mdnsHealthWarning(health) to mdnsHealthPresentation(health)
+        },
+        configDiscoverySuggestions = {
+            val haDiscovery = runtime().current().mdns.discoverHaBaseUrlDetailed()
+            ConfigDiscoverySuggestions(haUrl = haDiscovery.value, haDiscovery = haDiscovery)
+        },
+        door = { runCatching { runtime().current().commands }.getOrNull() },
+        republishState = { channel -> runtime().observe()?.value?.core?.reconcile(channel) },
+    )
 
     private companion object {
         const val TAG = PaneldService.TAG

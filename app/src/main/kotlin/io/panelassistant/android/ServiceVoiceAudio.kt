@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.util.Log
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.http.ServerAudioInputs
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.NotificationAudioPolicy
 import io.panelassistant.android.util.MonotonicDeadline
@@ -420,6 +421,31 @@ internal class ServiceVoiceAudio(
             sharedMicrophone.shutdown(deadline.remainingMs())
         }
     }
+
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateAudioInputs(
+        media = media.takeIf { profile().hasSpeaker },
+        microphoneOffered = microphonePresence().offered,
+    )
+
+    /** What commands drive on this owner. */
+    fun commandInputs() = CommandAudioInputs(
+        hasMicrophone = microphonePresence().offered,
+        media = media.takeIf { profile().hasSpeaker },
+        onRoomNoiseConfigChanged = { roomNoiseChanged() },
+    )
+
+    /** What the HTTP surface drives on this owner. */
+    fun serverInputs() = ServerAudioInputs(
+        playAudio = audio::submit,
+        assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config()),
+        voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voice.trigger() },
+        voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voice },
+        voiceMicrophone = { voice.microphoneStatus().copy(route = captureRoute()) },
+        wakeClips = wakeClips,
+        wakeWords = wakeWordCatalog,
+        onWakeWordsChanged = { restartVoice() },
+    )
 
     companion object {
         private const val TAG = PaneldService.TAG

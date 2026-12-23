@@ -31,6 +31,7 @@ import io.panelassistant.android.config.defaultBool
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.http.PaneldServer
+import io.panelassistant.android.http.ServerControlInputs
 import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.sensors.SensorReporter
@@ -649,6 +650,29 @@ internal class ServiceSystemControls(
     private fun cancelKioskReassert() {
         kioskReassert?.stop(KIOSK_CANCEL_JOIN_MS)
     }
+
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateControlInputs(
+        led, ledEffect, volume, system, bootChime, zigbee, relay, cpu, adb,
+        zigbeeHealth = zigbeeHealth::snapshot,
+        usbDebugging = usbDebugging::observation,
+    )
+
+    /** What commands drive on this owner. */
+    fun commandInputs() = CommandControlInputs(
+        navigate, volume, system, navbar, watchdog, touchSound, bootChime, zigbee, relay, cpu, adb,
+        kioskApply = kiosk::apply,
+        kioskRecover = kiosk::recoverPersistentState,
+        onZigbeeExplicitRetry = zigbeeHealth::explicitRetry,
+        applyUsbAdbPersist = ::applyUsbAdbPersist,
+    )
+
+    /** What the HTTP surface drives on this owner. */
+    fun serverInputs() = ServerControlInputs(
+        system, volume, tame,
+        // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
+        radioStatus = { if (profile().hasZigbeeRadio) zigbeeHealth.snapshot() else null },
+    )
 
     private companion object {
         const val TAG = PaneldService.TAG
