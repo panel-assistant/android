@@ -15,6 +15,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.snakeyaml.engine.v2.api.Dump
+import org.snakeyaml.engine.v2.api.DumpSettings
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.schema.JsonSchema
 
 /**
  * Contract for the actual YAML catalog packaged into the APK. The catalog bytes, not deleted Kotlin
@@ -288,6 +293,26 @@ class BundledProfileParityTest {
         val plain = bundledById.getValue("nspanel-pro").document
         val plainReparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(plain)).document)
         assertEquals(false, plainReparsed.platform.hasNativeNavbar)
+    }
+
+    @Test fun aProfileThatOmitsEveryOptionalListReadsBackAsItWasWritten() {
+        val optional = ProfileMetadata.schema.fields
+            .filter { !it.requiredInBlock && it.type.endsWith("[]") }.map { it.path.removeSuffix("[]") }.toSet()
+        fun strip(value: Any?, path: String): Any? = when (value) {
+            is Map<*, *> -> value.mapKeys { (key, _) -> if (path.isEmpty()) "$key" else "$path.$key" }
+                .filterKeys { it !in optional }.entries.associate { (at, child) -> at.substringAfterLast('.') to strip(child, at) }
+            is List<*> -> value.map { strip(it, "$path[]") }
+            else -> value
+        }
+        val load = Load(LoadSettings.builder().setSchema(JsonSchema()).build())
+        val dump = Dump(DumpSettings.builder().setSchema(JsonSchema()).build())
+        for (loaded in bundled) {
+            val sparse = ProfileYaml.parse(dump.dumpToString(strip(load.loadFromString(loaded.rawYaml), "")))
+            val document = requireNotNull(sparse.document) { "${loaded.document.id}: ${sparse.issues}" }
+            assertTrue(loaded.document.id, document.metadata.testedFirmware.isEmpty() && document.metadata.limitations.isEmpty())
+            val reread = ProfileYaml.parse(ProfileYaml.serialize(document))
+            assertEquals("${loaded.document.id}: ${reread.issues}", document, reread.document)
+        }
     }
 
     @Test fun vendorHomePackagesSurviveASerializeParseRoundTrip() {
