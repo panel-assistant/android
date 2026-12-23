@@ -63,12 +63,12 @@ browserTest('Room lights list the Area’s counted lights with their state and s
   assert.equal(maxInFlight, 1, 'one read at a time');
 });
 
-function roomLightsHarness(lightSources) {
+function roomLightsHarness(lightSources, onInclude = () => {}) {
   const schema = [
     { key: 'auto_sleep', label: 'Auto-sleep', summary: 'Turn the screen off when nobody is around or after inactivity.', group: 'Behaviour', type: 'BOOL', available: true },
     { key: 'room_lights_presence', label: 'Room lights count as presence', summary: 'Keep the screen on while a light in this room is on.', group: 'Behaviour', type: 'BOOL', available: true },
   ];
-  return startHarness(async (path) => {
+  return startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
     if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'true', room_lights_presence: 'true' }, ha_expose: {}, ha_auth: { configured: true } });
     if (path === '/api/v1/apps') return json({ apps: [] });
@@ -76,6 +76,7 @@ function roomLightsHarness(lightSources) {
     if (path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-sleep/prerequisite') return json({ eligible: true, phase: 'assigned', area_name: 'Kitchen' });
     if (path === '/api/v1/auto-sleep/light-sources') return json(lightSources());
+    if (path === '/api/v1/auto-sleep/light-sources/include') { onInclude(JSON.parse(await requestBody(request))); return json({ updated: true }); }
   });
 }
 
@@ -126,6 +127,28 @@ for (const engine of ['Chromium', 'WebKit']) {
       { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: true, state: lamp },
     ],
     candidates: [{ entity_id: 'light.hall', name: 'Hall', area_name: 'Hall' }],
+  });
+
+  for (const release of ['on the button', 'elsewhere']) browserTest(`Room lights keep a pressed Count button until a release ${release} in ${engine}`, async (t) => {
+    let live = false;
+    let liveReads = 0;
+    const includes = [];
+    const box = await openRoomLights(t, await roomLightsHarness(() => {
+      if (live) liveReads++;
+      return list(live ? 'off' : 'unavailable', live);
+    }, (body) => includes.push(body)), engine);
+    await box.getByText('Lamp · Unavailable').waitFor();
+    const page = box.page();
+    await box.getByRole('button', { name: 'Count Lamp' }).hover();
+    await page.mouse.down();
+    live = true;
+    // The live answer is the last one: the list is settled and is not read again.
+    await page.waitForFunction(() => window.ConfigurePage.autoSleepRoomLights.stream_live, null, { timeout: 8_000 });
+    assert.equal(liveReads, 1);
+    if (release === 'elsewhere') await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await box.getByText('Lamp · Off').waitFor();
+    assert.deepEqual(includes, release === 'elsewhere' ? [] : [{ entity_id: 'light.kitchen_lamp', included: false }]);
   });
 
   browserTest(`Room lights leave a light Home Assistant reports unavailable alone in ${engine}`, async (t) => {

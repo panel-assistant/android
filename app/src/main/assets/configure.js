@@ -126,8 +126,13 @@
 
   // cfg.render waits while a field holds unsent typed text or a button or link is pressed (configure-render.js);
   // this is its test. A redraw between press and release replaces what is pressed, and the browser drops the click.
-  var pressed = false;
+  var pressed = false, heldDraws = [];
   cfg.renderHeld = function () { return pressed || Object.keys(typing).length > 0; };
+  // For a part that redraws itself without cfg.render: true while a press holds it, and [draw] runs on the release.
+  cfg.heldByPress = function (draw) {
+    if (pressed) heldDraws.push(draw);
+    return pressed;
+  };
   function renderWhenIdle() {
     cfg.render();
     if (!cfg.renderOwed) cfg.configCardGeometryChanged();
@@ -471,7 +476,7 @@
       if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
     });
     document.addEventListener("pointerdown", function (event) {
-      pressed = !event.button && !!event.target.closest && !!event.target.closest("a,button,label");
+      pressed = !event.button && !!event.target.closest && !!event.target.closest("a,button,label,[role=button]");
     }, true);
     // The click's own handlers draw at once.
     document.addEventListener("click", function () { pressed = false; }, true);
@@ -480,6 +485,7 @@
       document.addEventListener(name, function () {
         setTimeout(function () {
           pressed = false;
+          heldDraws.splice(0).forEach(function (draw) { draw(); });
           if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
         }, 0);
       }, true);
