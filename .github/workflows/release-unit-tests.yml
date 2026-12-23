@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: '41 2 * * *'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Where the tests run (hosted is where the nightly runs)
+        type: choice
+        options: [repository setting, hosted]
+        default: repository setting
 
 permissions:
   contents: read
@@ -17,14 +23,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # One job compiles the release and debug classes both shards need, and the shards take them from the shared
-  # build cache (the project runner's HTTP cache; a runner without one compiles in each shard as before). Each
-  # shard compiled them itself before: a version-code bump changes the release BuildConfig, so the release Kotlin
-  # compiled cold in both shards at once and shard 1 took 9m14 of its ten minutes privately (2026-12-18).
+  # One job compiles the classes both shards need and hands them over as Gradle build-cache entries. Compiling is
+  # the larger part of a shard on a standard runner, so a shard that compiled for itself ran into the ten-minute
+  # limit. Only the release variant is compiled: its unit tests and the debug ones compiled side by side were
+  # unfinished after five to six minutes there (2026-12-21 and 22), and alone each takes under 90 s.
   compile:
     name: Android release unit tests compile
     if: github.repository == 'panel-assistant/android'
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.inputs.runner != 'hosted' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,13 +58,21 @@ jobs:
         with:
           cache-provider: enhanced
 
-      # The debug unit-test classes are for the caller tests shard 1 runs (testWebViewCaller, testHaWebSocketTls).
       - name: Compile the unit-test classes
         run: |
-          ./gradlew :app:compileReleaseUnitTestJavaWithJavac :app:compileDebugUnitTestJavaWithJavac \
+          ./gradlew :app:compileReleaseUnitTestJavaWithJavac \
             --configuration-cache \
             --no-daemon \
             --stacktrace
+
+      - name: Hand over the compiled unit-test classes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unit-test-build-cache
+          path: ${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   # Two shards (app/build.gradle.kts, hapaneld.testShard): the whole suite took up to 9.2 minutes on a
   # standard runner, at the ten-minute limit every CI job keeps.
@@ -66,7 +80,7 @@ jobs:
     name: Android release unit tests ${{ matrix.shard }}/2
     needs: compile
     if: github.repository == 'panel-assistant/android'
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.inputs.runner != 'hosted' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -97,6 +111,12 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: enhanced
+
+      - name: Take the compiled unit-test classes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unit-test-build-cache
+          path: ${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
 
       # The bundled-helper installer tests drive the real staging script, whose transaction record must
       # be owned by root exactly as it is on a panel, so the invocation runs as root and hands the tree
