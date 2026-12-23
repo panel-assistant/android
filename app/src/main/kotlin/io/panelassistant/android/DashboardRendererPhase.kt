@@ -5,8 +5,8 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.BuiltinDashboard
 
 /**
- * The built-in dashboard renderer's phase: the one state [DashboardActivity] decides its handshake
- * watchdog, covers, reloads and consent from. It replaces three flags that were set and cleared
+ * The built-in dashboard renderer's phase: the one state the handshake watchdog, the covers,
+ * reloads and consent are decided from. It replaces three flags that were set and cleared
  * independently (frontend connected, reconnecting page shown, login refused), whose combinations were
  * where rebuilds went wrong: a reconnecting flag outliving its WebView, so the next page's network error
  * could not raise the cover, or a refused login still reported connected.

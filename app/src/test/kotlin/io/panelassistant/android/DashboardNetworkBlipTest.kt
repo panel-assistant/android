@@ -57,7 +57,7 @@ class DashboardNetworkBlipTest {
         rig.close()
     }
 
-    private fun event(event: ExternalBusProtocol.ConnectionEvent) = rig.call("onConnectionStatus", event, generation, session)
+    private fun event(event: ExternalBusProtocol.ConnectionEvent) = rig.loader.onConnectionStatus(event, generation, session)
     private fun drop() {
         network.onLost()
         event(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)

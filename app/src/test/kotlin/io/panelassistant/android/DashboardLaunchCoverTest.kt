@@ -136,7 +136,7 @@ class DashboardLaunchCoverTest {
         rig.pace("onScreenChanged", true)
         assertTrue("lit" in rig.loadingScreenHeard)
         val generation = rig.generation
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, rig.bridge.beginDocument(page, rig.config, generation))
+        rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, rig.bridge.beginDocument(page, rig.config, generation))
         assertEquals("connected", rig.loadingScreenHeard.last())
     }
 

@@ -84,9 +84,9 @@ class DashboardRendererRecoveryTest {
         rig.shownPage.forget() // nothing on screen to reload, so the reload loads the target afresh
         BuiltinDashboard.navPath = "lovelace/kitchen"
 
-        // The blocked screen that follows cannot be drawn on the JVM.
-        runCatching { rig.pace("reload", "test") }
+        rig.pace("reload", "test")
 
+        assertEquals("the owner is told why", listOf(AdmissionOutcome.BRIDGE_ATTACH_FAILED), rig.blocked)
         assertEquals("nothing was loaded", emptyList<String>(), bare.calls.filter { it == "reload" || it.startsWith("loadUrl $HA") })
         assertEquals("the navigation still waits", "lovelace/kitchen", BuiltinDashboard.navPath)
     }

@@ -14,7 +14,7 @@ import org.junit.Test
  *
  * Every command goes through the HA-facing production dispatcher. The renderer side is its own intent handling
  * (`handleNewIntent`) with no WebView, which takes the pending target and hands it back to the build in progress; the
- * page that build loads is then read from the renderer's own `currentUrl`, which every admitted load uses. The later
+ * page that build loads is then read from the loader's own `targetUrl`, which every admitted load uses. The later
  * commands arrive while the deliberate-restart notice is painted, which runs between the take and the hand-back.
  */
 internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
@@ -47,9 +47,9 @@ internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
                     if (case.reload) submitNative(panel, "reload", "PRESS")
                     assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(panel, "navigate", "/lovelace/a"))
                     rig.relaunch(Intent()) // reaches the build, which reopens the setup question here
-                    val currentUrl = DashboardActivity::class.java.getDeclaredMethod("currentUrl", Config::class.java, String::class.java)
+                    val targetUrl = DashboardLoader::class.java.getDeclaredMethod("targetUrl", Config::class.java, String::class.java)
                         .apply { isAccessible = true }
-                    val url = currentUrl.invoke(rig.activity, rig.config, HOME.removePrefix("/")) as String
+                    val url = targetUrl.invoke(rig.loader, rig.config, HOME.removePrefix("/")) as String
                     case.name to "/" + url.substringAfter("${DashboardRendererRig.HA}/").substringBefore('?')
                 }
             } finally {

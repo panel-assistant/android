@@ -66,7 +66,7 @@ class DashboardRendererRefusedLoadTest {
     @Test fun aRefusedLoginLetsGoOfThePageBehindIt() = Scenario().use { panel ->
         val session = panel.finishHealthyLoad()
         panel.rig.withoutPhoneSignIn()
-        panel.rig.call("latchAuthFailure", "test: login refused")
+        panel.rig.refuseLogin()
         assertEquals(listOf("loadData"), panel.navigations)
         assertFalse(panel.rig.bridge.current(panel.rig.generation, session))
     }
@@ -128,7 +128,7 @@ class DashboardRendererRefusedLoadTest {
         fun finishHealthyLoad(): ExternalBusController.Session {
             rig.pacer.loadStarted()
             val session = rig.bridge.beginDocument(web, rig.config, generation)
-            rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
+            rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
             web.calls.clear()
             return session
         }

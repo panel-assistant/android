@@ -83,7 +83,7 @@ class DashboardRendererPhaseTest {
         rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
         val session = rig.bridge.beginDocument(page, rig.config, rig.generation)
 
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.generation, session)
+        rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.generation, session)
 
         val pending = requireNotNull(BuiltinDashboard.pendingRendererSettings()) { "the renderer publishes a report" }
         assertTrue("the zoom the load carried is on screen: $pending", "dashboard_zoom" !in pending)
@@ -198,7 +198,7 @@ class DashboardRendererPhaseTest {
         val generation = rig.generation
         val session = rig.bridge.beginDocument(page, rig.config, generation)
 
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
+        rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
 
         val loaded = page.calls.filter { it != "evaluateJavascript" }
         assertEquals("still live once connected", listOf("reload", "onResume", "resumeTimers"), loaded)

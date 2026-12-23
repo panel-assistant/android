@@ -76,7 +76,7 @@ internal open class ObserverWebView {
 /**
  * The dashboard's half of the Home Assistant frontend bridge: the `externalAppV2` and `haPaneldV2`
  * listeners, the per-document external-bus session, the bounded external-auth queue and the V2
- * handshake gate. [DashboardActivity] owns the renderer and decides what a connection event means;
+ * handshake gate. [DashboardLoader] decides what a connection event means;
  * this owns the wire. Every callback posts on the activity's own [main] Handler, so the activity's
  * `removeCallbacksAndMessages(null)` at destroy still clears all of them.
  */
