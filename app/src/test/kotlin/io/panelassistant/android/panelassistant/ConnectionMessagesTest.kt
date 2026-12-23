@@ -184,6 +184,7 @@ class ConnectionMessagesTest {
         }
         served += profiles.names()
         // The session answers the rest itself, before the table is asked.
+        // Source-text reason: those operations are branches of the session, not entries in a table a test can list.
         val answering = transportSources() + listOf("ControlPlaneSession.kt", "UiFrames.kt")
             .map { TestSources.appDir("src/main/kotlin/io/panelassistant/android/http").resolve(it) }
         served += answering.flatMap { file -> Regex("\"([a-z_]+(?:\\.[a-z_]+)*)\"").findAll(file.readText()).map { it.groupValues[1] } }
@@ -633,7 +634,10 @@ class ConnectionMessagesTest {
         override fun close() = Unit
     }
 
-    /** Every `panel_assistant/` command named in the app's own transport sources. */
+    /**
+     * Every `panel_assistant/` command named in the app's own transport sources.
+     * Source-text reason: each sender names its own command, so no list at run time shows one that has no sample here.
+     */
     private fun sourceCommands() = transportSources()
         .flatMap { file -> Regex("\"(panel_assistant/[a-z_]+)\"").findAll(file.readText()).map { it.groupValues[1] } }
         .toSortedSet()
@@ -661,7 +665,10 @@ class ConnectionMessagesTest {
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)
-        /** The card library the dashboard script vouches for; Panel Assistant accepts no other. */
+        /**
+         * The card library the dashboard script vouches for; Panel Assistant accepts no other.
+         * Source-text reason: the script runs in the page, and this constant is what it puts on the wire.
+         */
         val CARD_LIBRARY = requireNotNull(Regex("const library = '([0-9a-f]{64})'").find(
             TestSources.appDir("src/main/assets").resolve("entity-observer-load.mjs").readText())).groupValues[1]
         val CLIP = "c".repeat(32)
