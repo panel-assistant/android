@@ -1318,8 +1318,7 @@ browserTest('Auto-sleep Area refresh retains A until B is complete and stays on 
       : json({ eligible: false, phase: 'unassigned', area_name: null });
     if (path === '/api/v1/auto-sleep') {
       statusCalls++;
-      // Without an Area the panel keeps Auto-sleep on and sleeps after the touch delay (AutoSleepController.kt).
-      if (!areaName) return json({ enabled: true, available: false, phase: 'no_area', reason: 'no_presence_device', source_count: 0 });
+      if (!areaName) return json(touchFallbackStatus());
       return json({ enabled: true, available: true, phase: 'live', area_name: statusCalls <= 2 ? 'Area A' : 'Area B', source_count: 1 });
     }
     if (path === '/api/v1/auto-sleep/history') {
@@ -1395,6 +1394,201 @@ browserTest('Auto-sleep Area refresh retains A until B is complete and stays on 
   assert.equal(await toggle.getAttribute('aria-disabled'), 'false', 'the owner can still turn it off');
   assert.equal(await page.locator('#cfg-friendly_name input').inputValue(), 'Uncommitted panel name', 'the typed text stays in its field');
   assert.equal(await page.locator('#cfg-friendly_name input').evaluate((node) => node === document.activeElement), true);
+});
+
+// Without an Area the panel keeps Auto-sleep on and sleeps after the touch delay, its own touch the one source
+// (AutoSleepController.installTouchInactivity).
+function touchFallbackStatus() {
+  return { enabled: true, available: true, phase: 'no_area', reason: 'no_presence_device', area_name: '', source_count: 1 };
+}
+
+// A panel holding Auto-sleep on, whose Area check, status and history each test answers.
+async function openAreaPage(t, answers) {
+  const calls = { prerequisite: 0, status: 0, history: 0 };
+  const settings = { auto_sleep: 'true' };
+  const schema = [{ key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true }];
+  const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = value;
+      return json({ settings, ha_expose: {}, ha_auth: { configured: true } });
+    }
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/api/v1/auto-sleep/prerequisite') return answers.prerequisite(++calls.prerequisite);
+    if (path === '/api/v1/auto-sleep') return answers.status(++calls.status);
+    if (path === '/api/v1/auto-sleep/history') return answers.history(++calls.history);
+    return answers.other?.(path, request);
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5_000);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  return {
+    page, calls, settings,
+    toggle: page.locator('#cfg-auto_sleep [role=switch]'),
+    checkArea: () => page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+  };
+}
+
+const assigned = (area_name) => json({ eligible: true, phase: 'assigned', area_name });
+const unassigned = () => json({ eligible: false, phase: 'unassigned', area_name: '' });
+const live = (area_name) => json({ enabled: true, available: true, phase: 'live', reason: 'clear', area_name, source_count: 1 });
+const painted = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
+const NEEDS_AREA = 'Assign this panel to a Home Assistant Area to calculate activity history.';
+
+browserTest('Auto-sleep drops activity loaded before the first Area check says the panel has no Area', async (t) => {
+  const firstCheck = deferred();
+  const { page, calls, toggle, checkArea } = await openAreaPage(t, {
+    prerequisite: (call) => call === 1 ? firstCheck.promise : unassigned(),
+    status: (call) => call === 1 ? live('Area A') : json(touchFallbackStatus()),
+    history: () => json(autoSleepHistory({ label: 'Area A motion', areaName: 'Area A' })),
+  });
+  await page.getByText('Area A motion').waitFor();
+
+  firstCheck.resolve(unassigned());
+  await page.getByText(NEEDS_AREA).waitFor();
+  assert.equal(await page.getByText('Area A motion').count(), 0);
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+
+  // A later check with the same answer has nothing left to clear or read again.
+  const checked = page.waitForResponse((response) => response.url().endsWith('/auto-sleep/prerequisite'));
+  await checkArea();
+  await checked;
+  await painted(page);
+  assert.equal(calls.status, 2);
+});
+
+browserTest('Auto-sleep stops waiting for sensors that are not live, and looks again at the next Area check', async (t) => {
+  let sensorsLive = false;
+  const { page, calls, checkArea } = await openAreaPage(t, {
+    prerequisite: () => assigned('Area A'),
+    status: () => sensorsLive ? live('Area A') : json(touchFallbackStatus()),
+    history: () => json(autoSleepHistory({ label: 'Area A motion', areaName: 'Area A' })),
+  });
+  const pass = async (until) => {
+    for (let second = 0; second < 40 && !await page.getByText(until).count(); second++) {
+      await page.clock.runFor(1_000);
+      await page.waitForTimeout(50);
+    }
+    assert.ok(await page.getByText(until).count() > 0, until);
+  };
+  await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Area A', { exact: true }).waitFor();
+  await page.clock.install();
+  await checkArea();
+  await pass('Auto-sleep activity history is unavailable.');
+  assert.equal(await page.getByText(NEEDS_AREA).count(), 0, 'the panel has an Area');
+  const settledCalls = calls.status;
+  await page.clock.runFor(30_000);
+  await page.waitForTimeout(50);
+  assert.equal(calls.status, settledCalls, 'nothing is polled once the wait has ended');
+
+  sensorsLive = true;
+  await checkArea();
+  await pass('Area A motion');
+});
+
+const failed = (phase, detail = '') => json({ enabled: true, available: false, phase, detail, area_name: '', source_count: 0 });
+for (const [what, status, history] of [
+  ['its only sensor was unavailable', () => failed('no_credible_sources', 'insufficient_history')],
+  ['finding its sensors failed', () => failed('discovery_failed', 'registry_projection')],
+  ['Home Assistant refused the panel', () => failed('auth_failed')],
+  ['its history was refused', () => live('Area A'), () => json({ available: false, detail: 'history_auth' })],
+]) {
+  browserTest(`Auto-sleep shows an Area’s activity at the next Area check after ${what}`, async (t) => {
+    let recovered = false;
+    const { page, calls, checkArea } = await openAreaPage(t, {
+      prerequisite: () => assigned('Area A'),
+      status: () => recovered ? live('Area A') : status(),
+      history: () => !recovered && history ? history() : json(autoSleepHistory({ label: 'Area A motion', areaName: 'Area A' })),
+    });
+    await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Area A', { exact: true }).waitFor();
+    await page.locator('#auto-sleep-history-message .notice-detail').waitFor();
+    const before = calls.status;
+    await checkArea();
+    for (let attempt = 0; attempt < 200 && calls.status === before; attempt++) await page.waitForTimeout(25);
+    await page.locator('#auto-sleep-history-message .notice-detail').waitFor();
+    await page.waitForTimeout(1_500);
+    assert.equal(calls.status, before + 1, 'one read for one check');
+
+    recovered = true;
+    await checkArea();
+    await page.getByText('Area A motion').waitFor();
+  });
+}
+
+browserTest('Auto-sleep follows sensors chosen without an Area, and going back to automatic', async (t) => {
+  let chosen = [];
+  let sensorsLive = false;
+  const sensor = { entity_id: 'binary_sensor.desk', name: 'Desk motion', area_name: '' };
+  const { page } = await openAreaPage(t, {
+    prerequisite: () => chosen.length ? assigned('') : unassigned(),
+    status: () => {
+      if (!chosen.length || !sensorsLive) { sensorsLive = chosen.length > 0; return json(touchFallbackStatus()); }
+      return live('');
+    },
+    history: () => json(autoSleepHistory({ label: 'Desk history', areaName: '' })),
+    other: async (path, request) => {
+      if (path === '/api/v1/auto-sleep/presence-sources') return json({ chosen, candidates: [sensor] });
+      if (path !== '/api/v1/auto-sleep/presence-sources/choose') return undefined;
+      chosen = JSON.parse(await requestBody(request)).entity_ids.map(() => sensor);
+      return json({ ok: true });
+    },
+  });
+  const help = page.locator('#auto-sleep-prerequisite-status');
+  await help.getByText(/^Auto-sleep is using|^Assign this panel/).waitFor();
+  await page.locator('#auto-sleep-chosen select').selectOption(sensor.entity_id);
+  await page.getByText('Desk history').first().waitFor();
+  await help.getByText('Home Assistant Area: Assigned', { exact: true }).waitFor();
+
+  await page.getByRole('button', { name: 'Back to automatic' }).click();
+  await help.getByText(/^Auto-sleep is using|^Assign this panel/).waitFor();
+  await page.getByText(NEEDS_AREA).waitFor();
+});
+
+browserTest('Auto-sleep refuses a late live result for an Area the panel has left, and recovers when it is assigned again', async (t) => {
+  let area = 'Area A';
+  let panelLive = true;
+  const lateStatus = deferred();
+  const { page, calls, toggle, checkArea } = await openAreaPage(t, {
+    prerequisite: () => area ? assigned(area) : unassigned(),
+    status: (call) => {
+      if (call === 2) return lateStatus.promise;
+      return panelLive ? live('Area A') : json(touchFallbackStatus());
+    },
+    history: () => json(autoSleepHistory({ label: 'Area A motion', areaName: 'Area A' })),
+  });
+  await page.getByText('Area A motion').waitFor();
+  await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Area A', { exact: true }).waitFor();
+
+  area = '';
+  await checkArea();
+  await page.waitForFunction(() => document.querySelector('#auto-sleep-chart')?.getAttribute('aria-busy') === 'true');
+  assert.equal(await page.getByText('Area A motion').count(), 0);
+  panelLive = false;
+  const lateArrived = page.waitForResponse((response) => response.url().endsWith('/api/v1/auto-sleep'));
+  lateStatus.resolve(live('Area A'));
+  await lateArrived;
+  await painted(page);
+  assert.equal(calls.history, 1, 'the old Area’s history is not read again');
+  assert.doesNotMatch(await page.locator('#auto-sleep-summary').textContent(), /Area A/);
+  await page.getByText(NEEDS_AREA).waitFor();
+  assert.equal(await page.getByText('Area A motion').count(), 0);
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+
+  // The panel still reports no Area when the check already names one: its sensors are not live yet.
+  area = 'Area A';
+  const stillNoArea = page.waitForResponse((response) => response.url().endsWith('/api/v1/auto-sleep'));
+  await checkArea();
+  await stillNoArea;
+  await painted(page);
+  assert.equal(await page.getByText(NEEDS_AREA).count(), 0);
+  panelLive = true;
+  await page.getByText('Area A motion').waitFor();
 });
 
 function autoSleepHydrationSchema() {
