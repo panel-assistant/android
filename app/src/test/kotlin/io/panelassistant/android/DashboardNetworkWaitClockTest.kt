@@ -19,10 +19,8 @@ class DashboardNetworkWaitClockTest {
     private fun waiting(rig: DashboardRendererRig): DashboardStatusScreens {
         val screens = DashboardStatusScreens(
             rig.activity, allocate(Handler::class.java), CoroutineScope(Job()), AdmissionRetryPolicy(),
+            rig.page,
             object : DashboardStatusScreens.Host {
-                override val activityOwner get() = rig.owner
-                override val destroyed = false
-                override val hasWeb = false
                 override var root: FrameLayout? = null
                 override fun teardownWeb() = error("unexpected teardown")
                 override fun detachLifecycleBar() = Unit

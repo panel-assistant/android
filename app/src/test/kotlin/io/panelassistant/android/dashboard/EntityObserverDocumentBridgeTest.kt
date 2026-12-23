@@ -4,6 +4,7 @@ import android.os.Handler
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.Config
+import io.panelassistant.android.heldPage
 import io.panelassistant.android.DashboardEntityGate
 import io.panelassistant.android.DashboardStatusScreens
 import io.panelassistant.android.DashboardSurface
@@ -779,9 +780,8 @@ class EntityObserverDocumentBridgeTest {
         main = EntityHoldRig.allocate(Handler::class.java),
         scope = CoroutineScope(Dispatchers.Unconfined),
         statusScreens = EntityHoldRig.allocate(DashboardStatusScreens::class.java),
+        page = heldPage(),
         host = object : DashboardEntityGate.Host {
-            override val activityOwner = 0L
-            override val destroyed = false
             override val screenAwake = true
             override fun buildAndLoad(config: Config) = Unit
             override fun teardownWeb() = Unit

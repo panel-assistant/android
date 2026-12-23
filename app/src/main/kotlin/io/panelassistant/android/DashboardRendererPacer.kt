@@ -14,26 +14,14 @@ import io.panelassistant.android.control.BuiltinDashboard
  * teardown gives them their last thaw.
  *
  * [DashboardActivity] decides everything else from its [RendererPhase] and calls in here at each load,
- * reload, connection change and screen change; this reads the phase and the WebView back through [Host]
- * at call time, never captured, and posts on the activity's own Handler, so the activity's teardown still
+ * reload, connection change and screen change; this reads the phase and the WebView from the [page] at
+ * call time, never captured, and posts on the activity's own Handler, so the activity's teardown still
  * clears every timer. The rules here are the hardware-proven never-blank ones: the watchdog runs only
  * while the screen is awake, a load started dark runs live through [DARK_SETTLE_MS] before freezing, a due
  * memory reload waits for a screen-off and runs behind it, and nothing retries while a login is refused.
  */
-internal class DashboardRendererPacer(private val main: Handler, private val host: Host) {
+internal class DashboardRendererPacer(private val main: Handler, private val page: DashboardPage, private val host: Host) {
     interface Host {
-        val destroyed: Boolean
-
-        /** Whether this activity still holds the renderer. */
-        val owned: Boolean
-        val phase: RendererPhase
-        val web: DashboardSurface?
-
-        /** The bare on-panel sign-in WebView is showing: no dashboard load, nothing to shed. */
-        val signInShown: Boolean
-        val rendererGeneration: Long
-        fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean
-
         /** A load is starting in the current WebView: the phase and what the page will carry. */
         fun loadStarting()
 
@@ -86,12 +74,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     // behind a dark screen forever. Connecting does not freeze it: the frontend reports connected before the
     // dashboard has drawn, so this window is the one freeze for every dark load.
     private val darkSettle = Runnable {
-        if (!host.destroyed && host.owned && !screenAwake) {
-            val phase = host.phase
+        if (page.held && !screenAwake) {
+            val phase = page.phase
             if (phase != RendererPhase.CONNECTED && phase != RendererPhase.AUTH_LATCHED) {
                 Log.w(TAG, "dark settle: the dashboard did not connect within ${DARK_SETTLE_MS}ms — freezing until the screen wakes")
             }
-            host.web?.let { it.onPause(); it.pauseTimers() }
+            page.surface?.let { it.onPause(); it.pauseTimers() }
         }
     }
 
@@ -150,12 +138,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
      * live WebView.
      */
     fun onScreenChanged(awake: Boolean) {
-        if (host.destroyed || !host.owned) return
+        if (!page.held) return
         val wasAwake = screenAwake
         screenAwake = awake
         host.screenChanged(awake)
-        val w = host.web ?: return
-        val phase = host.phase
+        val w = page.surface ?: return
+        val phase = page.phase
         if (awake) {
             main.removeCallbacks(darkSettle)
             w.resumeTimers(); w.onResume()
@@ -165,8 +153,8 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
                 // A repeat "awake" changes nothing: re-arming here would cut a pending backoff or the
                 // connected grace short. The sign-in has no handshake to wait for.
                 if (phase.watched) armWatchdog(INITIAL_HANDSHAKE_MS)
-                if (phase == RendererPhase.CONNECTED) armWakeMediaRecovery(w, host.rendererGeneration)
-                else if (phase == RendererPhase.LOADING) wakeMediaRecovery.defer(host.rendererGeneration)
+                if (phase == RendererPhase.CONNECTED) armWakeMediaRecovery(w, page.generation)
+                else if (phase == RendererPhase.LOADING) wakeMediaRecovery.defer(page.generation)
             }
         } else {
             wakeMediaRecovery.invalidate()
@@ -223,15 +211,15 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     }
 
     private fun onFrozenMediaCheck() {
-        if (host.destroyed || !host.owned) return
+        if (!page.held) return
         main.postDelayed(frozenMediaCheck, FROZEN_MEDIA_CHECK_MS)
-        val w = host.web ?: return
-        if (!screenAwake || host.phase != RendererPhase.CONNECTED) return
-        val generation = host.rendererGeneration
+        val w = page.surface ?: return
+        if (!screenAwake || page.phase != RendererPhase.CONNECTED) return
+        val generation = page.generation
         val cycle = frozenMediaCycle
         w.evaluate(FrozenMediaScript.sample(cycle)) { result ->
             if (javascriptIntResult(result) != 1) return@evaluate
-            if (!screenAwake || cycle != frozenMediaCycle || !host.rendererCurrent(generation, w)) return@evaluate
+            if (!screenAwake || cycle != frozenMediaCycle || !page.current(generation, w)) return@evaluate
             Log.w(TAG, "a dashboard video stopped painting while its stream stayed live — reloading")
             BuiltinDashboard.recordRendererReload(SystemClock.elapsedRealtime())
             reload("visible media froze while playing")
@@ -239,7 +227,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     }
 
     private fun wakeMediaCurrent(ticket: WakeMediaRecoveryTicket, w: DashboardSurface): Boolean =
-        screenAwake && wakeMediaRecovery.owns(ticket) && host.rendererCurrent(ticket.rendererGeneration, w)
+        screenAwake && wakeMediaRecovery.owns(ticket) && page.current(ticket.rendererGeneration, w)
 
     /** A reload is worthwhile now if memory pressure asked for one, or it's been a long time since the
      *  last full load (WebView memory accretes over days). */
@@ -249,15 +237,15 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     /** Portable memory ceiling (see [periodicCheck]): reload invisibly at a screen-off past the interval,
      *  or force a brief visible reload past the hard cap so a panel that never sleeps still sheds memory. */
     private fun onPeriodicCheck() {
-        if (host.destroyed || !host.owned) return
-        if (host.phase == RendererPhase.AUTH_LATCHED) { main.postDelayed(periodicCheck, PERIODIC_CHECK_MS); return }
+        if (!page.held) return
+        if (page.phase == RendererPhase.AUTH_LATCHED) { main.postDelayed(periodicCheck, PERIODIC_CHECK_MS); return }
         // The memory-ceiling reload measures idle from lastFullLoadAt, which the on-panel sign-in never
         // sets because it performs no dashboard load. On a panel that has been up for longer than the
         // interval that reads as "idle for the whole uptime", so the first check would reload — throwing
         // away a sign-in the user is part-way through, and reintroducing exactly the reload churn this
         // screen exists to end. Nothing here needs shedding: the sign-in page is a single small form.
         // No dashboard WebView (a status screen) has nothing to shed either; its next build is a fresh load.
-        if (host.signInShown || host.web == null) { main.postDelayed(periodicCheck, PERIODIC_CHECK_MS); return }
+        if (page.signInShown || page.surface == null) { main.postDelayed(periodicCheck, PERIODIC_CHECK_MS); return }
         val idle = SystemClock.elapsedRealtime() - lastFullLoadAt
         when {
             idle < RELOAD_INTERVAL_MS -> {}
@@ -270,10 +258,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
 
     /** The activity's trim callback, past its maintenance fence. */
     fun onTrimMemory(level: Int) {
-        if (host.destroyed || !host.owned || host.phase == RendererPhase.AUTH_LATCHED) return
+        if (!page.held || page.phase == RendererPhase.AUTH_LATCHED) return
         // The sign-in form has no accreted memory worth shedding, and reloading it would discard a
         // part-entered Home Assistant login. Leave it alone; it is short-lived by nature.
-        if (host.signInShown) return
+        if (page.signInShown) return
         // UI_HIDDEN is a routine lifecycle signal, NOT memory pressure — it's delivered on every
         // screen-off (activities stop when the display sleeps), so reacting to it made every screen-off
         // full-reload the frontend, defeating the 6-hour quiet-reload ceiling in onScreenChanged.
@@ -294,7 +282,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
 
     /** The activity's low-memory callback, past its maintenance fence. */
     fun onLowMemory() {
-        if (!host.destroyed && host.owned && !host.signInShown && host.phase != RendererPhase.AUTH_LATCHED &&
+        if (page.held && !page.signInShown && page.phase != RendererPhase.AUTH_LATCHED &&
             (!screenAwake || !BuiltinDashboard.foreground)) {
             reload("onLowMemory")
         }
@@ -311,7 +299,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         BuiltinDashboard.recordLoadStart(lastFullLoadAt, satisfiesReloadsUpTo) // TTI origin (first call since process start = cold)
         if (screenAwake) {
             // The activity this one replaced may have frozen the process's timers in the dark.
-            resumeTimersIfOwner(host.web)
+            resumeTimersIfOwner(page.surface)
             armWatchdog(handshakeMs)
             return
         }
@@ -320,8 +308,8 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         // the watchdog stays off until the screen wakes, so a dark panel still never reload-loops.
         disarmWatchdog()
         // resumeTimers() is process-wide: a superseded instance must not unfreeze the owner's page.
-        if (host.destroyed || !host.owned) return
-        host.web?.let { it.onResume(); it.resumeTimers() }
+        if (!page.held) return
+        page.surface?.let { it.onResume(); it.resumeTimers() }
         Log.i(TAG, "load started while the screen is dark — running it live for ${DARK_SETTLE_MS}ms")
         scheduleDarkSettle()
     }
@@ -337,12 +325,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     /** `resumeTimers()` is process-wide, so only the renderer's owner unfreezes: a superseded instance must
      *  never wake its replacement's dark page. */
     fun resumeTimersIfOwner(view: DashboardSurface?) {
-        if (host.destroyed || !host.owned) return
+        if (!page.held) return
         view?.resumeTimers()
     }
 
     fun armWatchdog(ms: Long) {
-        if (host.destroyed) return
+        if (page.destroyed) return
         disarmWatchdog()
         watchdogArmed = postWatchdog(watchdog, ms)
     }
@@ -376,14 +364,14 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         }
         retryPolicy.reset()
         wakeMediaRecovery.activateDeferred(generation)?.let { ticket ->
-            host.web?.let { w -> armWakeMediaRecovery(w, generation, ticket) }
+            page.surface?.let { w -> armWakeMediaRecovery(w, generation, ticket) }
         }
     }
 
     /** The frontend dropped its connection ([what] says how): give its own reconnect a grace window, then
      *  reload — but only while awake (a frozen WebView can't reconnect; wake re-arms the handshake watchdog). */
     fun onDisconnected(wasConnected: Boolean, what: String) {
-        if (screenAwake && host.phase != RendererPhase.AUTH_LATCHED) {
+        if (screenAwake && page.phase != RendererPhase.AUTH_LATCHED) {
             // Repeated websocket events belong to the same outage. They must neither shorten the
             // connected page's grace to the initial retry delay nor extend it indefinitely.
             if (awaitingFrontendReconnect) return
@@ -397,8 +385,8 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     private fun onWatchdogTimeout() {
         // Never retry on a dead activity or latched — both runaway loops. While frozen (screen off) the
         // policy answers NONE: a paused page cannot complete the handshake, so that fire is not a miss.
-        if (host.destroyed || !host.owned || !host.phase.watched) {
-            if (!host.destroyed) Log.i(TAG, "handshake watchdog fired with nothing to retry (owned=${host.owned}, phase=${host.phase})")
+        if (!page.held || !page.phase.watched) {
+            if (!page.destroyed) Log.i(TAG, "handshake watchdog fired with nothing to retry (owned=${page.held}, phase=${page.phase})")
             return
         }
         val step = retryPolicy.onWatchdogFired(screenAwake)
