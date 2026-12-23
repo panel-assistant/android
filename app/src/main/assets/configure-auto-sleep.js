@@ -118,7 +118,10 @@
     if (autoSleepUsesTouch()) return autoSleepSummaryModel();
     // Status still naming the Area this panel has left is not shown while it is read again.
     var leftArea = autoSleepAreaUnassigned() && !autoSleepAreaMatches(cfg.autoSleepStatus);
-    return cfg.autoSleepStatus && !leftArea ? autoSleepSummaryModel(cfg.autoSleepStatus) : autoSleepLoadingSummaryModel();
+    if (!cfg.autoSleepStatus || leftArea) return autoSleepLoadingSummaryModel();
+    // With chosen sensors and no Area, status keeps the old Area's name until a sensor next reports.
+    var noArea = cfg.autoSleepPrerequisite.eligible === true && !cfg.autoSleepAssignedAreaName;
+    return autoSleepSummaryModel(noArea ? Object.assign({}, cfg.autoSleepStatus, { area_name: "" }) : cfg.autoSleepStatus);
   }
   function autoSleepUsesHa() { return !autoSleepUsesPanel() && !autoSleepUsesTouch(); }
 
@@ -192,8 +195,10 @@
         );
         // An error asking for an Area is answered once the check finds the panel has one.
         var areaAnswered = cfg.autoSleepPrerequisite.eligible === true && cfg.autoSleepHistoryError === autoSleepRequiresAreaText();
-        if (nextAreaName && (initialAreaMismatch || cfg.autoSleepAssignedAreaName && nextAreaName !== cfg.autoSleepAssignedAreaName) ||
-            areaAnswered) {
+        // Chosen sensors keep the panel eligible when its Area goes, so the next name can be blank.
+        var areaChanged = cfg.autoSleepPrerequisite.eligible === true && !!cfg.autoSleepAssignedAreaName &&
+          nextAreaName !== cfg.autoSleepAssignedAreaName;
+        if (initialAreaMismatch || areaChanged || areaAnswered) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
           cfg.autoSleepAreaGeneration++;
           cfg.autoSleepSourceUpdating = Object.create(null);
@@ -216,8 +221,7 @@
           }
         }
         if (phase === "unassigned" && (cfg.autoSleepAssignedAreaName ||
-            cfg.autoSleepStatus && !autoSleepAreaMatches(cfg.autoSleepStatus) ||
-            cfg.autoSleepHistory && !autoSleepAreaMatches(cfg.autoSleepHistory))) {
+            cfg.autoSleepStatus && !autoSleepAreaMatches(cfg.autoSleepStatus) || cfg.autoSleepHistory)) {
           // The panel keeps Auto-sleep on without an Area and uses the touch delay: the switch stays as the panel
           // has it, and the old Area's activity gives way to the new status.
           cfg.autoSleepAreaGeneration++;
@@ -233,7 +237,9 @@
         cfg.autoSleepPrerequisite = { eligible: false, phase: "unavailable", area_name: "" };
       })
       .then(function () {
-        if (request === cfg.autoSleepPrerequisiteRequest) updateAutoSleepPrerequisiteUi();
+        if (request !== cfg.autoSleepPrerequisiteRequest) return;
+        updateAutoSleepPrerequisiteUi();
+        updateAutoSleepSummary();
       });
   }
 
@@ -649,21 +655,22 @@
     return cfg.autoSleepPrerequisite.eligible === true && String(status && status.phase || "").toLowerCase() === "no_area";
   }
 
+  function autoSleepLive(status) { return String(status && status.phase || "").toLowerCase() === "live"; }
+
   // Until the Area check answers, or when chosen sensors stand in for an Area, any result is accepted. Once it
-  // says the panel has no Area, only a result that names none is current.
+  // says the panel has neither, only a status that names no Area and is not live is current.
   function autoSleepAreaMatches(value) {
     var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
-    if (!expected && !autoSleepAreaUnassigned()) return true;
-    return autoSleepAreaMatchesName(value, expected);
+    if (autoSleepAreaUnassigned()) return !autoSleepLive(value) && autoSleepAreaMatchesName(value, "");
+    return !expected || autoSleepAreaMatchesName(value, expected);
   }
 
   function autoSleepAreaTransitioning(value) {
-    var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
     var actual = value && (value.area_name != null ? value.area_name : value.areaName);
     actual = String(actual || "").trim();
-    // The sensors may never go live, so this wait ends once the read delay has backed off fully, after about
-    // 20 seconds.
-    if (autoSleepAwaitsSensors(value)) return cfg.autoSleepReadinessDelayMs < 5000;
+    // Status and the Area check can disagree until the panel has taken up a new Area or sensor choice. The sensors
+    // may never go live, so this wait ends once the read delay has backed off fully, after about 20 seconds.
+    if (autoSleepAwaitsSensors(value) || !actual && autoSleepAreaUnassigned() && autoSleepLive(value)) return cfg.autoSleepReadinessDelayMs < 5000;
     // A differently named Area is a stale-but-valid result while HA registry discovery catches up.
     // A blank Area is also how terminal failures are reported, so it must not imply endless retry.
     return !!actual && !autoSleepAreaMatches(value);
