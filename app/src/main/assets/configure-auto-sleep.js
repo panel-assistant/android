@@ -185,14 +185,15 @@
         var nextAreaName = cfg.autoSleepPrerequisite.area_name != null ? cfg.autoSleepPrerequisite.area_name : cfg.autoSleepPrerequisite.areaName;
         nextAreaName = phase === "assigned" && cfg.autoSleepPrerequisite.eligible === true ? String(nextAreaName || "").trim() : "";
         var initialAreaMismatch = nextAreaName && !cfg.autoSleepAssignedAreaName && (
-          cfg.autoSleepStatus && !autoSleepAreaMatchesName(cfg.autoSleepStatus, nextAreaName) ||
+          // A failure shown without an Area name is not another Area's.
+          cfg.autoSleepStatus && !autoSleepAreaMatchesName(cfg.autoSleepStatus, nextAreaName) &&
+            !(cfg.autoSleepHistoryError && autoSleepAreaMatchesName(cfg.autoSleepStatus, "")) ||
           cfg.autoSleepHistory && !autoSleepAreaMatchesName(cfg.autoSleepHistory, nextAreaName)
         );
-        // Without activity to show, whatever the reason, each Area check looks once more: nothing else would notice
-        // that sensors have come live.
-        var settledWithoutActivity = cfg.autoSleepPrerequisite.eligible === true && !!cfg.autoSleepHistoryError;
+        // An error asking for an Area is answered once the check finds the panel has one.
+        var areaAnswered = cfg.autoSleepPrerequisite.eligible === true && cfg.autoSleepHistoryError === autoSleepRequiresAreaText();
         if (nextAreaName && (initialAreaMismatch || cfg.autoSleepAssignedAreaName && nextAreaName !== cfg.autoSleepAssignedAreaName) ||
-            settledWithoutActivity) {
+            areaAnswered) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
           cfg.autoSleepAreaGeneration++;
           cfg.autoSleepSourceUpdating = Object.create(null);
@@ -207,6 +208,12 @@
           if (cfg.values.auto_sleep === "true") loadAutoSleepData();
         } else if (cfg.autoSleepPrerequisite.eligible === true) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
+          // Without current activity to show, whatever the reason, each Area check looks once more: nothing else would
+          // notice that sensors have come live. The reason stays on screen until activity arrives.
+          if (cfg.autoSleepHistoryError && !cfg.autoSleepHistoryCurrent && !autoSleepHistoryBusy()) {
+            resetAutoSleepRetryDelays();
+            loadAutoSleepData();
+          }
         }
         if (phase === "unassigned" && (cfg.autoSleepAssignedAreaName ||
             cfg.autoSleepStatus && !autoSleepAreaMatches(cfg.autoSleepStatus) ||
@@ -615,8 +622,11 @@
     setAutoSleepSummary(summary, announcement, currentAutoSleepSummaryModel());
   }
 
+  // A source that could not be switched says nothing about the activity itself, which has its own error.
+  function autoSleepError() { return cfg.autoSleepSourceError || cfg.autoSleepHistoryError; }
+
   function autoSleepHistoryMessage() {
-    if (cfg.autoSleepHistoryError) return cfg.autoSleepHistoryError;
+    if (autoSleepError()) return autoSleepError();
     return autoSleepHistoryBusy() && cfg.autoSleepHistory && cfg.autoSleepHistory.available !== false
       ? cfg.i18nText("configure.auto_sleep.history_refreshing", "Refreshing activity history…") : "";
   }
@@ -678,10 +688,14 @@
     return reason === "request_failed" || detail === "registry_transport" || detail === "history_transport";
   }
 
+  function autoSleepRequiresAreaText() {
+    return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
+  }
+
   function autoSleepHistoryTerminalMessage(status) {
     var phase = String(status && status.phase || "").toLowerCase();
     var detail = String(status && status.detail || "").toLowerCase();
-    if (phase === "no_area" && !autoSleepAwaitsSensors(status)) return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
+    if (phase === "no_area" && !autoSleepAwaitsSensors(status)) return autoSleepRequiresAreaText();
     if (phase === "no_credible_sources" && detail === "no_device_source") return cfg.i18nText("configure.auto_sleep.no_device_source", "This Area has no motion, occupancy or presence binary sensor from a device integration.");
     if (phase === "no_credible_sources" && detail === "insufficient_history") return cfg.i18nText("configure.auto_sleep.insufficient_history", "This Area’s activity sensors have too little usable history or are unavailable.");
     if (phase === "no_credible_sources") return cfg.i18nText("configure.auto_sleep.no_credible_sources", "No credible device-backed activity source is available in this Area.");
@@ -731,7 +745,7 @@
     cfg.autoSleepSourceUpdating[sourceKey] = updateToken;
     cfg.autoSleepHistoryWaiting = true;
     cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
-    cfg.autoSleepHistoryError = "";
+    cfg.autoSleepSourceError = "";
     updateAutoSleepHistory(false);
     window.PaneldTransport.request("auto_sleep.source", { area_key: areaKey, source_key: sourceKey, included: !included }).then(function (reply) {
       if (reply.outcome !== "applied") { var error = new Error(reply.code || reply.outcome); error.status = reply.code || reply.outcome; throw error; }
@@ -746,7 +760,7 @@
       delete cfg.autoSleepSourceUpdating[sourceKey];
       cfg.autoSleepHistoryWaiting = false;
       cfg.autoSleepHistoryWaitingMessage = "";
-      cfg.autoSleepHistoryError = error && error.status
+      cfg.autoSleepSourceError = error && error.status
         ? cfg.i18nText("configure.auto_sleep.source_update_failed_http", "Could not update this activity source (HTTP {status}).", { status: error.status })
         : cfg.i18nText("configure.auto_sleep.source_update_failed", "Could not update this activity source.");
       updateAutoSleepHistory();
@@ -932,7 +946,7 @@
     var settled = chartContent && chartContent.getAttribute("data-settled") === "true";
     if (message) {
       var nextMessage = autoSleepHistoryMessage();
-      if (cfg.autoSleepHistoryError) {
+      if (autoSleepError()) {
         var detail = message.querySelector(".notice-detail");
         if (!detail || detail.textContent !== nextMessage) {
           window.HaNotice.fill(message, "warning", "", nextMessage);
@@ -959,7 +973,7 @@
   function loadAutoSleepHistory() {
     if (cfg.values.auto_sleep !== "true" || cfg.autoSleepHistoryLoading) return;
     cfg.autoSleepHistoryLoading = true; cfg.autoSleepHistoryWaiting = false; cfg.autoSleepHistoryWaitingMessage = "";
-    cfg.autoSleepHistoryError = ""; updateAutoSleepHistory();
+    cfg.autoSleepSourceError = ""; updateAutoSleepHistory();
     var request = ++cfg.autoSleepHistoryRequest, retryAutomatically = false, receivedHistory = false, succeeded = false;
     if (cfg.autoSleepHistoryReadyTimer) { clearTimeout(cfg.autoSleepHistoryReadyTimer); cfg.autoSleepHistoryReadyTimer = null; }
     window.PaneldTransport.request("auto_sleep.history", { hours: cfg.autoSleepHistoryHours })
@@ -976,10 +990,11 @@
           var staleArea = new Error("stale area"); staleArea.detail = "sources_changed"; throw staleArea;
         }
         cfg.autoSleepHistory = body;
+        cfg.autoSleepHistoryCurrent = true;
         receivedHistory = true;
         succeeded = true;
-        cfg.autoSleepReadinessDelayMs = 1000;
-        cfg.autoSleepHistoryRetryDelayMs = 5000;
+        cfg.autoSleepHistoryError = "";
+        resetAutoSleepRetryDelays();
       }).catch(function (error) {
         if (request !== cfg.autoSleepHistoryRequest) return;
         if (error && error.outcome === "refused") {
@@ -1023,15 +1038,21 @@
       });
   }
 
+  function resetAutoSleepRetryDelays() {
+    cfg.autoSleepReadinessDelayMs = 1000;
+    cfg.autoSleepHistoryRetryDelayMs = 5000;
+  }
+
   function invalidateAutoSleepHistory(clearSnapshot) {
     cfg.autoSleepHistoryRequest++;
     cfg.autoSleepHistoryLoading = false;
     if (clearSnapshot) cfg.autoSleepHistory = null;
+    cfg.autoSleepHistoryCurrent = false; // A chart kept until its replacement arrives.
     cfg.autoSleepHistoryError = "";
+    cfg.autoSleepSourceError = "";
     cfg.autoSleepHistoryWaiting = false;
     cfg.autoSleepHistoryWaitingMessage = "";
-    cfg.autoSleepReadinessDelayMs = 1000;
-    cfg.autoSleepHistoryRetryDelayMs = 5000;
+    resetAutoSleepRetryDelays();
     if (cfg.autoSleepHistoryReadyTimer) { clearTimeout(cfg.autoSleepHistoryReadyTimer); cfg.autoSleepHistoryReadyTimer = null; }
   }
 
@@ -1043,13 +1064,13 @@
   }
 
   // Read status before history. Transitional discovery is followed automatically with capped backoff;
-  // once LIVE, steady state owns no timer and the replay is fetched exactly once.
+  // once LIVE, steady state owns no timer and the replay is fetched exactly once. An error already shown stays
+  // until activity arrives or a new error replaces it.
   function loadAutoSleepData() {
     if (cfg.values.auto_sleep !== "true" || autoSleepUsesTouch() || cfg.autoSleepLoading) return;
     cfg.autoSleepLoading = true;
     cfg.autoSleepHistoryWaiting = true;
     cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
-    cfg.autoSleepHistoryError = "";
     updateAutoSleepSummary();
     updateAutoSleepHistory();
     var request = ++cfg.autoSleepRequest;
@@ -1078,14 +1099,12 @@
       if (autoSleepHistoryReady(cfg.autoSleepStatus)) {
         cfg.autoSleepHistoryWaiting = false;
         cfg.autoSleepHistoryWaitingMessage = "";
-        cfg.autoSleepHistoryError = "";
         loadAutoSleepHistory();
       } else if (autoSleepAreaTransitioning(cfg.autoSleepStatus) || autoSleepHistoryPreparing(cfg.autoSleepStatus) || autoSleepStatusRetryable(cfg.autoSleepStatus)) {
         var retryAfterFailure = autoSleepStatusRetryable(cfg.autoSleepStatus);
         cfg.autoSleepHistoryWaiting = true;
         cfg.autoSleepHistoryWaitingMessage = autoSleepAreaTransitioning(cfg.autoSleepStatus) || autoSleepHistoryPreparing(cfg.autoSleepStatus) ?
           cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…") : cfg.i18nText("configure.auto_sleep.status_waiting", "Waiting for auto-sleep status…");
-        cfg.autoSleepHistoryError = "";
         updateAutoSleepHistory();
         scheduleAutoSleepReadiness(retryAfterFailure);
       } else {
