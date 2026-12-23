@@ -3,8 +3,6 @@ package io.panelassistant.android
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.hardware.camera2.CameraManager
 import android.net.Network
 import android.os.Build
 import android.os.CancellationSignal
@@ -13,8 +11,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import io.panelassistant.android.camera.CameraCapabilityReason
-import io.panelassistant.android.camera.cameraCapabilityReason
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.probe.AndroidPassiveProfileProbe
 import io.panelassistant.android.device.profile.ProfileDraftFactory
@@ -151,27 +147,6 @@ internal fun zigbeeCapabilityPresent(
     declaredGateway: Boolean,
     observation: ZigbeeObservation,
 ): Boolean = declaredGateway && (!observation.probeSucceeded || observation.present)
-
-/**
- * Whether this panel offers a camera at all. [declared] is the profile's tri-state `hardware.camera`
- * and [observed] is what enumerating Android's cameras found, or null while that probe has not answered.
- *
- * The direction is deliberately the opposite of [zigbeeCapabilityPresent]. A zigbee gateway lives at a
- * profile-supplied path that nothing can discover, so there an observation may only veto a declaration.
- * A camera is enumerated by `CameraManager`, which is Android's authoritative and universal answer, so
- * here an observation may grant one: a board whose profile says nothing still offers the camera Android
- * can see, instead of every owner of camera hardware having to author a profile first.
- *
- * A declaration still wins in both directions. The two boards that declare a camera are unaffected by a
- * probe that throws, and a board whose enumerated device is not a usable room camera is suppressed with
- * an explicit `camera: false`.
- *
- * The boolean is derived from [cameraCapabilityReason] rather than restated here, because the panel now
- * has to explain the answer as well as act on it, and a capability that disagreed with its own stated
- * reason would be the worst of both.
- */
-internal fun cameraCapabilityPresent(declared: Boolean?, observed: Boolean?): Boolean =
-    cameraCapabilityReason(declared, observed).capable
 
 internal fun commitBorrowedRendererTarget(
     commit: () -> Boolean,
@@ -329,10 +304,6 @@ class PaneldService internal constructor(
             LocalApprovalBroker.instance.deny(approvalId)
         }
     }
-    private lateinit var camera: io.panelassistant.android.camera.CameraSessionOwner
-    // The RTSP transport for the camera trial. It listens only while the camera switch is on, holds no
-    // thread until then, and is drained before the camera owner so no client can reattach mid-stop.
-    private lateinit var cameraStream: io.panelassistant.android.camera.CameraRtspServer
     private val notifications = ServiceNotifications(this)
     private lateinit var profile: DeviceProfile
     private lateinit var profileRegistry: RuntimeProfileRegistry
@@ -353,9 +324,7 @@ class PaneldService internal constructor(
     private val network: ServiceNetworkLane = ServiceNetworkLane(
         this, scope, teardownBoundary, { config }, { runtime }, ::buildCore, ::buildCommands, { recoveryRestart },
         { mainHandler }, { server }, { haLinks }, { displayPower }, { controls }, deviceName,
-        { diagnostics },
-        onCameraEnabledChanged = { if (::camera.isInitialized) camera.onEnabledChanged() },
-        onCameraExposureChanged = { if (::camera.isInitialized) camera.onExposureChanged() },
+        { diagnostics }, { camera },
     )
     // Screen, brightness, adaptive and ambient inputs, auto-sleep and power: built, started and closed
     // at the points below. Not named `display`, which Context already answers.
@@ -393,6 +362,10 @@ class PaneldService internal constructor(
     private val diagnostics: ServiceDiagnostics = ServiceDiagnostics(
         this, scope, teardownBoundary, { config }, { profile }, { runtime }, { server }, { displayPower }, { controls },
         { voiceAudio },
+    )
+    // The room camera: whether this panel has one, its session owner and its stream.
+    private val camera: ServiceCamera = ServiceCamera(
+        this, teardownBoundary, { config }, { profile }, { runtime }, { displayPower }, { controls }, { voiceAudio },
     )
     // The service's gesture primitives, registered while the runtime runs.
     private val gestures = ServiceGestures(
@@ -518,7 +491,7 @@ class PaneldService internal constructor(
         if (GuardDbProcessAdmission.ordinaryMutationsAllowed() && !teardownBoundary.isStopping) {
             PanelPermissionRepair.repair(
                 this@PaneldService, voiceAudio.microphonePresence(resolvedProfile.profile).offered,
-                cameraCapabilityReason(resolvedProfile.profile.cameraDeclared, cameraPresence.get()),
+                camera.reason(resolvedProfile.profile),
             )
         }
         if (teardownBoundary.isStopping) return
@@ -630,52 +603,8 @@ class PaneldService internal constructor(
         )
         displayPower.bindHaAmbient()
         controls.buildLighting(preparedLed)
-        // Camera trial. Owned here, beside the LED it borrows for off-screen indication and the screen
-        // whose intended-off state decides the handover; nothing runs until a subscriber asks for a frame.
-        // The stream transport reads the owner through the FIELD so construction order does not matter:
-        // it only asks for the camera once a client connects, which cannot happen before the owner
-        // exists because the owner is what turns listening on.
         voiceAudio.buildSharedMicrophone()
-        cameraStream = io.panelassistant.android.camera.CameraRtspServer(
-            source = { camera },
-            log = { Log.w(TAG, "camera stream: $it") },
-            clockUs = { android.os.SystemClock.elapsedRealtimeNanos() / 1_000L },
-            audio = io.panelassistant.android.camera.AndroidCameraAudioSource(
-                source = { voiceAudio.sharedMicrophone.get() },
-                admitted = {
-                    // Any offered microphone: an unproven silent one costs only a silent track.
-                    voiceAudio.microphonePresence().offered && config.cameraEnabled && !teardownBoundary.isStopping &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                },
-                foreground = { active -> voiceAudio.microphoneClaims.set("camera", active) },
-                log = { message, error -> Log.w(TAG, message, error) },
-            ),
-        )
-        camera = io.panelassistant.android.camera.CameraSessionOwner(
-            context = this,
-            hasCamera = { cameraPresent() },
-            capabilityReason = { cameraReason() },
-            enabled = { config.cameraEnabled },
-            defaultResolution = { config.cameraResolution },
-            defaultFps = { config.cameraFps },
-            defaultKbps = { config.cameraKbps },
-            exposureEv = { config.cameraExposureEv },
-            transport = cameraStream,
-            permissionGranted = {
-                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            },
-            indicator = io.panelassistant.android.camera.CameraIndicator(
-                context = this,
-                ledEffect = controls.ledEffect,
-                // Re-derive from persisted intent through whichever runtime is current, never a snapshot.
-                restoreLed = { runCatching { runtime.current().core.reapplyStoredLed() } },
-                screenOff = { displayPower.screen.isIntendedOff() },
-                cameraLensOffsetPx = profile.cameraLensOffsetPx,
-            ),
-            foreground = io.panelassistant.android.camera.AndroidCameraForegroundGate(this),
-        )
+        camera.build()
         controls.buildNavigation()
         voiceAudio.buildPlayback()
         controls.buildSystem()
@@ -752,8 +681,8 @@ class PaneldService internal constructor(
             onRepairPowerSafety = displayPower::repairPowerSafety,
             // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
             radioStatus = { if (profile.hasZigbeeRadio) controls.zigbeeHealth.snapshot() else null },
-            camera = camera,
-            permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
+            camera = camera.session,
+            permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, camera.reason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
             onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
@@ -819,7 +748,7 @@ class PaneldService internal constructor(
         processDiagnostics = (application as HaPaneldApp).processDiagnostics,
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         media = voiceAudio.media.takeIf { profile.hasSpeaker },
-        hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
+        hasCamera = camera::settledPresence,
         microphoneOffered = voiceAudio.microphonePresence().offered,
         lightChannel = diagnostics.sensors::lightChannel,
         canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
@@ -864,12 +793,12 @@ class PaneldService internal constructor(
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         hasMicrophone = voiceAudio.microphonePresence().offered,
         media = voiceAudio.media.takeIf { profile.hasSpeaker },
-        hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
+        hasCamera = camera::settledPresence,
         autoBright = displayPower.autoBright,
         onAutoBrightnessConfigChanged = { displayPower.refreshAdaptiveBrightnessInputs() },
         // A camera switch commanded from Home Assistant performs the same actuation the reconfigure
         // fan-out performs for a Configure-page change, so the owner has one authority, not two.
-        onCameraEnabledChanged = { if (::camera.isInitialized) runCatching { camera.onEnabledChanged() } },
+        onCameraEnabledChanged = { runCatching { camera.onEnabledChanged() } },
         onDashboardTargetChanged = entityLearning::onTargetConfigurationChanged,
         kioskApply = controls.kiosk::apply,
         goBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::back,
@@ -1056,35 +985,6 @@ class PaneldService internal constructor(
     private fun sensorRow(present: Boolean, tech: String?, desc: String?): String =
         if (!present) "no" else "yes" + listOfNotNull(tech, desc).joinToString("") { " · $it" }
 
-    /**
-     * Whether Android enumerates any camera on this board.
-     *
-     * Sticky in BOTH directions, unlike the zigbee probe: camera hardware does not appear or vanish at
-     * runtime, so an empty list is a definitive answer rather than a failed probe. Only a throw is
-     * retried, which is the camera service not yet being up early in boot. That keeps the privacy
-     * contract's "idle cost is zero" promise — a panel without a camera enumerates once, not forever.
-     *
-     * The acceptance rule is exactly the one the session's own `chooseCamera` applies: any enumerated
-     * camera counts, because that function prefers a front-facing lens but never filters on it. So the
-     * panel cannot offer a camera that the session would then refuse to open as `no_camera_id`.
-     */
-    private val cameraPresence = SuccessStickyProbe(
-        probe = { getSystemService(CameraManager::class.java)?.cameraIdList?.isNotEmpty() },
-        initialBackoffMs = 5_000L,
-        maxBackoffMs = 300_000L,
-    )
-
-    /** The profile's declaration, or what Android enumerates when the profile is silent. */
-    private fun cameraPresent(): Boolean = cameraReason().capable
-
-    /**
-     * Why this panel does or does not offer a camera, from the same two inputs as the capability. This is
-     * the only place either input is read, so the answer the panel acts on and the answer it shows a user
-     * are the same answer.
-     */
-    private fun cameraReason(): CameraCapabilityReason =
-        cameraCapabilityReason(profile.cameraDeclared, cameraPresence.get())
-
     private val zigbeePresence = SuccessStickyProbe(
         probe = {
             controls.zigbee.observe(includeRole = false)
@@ -1140,7 +1040,7 @@ class PaneldService internal constructor(
                 hasWifi = wifiAvailable.rssi,
                 hasWifiSsid = wifiAvailable.ssid,
                 hasCht8305 = profile.hasCht8305,
-                hasCamera = cameraPresent(),
+                hasCamera = camera.reason().capable,
                 microphone = voiceAudio.microphonePresence(),
                 appCanSu = profile.appCanSu,
                 hasRecents = profile.hasRecents,
@@ -1236,13 +1136,7 @@ class PaneldService internal constructor(
             // Publish each holder before binding can announce its first state to a live renderer.
             haLinks.installRuntimeHolders()
             scope.launch { AppInstaller.deleteRetiredWebViewRollback(filesDir) }
-            io.panelassistant.android.camera.CameraPermissionPrompt.install(
-                object : io.panelassistant.android.camera.CameraPermissionPrompt.Store {
-                    override var declined: Boolean
-                        get() = config.cameraPermissionDeclined
-                        set(value) { config.cameraPermissionDeclined = value }
-                },
-            )
+            camera.installPermissionPrompt()
             voiceAudio.start()
             storageHealth.startStorageHealthChecks()
             reconcileHelperInstallStaging()
@@ -1530,7 +1424,7 @@ class PaneldService internal constructor(
         voiceAudio.closeAdmission()
         controls.closeAdmissions()
         displayPower.closeAdmission()
-        if (::camera.isInitialized) camera.closeAdmission()
+        camera.closeAdmission()
         diagnostics.closeIdentifier()
     }
 
@@ -1666,16 +1560,10 @@ class PaneldService internal constructor(
             closeOwner("sensors") { sensorPersistenceClosed.set(diagnostics.sensors.stop()) }
             displayPower.closeAdaptive(::closeOwnerResult, asyncTeardownDeadline)
             controls.stopWatchdog(::closeOwner)
-            // The stream transport before the camera: every client is disconnected and its lease
-            // returned before the owner tears the session down, and no new client can reattach.
-            if (::cameraStream.isInitialized) closeOwner("camera stream") { cameraStream.stop() }
+            camera.closeStream(::closeOwner)
             voiceAudio.closeSharedMicrophone(::closeOwnerResult, asyncTeardownDeadline)
             // Before the LED: a session may hold it for indication and gives it back on close.
-            if (::camera.isInitialized) {
-                closeOwnerResult("camera") {
-                    runCatching { camera.stop().get(CAMERA_STOP_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }.isSuccess
-                }
-            }
+            camera.closeSession(::closeOwnerResult)
             controls.closeLedEffect(::closeOwner)
             controls.closeTouchSound(::closeOwner, touchSoundClosed)
             gestures.close(::closeOwnerResult, asyncTeardownDeadline)
@@ -2104,7 +1992,6 @@ class PaneldService internal constructor(
     companion object {
         internal const val TAG = "ha-paneld/svc"
         @Volatile internal var activeProfileId: String? = null
-        private const val CAMERA_STOP_MS = 3_000L
         // Local observation cadence; the one-minute state audit of state-convergence.md.
         private const val STATE_OBSERVATION_MS = 60_000L
         private const val RECOVERY_RESTART_GRACE_MS = 1_000L

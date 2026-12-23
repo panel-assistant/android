@@ -105,8 +105,7 @@ internal class ServiceNetworkLane(
     private val controls: () -> ServiceSystemControls,
     private val deviceName: ServiceDeviceName,
     private val diagnostics: () -> ServiceDiagnostics,
-    private val onCameraEnabledChanged: () -> Unit,
-    private val onCameraExposureChanged: () -> Unit,
+    private val camera: () -> ServiceCamera,
 ) {
     private val reconfigureKeysLock = Any()
     private val pendingReconfigureKeys = linkedSetOf<String>()
@@ -478,8 +477,8 @@ internal class ServiceNetworkLane(
                 RendererResolver.resolveControlTarget(config().dashboardPackage),
             )
         }
-        if (ownerRefresh.camera) runCatching { onCameraEnabledChanged() }
-        if (ownerRefresh.cameraExposure) runCatching { onCameraExposureChanged() }
+        if (ownerRefresh.camera) runCatching { camera().onEnabledChanged() }
+        if (ownerRefresh.cameraExposure) runCatching { camera().onExposureChanged() }
         // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
