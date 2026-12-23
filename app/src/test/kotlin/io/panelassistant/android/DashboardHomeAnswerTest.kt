@@ -1,11 +1,14 @@
 package io.panelassistant.android
 
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardResolution
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardSource
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import org.junit.After
@@ -26,9 +29,20 @@ import kotlin.coroutines.CoroutineContext
  */
 class DashboardHomeAnswerTest {
     private val mainThread = QueuedMain()
-    private val rig = DashboardRendererRig(activityScope = CoroutineScope(mainThread))
+    /** Counts the times building the dashboard starts over, once entity learning is on with nothing learned: the
+     *  build then begins with a hold screen, and goes no further here. */
+    private var buildsStarted = 0
+    private val holdScreens = CoroutineScope(object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) { buildsStarted++ }
+    })
+    /** What an answer's handling threw. Left to the JVM, it would fail whichever coroutine test runs next. */
+    private var thrown: Throwable? = null
+    private val rig = DashboardRendererRig(
+        activityScope = CoroutineScope(mainThread + CoroutineExceptionHandler { _, error -> thrown = error }),
+        entityGateScope = holdScreens,
+    )
     private var address = "$HA/lovelace/0"
-    private val page = object : RecordingWebView(null) {
+    private val page = object : RecordingWebView(null, answerScripts = true) {
         override fun getUrl() = address
     }
     private val loads get() = page.calls.filter { it == "reload" || it.startsWith("loadUrl $HA") }
@@ -49,6 +63,7 @@ class DashboardHomeAnswerTest {
         Uri.endAddressTest()
         RendererAdmissionRuntime.reset()
         rig.close()
+        thrown?.let { throw it }
     }
 
     /** The owner chooses another home dashboard; the panel asks Home Assistant about it behind the page. */
@@ -135,11 +150,68 @@ class DashboardHomeAnswerTest {
     @Test fun aHomeAssistantNavigateBeforeTheAnswerKeepsItsPage() {
         val sent = rig.liveBus()
         val question = homeChangesTo("/garden")
-        rig.call("sendBusNavigate", "other", false, false)
+        rig.homeChoice.navigate("other", replace = false)
         question.answered("/garden")
 
         assertEquals("only the navigate is sent", listOf(true), sent.map { "other" in it })
         assertEquals(emptyList<String>(), loads)
+    }
+
+    /** A tapped link is someone's choice from the moment its load is allowed, before the page reports where it is. */
+    @Test fun aLinkTappedBeforeTheAnswerKeepsItsPage() {
+        val question = homeChangesTo("/garden")
+        assertTrue(rig.engineEvents().loadAllowed(page, "$HA/other/0", mainFrame = true))
+        question.answered("/garden")
+
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** A page can also start loading without asking first. */
+    @Test fun aPageThatLeavesByItselfBeforeTheAnswerIsKept() {
+        val question = homeChangesTo("/garden")
+        rig.engineEvents().pageStarted(page, "$HA/other/0")
+        question.answered("/garden")
+
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    @Test fun goingBackBeforeTheAnswerKeepsThePage() {
+        val question = homeChangesTo("/garden")
+        rig.homeChoice.wentBack()
+        question.answered("/garden")
+
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** Home Assistant sends the panel to a page with a fresh load, and the answer about home comes after it. */
+    @Test fun aFreshLoadOfAChosenPageIsKept() {
+        val question = homeChangesTo("/garden")
+        BuiltinDashboard.requestExplicitReload("")
+        BuiltinDashboard.navPath = "other"
+        rig.relaunch(Intent())
+        question.answered("/garden")
+
+        assertEquals(listOf("other"), loads)
+    }
+
+    /** The settings pages say a change is not on screen yet until the page has moved to it. */
+    @Test fun aNewHomeStopsBeingPendingWhenItsAnswerLands() {
+        fun pending() = "home_dashboard" in BuiltinDashboard.pendingRendererSettings().orEmpty()
+        val question = homeChangesTo("/garden")
+        assertTrue("not on screen yet", pending())
+        question.answered("/garden")
+
+        assertFalse("on screen now", pending())
+    }
+
+    @Test fun anotherRequestWhileHomeAssistantIsAskedDoesNotAskTwice() {
+        val question = homeChangesTo("/garden")
+        rig.homeChoice.resolve(rig.config)
+
+        assertTrue("the question already asked stands", question.stillCurrent())
+        question.answered("/garden")
+        assertTrue("and is the only one", rig.homeQuestions.isEmpty())
     }
 
     /** An idle return right after a home change goes to the home the page shows: no choice of another page. */
@@ -149,7 +221,7 @@ class DashboardHomeAnswerTest {
         address = "$HA/lovelace/2"
         rig.config.edit { putInt("dashboard_idle_return_min", 1) }
         rig.untouchedFor(minutes = 10)
-        rig.call("onIdleCheck")
+        rig.idleCheck()
         question.answered("/garden")
 
         assertEquals("home as shown, then the new home", listOf("lovelace", "garden"), sent.map { if ("garden" in it) "garden" else "lovelace" })
@@ -210,6 +282,79 @@ class DashboardHomeAnswerTest {
         assertNull("the old answer is not kept as the new home", rig.home)
     }
 
+    /** The panel tries again by itself, behind a page it never takes away. */
+    @Test fun aListThatCannotBeReadLeavesThePageAndIsAskedForAgain() {
+        homeChangesTo("/garden").unanswered()
+
+        assertEquals("the page stays", emptyList<String>(), page.calls)
+        assertEquals("nothing covers it", emptyList<AdmissionOutcome>(), rig.blocked)
+        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
+        assertEquals(0, buildsStarted)
+        SystemClock.advanceSensorTest(120_000)
+        assertTrue("asked for again", buildsStarted > 0)
+        assertEquals("the page's own home is still home", "/lovelace", rig.home)
+        assertEquals("and the page stays", emptyList<String>(), page.calls)
+    }
+
+    @Test fun aListThatCannotBeReadBeforeThereIsAPageSaysSo() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.launchesWithNoPage()
+        asked().unanswered()
+
+        assertEquals(listOf(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE), rig.blocked)
+        assertEquals("the remembered home is kept for the retry", "/garden", rig.config.cachedHomeDashboardLaunchPath())
+    }
+
+    /** No dashboard the account may open: the remembered home would send the next launch somewhere unreachable. */
+    @Test fun anAccountWithNoDashboardForgetsTheRememberedHome() {
+        homeChangesTo("/garden").answered("/garden")
+        assertEquals("/garden", rig.config.cachedHomeDashboardLaunchPath())
+
+        rig.launchesWithNoPage()
+        asked().answered(null, HomeDashboardSource.NONE)
+
+        assertEquals(listOf(AdmissionOutcome.NO_LEGAL_DASHBOARD), rig.blocked)
+        assertNull(rig.config.cachedHomeDashboardLaunchPath())
+        assertNull(rig.home)
+    }
+
+    /** The remembered home could not be deleted, so the next launch would still open it: keep trying. */
+    @Test fun anAccountWithNoDashboardIsRetriedWhileTheRememberedHomeCannotBeForgotten() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.launchesWithNoPage()
+        rig.store.commitsSucceed.set(false)
+        asked().answered(null, HomeDashboardSource.NONE)
+
+        assertEquals(listOf(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE), rig.blocked)
+    }
+
+    /** The first launch of all: nothing to open until Home Assistant has answered, from memory if it can. */
+    @Test fun aLaunchWithNothingRememberedWaitsForTheAnswer() {
+        rig.launchScreenUp()
+        rig.launchesWithNoPage()
+        assertNull("nothing to open yet", rig.buildingAt)
+
+        val question = asked()
+        assertFalse("an answer this process already has will do", question.forceLive)
+        question.answered("/garden")
+        assertEquals("/garden", rig.buildingAt)
+    }
+
+    /** What the panel was asking before the network went is not worth waiting for once it is back. */
+    @Test fun aNetworkThatReturnsBeforeThePageExistsAsksAfresh() {
+        rig.launchScreenUp()
+        rig.web = null
+        rig.homeChoice.invalidate()
+        rig.homeChoice.resolve(rig.config)
+        val question = asked()
+        rig.set("networkRecovery", NetworkRecoveryGate(initiallyAvailable = true).also { it.onLost() })
+        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
+        rig.call("onNetworkAvailable")
+
+        assertFalse("the old question is dropped", question.stillCurrent())
+        assertEquals("and the build starts again", 1, buildsStarted)
+    }
+
     /** A launch builds the page on the home remembered from last time, before Home Assistant has answered. */
     @Test fun aLaunchOpensTheRememberedHomeAndAStaleOneIsReplacedBeforeThePageExists() {
         homeChangesTo("/garden").answered("/garden")
@@ -220,6 +365,18 @@ class DashboardHomeAnswerTest {
         assertTrue("Home Assistant is asked, not the process's memory", question.forceLive)
         question.answered("/attic")
         assertEquals("/attic", rig.buildingAt)
+    }
+
+    /** Building the page is not a choice made after it: the answer still moves a page built at once. */
+    @Test fun aPageBuiltAtOnceOnTheRememberedHomeMovesToADifferentOne() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.phase = RendererPhase.NONE
+        rig.buildsAtOnce = page
+        rig.launchesWithNoPage()
+        page.calls.clear()
+        asked().answered("/attic")
+
+        assertEquals(listOf("attic"), loads)
     }
 
     /** The recovery's fresh load goes to the home known then; the answer behind it still moves the page. */
