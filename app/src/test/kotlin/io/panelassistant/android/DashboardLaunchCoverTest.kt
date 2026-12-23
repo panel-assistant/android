@@ -70,7 +70,7 @@ class DashboardLaunchCoverTest {
 
     @Test fun aLoadThatFailsTakesItsCoverDown() {
         load()
-        rig.call("on", RendererEvent.MAIN_FRAME_FAILED)
+        rig.page.on(RendererEvent.MAIN_FRAME_FAILED)
         assertTrue(rig.covers.isEmpty())
     }
 

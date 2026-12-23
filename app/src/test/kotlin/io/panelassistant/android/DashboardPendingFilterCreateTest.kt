@@ -358,9 +358,8 @@ class DashboardPendingFilterCreateTest {
             main = DashboardRendererRig.allocate(Handler::class.java),
             scope = CoroutineScope(Dispatchers.Unconfined),
             statusScreens = DashboardRendererRig.allocate(DashboardStatusScreens::class.java),
+            page = heldPage(),
             host = object : DashboardEntityGate.Host {
-                override val activityOwner = 0L
-                override val destroyed = false
                 override val screenAwake = true
                 override fun buildAndLoad(config: Config) = error("selection must not request a build")
                 override fun teardownWeb() = error("selection must not tear down a page")

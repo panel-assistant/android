@@ -45,7 +45,7 @@ class HaLifecycleNoticeTest {
         try {
             for (event in listOf(RendererEvent.LOAD_STARTED, RendererEvent.CONNECTED,
                 RendererEvent.DISCONNECTED, RendererEvent.DISCONNECTED, RendererEvent.DISCONNECTED,
-                RendererEvent.LOGIN_REFUSED)) rig.call("on", event)
+                RendererEvent.LOGIN_REFUSED)) rig.page.on(event)
             assertEquals(RendererPhase.AUTH_LATCHED, rig.phase)
             for (snap in listOf(null, snapshot(HaLifecycleState.NORMAL))) {
                 for (now in listOf(21_000L, 600_000L)) {

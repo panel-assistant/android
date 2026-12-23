@@ -38,11 +38,11 @@ class DashboardSignInAddressWatchTest {
             val host = Proxy.newProxyInstance(
                 DashboardStatusScreens.Host::class.java.classLoader,
                 arrayOf(DashboardStatusScreens.Host::class.java),
-            ) { _, m, _ -> if (m.name == "getDestroyed") false else error("host ${m.name} not expected") }
+            ) { _, m, _ -> error("host ${m.name} not expected") }
                 as DashboardStatusScreens.Host
             screens = DashboardStatusScreens(
                 allocate(DashboardActivity::class.java), allocate(Handler::class.java), test.backgroundScope,
-                AdmissionRetryPolicy(), host, { address }, io,
+                AdmissionRetryPolicy(), heldPage(), host, { address }, io,
             )
             val check = SignInPageCheck(test.backgroundScope, now = { test.testScheduler.currentTime }, io = io, answers = { true })
             DashboardStatusScreens::class.java.getDeclaredField("signInPageCheck\$delegate")

@@ -44,7 +44,9 @@ internal class DashboardRendererRig(
     val opened = mutableListOf<String>()
     val activity: DashboardActivity = allocate(DashboardActivity::class.java)
     private val main: Handler = allocate(Handler::class.java)
-    val gate = RendererGenerationGate()
+    /** The activity's page, built by its own factory. */
+    val page: DashboardPage = factory("createPage") as DashboardPage
+    val gate: RendererGenerationGate get() = paged("generations") as RendererGenerationGate
     val owner = BuiltinDashboard.acquireActivityOwner()
     /** Clock ticks the status screens and the cover asked to have posted, in order. */
     val posted = mutableListOf<Runnable>()
@@ -61,9 +63,8 @@ internal class DashboardRendererRig(
         main = main,
         scope = entityGateScope,
         statusScreens = allocate(DashboardStatusScreens::class.java),
+        page = page,
         host = object : DashboardEntityGate.Host {
-            override val activityOwner get() = owner
-            override val destroyed get() = false
             override val screenAwake get() = pacer.screenAwake
             override fun buildAndLoad(config: Config) = error("no rebuild expected")
             override fun teardownWeb() { if (!setupQuestion) error("no teardown expected") }
@@ -133,20 +134,19 @@ internal class DashboardRendererRig(
         lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
         set("main", main)
         set("activityScope", activityScope)
-        set("rendererGate", gate)
-        set("rendererGeneration", gate.open())
+        page.owner = owner
+        set("page", page)
+        setPaged("generation", gate.open())
         set("embodiment", RendererEmbodiment())
         set("bridge", bridge)
-        set("shownPage", ShownPageTracker())
         set("webCover\$delegate", lazyOf(cover))
-        set("activityOwner", owner)
         set("activityConfig", config)
         set("entityGate", entityGate)
         BuiltinDashboard.consumeNavPath()
         BuiltinDashboard.consumeReloadRequest()
         BuiltinDashboard.consumeReloadReason()
         // The activity's own factory, so the pacer reads this activity back exactly as it does on a panel.
-        set("pacer", DashboardActivity::class.java.getDeclaredMethod("createPacer").apply { isAccessible = true }.invoke(activity))
+        set("pacer", factory("createPacer"))
         set("admissionRetryPolicy", AdmissionRetryPolicy())
         // The activity's own status-screen factory, wired as on a panel but posting into [posted].
         set("statusScreens", factory("createStatusScreens"))
@@ -162,8 +162,10 @@ internal class DashboardRendererRig(
         set("compatibilityAttempts", DashboardV2AttemptGate())
     }
 
-    private fun factory(name: String): Any? = DashboardActivity::class.java.getDeclaredMethod(name, Function2::class.java)
-        .apply { isAccessible = true }.invoke(activity, recordPost)
+    /** What the activity's own factory [name] builds; one that takes a clock posts into [posted]. */
+    private fun factory(name: String): Any? =
+        DashboardActivity::class.java.declaredMethods.single { it.name == name }.apply { isAccessible = true }
+            .run { if (parameterCount == 0) invoke(activity) else invoke(activity, recordPost) }
 
     /** The activity's status screens, as its own factory built them. */
     val statusScreens: DashboardStatusScreens get() = get("statusScreens") as DashboardStatusScreens
@@ -212,23 +214,23 @@ internal class DashboardRendererRig(
     // Where the activity keeps its page and its home dashboard. Tests use these, so only this file changes
     // when that state moves.
     var phase: RendererPhase
-        get() = get("phase") as RendererPhase
-        set(value) = set("phase", value)
+        get() = page.phase
+        set(value) = setPaged("phase", value)
     var web: DashboardSurface?
-        get() = get("web") as DashboardSurface?
-        set(value) = set("web", value)
+        get() = page.surface
+        set(value) { page.surface = value }
     var generation: Long
-        get() = get("rendererGeneration") as Long
-        set(value) = set("rendererGeneration", value)
+        get() = page.generation
+        set(value) = setPaged("generation", value)
     var route: HaConnectionRoute?
-        get() = get("rendererRoute") as HaConnectionRoute?
-        set(value) = set("rendererRoute", value)
-    val shownPage: ShownPageTracker get() = get("shownPage") as ShownPageTracker
+        get() = page.route
+        set(value) { page.route = value }
+    val shownPage: ShownPageTracker get() = page.shown
 
     /** The address the on-panel sign-in is showing for. */
     var signInUrl: String?
-        get() = get("signInShownForUrl") as String?
-        set(value) = set("signInShownForUrl", value)
+        get() = page.signInUrl
+        set(value) { page.signInUrl = value }
 
     /** Counts the navigations that chose where the page goes; a pending home answer compares against it. */
     val navigations: Long get() = get("dashboardNavigationEpoch") as Long
@@ -281,6 +283,12 @@ internal class DashboardRendererRig(
     fun setPaced(name: String, value: Any?) {
         DashboardRendererPacer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(pacer, value)
     }
+
+    private fun paged(name: String): Any? =
+        DashboardPage::class.java.getDeclaredField(name).apply { isAccessible = true }.get(page)
+
+    private fun setPaged(name: String, value: Any?) =
+        DashboardPage::class.java.getDeclaredField(name).apply { isAccessible = true }.set(page, value)
 
     fun set(name: String, value: Any?) {
         DashboardActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
@@ -343,3 +351,6 @@ internal open class RecordingWebView(
         calls += "loadData"
     }
 }
+
+/** A page held by [owner] for a part of the activity tested without it; nothing hears its phase. */
+internal fun heldPage(owner: Long = 0L) = DashboardPage { _, _ -> }.also { it.owner = owner }

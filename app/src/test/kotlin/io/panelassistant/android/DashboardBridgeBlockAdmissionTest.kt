@@ -65,10 +65,8 @@ class DashboardBridgeBlockAdmissionTest {
         allocate(Handler::class.java),
         CoroutineScope(Dispatchers.Unconfined),
         rig.get("admissionRetryPolicy") as AdmissionRetryPolicy,
+        rig.page,
         object : DashboardStatusScreens.Host {
-            override val activityOwner get() = rig.owner
-            override val destroyed get() = false
-            override val hasWeb get() = true
             override fun teardownWeb() = Unit
             override var root: FrameLayout? = null
             override fun detachLifecycleBar() = Unit

@@ -50,6 +50,7 @@ internal class DashboardStatusScreens(
     private val scope: CoroutineScope,
     /** Shared with the activity, which resets it when admission succeeds or the dashboard owner changes. */
     private val admissionRetryPolicy: AdmissionRetryPolicy,
+    private val page: DashboardPage,
     private val host: Host,
     /** The panel's sign-in address for a phone at a path, or null when it has none a phone can reach. */
     private val signInAddress: (path: String) -> String? = { phoneSignInAddress(Config(activity), it) },
@@ -62,9 +63,6 @@ internal class DashboardStatusScreens(
     private val paintReloadCard: (AppCompatActivity, View?, String) -> View = ::showReloadCard,
 ) {
     interface Host {
-        val activityOwner: Long
-        val destroyed: Boolean
-        val hasWeb: Boolean
         fun teardownWeb()
         /** The view the activity last installed as its content. */
         var root: FrameLayout?
@@ -122,7 +120,7 @@ internal class DashboardStatusScreens(
     private var waitingStartedAt = 0L
     private val waitingTick = object : Runnable {
         override fun run() {
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || waitingStatus == null || !screenAwake()) return
+            if (!page.held || waitingStatus == null || !screenAwake()) return
             val elapsed = now() - waitingStartedAt
             val expected = (waitingEstimateMs + 500L) / 1_000L
             waitingStatus?.text = if (waitingEstimateLearned) {
@@ -163,11 +161,11 @@ internal class DashboardStatusScreens(
     ) {
         if (!BuiltinDashboard.restartAnnouncements.shouldAnnounce(
                 learning = learning,
-                dashboardShown = host.hasWeb,
+                dashboardShown = page.surface != null,
                 nowMs = SystemClock.elapsedRealtime(),
             )
         ) {
-            Log.i(TAG, "learning restart not announced again (${if (!host.hasWeb) "no dashboard shown" else "learning window open"})")
+            Log.i(TAG, "learning restart not announced again (${if (page.surface == null) "no dashboard shown" else "learning window open"})")
             return
         }
         reloadNotice = paintReloadCard(activity, reloadNotice, reloadNoticeReason(reason)?.let(activity::getString) ?: reason)
@@ -195,7 +193,7 @@ internal class DashboardStatusScreens(
         signInAddressWatch = scope.launch {
             do delay(SIGN_IN_ADDRESS_CHECK_MS) while (withContext(addressReader) { signInAddress(path) } == drawn)
             signInAddressWatch = null
-            if (!host.destroyed) redraw()
+            if (!page.destroyed) redraw()
         }
     }
 
@@ -306,15 +304,15 @@ internal class DashboardStatusScreens(
 
     /** Set when the waiting screen's button opened Android's network settings, until this activity is back
      *  in front: the network arriving meanwhile brings the dashboard back over the settings page. */
-    val networkSettingsOpen: Boolean get() = NetworkSettingsVisit.visiting(host.activityOwner)
+    val networkSettingsOpen: Boolean get() = NetworkSettingsVisit.visiting(page.owner)
 
-    fun networkSettingsClosed() = NetworkSettingsVisit.ended(host.activityOwner)
+    fun networkSettingsClosed() = NetworkSettingsVisit.ended(page.owner)
 
     private fun openNetworkSettings() {
         // Turning the radio on can block on root, so it runs off the main thread; the page opens at once
         // either way, and shows the radio's switch where no route here could turn it on.
         scope.launch(addressReader) { NetworkSettingsRoute.turnWifiOn(activity) }
-        val opened = NetworkSettingsRoute.open(activity, host.activityOwner)
+        val opened = NetworkSettingsRoute.open(activity, page.owner)
         Log.i(TAG, "network settings from the waiting screen: ${opened ?: "no settings page would start"}")
     }
 
@@ -410,7 +408,7 @@ internal class DashboardStatusScreens(
         line: String = title,
     ) {
         RendererAdmissionRuntime.record(
-            owner = host.activityOwner,
+            owner = page.owner,
             state = RendererAdmissionState.BLOCKED,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
             outcome = outcome,
@@ -423,7 +421,7 @@ internal class DashboardStatusScreens(
      *  title is shown split, as a hero word and the line under it. */
     fun showAdmissionProgressScreen(@StringRes title: Int, @StringRes hero: Int, @StringRes line: Int, @StringRes detail: Int) {
         RendererAdmissionRuntime.record(
-            owner = host.activityOwner,
+            owner = page.owner,
             state = RendererAdmissionState.CHECKING,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
         )
@@ -459,12 +457,12 @@ internal class DashboardStatusScreens(
         line: String,
         rearm: Boolean,
     ) {
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+        if (!page.held) return
         // Read before the shared installer disarms, and read as an INSTANT: everything between here
         // and the re-arm below — building the views, laying them out, installing them — is time that a
         // carried duration would add to the deadline on every single repaint.
         val carriedDeadlineMs = if (rearm) null else admissionCountdown.deadlineAtMs
-        if (host.hasWeb) host.teardownWeb()
+        if (page.surface != null) host.teardownWeb()
         val surface = statusSurface()
         val notice = surface.notice
         // Credential failures can offer sign-in on a phone instead of opening the local browser.
@@ -562,7 +560,7 @@ internal class DashboardStatusScreens(
     }
 
     private fun onAdmissionCountdownTick() {
-        if (host.destroyed) return
+        if (page.destroyed) return
         applyAdmissionPaint(admissionCountdown.onTick())
     }
 
