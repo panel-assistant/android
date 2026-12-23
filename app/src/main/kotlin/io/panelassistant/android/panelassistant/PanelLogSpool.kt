@@ -137,7 +137,7 @@ internal class PanelLogSpool(
         var bytes = 2
         for (entry in entries) {
             if (entry.live != live) continue
-            if (selected.length() >= 200 || bytes + entry.bytes + 1 > 262_144) break
+            if (selected.length() >= PanelAssistantLogs.BATCH_RECORDS || bytes + entry.bytes + 1 > PanelAssistantLogs.BATCH_BYTES) break
             selected.put(entry.id); bytes += entry.bytes + 1
         }
         if (selected.length() == 0 && metadata.getLong("dropped") == 0L && metadata.getLong("overflow") == 0L) return null

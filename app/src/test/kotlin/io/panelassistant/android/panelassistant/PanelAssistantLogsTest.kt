@@ -192,6 +192,18 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
+    @Test fun aTagWithAControlCharacterIsSentInAFormEveryPanelAssistantAccepts() = runTest {
+        val connection = Connection(sources = JSONObject().put("system", 4))
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start()
+            fixture.emitSystem(systemLine("W", "Vendor\tHAL\u0001x", "kept"), "")
+            val record = connection.reports.single().getJSONArray("records").getJSONObject(0)
+            assertEquals("Vendor HAL x", record.getString("tag"))
+            assertEquals("kept", record.getString("message"))
+        } finally { fixture.close() }
+    }
+
     @Test fun utf8BatchBudgetSplitsRetainedEventsWithoutTruncation() = runTest {
         val connection = Connection(sources = JSONObject().put("app", 5))
         val fixture = Fixture(this, connection, capacity = 100)
