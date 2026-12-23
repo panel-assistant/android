@@ -124,8 +124,10 @@
     if (keys.indexOf("zigbee_router") >= 0) cfg.loadRadio();
   }
 
-  // cfg.render waits while a field holds unsent typed text (configure-render.js); this is its test.
-  cfg.typingHeld = function () { return Object.keys(typing).length > 0; };
+  // cfg.render waits while a field holds unsent typed text or a button or link is pressed (configure-render.js);
+  // this is its test. A redraw between press and release replaces what is pressed, and the browser drops the click.
+  var pressed = false;
+  cfg.renderHeld = function () { return pressed || Object.keys(typing).length > 0; };
   function renderWhenIdle() {
     cfg.render();
     if (!cfg.renderOwed) cfg.configCardGeometryChanged();
@@ -466,7 +468,21 @@
     document.addEventListener("focusout", function (event) {
       var key = keyOf(event.target);
       if (key) flush(key);
-      if (cfg.renderOwed && !cfg.typingHeld()) setTimeout(renderWhenIdle, 0);
+      if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
+    });
+    document.addEventListener("pointerdown", function (event) {
+      pressed = !event.button && !!event.target.closest && !!event.target.closest("a,button,label");
+    }, true);
+    // The click's own handlers draw at once.
+    document.addEventListener("click", function () { pressed = false; }, true);
+    // The click follows the release in the same task, so an owed redraw runs after it. A drag ends without a release.
+    ["pointerup", "pointercancel", "dragend"].forEach(function (name) {
+      document.addEventListener(name, function () {
+        setTimeout(function () {
+          pressed = false;
+          if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
+        }, 0);
+      }, true);
     });
     // A step debounce still running when the page is hidden is sent now, not lost.
     document.addEventListener("visibilitychange", function () {

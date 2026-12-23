@@ -141,7 +141,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
 
   // The page mounted as Panel Assistant's sidebar mounts it: a frame with the sidebar's own sandbox, whose parent
   // answers only its own frame. [opens] is what the parent's ready word says it opens on request.
-  async function openInSidebar(t, opens, central = CENTRAL, hold = undefined) {
+  async function openInSidebar(t, opens, central = CENTRAL, hold = undefined, radioHeld = undefined) {
     const parentPage = `<!doctype html><html><body><iframe id="frame" sandbox="${FRAME_SANDBOX}" style="width:1280px;height:1500px" src="/"></iframe>
       <script>
         const frame = document.getElementById('frame');
@@ -156,7 +156,11 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       </script></body></html>`;
     // The sandboxed page's origin is opaque, so its API reads are cross-origin; Panel Assistant's embed view admits them.
     const withCors = (result) => result && { ...result, headers: { ...result.headers, 'access-control-allow-origin': '*' } };
-    const base = routes(central, hold);
+    const answers = routes(central, hold);
+    const base = async (path, request) => {
+      if (path === '/api/v1/radio' && radioHeld) { await radioHeld; return json({ present: true, status: 'joined' }); }
+      return answers(path, request);
+    };
     const harness = await startHarnessWith(async (path, request) => (path === '/sidebar'
       ? { headers: { 'content-type': 'text/html' }, body: parentPage } : withCors(await base(path, request))), () => fixture({ advanced: false, embedded: true }));
     const browser = await launcher.launch({ executablePath: engine === 'Chromium' ? chrome : undefined, headless: true });
@@ -187,6 +191,25 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(new URL((await popup).url()).pathname, '/panel-assistant/all/settings');
     assert.deepEqual(await page.evaluate(() => window.__moved), []);
     assert.equal(new URL(page.url()).pathname, '/sidebar');
+  });
+
+  browserTest(`${engine}: a press on the link still opens it when a late reply redraws the page meanwhile`, async (t) => {
+    const radio = deferred();
+    t.after(radio.resolve);
+    const { page, link } = await openInSidebar(t, [], CENTRAL, undefined, radio.promise);
+    const frame = page.frames()[1];
+    const popup = page.context().waitForEvent('page', { timeout: 3_000 });
+    popup.catch(() => {});
+    await link.evaluate((node) => { window.__pressed = node; });
+    await link.hover();
+    await page.mouse.down();
+    radio.resolve();
+    // The page has read the reply that redraws every card.
+    await frame.waitForFunction(() => window.ConfigurePage.radio?.present);
+    await page.mouse.up();
+    assert.equal(new URL((await popup).url()).pathname, '/panel-assistant/all/settings');
+    // The redraw waited for the release, and is not lost.
+    await frame.waitForFunction(() => !window.__pressed.isConnected);
   });
 
   browserTest(`${engine}: an open page shows Panel Assistant's latest wake words when Advanced is revealed`, async (t) => {
