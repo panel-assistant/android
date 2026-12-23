@@ -72,7 +72,7 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
                 val value = if (raw != null) kind.decode(raw, path, issues) else whenNull?.takeIf { key in map }
                 if (value != null) target.set(value) else target
             },
-            encode = { source -> get(source)?.takeUnless { omitDefault && it == default }?.let(kind.encode) },
+            encode = { source -> get(source)?.takeUnless { omitDefault && it == default }?.let(kind.encode)?.let(::unshared) },
             validate = { source, path, issues ->
                 if (rule != null) get(source)?.let { rule.check(FieldReport(path, issues), it) }
             },
@@ -168,6 +168,16 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
 
     private fun ignored(key: String, inspect: (Any?, String, MutableList<ProfileIssue>) -> Unit) {
         fields += Field(key, { target, map, path, issues -> inspect(map[key], path, issues); target }, { null }, { _, _, _ -> }, { emptyList() })
+    }
+
+    /**
+     * Absent collections hold one shared default. The YAML writer names an object it meets twice with an alias,
+     * which the strict parser refuses, so each key writes a collection of its own.
+     */
+    private fun unshared(value: Any): Any = when (value) {
+        is List<*> -> ArrayList(value)
+        is Map<*, *> -> LinkedHashMap(value)
+        else -> value
     }
 
     private fun child(path: String, key: String) = if (path.isEmpty()) key else "$path.$key"
