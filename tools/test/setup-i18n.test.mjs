@@ -329,13 +329,13 @@ async function reloadJourney(rig, nextJourney, path = '/?lang=zh-Hans') {
 }
 
 async function eventually(read, accepted, timeoutMs = 3_000) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   let value;
   do {
     value = await read();
     if (accepted(value)) return value;
     await new Promise((done) => setTimeout(done, 25));
-  } while (Date.now() < deadline);
+  } while (performance.now() < deadline);
   return value;
 }
 

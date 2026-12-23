@@ -151,8 +151,8 @@ for (const engine of ['Chromium', 'WebKit']) {
     await box.getByText('Lamp · Unavailable').waitFor();
     const menu = await holdRoomLightMenu(box);
     live = true;
-    const deadline = Date.now() + 5_000;
-    while (!liveReads && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    const deadline = performance.now() + 5_000;
+    while (!liveReads && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(liveReads, 1, 'the list was read once more after the stream went live');
     // Longer than the wait the backoff had reached (at most 2 s here), so a further read would have come.
     await new Promise((resolve) => setTimeout(resolve, 2_500));
@@ -167,8 +167,8 @@ for (const engine of ['Chromium', 'WebKit']) {
     await box.getByText('Lamp · Unavailable').waitFor();
     const menu = await holdRoomLightMenu(box);
     const held = reads;
-    const deadline = Date.now() + 8_000;
-    while (reads < held + 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    const deadline = performance.now() + 8_000;
+    while (reads < held + 2 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(reads >= held + 2, 'the list kept being read while the stream was not live');
     assert.deepEqual(await menu(), { kept: true, focused: true }, 'reads that change nothing draw nothing');
     live = true;

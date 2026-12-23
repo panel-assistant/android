@@ -63,8 +63,8 @@ async function setHidden(p, hidden) {
 const notice = (p) => p.evaluate((text) => [...document.querySelectorAll('[role="status"]')].some((n) => n.textContent === text), NOTICE);
 
 async function eventually(p, want, ms, what) {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
     if (await notice(p) === want) return;
     await p.waitForTimeout(200);
   }
@@ -106,8 +106,8 @@ for (const engine of engines) {
     await eventually(p, false, 2000, 'no notice while the microphone is on');
     const before = h.state.reads;
     h.state.failing = 2;
-    const until = Date.now() + 10000; // both failing reads are answered
-    while (h.state.reads < before + 2 && Date.now() < until) await p.waitForTimeout(100);
+    const until = performance.now() + 10000; // both failing reads are answered
+    while (h.state.reads < before + 2 && performance.now() < until) await p.waitForTimeout(100);
     assert.ok(h.state.reads >= before + 2, `the card kept reading through failures (${h.state.reads - before} reads)`);
     h.state.muted = true;
     await eventually(p, true, 5000, 'the mute shows once reads succeed again');

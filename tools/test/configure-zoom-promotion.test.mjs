@@ -152,10 +152,10 @@ async function commit(p, key, value) {
 }
 const rowMessage = (p, key) => p.locator(`#cfg-${key} .cfg-row-message`);
 const until = async (what, predicate, ms = 2000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() > end) assert.fail(`${what} within ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${what} within ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };

@@ -143,9 +143,9 @@ const sent = (h) => h.voice.actions.filter((a) => a !== 'heartbeat');
 const text = (p, id) => p.evaluate((i) => document.getElementById(i)?.textContent ?? null, id);
 
 async function eventually(what, check, ms = 5000) {
-  const until = Date.now() + ms;
+  const until = performance.now() + ms;
   let last;
-  while (Date.now() < until) {
+  while (performance.now() < until) {
     last = await check();
     if (last === true) return;
     await new Promise((resolve) => setTimeout(resolve, 100));

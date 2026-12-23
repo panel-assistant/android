@@ -117,7 +117,7 @@ browserTest('Touch inactivity can enable Auto-sleep without an Area and sends a 
   const delay = page.locator('#cfg-auto_sleep_touch_delay_seconds input');
   await delay.fill('45');
   await delay.press('Tab');
-  for (const end = Date.now() + 10_000; posts.length < 3 && Date.now() < end;) await page.waitForTimeout(25);
+  for (const end = performance.now() + 10_000; posts.length < 3 && performance.now() < end;) await page.waitForTimeout(25);
   assert.equal(await page.locator('#auto-sleep-chart').count(), 0);
   // Each finished gesture sends its own setting, in the order the person made them.
   assert.deepEqual(posts, [{ presence_mode: 'off' }, { auto_sleep: 'true' }, { auto_sleep_touch_delay_seconds: '45' }]);

@@ -110,10 +110,10 @@ async function open(engine, t, options = {}, width = 390) {
 
 const line = (p, key) => p.locator(`#cfg-${key}-central`);
 const until = async (what, predicate, ms = 3000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() > end) assert.fail(`${what} within ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${what} within ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };
