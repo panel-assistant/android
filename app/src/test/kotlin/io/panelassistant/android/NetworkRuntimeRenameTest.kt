@@ -85,7 +85,7 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
             if (expectPortal) {
                 assertEquals(
                     when (vendorResult) { true -> "Verified: native result"; false -> "Failed: native result"; null -> "Pending native verification" },
-                    read(service, "portalNameStatus"),
+                    deviceName(service).portalStatus,
                 )
             }
 
@@ -117,10 +117,10 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
             rig.vendorResult = true
             offer(rig, "Kitchen")
             assertEquals(listOf("Kitchen"), rig.vendorRequests.toList())
-            assertEquals("Verified: native result", read(rig.service, "portalNameStatus"))
+            assertEquals("Verified: native result", deviceName(rig.service).portalStatus)
             offer(rig, "Kitchen")
             assertEquals("a verified name offered again leaves Meta alone", listOf("Kitchen"), rig.vendorRequests.toList())
-            assertEquals("Verified: native result", read(rig.service, "portalNameStatus"))
+            assertEquals("Verified: native result", deviceName(rig.service).portalStatus)
             offer(rig, "Garden")
             assertEquals("a different name still renames", listOf("Kitchen", "Garden"), rig.vendorRequests.toList())
         }
@@ -133,7 +133,7 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
             rig.vendorResult = true
             offer(rig, "Kitchen")
             assertEquals(listOf("Kitchen", "Kitchen"), rig.vendorRequests.toList())
-            assertEquals("Verified: native result", read(rig.service, "portalNameStatus"))
+            assertEquals("Verified: native result", deviceName(rig.service).portalStatus)
         }
     }
 
@@ -175,9 +175,9 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
             offer(rig, "Kitchen")
             offer(rig, "Garden")
             rig.vendorCallbacks[0](true, "native result")
-            assertEquals("Pending native verification", read(rig.service, "portalNameStatus"))
+            assertEquals("Pending native verification", deviceName(rig.service).portalStatus)
             rig.vendorCallbacks[1](false, "native result")
-            assertEquals("Failed: native result", read(rig.service, "portalNameStatus"))
+            assertEquals("Failed: native result", deviceName(rig.service).portalStatus)
             offer(rig, "Kitchen")
             assertEquals(listOf("Kitchen", "Garden", "Kitchen"), rig.vendorRequests.toList())
             assertEquals(3, rig.vendorCallbacks.size)
@@ -238,7 +238,7 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
             setField(service, "config", config)
             setField(service, "liveSettingAuthority", LiveSettingAuthority(emptySet(), bootIdentity = { "boot" }))
             setField(service, "appliedNetworkConfiguration", call(service, "currentNetworkConfigurationSnapshot"))
-            setField(service, "androidDeviceName\$delegate", lazy { android.deviceName })
+            deviceName(service).androidDeviceName = android.deviceName
             profileId?.let {
                 setField(service, "profile", io.panelassistant.android.device.profile.BundledProfileFixtures.profile(it))
             }
@@ -259,10 +259,7 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
                     else -> false
                 }
             }
-            // The same caller test also runs on the base: without the optional vendor connection the
-            // explicit name is still accepted, but no native rename request is emitted.
-            PaneldService::class.java.declaredFields.firstOrNull { it.name == "portalNameAccessibility" }
-                ?.apply { isAccessible = true }?.set(service, accessibility)
+            deviceName(service).accessibility = accessibility as io.panelassistant.android.platform.AccessibilityActions
             val reconfigure = PaneldService::class.java.getDeclaredMethod(
                 "performNetworkReconfigure", ServiceRuntimeOwner.LatestMutation::class.java,
             ).apply { isAccessible = true }
@@ -449,6 +446,8 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
         val boundary = read(service, "teardownBoundary") as ServiceTeardownBoundary
         assertTrue(boundary.recordCompletionAndClaimRecovery(false))
     }
+
+    private fun deviceName(service: PaneldService) = read(service, "deviceName") as ServiceDeviceName
 
     private fun call(service: PaneldService, name: String): Any? =
         PaneldService::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(service)

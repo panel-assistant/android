@@ -131,7 +131,6 @@ import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.HelperInstallReconciler
 import io.panelassistant.android.util.HelperInstallTransaction
 import io.panelassistant.android.state.SoftwareComponent
-import io.panelassistant.android.platform.AndroidDeviceName
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.periodic
 import io.panelassistant.android.util.SystemProps
@@ -326,6 +325,7 @@ class PaneldService internal constructor(
 ) : Service() {
     constructor() : this(io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.runtimeFactory())
     private var guardDbRedirect = false
+    private val teardownBoundary = ServiceTeardownBoundary()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One dedicated transition lane owns initial start, config rebuilds, reconnects, and final teardown.
     // Observations capture the generation and its concrete state core, dispatcher and mDNS owners together, so tick/network work cannot read a generation from one runtime and then reach a replacement through a mutable field.
@@ -413,18 +413,10 @@ class PaneldService internal constructor(
     private lateinit var haLinks: ServiceHaLinks
     /** The Bluetooth proxy; null on a panel without BLE hardware. */
     private var bluetoothProxy: io.panelassistant.android.bluetooth.PanelBluetoothProxy? = null
-    private val androidDeviceName by lazy { AndroidDeviceName.of(this) }
-    internal var portalNameAccessibility: io.panelassistant.android.platform.AccessibilityActions =
-        io.panelassistant.android.input.PanelAccessibilityService
-    private val portalNameGeneration = java.util.concurrent.atomic.AtomicLong()
-    @Volatile internal var portalNameStatus = "Not requested"
-        private set
-    // The name Meta's editor last verified in this process. Panel Assistant offers the same name on every
-    // new session; once Meta has verified it, opening the editor again would only cover the dashboard.
-    // Guarded by portalNameLock with the generation: Meta answers on its own thread, and a late answer
-    // must not mark its name verified after a newer attempt has started.
-    private var portalNameVerified: String? = null
-    private val portalNameLock = Any()
+    // The accepted panel name, as Android and Meta's own name editor show it.
+    private val deviceName = ServiceDeviceName(
+        this, teardownBoundary, { config }, { if (::profile.isInitialized) profile else null },
+    )
     // Outlives runtime generations: each new state core binds its converger here, and the transport owner
     // reports what it records only on a session Panel Assistant accepts. The button event's types include
     // the active profile's.
@@ -478,7 +470,6 @@ class PaneldService internal constructor(
     // nothing and must not be torn down as though it did. Never cleared: a stood-down generation stays
     // stood down for as long as the doomed process lives.
     @Volatile private var standingDown = false
-    private val teardownBoundary = ServiceTeardownBoundary()
     // Screen, brightness, adaptive and ambient inputs, auto-sleep and power: built, started and closed
     // at the points below. Not named `display`, which Context already answers.
     private val displayPower: ServiceDisplay = ServiceDisplay(
@@ -1365,44 +1356,7 @@ class PaneldService internal constructor(
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
         if (ownerRefresh.microphoneMute) runCatching { core.publishMicrophoneMuteState() }
         runCatching { core.publishConfigurationChanges(changedKeys) }
-        if (ownerRefresh.androidDeviceName) {
-            val outcome = androidDeviceName.follow(config.chosenFriendlyName)
-            if (outcome != AndroidDeviceName.Outcome.NOT_CHOSEN && outcome != AndroidDeviceName.Outcome.UNCHANGED) {
-                Log.i(TAG, "android device name: ${outcome.name.lowercase()}")
-            }
-            // Only an explicitly accepted name starts Meta's normal flow, including an offer already
-            // stored by an older app. Startup/default labels never reach this refresh branch.
-            if (!teardownBoundary.isStopping && ::profile.isInitialized &&
-                io.panelassistant.android.input.PortalStartupOverlayDismissal.supportsProfile(profile.id)) {
-                val name = config.chosenFriendlyName?.takeIf { it.isNotBlank() }
-                if (name == null) {
-                    synchronized(portalNameLock) { portalNameGeneration.incrementAndGet() }
-                    portalNameAccessibility.cancelPortalRename()
-                    portalNameStatus = "No chosen name"
-                } else {
-                    val generation = synchronized(portalNameLock) {
-                        if (name == portalNameVerified) return@synchronized null
-                        // A new attempt may leave Meta's name anywhere until it reports back.
-                        portalNameVerified = null
-                        portalNameStatus = "Pending native verification"
-                        portalNameGeneration.incrementAndGet()
-                    }
-                    if (generation != null && !portalNameAccessibility.renamePortal(name) { success, reason ->
-                            synchronized(portalNameLock) {
-                                if (generation == portalNameGeneration.get()) {
-                                    portalNameStatus = if (success) "Verified: $reason" else "Failed: $reason"
-                                    if (success) portalNameVerified = name
-                                }
-                            }
-                            if (success) Log.i(TAG, "Meta Portal name: $reason")
-                            else Log.w(TAG, "Meta Portal name not verified: $reason")
-                        }) {
-                        portalNameStatus = "Failed: accessibility unavailable"
-                        Log.w(TAG, "Meta Portal name not verified: accessibility unavailable")
-                    }
-                }
-            }
-        }
+        if (ownerRefresh.androidDeviceName) deviceName.follow()
     }
 
     /** Controller reads shared by the dashboard facts, live values and capability projection. */
@@ -1547,7 +1501,7 @@ class PaneldService internal constructor(
         )
         appDatabase?.let { extras["App database"] = it }
         if (io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile.id)) {
-            extras["Meta Portal name"] = portalNameStatus
+            extras["Meta Portal name"] = deviceName.portalStatus
             extras["Keep USB ADB on"] = if (config.usbAdbPersist) "on" else "off"
             extras["Audio volume alias"] = io.panelassistant.android.control.PortalVolumeAlias
                 .readVolumeAliasProperty().ifEmpty { "none" }
@@ -2213,7 +2167,7 @@ class PaneldService internal constructor(
      */
     private fun closeServiceAdmissions() {
         if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
-        portalNameAccessibility.cancelPortalRename()
+        deviceName.cancel()
         approvalPrompt?.close()
         proximityWizard?.close()
         voiceAudio.closeAdmission()
@@ -2227,7 +2181,7 @@ class PaneldService internal constructor(
         teardownBoundary.markStopping()
         PanelNotificationRuntime.wake = {}
         if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
-        portalNameAccessibility.cancelPortalRename()
+        deviceName.cancel()
         controls.closeUsbDebuggingFeedback()
         controls.closeUsbAdbPersistence()
         controls.closePortalVolumeObserver()
