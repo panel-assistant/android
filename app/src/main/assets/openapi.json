@@ -246,6 +246,7 @@
           "measured_at_ms": {"type": "integer", "format": "int64", "minimum": 0, "description": "Sample time on the panel clock, in Unix milliseconds. Unchanged across responses using the same sample."},
           "available_bytes": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true},
           "total_bytes": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true},
+          "max_app_update_bytes": {"type": "integer", "format": "int64", "minimum": 0, "nullable": true, "description": "The largest app update APK, in bytes, this panel has room to install, after every copy its install route makes and Android's own low-storage reserve. Null when Android gives no answer, when the panel has no install route, when the sample was taken while an install or restore ran, or when it is more than three minutes old. Older app builds omit it."},
           "categories": {
             "type": "object",
             "additionalProperties": false,

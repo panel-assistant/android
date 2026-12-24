@@ -11,7 +11,6 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -141,6 +140,24 @@ class GeckoKioskPrefsTest {
         assertEquals(listOf("192.168.1.50", "", ""), pushed)
     }
 
+    @Test fun aConfigThatCannotBeWrittenAtStartKeepsTheOldFileAndPushesTheAddressLive() {
+        val pushed = mutableListOf<String>()
+        val file = File(temp.root, BundledGeckoRuntime.CONFIG_FILE)
+        GeckoRuntimePrefsSync { _, _ -> }.prepareForStart(file, "ha-one.local")
+        // A directory where the replacement is written stands for a disk with no room.
+        val blocked = File("${file.path}.tmp").apply { mkdir() }
+
+        val sync = GeckoRuntimePrefsSync { allowlist, _ -> pushed += allowlist }
+        sync.prepareForStart(file, "192.168.1.50")
+        assertEquals("ha-one.local", parseConfig(file)["dom.securecontext.allowlist"])
+        sync.syncLive(file, "192.168.1.50")!!.invoke()
+        assertEquals(listOf("192.168.1.50"), pushed)
+
+        blocked.delete()
+        assertEquals("the address is live already", null, sync.syncLive(file, "192.168.1.50"))
+        assertEquals("192.168.1.50", parseConfig(file)["dom.securecontext.allowlist"])
+    }
+
     @Test fun warmYamlIoFailureStillPushesLiveAllowlistWithoutAbortingSurfaceCreation() {
         val pushed = mutableListOf<String>()
         val callbacks = mutableListOf<(Throwable?) -> Unit>()
@@ -168,14 +185,6 @@ class GeckoKioskPrefsTest {
         assertEquals(listOf("192.168.1.99"), pushed)
         callbacks.single().invoke(null)
         assertEquals(listOf("dashboard"), loads)
-
-        // Cold startup still propagates YAML I/O failures so GeckoRuntime does not start with missing prefs.
-        try {
-            sync.prepareForStart(unwritableDir, "192.168.1.99")
-            fail("cold startup prepareForStart must still propagate IOException")
-        } catch (_: IOException) {
-            // expected
-        }
     }
 
     @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() {

@@ -54,7 +54,11 @@ import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.storage.PanelStorageUsage
+import io.panelassistant.android.storage.allocatableBytes
+import io.panelassistant.android.storage.largestAppUpdateBytes
+import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.GenerationSingleFlight
+import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
@@ -711,7 +715,20 @@ class PaneldServer internal constructor(
     }
 
 
-    private val storageUsage = PanelStorageUsage(appContext, scope) { stopping }
+    private val storageUsage = PanelStorageUsage(appContext, scope, maxAppUpdateBytes = ::maxAppUpdateBytes) { stopping }
+
+    /** The largest build of this app its current install route has room for; null when that is unknown. */
+    private fun maxAppUpdateBytes(): Long? {
+        // An operation in progress holds copies that it deletes when it ends.
+        if (InstallProgress.running) return null
+        val management = managementObservations.snapStaleOk()
+        val copies = AppInstaller.selectInstallRoute(
+            management.privilege.directSuReady, management.privilege.helperRootReady, management.confirmedSelfUpdate,
+        ).apkCopies ?: return null
+        val pending = pendingApks.pendingBytes()
+        val allocatable = allocatableBytes(appContext, appContext.cacheDir) ?: return null
+        return largestAppUpdateBytes(allocatable, copies, pending)
+    }
     private val screenshots = ScreenshotCache(appContext.filesDir)
 
     // ---- dashboard snapshot (probe results) + hydration ---------------------------------------------

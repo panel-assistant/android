@@ -40,5 +40,7 @@ sealed interface InstallOutcome {
         override val presentation: InstallPresentation? = null,
         /** A submitted install lost its reply, so the package mutation may still commit. */
         val mayHaveCommitted: Boolean = false,
+        /** Android itself reported that it ran out of storage. */
+        val noSpace: Boolean = false,
     ) : Failure
 }

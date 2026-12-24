@@ -321,7 +321,7 @@ internal class WebViewUpdate(
                     when {
                         fetched == null -> "mismatch"
                         fetched == PanelAssistantBlobs.Fetched.WRITTEN && validStage(partial, spec, initialObservation, initialPolicy) -> "fetched"
-                        fetched == PanelAssistantBlobs.Fetched.UNAVAILABLE -> "unavailable"
+                        fetched == PanelAssistantBlobs.Fetched.UNAVAILABLE || fetched == PanelAssistantBlobs.Fetched.DISK_FULL -> "unavailable"
                         else -> "mismatch"
                     }
                 }

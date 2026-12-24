@@ -82,7 +82,7 @@ internal object ConfirmedSelfInstaller {
             ),
         )
         PackageInstaller.STATUS_FAILURE_STORAGE -> Step.Done(
-            InstallOutcome.Retryable("install failed: insufficient storage (${report.message.orEmpty()})"),
+            InstallOutcome.Retryable("install failed: insufficient storage (${report.message.orEmpty()})", noSpace = true),
         )
         PackageInstaller.STATUS_FAILURE_BLOCKED -> Step.Done(
             InstallOutcome.Retryable("install blocked on the panel (${report.message.orEmpty()})"),
