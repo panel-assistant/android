@@ -1,46 +1,48 @@
 package io.panelassistant.android.util
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.StatFs
 import android.util.Log
 import io.panelassistant.android.control.Su
-import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.platform.DaemonLongResult
+import java.io.File
+import kotlin.concurrent.thread
 
 /**
- * Compiles the app's own code once after each update, from the use Android recorded since that update.
+ * Compiles the app's own code once after each update, from the startup profile in the APK and the use Android
+ * recorded since that update.
  *
  * Every update discards the compiled code and the recorded use. Android's own compile job waits for an idle
  * device, and a wall panel never counts as idle, so without this the app runs uncompiled for good. On a Sonoff
- * NSPanel 86 the compile takes about 37 s and 8 MB, and a restart then answers in 19 s instead of 31 s.
+ * NSPanel 86 the compile takes about 35 s and 6 MB, and a restart then answers in 19 s instead of 31 s.
  */
 internal class SelfCompile(
-    private val state: SharedPreferences,
+    /** Holds the install time of the last update a compile was started for. Not part of any backup. */
+    private val attempted: File,
     private val installedAtMs: () -> Long,
     private val quiet: () -> Boolean,
     private val dataBytes: () -> Pair<Long, Long>?,
-    private val compile: () -> Boolean?,
+    /** Starts the compile without waiting for it, or null when this panel has no root route now. */
+    private val route: () -> (() -> Unit)?,
 ) {
     constructor(context: Context, quiet: () -> Boolean) : this(
-        AppState.preferences(context, "controller-state"),
+        File(context.noBackupFilesDir, "self-compile"),
         { lastUpdateMs(context) },
         quiet,
         { runCatching { StatFs(context.filesDir.path).let { it.availableBytes to it.totalBytes } }.getOrNull() },
-        { compileThroughRoot(context.packageName) },
+        { rootRoute(context.packageName) },
     )
 
     fun check() {
         val installed = installedAtMs()
-        if (installed <= 0L || state.getLong(COMPILED_INSTALL, 0L) == installed) return
-        if (!quiet() || !hasRoom()) return
-        // Recorded first: one attempt per update, even if the process ends during it.
-        state.edit().putLong(COMPILED_INSTALL, installed).commit()
-        when (compile()) {
-            true -> Log.i(TAG, "app code compiled for this update")
-            false -> Log.w(TAG, "app code was not compiled for this update")
-            null -> state.edit().remove(COMPILED_INSTALL).commit()
+        if (installed <= 0L || runCatching { attempted.readText() }.getOrNull() == "$installed" || !quiet()) return
+        if (!hasRoom()) {
+            Log.i(TAG, "app code not compiled for this update: storage is short")
+            return
         }
+        val start = route() ?: return
+        // Recorded first, and required: one attempt per update, even if the process ends during it.
+        if (runCatching { attempted.writeText("$installed") }.isSuccess) start()
     }
 
     /** Leaves Android's low-storage reserve (10% of /data, at most 500 MiB) and the compile's working space. */
@@ -52,10 +54,9 @@ internal class SelfCompile(
     companion object {
         const val CHECK_MS = 10 * 60_000L
         private const val TAG = "ha-paneld/compile"
-        private const val COMPILED_INSTALL = "self_compiled_install_ms"
         /** The old and new files coexist while Android writes them: 36 MB on a Sonoff NSPanel 86. */
         private const val WORKING_BYTES = 100L shl 20
-        private const val TIMEOUT_MS = 185_000L
+        private const val HELPER_TIMEOUT_MS = 185_000L
 
         /** A panel whose screen is never dark still gets its one compile, a day after the update. */
         fun waitedADay(context: Context): Boolean =
@@ -64,13 +65,30 @@ internal class SelfCompile(
         private fun lastUpdateMs(context: Context): Long =
             runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
 
-        /** True or false once a root route answered; null when this panel has none right now. */
-        private fun compileThroughRoot(packageName: String): Boolean? {
-            val helper = HelperClient.sendLong("COMPILE SELF", TIMEOUT_MS)
-            if (helper is DaemonLongResult.Reply && helper.value == "OK") return true
-            if (helper is DaemonLongResult.Indeterminate) return false
-            if (Su.observedUsable()) return Su.runLong("cmd package compile -m speed-profile $packageName", TIMEOUT_MS)
-            return if (helper is DaemonLongResult.Reply) false else null
+        /**
+         * A helper that knows the command, else su. Neither holds up the app: a service stop must not wait out
+         * the compile, and su runs it in the background because root commands queue behind each other.
+         */
+        private fun rootRoute(packageName: String): (() -> Unit)? {
+            val helper = (HelperClient.identityStatus() as? HelperIdentityStatus.Compatible)?.identity
+            return when {
+                helper != null && helper.protocolMinor >= 24 -> {
+                    {
+                        thread(name = "self-compile", isDaemon = true) {
+                            val reply = HelperClient.sendLong("COMPILE SELF", HELPER_TIMEOUT_MS)
+                            val done = (reply as? DaemonLongResult.Reply)?.value == "OK"
+                            Log.i(TAG, if (done) "app code compiled for this update" else "app code compile did not finish: $reply")
+                        }
+                    }
+                }
+                Su.observedUsable() -> {
+                    {
+                        val started = Su.run("cmd package compile -m speed-profile $packageName >/dev/null 2>&1 &")
+                        Log.i(TAG, "app code compile through su ${if (started) "started" else "refused"} for this update")
+                    }
+                }
+                else -> null
+            }
         }
     }
 }

@@ -1,21 +1,26 @@
 package io.panelassistant.android.util
 
-import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class SelfCompileTest {
-    private val stored = mutableMapOf<String, Any?>()
+    @get:Rule val folder = TemporaryFolder()
+
     private var installed = 1_000L
     private var quiet = true
     private var data: Pair<Long, Long>? = 2_000L.mib to 3_500L.mib
-    private var answer: Boolean? = true
+    private var routed = true
     private var compiles = 0
+    private val record by lazy { File(folder.root, "self-compile") }
 
     private val Long.mib get() = this shl 20
 
-    /** A new instance per check, as after a process restart: only the stored state carries over. */
-    private fun check() = SelfCompile(preferences(), { installed }, { quiet }, { data }, { compiles++; answer }).check()
+    /** A new instance per check, as after a process restart: only the stored record carries over. */
+    private fun check(store: File = record) =
+        SelfCompile(store, { installed }, { quiet }, { data }, { if (routed) ({ compiles++ }) else null }).check()
 
     @Test fun compilesOncePerInstalledUpdate() {
         repeat(3) { check() }
@@ -35,7 +40,7 @@ class SelfCompileTest {
     }
 
     @Test fun leavesAndroidsLowStorageReserveAndRoomToWork() {
-        // 3,500 MiB of /data: a 350 MiB reserve plus 100 MiB to work in.
+        // 3,500 MiB of /data: a 350 MiB reserve plus 100 MiB to work in. The reserve stops at 500 MiB.
         for (short in listOf(449L.mib to 3_500L.mib, 599L.mib to 64_000L.mib, null)) {
             data = short
             check()
@@ -46,19 +51,18 @@ class SelfCompileTest {
         assertEquals(1, compiles)
     }
 
-    @Test fun aFailedCompileIsNotRepeatedForTheSameUpdate() {
-        answer = false
-        repeat(3) { check() }
+    @Test fun aPanelWithNoRootRouteKeepsItsAttempt() {
+        routed = false
+        repeat(2) { check() }
+        assertEquals(false, record.exists())
+        routed = true
+        repeat(2) { check() }
         assertEquals(1, compiles)
     }
 
-    @Test fun aPanelWithNoRootRouteYetTriesAgain() {
-        answer = null
-        repeat(2) { check() }
-        assertEquals(2, compiles)
-        answer = true
-        repeat(2) { check() }
-        assertEquals(3, compiles)
+    @Test fun anAttemptThatCannotBeRecordedIsNotMade() {
+        check(File(folder.root, "missing/self-compile"))
+        assertEquals(0, compiles)
     }
 
     @Test fun anUnreadableInstallTimeCompilesNothing() {
@@ -66,31 +70,4 @@ class SelfCompileTest {
         check()
         assertEquals(0, compiles)
     }
-
-    private fun preferences(): SharedPreferences = proxy(SharedPreferences::class.java) { name, args ->
-        when (name) {
-            "getLong" -> stored[args[0]] ?: args[1]
-            "edit" -> editor()
-            else -> error(name)
-        }
-    }
-
-    private fun editor(): SharedPreferences.Editor {
-        lateinit var editor: SharedPreferences.Editor
-        editor = proxy(SharedPreferences.Editor::class.java) { name, args ->
-            when (name) {
-                "putLong" -> { stored[args[0] as String] = args[1]; editor }
-                "remove" -> { stored -= args[0] as String; editor }
-                "commit" -> true
-                else -> error(name)
-            }
-        }
-        return editor
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> proxy(type: Class<T>, answer: (String, Array<Any?>) -> Any?): T =
-        java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-            answer(method.name, args ?: emptyArray())
-        } as T
 }
