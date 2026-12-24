@@ -2,6 +2,7 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.panelassistant.android.CoreInstrumentation
@@ -260,6 +261,54 @@ class EntityCatalogUpgradeTest {
             assertEquals(900L, payload[metrics.LOAF_MAX_MICROS])
             assertEquals("the slowest interaction keeps its breakdown", 60L, payload[metrics.INPUT_DELAY_MICROS])
             assertFalse("v14 retires the migrated table", tableExists(db, "dashboard_performance"))
+        }
+    }
+
+    /**
+     * Current builds refuse a downgrade, so no release should leave user_version below additive steps the file
+     * already carries. If one ever is, the upgrade steps over those objects and finishes, and keeps the owner's data.
+     */
+    @Test fun anUpgradeResumesOverAdditiveStepsAlreadyInTheDatabase() {
+        HistoricalCatalogFixture.create(context).use { db ->
+            EntityCatalogSchema.plan(11, 13).flatMap { it.sql }.forEach(db::execSQL)
+            db.execSQL("INSERT INTO dashboard(instance,path,analyzer_policy_version) VALUES('home','lovelace',7)")
+            assertEquals(11, db.version)
+        }
+
+        EntityCatalogStore(context).use { store ->
+            val db = store.writableDatabase
+            assertEquals(EntityCatalogSchema.CURRENT_VERSION, db.version)
+            assertEquals("7", scalar(db, "SELECT analyzer_policy_version FROM dashboard WHERE instance='home' AND path='lovelace'"))
+            assertTrue(indexExists(db, "ix_dashboard_metric_minute_age"))
+        }
+    }
+
+    /**
+     * Only an object that already exists may be stepped over. Here the metric table has another shape, so its index
+     * cannot be built: the open must fail and take back the column the step before it added.
+     */
+    @Test fun anUpgradeStatementThatReallyFailsLeavesTheDatabaseAsItWas() {
+        val schemaSql = "SELECT group_concat(sql, ';') FROM sqlite_master"
+        val before = HistoricalCatalogFixture.create(context).use { db ->
+            db.execSQL("CREATE TABLE dashboard_metric_minute(note TEXT NOT NULL)")
+            scalar(db, schemaSql)
+        }
+
+        val failure = try {
+            EntityCatalogStore(context).use { it.writableDatabase }
+            throw AssertionError("an upgrade with a failed statement was accepted")
+        } catch (expected: SQLiteException) {
+            expected
+        }
+        assertTrue("unexpected failure: $failure", failure.message.orEmpty().contains("no such column: minute"))
+
+        SQLiteDatabase.openDatabase(
+            context.getDatabasePath(EntityCatalogStore.DATABASE_NAME).path,
+            null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+        ).use { kept ->
+            assertEquals(11, kept.version)
+            assertEquals(before, scalar(kept, schemaSql))
         }
     }
 
