@@ -676,6 +676,7 @@ class ConfigPostProductionRouteTest {
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
                 .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
             val observedHardware = requireNotNull(observations.snapCache.peek())
+            val history = File(fixture.directory, "config-revisions").apply { mkdirs() }
             testApplication {
                 application { fixture.mount(this) }
                 for ((index, url) in listOf(current.url, "https://old-ha.test", "").withIndex()) {
@@ -693,7 +694,7 @@ class ConfigPostProductionRouteTest {
                         ),
                         kind = ConfigBundle.KIND_REVISION,
                     )
-                    File(fixture.directory, "config-revisions/$id.json").writeText(historical.serialize())
+                    File(history, "$id.json").writeText(historical.serialize())
                     observations.snapCache.set(observedHardware)
                     val restored = client.post("/api/v1/config/revisions/$id/restore")
                     assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
