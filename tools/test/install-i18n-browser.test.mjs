@@ -1098,18 +1098,24 @@ browserTest('Lists the panel could not send say so instead of looking empty', as
 });
 
 browserTest('A refused APK switch goes back and says why', async (t) => {
+  let refused = true;
   const { page } = await rig(t, {
     noHelper: true,
     html: '<input type="checkbox" id="apk-allow" onchange="apkAllow(this)"><div id="apk-ui" style="display:none"></div><p id="apk-msg"></p>',
     route(_request, response, url) {
       if (url.pathname !== '/api/v1/install/apk/allow') return false;
-      response.writeHead(403, { 'content-type': 'application/json' }); response.end('{"error":"rest_api_off"}'); return true;
+      response.writeHead(refused ? 403 : 200, { 'content-type': 'application/json' }); response.end(refused ? '{"error":"rest_api_off"}' : '{"ok":true,"allowed":true}'); return true;
     },
   });
   await page.locator('#apk-allow').click();
   await page.waitForFunction(() => /switched off on this panel/.test(document.getElementById('apk-msg').textContent));
   assert.equal(await page.locator('#apk-allow').isChecked(), false);
   assert.equal(await page.locator('#apk-ui').isVisible(), false);
+  refused = false;
+  await page.locator('#apk-allow').click();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('#apk-allow').isChecked(), true);
+  assert.equal(await page.locator('#apk-msg').textContent(), '', 'a refusal does not outlive the switch that then worked');
 });
 
 browserTest('Health Audit localizes the server-selected WebView link and preserves legacy links', async (t) => {

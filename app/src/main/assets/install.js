@@ -453,6 +453,7 @@
   };
 
   window.apkAllow = function (cb) {
+    apkMsg(''); // an earlier refusal no longer applies
     var ui = document.getElementById('apk-ui'); if (ui) ui.style.display = cb.checked ? '' : 'none';
     scheduleInstallColumnAlignment();
     transport.request('install.apk.allow', { on: cb.checked ? '1' : '0' }).then(function (reply) {
