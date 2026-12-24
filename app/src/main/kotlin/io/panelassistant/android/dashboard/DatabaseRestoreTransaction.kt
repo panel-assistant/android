@@ -196,6 +196,7 @@ internal class DatabaseRestoreTransaction(
     private val normalizedTarget = target.absoluteFile.normalize()
     private val recordFile = File(directory, ".${target.name}.restore.v1")
     private val recordTemporary = File(directory, ".${target.name}.restore.v1.tmp")
+    private val recordTorn = File(directory, ".${target.name}.restore.v1.torn")
     private val preparedFile = File(directory, ".${target.name}.restore.prepared.v1")
 
     fun hasRestoreEvidence(): Boolean =
@@ -470,8 +471,21 @@ internal class DatabaseRestoreTransaction(
         return parseDatabaseRestoreRecord(runCatching { recordFile.readBytes() }.getOrNull()) == record
     }
 
+    /**
+     * [publish] syncs the temporary before the rename that commits it, so an ordinary one that does not parse is a
+     * write that was cut short or refused: the record it would have replaced, or none, still stands. It is set aside,
+     * because holding on it would hold at every start. A damaged record keeps both files.
+     */
+    private fun setAsideTornTemporary(): Boolean {
+        if (!exactRegularFile(recordTemporary) || recordTemporary.length() > MAX_RECORD_BYTES) return false
+        val bytes = runCatching { recordTemporary.readBytes() }.getOrNull() ?: return false
+        if (parseDatabaseRestoreRecord(bytes) != null) return false
+        if (entryExists(recordFile) && readRecord(recordFile) == null) return false
+        return atomicMove(recordTemporary, recordTorn, replace = true) && syncDirectory()
+    }
+
     private fun loadAuthoritativeRecord(): DatabaseRestoreRecord? {
-        if (entryExists(recordTemporary)) {
+        if (entryExists(recordTemporary) && !setAsideTornTemporary()) {
             val temporary = readRecord(recordTemporary) ?: return null
             if (!recordBindsTarget(temporary)) return null
             if (!entryExists(recordFile)) {

@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -66,6 +67,38 @@ class DatabaseRestoreTransactionTest {
                     assertTrue(label, File(directory, ".ha-paneld.db.restore.v1").isFile)
                 }
             }
+        }
+    }
+
+    @Test fun `a record write cut short at any point of a restore does not hold the next start`() {
+        val recordWrites = listOf(
+            DatabaseRestoreCut.PREPARED_RECORD_FILE_SYNC,
+            DatabaseRestoreCut.SOURCE_ASIDE_RECORD_FILE_SYNC,
+            DatabaseRestoreCut.RESTORED_RECORD_FILE_SYNC,
+        )
+        for (selected in recordWrites) for (kept in listOf(0, 40)) withFiles { directory, target, staged ->
+            val label = "$selected with $kept bytes"
+            val temporary = File(directory, ".ha-paneld.db.restore.v1.tmp")
+            val first = DatabaseRestoreTransaction(target, guard) { if (it == selected) throw SimulatedProcessDeath }
+            assertThrows(label, SimulatedProcessDeath::class.java) {
+                first.restore(staged, sourceSchema = 15, stagedSchema = 14, checkpoint = { true })
+            }
+            val torn = temporary.readBytes().copyOf(kept)
+            temporary.writeBytes(torn)
+
+            val restarted = DatabaseRestoreTransaction(target, guard)
+            val initial = restarted.reconcile()
+            // Nothing was moved before the first record, so that start opens the database it had.
+            if (selected == recordWrites.first()) {
+                assertEquals(label, DatabaseRestoreResult.Absent, initial)
+                assertEquals(label, "schema15", target.readText())
+            } else {
+                assertTrue("$label settled as $initial", initial is DatabaseRestoreResult.Restored)
+                assertEquals(label, "schema14", target.readText())
+                assertEquals(label, "schema15", supersededFile(target, 15).readText())
+            }
+            assertFalse(label, temporary.exists())
+            assertArrayEquals(label, torn, File(directory, ".ha-paneld.db.restore.v1.torn").readBytes())
         }
     }
 
@@ -752,9 +785,7 @@ class DatabaseRestoreTransactionTest {
             names.forEach { name ->
                 val entry = File(directory, name)
                 val cases = buildList<Pair<String, () -> Unit>> {
-                    if (name != ".ha-paneld.db.restore.prepared.v1") {
-                        add("corrupt" to { entry.writeText("corrupt") })
-                    }
+                    if (name == ".ha-paneld.db.restore.v1") add("corrupt" to { entry.writeText("corrupt") })
                     add("directory" to { assertTrue(entry.mkdir()) })
                     add("live-link" to { Files.createSymbolicLink(entry.toPath(), staged.toPath()) })
                     add("dangling-link" to {
@@ -769,6 +800,10 @@ class DatabaseRestoreTransactionTest {
                     Files.delete(entry.toPath())
                 }
             }
+            val record = File(directory, names[0]).apply { writeText("corrupt") }
+            val temporary = File(directory, names[1]).apply { writeText("torn") }
+            assertTrue(DatabaseRestoreTransaction(target, guard).reconcile() is DatabaseRestoreResult.Hold)
+            assertTrue("a damaged record keeps both files", record.delete() && temporary.delete())
             val prepared = File(directory, ".ha-paneld.db.restore.prepared.v1")
             prepared.writeText("orphan-before-publication")
             assertTrue(DatabaseRestoreTransaction(target, guard).reconcile() is DatabaseRestoreResult.Absent)
