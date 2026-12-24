@@ -1,10 +1,15 @@
 package io.panelassistant.android.dashboard
 
+import io.panelassistant.android.testsupport.Interruption
+import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 
 import java.io.File
 import java.nio.file.Files
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -758,5 +763,30 @@ class EntityCatalogDowngradeReconcileTest {
 
     private companion object {
         const val PREMIGRATE_TAG = "premigrate"
+    }
+
+    /** A snapshot cut short under its final name would block every later downgrade. */
+    @Test fun `a power cut or a full disk during the pre-upgrade copy leaves a whole snapshot or none`() {
+        val before = magic + ByteArray(4096) { it.toByte() }
+        fun start(root: File, files: DurableFiles, room: Long) = io.panelassistant.android.dashboard.reconcilePreOpen(
+            File(root, target.name),
+            DatabaseCompatibilityBoundary(1, target.name, 11, 14),
+            DatabaseCompatibilityObservation(PrimaryDatabaseObservation.Readable(13), emptyList()),
+            freeSpace = { room },
+            files = files,
+        ).action
+        val upgrade = PowerCut(prepare = { File(it, target.name).writeBytes(before) }) { root, files ->
+            start(root, files, room = Long.MAX_VALUE)
+        }
+        val check: (Interruption<SchemaReconcileAction>) -> Unit = { start ->
+            assertArrayEquals("the live database is never touched", before, File(start.root, target.name).readBytes())
+            val snapshot = preMigrationBackupFile(File(start.root, target.name), 13)
+            if (snapshot.exists()) assertArrayEquals(before, snapshot.readBytes())
+            if (start.returned?.getOrThrow() == SchemaReconcileAction.BACKED_UP) assertTrue(snapshot.exists())
+            start(start.root, DeviceFiles, room = 0L)
+            assertFalse("a copy cut short does not keep its space", File(snapshot.path + ".tmp").exists())
+        }
+        upgrade.afterEveryStep(check)
+        upgrade.whenEveryStepIsRefused(check)
     }
 }

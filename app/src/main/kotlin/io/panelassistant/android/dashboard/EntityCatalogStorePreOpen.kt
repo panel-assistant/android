@@ -79,6 +79,7 @@ internal fun reconcilePreOpen(
     revalidateObservation: () -> DatabaseCompatibilityObservation = { observation },
     stageRecovery: (RecoveryDatabaseObservation) -> File? = { it.file },
     restoreTransaction: DatabaseRestoreTransaction = DatabaseRestoreTransaction(target),
+    files: DurableFiles = DeviceFiles,
 ): SchemaReconcile {
     val currentVersion = boundary.maximumSchema
     when (val durable = restoreTransaction.reconcile()) {
@@ -147,6 +148,7 @@ internal fun reconcilePreOpen(
             maxBackupBytes,
             freeSpace,
             checkpoint,
+            files,
         )
         return SchemaReconcile(
             if (backedUp) SchemaReconcileAction.BACKED_UP else SchemaReconcileAction.NONE,
@@ -193,12 +195,17 @@ private fun writePreMigrationBackup(
     maxBytes: Long,
     freeSpace: (File) -> Long,
     checkpoint: (File) -> Boolean,
+    files: DurableFiles,
 ): Boolean {
     return runCatching {
         if (!target.isFile || !checkpoint(target)) return false
         val size = target.length()
         if (size > maxBytes) return false
         val dir = target.parentFile ?: return false
+        val dest = preMigrationBackupFile(target, version)
+        val tmp = File(dest.path + ".tmp")
+        // A copy cut short earlier can be what leaves too little room for this one.
+        if (tmp.exists()) files.delete(tmp)
         // Retain at most keepBackups-1 existing snapshots so the new copy stays within budget, then drop
         // further snapshots while disk space is tight. An upgrade must never fail for lack of room to
         // archive a rollback copy: a reduced or absent backup is acceptable, a failed upgrade is not.
@@ -209,16 +216,15 @@ private fun writePreMigrationBackup(
             pruneVersioned(target, PREMIGRATE_SUFFIX, keepExisting)
         }
         if (freeSpace(dir) < size + SPACE_MARGIN_BYTES) return false // no room even after pruning — skip
-        val dest = preMigrationBackupFile(target, version)
-        val tmp = File(dest.path + ".tmp")
-        target.copyTo(tmp, overwrite = true)
-        val installed = tmp.length() == size && tmp.renameTo(dest) && dest.isFile && dest.length() == size
-        if (!installed) tmp.delete()
-        installed
-    }.getOrElse {
-        runCatching { File(preMigrationBackupFile(target, version).path + ".tmp").delete() }
-        false
-    }
+        try {
+            files.copyAndSync(target, tmp)
+            val installed = tmp.length() == size && files.atomicRename(tmp, dest)
+            if (installed) files.syncDirectory(dir)
+            installed
+        } finally {
+            if (tmp.exists()) files.delete(tmp)
+        }
+    }.getOrDefault(false)
 }
 
 /** Everything that runs before [EntityCatalogStore] opens the database, and the vault that survives it. */
