@@ -208,6 +208,8 @@ internal fun safePowerAssessment(): PowerSafetyAssessment = PowerSafetyAssessmen
 
 internal class JdbcStatePersistence(private val database: File) : StateNamespacePersistence {
     var failWrites = false
+    /** Refuse the database another page, so a write that needs one fails as it does on a full disk. */
+    var diskFull = false
     /** Every key each durable commit wrote, in order. */
     val written = mutableListOf<Set<String>>()
     init {
@@ -270,7 +272,10 @@ internal class JdbcStatePersistence(private val database: File) : StateNamespace
         }
     }.isSuccess
 
-    private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:${database.absolutePath}")
+    private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:${database.absolutePath}").also {
+        // SQLite raises a limit below the current size to the current size.
+        if (diskFull) it.createStatement().use { statement -> statement.execute("PRAGMA max_page_count=1") }
+    }
 
     private fun encode(value: Any): Pair<String, String> = when (value) {
         is Boolean -> "boolean" to value.toString()
