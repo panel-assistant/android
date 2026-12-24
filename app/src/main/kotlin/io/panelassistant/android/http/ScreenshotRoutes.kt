@@ -20,8 +20,9 @@ internal fun Route.screenshotRoutes(
         if (!admitActiveRead(call)) return@get
         val cachedId = call.request.queryParameters["cached"]
         if (cachedId != null) {
-            call.response.headers.append("Cache-Control", "private, max-age=31536000, immutable")
             val cached = withContext(Dispatchers.IO) { screenshots.read(cachedId) }
+            // A picture never changes under its id, but a missing or damaged one can come back with the next capture.
+            call.response.headers.append("Cache-Control", if (cached != null) "private, max-age=31536000, immutable" else "no-store")
             if (cached != null) call.respondBytes(cached, ContentType.Image.PNG)
             else call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)
             return@get

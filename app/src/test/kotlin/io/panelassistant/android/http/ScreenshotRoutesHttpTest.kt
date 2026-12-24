@@ -73,6 +73,7 @@ class ScreenshotRoutesHttpTest {
                 val missing = client.get("/api/v1/screenshot.png?cached=invalid")
                 assertEquals(HttpStatusCode.ServiceUnavailable, missing.status)
                 assertEquals("screenshot-unavailable\n", missing.bodyAsText())
+                assertEquals("no-store", missing.headers[HttpHeaders.CacheControl])
                 assertEquals(2, captures.get())
 
                 val refused = client.get("/api/v1/screenshot.png?cached=$id") {
