@@ -54,6 +54,9 @@
     return /^[?#]/.test(relative) || relative === "" ? "./" + relative : relative;
   }
 
+  // The step is a live region, and rewriting it with the same words can announce them again.
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+
   function el(tag, attrs, kids) {
     var n = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -725,6 +728,7 @@
     var customNote = el("small", { class: "hd-area-note hd-custom-note",
       id: "wiz-home_dashboard_custom_note", role: "status", "aria-live": "polite" });
     var customWrap = el("div", { class: "hd-custom" }, [customInput, customNote]);
+    var shownNote = null;
     // The renderer resolves an explicit path against this account's dashboards and quietly falls back
     // to its default when the ROOT is not one of them. Once a path can be typed, that silence is the
     // likeliest way to end up on the wrong dashboard, so name it here. A warning, never a block: the
@@ -740,6 +744,8 @@
         ? i18nText("setup.dashboard.path.unknown", "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.", { root: root })
         : malformed ? i18nText("setup.dashboard.error.path_required", "Enter a dashboard path, for example /dashboard-name/tab-name.")
         : i18nText("setup.dashboard.path.help", "A path on this Home Assistant, starting with a dashboard from the list.");
+      if (noteText === shownNote) return;   // the note is announced, so typing on must not repeat it
+      shownNote = noteText;
       if (unknown) {
         window.HaNotice.fill(customNote, "warning", "", noteText);
         customNote.classList.add("notice-inline", "hd-area-note", "hd-custom-note");
@@ -780,7 +786,7 @@
     // and silently following the account default is the opposite of what Custom was chosen for.
     var customIncomplete = hdCustom && !(chosen && wellFormedDashboardPath(chosen));
     b.disabled = chosen === undefined || customIncomplete || (noDashboards && !hdCustom);
-    b.textContent = chosen === "" && !hdCustom ? i18nText("setup.dashboard.action.follow_default", "Follow the account’s default") : i18nText("setup.dashboard.action.use", "Use this dashboard");
+    setText(b, chosen === "" && !hdCustom ? i18nText("setup.dashboard.action.follow_default", "Follow the account’s default") : i18nText("setup.dashboard.action.use", "Use this dashboard"));
   }
 
   /* Save the SETTING first and record the ANSWER second — same load-bearing order as the entity filter:
@@ -904,14 +910,14 @@
     var severity = level === "red" ? "action_needed" : level === "amber" ? "warning" : "note";
     var pill = document.getElementById("ef-severity");
     pill.parentNode.setAttribute("data-severity", severity);
-    pill.textContent = i18nText("shell.notice.severity." + severity,
-      severity === "action_needed" ? "Action needed" : severity === "warning" ? "Warning" : "Note");
+    setText(pill, i18nText("shell.notice.severity." + severity,
+      severity === "action_needed" ? "Action needed" : severity === "warning" ? "Warning" : "Note"));
     if (counting) {
-      head.textContent = level === "red" ? i18nText("setup.filter.counting.red", "Heading past what this panel can keep up with")
+      setText(head, level === "red" ? i18nText("setup.filter.counting.red", "Heading past what this panel can keep up with")
         : level === "amber" ? i18nText("setup.filter.counting.amber", "Filtering is looking worthwhile")
-        : i18nText("setup.filter.counting.green", "Counting what Home Assistant would send…");
+        : i18nText("setup.filter.counting.green", "Counting what Home Assistant would send…"));
     } else {
-      head.textContent = (EF_COPY[level] || EF_COPY.green).head;
+      setText(head, (EF_COPY[level] || EF_COPY.green).head);
     }
     return level;
   }
@@ -968,7 +974,7 @@
     if (!v) return;
     var counting = !!ef.counting;
 
-    document.getElementById("ef-panel").textContent = ef.tier_label || TIER_WORDS[ef.tier] || i18nText("setup.filter.tier.unknown", "This panel");
+    setText(document.getElementById("ef-panel"), ef.tier_label || TIER_WORDS[ef.tier] || i18nText("setup.filter.tier.unknown", "This panel"));
     document.getElementById("ef-counting").hidden = !counting;
 
     efTarget = ef.count || 0;
@@ -993,14 +999,14 @@
       // A verdict that moves while counting must read as measurement in progress, never as the panel
       // changing its mind — so it stays provisional and says so until the scan finishes.
       basis.className = "ef-basis counting";
-      tag.textContent = i18nText("setup.filter.confidence.counting", "Counting");
-      text.textContent = i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation will settle when the count finishes.");
+      setText(tag, i18nText("setup.filter.confidence.counting", "Counting"));
+      setText(text, i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation will settle when the count finishes."));
     } else {
       basis.className = "ef-basis " + (ef.confidence === "measured" ? "measured" : "estimated");
-      tag.textContent = ef.confidence === "measured" ? i18nText("setup.filter.confidence.measured", "Measured") : i18nText("setup.filter.confidence.estimated", "Estimated");
-      text.textContent = ef.confidence === "measured" ? copy.measured : copy.estimated;
+      setText(tag, ef.confidence === "measured" ? i18nText("setup.filter.confidence.measured", "Measured") : i18nText("setup.filter.confidence.estimated", "Estimated"));
+      setText(text, ef.confidence === "measured" ? copy.measured : copy.estimated);
     }
-    document.getElementById("ef-consequence").textContent = copy.consequence;
+    setText(document.getElementById("ef-consequence"), copy.consequence);
   }
 
   var TIER_WORDS = {

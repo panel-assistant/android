@@ -238,6 +238,8 @@ button{background:var(--primary);border-color:var(--primary);color:var(--primary
 .pbtn:disabled{opacity:.4;cursor:not-allowed}   /* capability missing (no a11y / no root) — shown but inert */
 /* component:end */
 .sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+/* A file picker is a button-shaped label around its clipped input, so the label shows the focus. */
+label.pbtn:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:600px){.prox-learning-actions{display:grid;grid-template-columns:1fr}.prox-learning-actions .pbtn{width:100%;text-align:center}}
 /* Root-gated features are never hidden — shown, greyed, with a visible reason (a tooltip is invisible on
    a touch panel). This banner + disabled controls tell a no-root user what they're missing and why. */
@@ -500,8 +502,6 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow input[type=text],.frow input[type=password],.frow input[type=number],.frow input[type=search],.frow select{box-sizing:border-box;height:34px;background:var(--input-bg2);border:1px solid var(--border2);color:var(--text);border-radius:6px;padding:6px 8px;min-width:170px;font:inherit}
 .frow input:disabled,.frow select:disabled{background:var(--disabled-bg);color:var(--disabled-fg);cursor:not-allowed}
 ::placeholder{color:var(--dim);opacity:1}
-/* A file picker is a button-shaped label around its clipped input, so the label shows the focus. */
-label.pbtn:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 /* A linked setting adds its HA-exposure button beside the control. Let a direct native select yield
    its 170px preferred width inside the 50% control column instead of spilling the exact button+gap
    excess beyond a 400px masonry card. Wrapped pickers retain their narrower dedicated rules below. */
