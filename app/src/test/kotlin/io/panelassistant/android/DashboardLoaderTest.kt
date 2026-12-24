@@ -112,7 +112,7 @@ class DashboardLoaderTest {
 
         assertEquals(listOf("loadData"), page.calls)
         SystemClock.advanceSensorTest(30_000 + DashboardRendererPacer.CARD_CLOSE_MS)
-        assertEquals(listOf("loadData", "evaluateJavascript", "onPause", "pauseTimers"), page.calls)
+        assertEquals(listOf("loadData", "told hidden", "onPause", "pauseTimers"), page.calls)
     }
 
     @Test fun aFirstLoadAnswersTheReloadsAskedForBeforeIt() {
