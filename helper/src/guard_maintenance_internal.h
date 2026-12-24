@@ -16,6 +16,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -269,6 +270,7 @@ enum guard_publish_result {
 extern int guard_initialized;
 extern pthread_mutex_t guard_lock;
 extern int guard_owner_fd;
+extern _Atomic int *guard_worker_retirement;
 #ifdef HAPANELD_TEST
 extern enum guard_test_fault test_fault;
 #define TEST_FAULT(value) (test_fault == (value))
@@ -345,12 +347,51 @@ int final_recovery_artifacts_exact(const guard_plan *plan,
                                    const guard_journal *journal);
 int rollback_inventory_exact(const guard_plan *plan);
 
-/* Shared Guard custody and package helpers called across Guard translation units. */
+/* Shared Guard locks, journal, record persistence, and reconciliation (guard_journal.c). */
 int check_space(uint64_t wanted);
 int hash_regular_at(int dir, const char *name, uint64_t bytes, const char *sha);
+int plan_boot_is_current(const guard_plan *plan);
+uint64_t guard_monotonic_ms(void);
+int load_plan_at(int dir, const char *name, guard_plan *plan);
+int load_journal_at(int dir, guard_journal *journal);
+int load_capture_at(int dir, guard_capture *capture);
+int load_replacement_at(int dir, guard_replacement *replacement);
+int store_plan_at(int dir, const char *name, const char *temporary, const guard_plan *plan);
 int store_journal_at(int dir, const guard_journal *journal);
+int store_capture_at(int dir, const guard_capture *capture);
+int initialize_capture(const guard_plan *draft, guard_capture *capture);
+int capture_matches_draft(const guard_capture *capture, const guard_plan *draft);
+int initialize_journal(const guard_plan *plan, guard_journal *journal);
+int journal_matches_plan(const guard_plan *plan, const guard_journal *journal);
 void journal_set_role(guard_journal *journal, const char *role,
                       const guard_artifact *artifact);
+void journal_clear_role(guard_journal *journal);
+void journal_clear_pm_process(guard_journal *journal);
+int namespace_has_only_known_names(int dir);
+int cleanup_committed_capture_at(int dir, int draft_present, int capture_present);
+int load_manifest_reconciled(int dir, guard_plan *plan, guard_journal *journal,
+                             int repair_missing_journal);
+int plan_role(guard_plan *plan, const char *role, guard_artifact **artifact,
+              const char **name, const char **upload);
+int plans_compatible(const guard_plan *plan);
+int load_draft_reconciled(int dir, guard_plan *plan);
+int format_guard_evidence(const guard_plan *plan, const guard_journal *journal,
+                          int manifested,
+                          char evidence[GUARD_EVIDENCE_MAX_BYTES]);
+int guard_evidence_sha(const guard_plan *plan, const guard_journal *journal,
+                       char sha[65]);
+int reconcile_orphaned_cancel_at(int dir);
+int finish_cancel_locked(int dir, const guard_plan *plan,
+                         const guard_capture *capture);
+int replacement_namespace_empty(int dir);
+int terminal_outcome(const char *outcome);
+int retirement_namespace_exact(int dir, int manifest_allowed);
+int retirement_regular_exact_at(int dir, const char *name, uint64_t bytes,
+                                const char *sha);
+int reconcile_terminal_retirement_mode(int dir, int sync_empty);
+int reconcile_terminal_retirement_at(int dir);
+
+/* Shared Guard package helpers called across Guard translation units. */
 int installed_apk_exact(const char *package, const guard_artifact *artifact);
 int installed_apk_stable_exact(const char *package, const guard_artifact *artifact);
 int force_stop_guard_app(const char *package);
