@@ -185,4 +185,59 @@ class InstallationRoutesTest {
         assertTrue(packages(null, emptyList(), root = true, activeProbes = probes).getBoolean("uninstall_available"))
         assertEquals(0, probes[0])
     }
+
+    @Test fun uninstallChecksCurrentOfferAndUsesThePackageManagerResult() {
+        val offered = "com.example.notes"
+        val commands = mutableListOf<String>()
+        var uninstallOutput: String? = null
+        var pathOutput: String? = null
+        PaneldServerHttpFixture().use { fixture ->
+            val self = fixture.context.packageName
+            val webView = io.panelassistant.android.util.AppInstaller.WEBVIEW_PKG
+            testApplication {
+                application { routing {
+                    installationRoutes(fixture.context, fixture.config,
+                        io.panelassistant.android.control.fakeProfile(), fixture.pending,
+                        // Every protected app is installed as an ordinary app, so only its protection can refuse it.
+                        packageInventory = { PackageInventory("l.l", listOf("l.l", self, webView, offered).map { InstalledApp(it, it, user) }) },
+                        rootAvailable = { true },
+                        runRoot = { command ->
+                            commands += command
+                            if (command.startsWith("pm uninstall ")) uninstallOutput else pathOutput
+                        })
+                } }
+                suspend fun uninstall(pkg: String) = client.post("/uninstall") {
+                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
+                    setBody("pkg=$pkg")
+                }
+                for ((reason, pkg) in listOf(
+                    "the current HOME app" to "l.l",
+                    "this app itself" to self,
+                    "the WebView" to webView,
+                    "an app the panel does not list" to "com.example.absent",
+                )) {
+                    val refused = uninstall(pkg)
+                    assertEquals(reason, HttpStatusCode.BadRequest, refused.status)
+                    assertEquals(reason, """{"ok":false,"error":"bad-package"}""", refused.bodyAsText())
+                    assertEquals(reason, emptyList<String>(), commands)
+                }
+
+                suspend fun outcome(output: String?, path: String?): JSONObject {
+                    uninstallOutput = output
+                    pathOutput = path
+                    val response = uninstall(offered)
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    return JSONObject(response.bodyAsText())
+                }
+                val installed = "package:/data/app/$offered/base.apk\n"
+                val success = outcome("Success\n", installed)
+                assertTrue("explicit success", success.getBoolean("ok"))
+                assertEquals("Success", success.getString("result"))
+                assertFalse("no answer, app still installed", outcome(null, installed).getBoolean("ok"))
+                assertFalse("no answer to either question", outcome(null, null).getBoolean("ok"))
+                assertTrue("$commands", commands.contains("pm uninstall $offered"))
+                assertTrue("$commands", commands.all { offered in it })
+            }
+        }
+    }
 }
