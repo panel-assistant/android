@@ -30,17 +30,10 @@ import kotlin.coroutines.CoroutineContext
  */
 class DashboardHomeAnswerTest {
     private val mainThread = QueuedMain()
-    /** Counts the times building the dashboard starts over, once entity learning is on with nothing learned: the
-     *  build then begins with a hold screen, and goes no further here. */
-    private var buildsStarted = 0
-    private val holdScreens = CoroutineScope(object : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) { buildsStarted++ }
-    })
     /** What an answer's handling threw. Left to the JVM, it would fail whichever coroutine test runs next. */
     private var thrown: Throwable? = null
     private val rig = DashboardRendererRig(
         activityScope = CoroutineScope(mainThread + CoroutineExceptionHandler { _, error -> thrown = error }),
-        entityGateScope = holdScreens,
     )
     private var address = "$HA/lovelace/0"
     private val page = object : RecordingWebView(null, answerScripts = true) {
@@ -695,7 +688,8 @@ class DashboardHomeAnswerTest {
         assertNull("nothing to open yet", rig.buildingAt)
 
         val question = asked()
-        assertFalse("an answer this process already has will do", question.forceLive)
+        assertEquals("an answer this process already has will do, unless only Home Assistant manages the filter",
+            BuildConfig.ENTITY_FILTER_CENTRAL_ONLY, question.forceLive)
         question.answered("/garden")
         assertEquals("/garden", rig.buildingAt)
     }
@@ -708,11 +702,11 @@ class DashboardHomeAnswerTest {
         rig.homeChoice.resolve(rig.config)
         val question = asked()
         rig.set("networkRecovery", NetworkRecoveryGate(initiallyAvailable = true).also { it.onLost() })
-        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
+        rig.setupQuestion = true // building the dashboard starts with this question
         rig.call("onNetworkAvailable")
 
         assertFalse("the old question is dropped", question.stillCurrent())
-        assertEquals("and the build starts again", 1, buildsStarted)
+        assertNotNull("and the build starts again", rig.question)
     }
 
     /** A launch builds the page on the home remembered from last time, before Home Assistant has answered. */
