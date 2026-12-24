@@ -178,26 +178,15 @@ class StorageHealthRuntimeSurfaceTest {
         assertEquals("unknown", json.getString("auto_vacuum"))
     }
 
-    @Test fun theNotificationNamesTheFailingOperation() {
-        val decision = storageHealthNotificationDecision(
-            snapshot(
-                severity = StorageHealthSeverity.DATABASE_FAILURE,
-                failureKind = StorageDatabaseFailureKind.UNKNOWN,
-            ).copy(databaseFailureOperation = "catalog-maintenance"),
-        ) as StorageHealthNotificationDecision.Show
+    @Test fun theNotificationDetailNamesTheOperationWithoutPathsOrData() {
+        fun label(operation: String?) =
+            snapshot(StorageHealthSeverity.DATABASE_FAILURE, failureKind = StorageDatabaseFailureKind.UNKNOWN)
+                .copy(databaseFailureOperation = operation).databaseFailureOperationLabel
 
-        assertTrue(decision.body.contains("during catalog-maintenance"))
-    }
-
-    @Test fun theNotificationOmitsTheClauseWhenNoOperationWasRecorded() {
-        val decision = storageHealthNotificationDecision(
-            snapshot(
-                severity = StorageHealthSeverity.DATABASE_FAILURE,
-                failureKind = StorageDatabaseFailureKind.UNKNOWN,
-            ),
-        ) as StorageHealthNotificationDecision.Show
-
-        assertFalse("an absent operation must not leave a dangling clause", decision.body.contains("during"))
+        assertEquals("catalog-maintenance", label("catalog-maintenance"))
+        assertEquals("no operation, no detail", null, label(null))
+        val unknown = label("/data/user/0/private.db write").orEmpty()
+        assertFalse(unknown, unknown.contains("/data/") || unknown.contains("private.db"))
     }
 
     private fun snapshot(
