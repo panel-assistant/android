@@ -9,7 +9,7 @@ import java.util.Random
  * A failure prints the shortest sequence that still breaks the same rule, ready to be copied into a test of its own.
  *
  * The seeds are fixed, so an ordinary run is the same every time. For a deeper one, set the environment
- * variable `SEQUENCES` and give Gradle `--rerun`.
+ * variable `SEQUENCES` and give Gradle `--rerun`. Up to 20,000 is known to be clean.
  */
 class AutoSleepSequenceTest {
     @Test fun touchOnly() = explore(Watching.TOUCH_ONLY)

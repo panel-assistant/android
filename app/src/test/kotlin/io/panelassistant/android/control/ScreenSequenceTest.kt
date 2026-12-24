@@ -11,7 +11,8 @@ import org.junit.Test
  * into a test of its own.
  *
  * The seeds are fixed, so an ordinary run is the same every time. For a deeper one, set the environment variable
- * `SEQUENCES` and give Gradle `--rerun`.
+ * `SEQUENCES` and give Gradle `--rerun`. Up to 20,000 is known to be clean. Far beyond that, rare failures turn up that
+ * nobody has judged yet: each may be a fault of the app or of the model.
  */
 class ScreenSequenceTest {
     @Test fun daemonBlPower() = explore(ScreenOff.DAEMON_BLPOWER)

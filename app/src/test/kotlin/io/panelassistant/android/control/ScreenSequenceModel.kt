@@ -100,6 +100,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
     /** The vendor's panel woke with Android or with something broken, at one of several fair levels. */
     private var wokeAtOpenLevel = false
     private var asleepSinceStart = false
+    private var darkAtStart = false
     /** The vendor's panel woke from Android's own sleep and has kept its touch window since. */
     private var touchKept = false
     /** An off by Auto-sleep was refused and left the panel at its lowest level, and nobody has come since. */
@@ -116,6 +117,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
 
     override fun check(phase: Phase, step: Step, before: Seen, after: Seen, result: StepResult): Broken? {
         val m = Moment(step, before, after, result)
+        if (Happening.AppKilled in result.during && (!before.lit || !after.lit)) darkAtStart = true
         if (met == null) met = knownFault(m)?.takeIf { it in excused }
         if (met != null) return null
         val sure = m.calm && calmFor >= CHECK_S
@@ -128,6 +130,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         noteDimming(m)
         learn(m, sure)
         val broken = if (sure) whenAllWorks(m) else null
+        if (after.dashboardRuns) darkAtStart = false
         if (after.lit && after.touch == TouchDoes.REACHES_DASHBOARD) touchKept = false
         return broken
     }
@@ -146,18 +149,20 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val after = m.after
         val helperFails = after.conditions.helper != Helper.WORKS
         // A first off gets there only by a lost answer or by something that lands in the middle of it.
-        val mayFall = !before.lit || after.conditions.helper == Helper.LOSES_REPLY || !m.clear
-        val lowered = after.setting <= lowest() && (!before.lit || after.setting < before.setting)
+        val lostAnswer = after.conditions.helper == Helper.LOSES_REPLY || after.conditions.root == Root.LOSES_REPLY
+        val mayFall = !before.lit || lostAnswer || !m.clear
+        val lowered = after.setting <= lowest() && (!before.lit || lostAnswer || after.setting < before.setting)
         val offFellToLevel = m.turnsOff && !after.lit && mayFall &&
             (lowered || (helperFails && (Happening.Touch in m.others || !after.conditions.settingsWritable)))
+        val unproven = helperFails && after.conditions.helper != Helper.REFUSES_WRITES
         val vendorSilent = after.conditions.vendor == Vendor.REFUSES || after.conditions.vendor == Vendor.LOSES_REPLY
         return when {
             vendorRoute() && after.lit && !after.dashboardRuns && (m.turnsOff || vendorSilent) -> KnownFault.REFUSED_VENDOR_OFF_COUNTS_AS_DONE
             powersBacklight() && (offFellToLevel || m.turnsOff && m.refused && !after.lit) -> KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT
-            powersBacklight() && helperFails && !m.turnsOff && !m.kills() && dead(after) &&
+            powersBacklight() && unproven && !m.turnsOff && !m.kills() && dead(after) &&
                 before.touch == TouchDoes.WAKES_THROUGH_APP -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
-            powersBacklight() && helperFails && m.turnsOn && !m.refused && !after.lit -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
-            powersBacklight() && m.turnsOn && !m.refused && after.lit && !after.dashboardRuns ->
+            powersBacklight() && unproven && m.turnsOn && !m.refused && !after.lit -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
+            powersBacklight() && darkAtStart && m.turnsOn && !m.refused && after.lit && !after.dashboardRuns ->
                 KnownFault.FAILED_TAKEOVER_FREEZES_DASHBOARD
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
@@ -271,7 +276,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         })
         dimmedByAutoSleep = m.clear && if (step == Step.AutoOff) {
             m.result.accepted != true && m.before.lit && !mayBeOff && !atFloor && m.before.touch == TouchDoes.REACHES_DASHBOARD &&
-                m.after.lit && m.after.level <= lowest()
+                m.before.setting > lowest() && m.after.lit && m.after.level <= lowest()
         } else dimmedByAutoSleep && leavesIt
     }
 
@@ -743,7 +748,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             vendorRoute() -> c.vendor == Vendor.WORKS
             powersBacklight() -> c.helper == Helper.WORKS
             // Open: without the helper, the level already set must be written again, and not every panel acts on that.
-            offLightsUntilPass() -> c.helper == Helper.WORKS
+            offLightsUntilPass() -> c.helper == Helper.WORKS || traits.backlightFollowsSetting && seen.setting == 0
             else -> traits.backlightFollowsSetting || c.helper == Helper.WORKS
         }
         // Open: what happens to an off when the app loses the right to show its touch window.
