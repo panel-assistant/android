@@ -173,7 +173,7 @@
             android:label="@string/admin_launcher_activity_label"
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.launcher"
-            android:theme="@style/Theme.AppCompat.DayNight">
+            android:theme="@style/HomeScreen">
             <!-- Selectable / last-resort HOME. Companion remains the default home app. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
