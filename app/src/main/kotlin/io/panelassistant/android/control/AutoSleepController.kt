@@ -721,7 +721,7 @@ internal class AutoSleepController private constructor(
         if (policy == null) {
             policy = newPolicy(
                 setOf(LOCAL_SOURCE), AutoSleepPolicyConfig(
-                    fixedLeaseMs = configured.touchDelaySeconds.coerceIn(5, 86_400) * 1_000L,
+                    fixedLeaseMs = configured.touchDelaySeconds * 1_000L,
                     qualifiedProximityExtensionMs = 0L,
                 ),
             )

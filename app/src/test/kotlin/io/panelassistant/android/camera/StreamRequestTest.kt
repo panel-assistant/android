@@ -38,8 +38,8 @@ class StreamRequestTest {
         // Not an operator ceiling — the range the encoder and the product support. A URL cannot leave it.
         val absurd = StreamRequest(fps = 9_000, kbps = 9_000_000)
             .bind(CameraResolution.P720, defaultFps = 15, defaultKbps = 2_000)
-        assertEquals(StreamRequest.MAX_FPS, absurd.fps)
-        assertEquals(StreamRequest.MAX_KBPS, absurd.kbps)
+        assertEquals(30, absurd.fps)
+        assertEquals(8_000, absurd.kbps)
     }
 
     @Test fun unrecognisedParametersAndUnparsableValuesAreIgnored() {
@@ -52,8 +52,8 @@ class StreamRequestTest {
 
     @Test fun theFloorsHoldEvenWhenTheUrlAsksForNothingUsable() {
         val bound = StreamRequest(fps = 0, kbps = 1).bind(CameraResolution.P480, defaultFps = 15, defaultKbps = 2_000)
-        assertEquals(StreamRequest.MIN_FPS, bound.fps)
-        assertEquals(StreamRequest.MIN_KBPS, bound.kbps)
+        assertEquals(1, bound.fps)
+        assertEquals(250, bound.kbps)
         assertEquals(StreamBinding(fps = 1, kbps = 250), bound.binding)
     }
 
