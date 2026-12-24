@@ -429,7 +429,19 @@ internal class DashboardStatusScreens(
         showV2CompatibilityScreen(activity.getString(title), activity.getString(detail), null, AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(hero), activity.getString(line))
     }
 
-    fun showV2CompatibilityScreen(
+    /** No home dashboard to open yet: say so, unless a launch still has its loading screen up.
+     *
+     *  Not a renderer CHECKING: compatibility already admitted this renderer, and recording CHECKING here
+     *  outlived the dashboard it loaded (status `checking` while rendered, after every launch-cache miss). */
+    fun showFindingDashboard() {
+        if (host.root is DashboardLoadingScreen) return
+        showV2CompatibilityScreen(
+            activity.getString(R.string.selecting_ha_dashboard), activity.getString(R.string.selecting_ha_dashboard_detail), null,
+            AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(R.string.notice_hero_finding_dashboards), activity.getString(R.string.notice_line_ha_dashboard),
+        )
+    }
+
+    private fun showV2CompatibilityScreen(
         title: String,
         detail: String,
         retryLabel: String?,
@@ -519,6 +531,12 @@ internal class DashboardStatusScreens(
             blocked.detail,
         )
 
+    /** Retry behind a page that stays on screen, as a blocked screen for [outcome] would. */
+    fun retryQuietly(outcome: AdmissionOutcome, @StringRes title: Int) {
+        cancelAdmissionAutoRetry()
+        admissionRetryPolicy.nextDelayMs(admissionRetryClass(outcome))?.let { armAdmissionAutoRetry(it, activity.getString(title)) }
+    }
+
     /** Disarm the admission auto-retry and its countdown. Every function that replaces the activity's
      *  content view MUST call this first: the timer belongs to the blocked screen that armed it, and a
      *  survivor firing under a healthy dashboard would tear that dashboard down to re-probe. */
@@ -529,7 +547,7 @@ internal class DashboardStatusScreens(
         main.removeCallbacks(admissionCountdownTick)
     }
 
-    fun armAdmissionAutoRetry(delayMs: Long, title: String) {
+    private fun armAdmissionAutoRetry(delayMs: Long, title: String?) {
         main.postDelayed(admissionRetry, delayMs)
         applyAdmissionPaint(admissionCountdown.arm(delayMs))
         Log.i(TAG, "admission auto-retry armed in ${delayMs}ms ($title)")

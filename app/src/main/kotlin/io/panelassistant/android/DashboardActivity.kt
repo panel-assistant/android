@@ -49,8 +49,6 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.dashboard.InjectionScript
-import io.panelassistant.android.dashboard.EntityLearningProtocol
-import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.RendererEntityHold
@@ -58,7 +56,6 @@ import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
 import io.panelassistant.android.gesture.PanelGestureDispatcher
 import io.panelassistant.android.gesture.PanelGestureRuntime
 import io.panelassistant.android.gesture.PanelGestures
-import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.logship.DashboardConsoleLog
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
@@ -187,7 +184,7 @@ class DashboardActivity private constructor(
     }
 
     private fun updateSubstituteChip() {
-        val owned = homeDashboardResolution?.takeIf { it.owner == homeDashboardOwner(activityConfig) }
+        val owned = home.held(activityConfig)
         substituteChip?.update(owned?.owner?.configuredPath.orEmpty(), owned?.resolution)
     }
     // The colour-scheme policy baked into the live WebView's document-start script. Document-start
@@ -268,8 +265,8 @@ class DashboardActivity private constructor(
         }
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
-        override fun onNavigateCompleted(path: String, success: Boolean) = onBusNavigateCompleted(path, success)
-        override fun onNavigateChosen(path: String) = onBridgeNavigateChosen()
+        override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
+        override fun onNavigateChosen(path: String) = home.linkFollowed()
     }, observerFactory = createObserverFactory())
 
     private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
@@ -456,17 +453,6 @@ class DashboardActivity private constructor(
     private var compatibilityJob: Job? = null
     private var compatibilityCheckingOwner: DashboardV2CompatibilityOwner? = null
     private var compatibilityReadyUrl: String? = null
-    private var homeDashboardJob: Job? = null
-    private var homeDashboardCheckingOwner: HomeDashboardResolutionOwner? = null
-    private var homeDashboardResolution: OwnedHomeDashboardResolution? = null
-    // Deliberate-navigation generation (see noteDeliberateDashboardNavigation) and the generation at
-    // which the provisional cached page was chosen; correction applies only while they still match.
-    private var dashboardNavigationEpoch = 0L
-    private var provisionalHomeDashboardEpoch: Long? = null
-    // Full dashboard route the app itself last aimed the page at. Frontend-observed navigation away
-    // from it is the user moving, and outranks a pending cache correction.
-    private var appNavigatedDashboardRoute: String? = null
-    private val homeDashboardAttempts = HomeDashboardResolutionAttemptGate()
     private val admissionRetryPolicy = AdmissionRetryPolicy()
     private val statusScreens = createStatusScreens { tick, delay -> main.postDelayed(tick, delay) }
     /**
@@ -488,7 +474,7 @@ class DashboardActivity private constructor(
             // A provisional cached dashboard is already rendering: retry the live resolution behind it
             // without invalidating what the user is watching. Everything else keeps the original
             // clear-and-rebuild retry.
-            if (homeDashboardResolution?.confirmed == false) {
+            if (home.provisional) {
                 buildAndLoad(activityConfig)
             } else {
                 retryAdmission(resetBackoff = false)
@@ -500,6 +486,19 @@ class DashboardActivity private constructor(
             if (page.authLatched) renderAuthLatchPage() else if (page.reconnecting) reissueReconnecting()
         }
     }, screenAwake = { pacer.screenAwake }, postWaiting = post)
+    private val home: DashboardHome = createHome()
+
+    private fun createHome(): DashboardHome = DashboardHome(main, activityScope, page, statusScreens, bridge, admissionRetryPolicy, object : DashboardHome.Host {
+        override fun build(config: Config, path: String) = buildCompatibleAndLoad(config, path)
+        override fun loadAfresh() = loadHomeDashboard()
+        override fun block(title: Int, detail: Int, outcome: AdmissionOutcome) = showDashboardBlocked(getString(title), getString(detail), outcome)
+        override fun homeKnown(config: Config) {
+            updateSubstituteChip()
+            // The home is known now: where the page goes home is the configured one.
+            embodiment.reconciled(mapOf("home_dashboard" to rendererShownValue(config, "home_dashboard")), connected = page.connected)
+            publishPendingSettings()
+        }
+    }, readConfig = { activityConfig }, screenAwake = { pacer.screenAwake })
     private val entityGate = createEntityGate()
 
     private fun createEntityGate() = DashboardEntityGate(this, main, activityScope, statusScreens, page, object : DashboardEntityGate.Host {
@@ -517,13 +516,6 @@ class DashboardActivity private constructor(
     // successful connect. Transient failures (HA down) never count toward the latch.
     private var authInvalids = 0
     private var refreshRejects = 0
-    // Idle return-to-home: after N minutes with no touch (configurable, 0 = off), navigate the frontend
-    // back to the home dashboard via the bus — cheaper than a reload, bounds history growth from casual
-    // navigation, and snaps a wandering kiosk back where it belongs.
-    private var lastTouchAt = 0L
-    private val idleCheck = Runnable { onIdleCheck() }
-    private val idleUnresolvedNotice = DashboardIdleReturnPolicy.UnresolvedNotice()
-    private val idleReturnLatch = DashboardIdleReturnPolicy.ReturnLatch()
     /** When the reconnecting cover first went up, for its "unreachable for" hero; 0 while it is down. */
     private var reconnectingSinceMs = 0L
     // The cover over the WebView: up only while the phase is reconnecting or latched (see [onPhase]).
@@ -699,8 +691,7 @@ class DashboardActivity private constructor(
         BuiltinDashboard.setHaLifecycleListener(haLifecycleListener)
         pacer.start()
         val networkAvailable = registerNetworkCallback()
-        lastTouchAt = SystemClock.elapsedRealtime()
-        main.postDelayed(idleCheck, IDLE_CHECK_MS)
+        home.startIdleReturn()
         if (networkAvailable) buildAndLoad(config) else statusScreens.showWaitingForNetwork()
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
             resumeOwnsAdmissionVisibility(android.os.Build.VERSION.SDK_INT)) {
@@ -711,7 +702,7 @@ class DashboardActivity private constructor(
 
     /** Any touch (the WebView consumes them, but the activity sees them first) resets the idle clock. */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
-        lastTouchAt = SystemClock.elapsedRealtime()
+        home.touched()
         if (ev?.actionMasked == MotionEvent.ACTION_DOWN) {
             PanelTouchObserver.shared(this).noteActivityTouch()
             BuiltinDashboard.noteTouch()
@@ -723,7 +714,7 @@ class DashboardActivity private constructor(
         if (countedInHomeTask) BuiltinDashboard.homeTaskActivityDestroyed()
         page.destroyed = true
         compatibilityAttempts.invalidate()
-        homeDashboardAttempts.invalidate()
+        home.close()
         activityScope.cancel()
         statusScreens.stopSignInAddressWatch()
         if (::activityConfig.isInitialized) activityConfig.unregisterChangeListener(rendererPowerListener)
@@ -933,7 +924,7 @@ class DashboardActivity private constructor(
             signedIn = page.signInShown,
             embodied = RendererConfiguration(
                 admittedUrl = compatibilityReadyUrl,
-                homeOwner = homeDashboardResolution?.owner ?: homeDashboardCheckingOwner,
+                homeOwner = home.owner,
                 authOwner = builtAuthOwner,
                 filter = entityGate.preparedSignature.takeIf { dashboardBuilt },
                 theme = dashboardThemeSignature.takeIf { dashboardBuilt },
@@ -942,7 +933,7 @@ class DashboardActivity private constructor(
             ),
             wanted = RendererConfiguration(
                 admittedUrl = normalizedUrl,
-                homeOwner = homeDashboardOwner(config),
+                homeOwner = config.homeDashboardOwner(),
                 authOwner = config.haAuthSnapshot().stableOwner(),
                 filter = prepared.signature,
                 theme = config.dashboardThemeEffective,
@@ -953,11 +944,11 @@ class DashboardActivity private constructor(
         routeChangePending = false
         // The page does not embody its home dashboard, only where it goes next: a change to it alone resolves
         // the new home behind the connected page rather than rebuilding behind a status screen.
-        val shownHome = homeDashboardResolution?.resolution?.path?.takeIf {
+        val shownHome = home.lastPath?.takeIf {
             intent == null && page.phase == RendererPhase.CONNECTED && causes == listOf(RendererRebuildCause.HOME_DASHBOARD)
         }
         if (shownHome != null) {
-            resolveHomeBehindPage(config, shownHome)
+            home.resolveBehindPage(config, shownHome)
         } else if (causes.isNotEmpty()) {
             rebuildFor(causes, config, prepared, reconciling = intent == null)
             return
@@ -998,7 +989,7 @@ class DashboardActivity private constructor(
         val w = page.surface
         val healthy = w != null && page.phase == RendererPhase.CONNECTED
         // A press clears earlier navigation, so a queued path is newer and takes precedence over home.
-        val busTarget = if (reloadTake == true && healthy) nav ?: resolvedHomeDashboard(config) else null
+        val busTarget = if (reloadTake == true && healthy) nav ?: home.path(config) else null
         val reload = reloadTake != null && busTarget == null
         if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         if (healthy && !reload) bridge.updateKioskPreference(config.dashboardNativeKiosk)
@@ -1010,7 +1001,7 @@ class DashboardActivity private constructor(
         }
         if (busTarget != null) {
             Log.i(TAG, "dashboard button -> /$busTarget (bus)")
-            sendBusNavigate(busTarget, replace = false)
+            home.navigate(busTarget, replace = false)
             return
         }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do
@@ -1019,7 +1010,7 @@ class DashboardActivity private constructor(
             // page load — the JS bundle + websocket stay live. It adds a history entry, so a voice Back
             // returns to the page it left.
             Log.i(TAG, "navigate -> /$nav (bus)")
-            sendBusNavigate(nav, replace = false)
+            home.navigate(nav, replace = false)
             return
         }
         // A plain return to the foreground (the kiosk and watchdog return loops, HOME) is not consent. It
@@ -1042,11 +1033,10 @@ class DashboardActivity private constructor(
         // no-op on HA). The write must precede loadUrl: localStorage is synchronous and origin-scoped,
         // so the reloaded frontend boots straight into the new scheme.
         w.asWebView?.let { applyDashboardForceDark(it, DashboardTheme.forcedDark(config.dashboardThemeEffective)) }
-        val targetPath = nav ?: resolvedHomeDashboard(config)
+        val targetPath = nav ?: home.path(config)
             ?: return readmitForHomeDashboard(if (reload) "reload" else "relaunch")
         val url = ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, targetPath)
-        noteDeliberateDashboardNavigation(targetPath)
-        noteAppNavigationTarget(targetPath)
+        home.sentTo(targetPath)
         val generation = page.generation
         // Same suppression as the seed in createWebView: while Dark/Light owns the `dark` field, a
         // dark_mode toggle must not write it as well. The policy's own document-start script re-applies
@@ -1068,23 +1058,6 @@ class DashboardActivity private constructor(
             w.loadUrl(url)
         }
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
-    }
-
-    /**
-     * The home dashboard changed under a connected page that shows [shown]: resolve the new one behind it, as
-     * watchdog recovery does. The page stays until the answer lands; a different answer moves it over the
-     * bus, a transient list failure retries quietly behind it, and a later change supersedes this one.
-     */
-    private fun resolveHomeBehindPage(config: Config, shown: String) {
-        Log.i(TAG, "home dashboard changed — resolving it behind the connected page")
-        invalidateHomeDashboardResolution()
-        homeDashboardResolution = OwnedHomeDashboardResolution(
-            homeDashboardOwner(config),
-            EntityLearningProtocol.HomeDashboardResolution(shown, EntityLearningProtocol.HomeDashboardSource.CACHED),
-            confirmed = false,
-        )
-        provisionalHomeDashboardEpoch = dashboardNavigationEpoch
-        resolveHomeDashboardAndLoad(config)
     }
 
     private fun rememberAssistAnswer() {
@@ -1149,7 +1122,7 @@ class DashboardActivity private constructor(
             compatibilityReadyUrl = null
             compatibilityAttempts.invalidate()
         }
-        if (causes.any { it.resolveHome }) invalidateHomeDashboardResolution()
+        if (causes.any { it.resolveHome }) home.invalidate()
         if (explicitReload || explicitNavigate || causes.any { it.consent }) consentToRetry(causes.first().name.lowercase())
         // The credential this rebuild re-admits with is the one the renderer now answers for, built or not:
         // a refused re-admission otherwise re-fired the change on every later trigger, replaying the
@@ -1182,7 +1155,7 @@ class DashboardActivity private constructor(
             statusScreens.screenChanged(awake)
             (loadingScreen ?: root as? DashboardLoadingScreen)?.screenChanged(awake)
         }
-        override fun woke() { lastTouchAt = SystemClock.elapsedRealtime() }
+        override fun woke() = home.touched()
         override fun handshakeTimedOut(): Boolean = bridge.handshakeTimedOut()
         override fun blockHandshakeMissed() {
             showDashboardBlocked(
@@ -1217,9 +1190,8 @@ class DashboardActivity private constructor(
         val config = activityConfig
         // The resolution the page is showing, if it still belongs to the current credential and path. It
         // goes back to provisional, so the resolution below refreshes it live instead of reusing it.
-        val resolved = homeDashboardResolution
-            ?.takeIf { it.owner == homeDashboardOwner(config) && it.resolution.path != null }
-        val recreate = step == HandshakeRecoveryStep.RECREATE_WEBVIEW || resolved == null || page.surface == null
+        val resolved = home.demote(config)
+        val recreate = step == HandshakeRecoveryStep.RECREATE_WEBVIEW || !resolved || page.surface == null
         Log.w(
             TAG,
             "frontend handshake watchdog fired (miss $misses) — " +
@@ -1227,18 +1199,14 @@ class DashboardActivity private constructor(
         )
         // Same reason as the reload: this load now owns recovery.
         pacer.wakeMediaRecovery.invalidate()
-        resolved?.let { homeDashboardResolution = it.copy(confirmed = false) }
         if (recreate) {
             teardownWeb()
             buildAndLoad(config)
         } else {
-            loadCorrectedHomeDashboard()
+            loadHomeDashboard()
             // A failed bus rotation already replaced the page with a blocked screen; resolving now would
             // build a renderer over it.
-            if (page.surface != null) {
-                provisionalHomeDashboardEpoch = dashboardNavigationEpoch
-                resolveHomeDashboardAndLoad(config)
-            }
+            if (page.surface != null) home.resolveBehindLoad(config)
         }
         // No renderer means a native screen took over and owns its own recovery.
         if (page.surface == null) return
@@ -1434,8 +1402,8 @@ class DashboardActivity private constructor(
             val waitMs = statusScreens.endNetworkWait()
             Log.i(TAG, "network became available during startup after ${waitMs}ms — creating dashboard WebView")
             pacer.retryPolicy.reset()
-            if (homeDashboardCheckingOwner != null) {
-                invalidateHomeDashboardResolution(resetRetry = false)
+            if (home.asking) {
+                home.invalidate(resetRetry = false)
             }
             buildAndLoad(activityConfig)
             if (!pacer.screenAwake) pacer.scheduleDarkSettle()
@@ -1472,7 +1440,7 @@ class DashboardActivity private constructor(
     /** This dashboard's own gesture primitives, run on the main thread whichever thread asks. */
     private val gesturePage = object : PanelGestureDispatcher.Page {
         override fun back() { main.post { if (!page.destroyed) goBackInHistory() } }
-        override fun defaultDashboard() { main.post { gestureNavigate(resolvedHomeDashboard(activityConfig)) } }
+        override fun defaultDashboard() { main.post { gestureNavigate(home.path(activityConfig)) } }
         override fun reload() { main.post { if (!page.destroyed) pacer.reload("gesture") } }
         override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
         override fun settings() {
@@ -1504,7 +1472,7 @@ class DashboardActivity private constructor(
             Log.i(TAG, "gesture navigation skipped — ${if (path == null) "the home dashboard is not resolved" else "the frontend is not connected"}")
             return
         }
-        sendBusNavigate(path, replace = false)
+        home.navigate(path, replace = false)
     }
 
     /** A voice Back: the previous page in this WebView's history, false when there is none. */
@@ -1513,8 +1481,7 @@ class DashboardActivity private constructor(
         val history = w.history()
         val urls = history.urls
         val steps = BuiltinDashboard.previousPageSteps(urls, history.currentIndex) ?: return false
-        noteDeliberateDashboardNavigation()
-        idleReturnLatch.otherNavigation()
+        home.wentBack()
         // From the page, not goBackOrForward: Chromium skips history entries a page added without a
         // user gesture when the embedder goes back, which is every entry a Home Assistant navigate adds.
         w.evaluate("history.go(-$steps)", null)
@@ -1523,91 +1490,6 @@ class DashboardActivity private constructor(
 
     private fun <T> onMain(block: () -> T): T? = BuiltinDashboard.callWithin({ main.post(it) }, 2_000) {
         runCatching(block).onFailure { Log.w(TAG, "main-thread dashboard operation failed", it) }.getOrNull()
-    }
-
-    private fun onBusNavigateCompleted(path: String, success: Boolean) = idleReturnLatch.completed(path, success)
-
-    private fun onPageHistory(url: String) = idleReturnLatch.pageAt(url)
-
-    /** Like every chosen navigation ([sendBusNavigate]), a notification card's link ends an idle return's hold. */
-    private fun onBridgeNavigateChosen() = idleReturnLatch.otherNavigation()
-
-    private fun sendBusNavigate(path: String, replace: Boolean = true, idleReturn: Boolean = false) {
-        if (!idleReturn) idleReturnLatch.otherNavigation()
-        noteDeliberateDashboardNavigation(path)
-        noteAppNavigationTarget(path)
-        bridge.navigate(path, replace)
-    }
-
-    /** Every navigation that CHOOSES a target — bus navigates (user, Home Assistant, idle return, correction),
-     *  full loads of a chosen URL, and navigation observed inside the frontend itself — bumps this.
-     *  Mechanical reloads of the same target do not, and neither does going to [target] while it is the
-     *  provisional home the pending correction will replace (an idle return or reload right after a home
-     *  dashboard change): that chooses nothing new. The async cache correction compares against it
-     *  so it can never overwrite a navigation that arrived after the provisional page was chosen. */
-    private fun noteDeliberateDashboardNavigation(target: String? = null) {
-        val provisional = homeDashboardResolution?.takeIf { !it.confirmed && provisionalHomeDashboardEpoch != null }
-            ?.resolution?.path
-        if (target != null && provisional != null && normalizeDashboardTarget(target) == normalizeDashboardTarget(provisional)) return
-        dashboardNavigationEpoch++
-    }
-
-    /** Record what the app itself last aimed the page at, so frontend-observed navigation to the
-     *  SAME dashboard (our own load echoing back, or a redirect within it) is not mistaken for the
-     *  user going somewhere else. */
-    private fun noteAppNavigationTarget(path: String) {
-        appNavigatedDashboardRoute = path
-    }
-
-    /** True when a frontend-observed location names a different dashboard from the one the app last
-     *  aimed at — i.e. genuine user/SPA navigation away from it. An unparseable or same-root
-     *  location is deliberately NOT treated as foreign: over-counting would cancel legitimate
-     *  corrections, and the correction is a convenience while being pulled off a page is not. */
-    private fun observedDashboardNavigationIsForeign(url: String): Boolean {
-        val observed = runCatching { android.net.Uri.parse(url).path }.getOrNull() ?: return false
-        val claimed = appNavigatedDashboardRoute ?: return false
-        // Once the frontend has connected, the page belongs to the user: ANY route change is their
-        // choice, including a view change inside the same dashboard (/alpha -> /alpha/view-2),
-        // which a root-only comparison silently allowed a delayed correction to overrule. Before the
-        // first connection the page is still OUR load settling — the frontend normalising to a
-        // default view, or a server redirect — so only a different dashboard root counts, otherwise
-        // every launch would cancel its own correction.
-        val foreign = if (page.connected) {
-            HomeDashboardLaunchCache.sameDashboardRoute(observed, claimed).not()
-        } else {
-            io.panelassistant.android.util.DashboardPath.let { it.firstSegment(observed) != it.firstSegment(claimed) }
-        }
-        if (foreign) appNavigatedDashboardRoute = observed
-        return foreign
-    }
-
-    /** Idle return-to-home (opt-in): after the configured minutes with no touch, swap the frontend back
-     *  to the home dashboard — a bus navigate with replace, so it's instant and keeps history flat. */
-    private fun onIdleCheck() {
-        if (!page.held) return
-        main.postDelayed(idleCheck, IDLE_CHECK_MS)
-        if (!pacer.screenAwake || !page.connected || page.authLatched) return
-        val config = activityConfig
-        val minutes = config.dashboardIdleReturnMin
-        val current = runCatching { android.net.Uri.parse(page.surface?.getUrl()) }.getOrNull()
-        val tick = DashboardIdleReturnPolicy.tick(
-            minutes = minutes,
-            idleMs = SystemClock.elapsedRealtime() - lastTouchAt,
-            homeDashboard = { resolvedHomeDashboard(config) },
-        ) { home ->
-            DashboardIdleReturnPolicy.target(
-                currentPath = current?.path.orEmpty(),
-                currentQuery = current?.encodedQuery,
-                currentFragment = current?.fragment,
-                homeDashboard = home,
-            )
-        }
-        if (idleUnresolvedNotice.shouldLog(tick)) {
-            Log.w(TAG, "idle ${minutes}min — home dashboard not resolved yet; idle return waits for it")
-        }
-        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnLatch.admit(tick, page.surface?.getUrl().orEmpty())) return
-        Log.i(TAG, "idle ${minutes}min — returning to home dashboard (/${tick.target})")
-        sendBusNavigate(tick.target, idleReturn = true)
     }
 
     /** Register once and return whether Android already has a default network. When false, onCreate
@@ -1643,15 +1525,15 @@ class DashboardActivity private constructor(
         val config = activityConfig
         val fresh = page.shown.needsFreshLoad(config.haEffectiveUrl, page.reconnecting, dashboardRenderer = !page.signInShown)
         // Only a fresh load needs the home dashboard; unresolved, admission loads it instead.
-        val home = if (fresh) {
-            resolvedHomeDashboard(config) ?: run {
+        val homePath = if (fresh) {
+            home.path(config) ?: run {
                 readmitForHomeDashboard("reload over the reconnecting page")
                 return false
             }
         } else null
         if (!rotateBusDocument(w, config, page.generation)) return false
-        if (home != null) {
-            val target = currentUrl(config, home)
+        if (homePath != null) {
+            val target = currentUrl(config, homePath)
             bridge.expectPageStart(target)
             w.loadUrl(target)
         } else {
@@ -1704,14 +1586,11 @@ class DashboardActivity private constructor(
 
     /** The URL to show: a pending navigate path (consumed — one-shot, so crash rebuilds and
      *  interstitial recoveries return to home rather than replaying a stale navigate), else the
-     *  resolved [home] dashboard. */
-    private fun currentUrl(config: Config, home: String): String = ExternalAuthProtocol.dashboardUrl(
+     *  resolved home dashboard [homePath]. */
+    private fun currentUrl(config: Config, homePath: String): String = ExternalAuthProtocol.dashboardUrl(
         config.haEffectiveUrl,
-        BuiltinDashboard.consumeNavPath() ?: home,
+        BuiltinDashboard.consumeNavPath() ?: homePath,
     )
-
-    private fun resolvedHomeDashboard(config: Config): String? =
-        ownedHomeDashboardPath(homeDashboardResolution, homeDashboardOwner(config))
 
     /** A load of the home dashboard was asked for while none is resolved for the current owner: hand the
      *  panel back to admission, which resolves it (launch cache first, then live) and loads home itself.
@@ -1911,7 +1790,7 @@ class DashboardActivity private constructor(
             return
         }
         if (compatibilityReadyUrl == url) {
-            resolveHomeDashboardAndLoad(config)
+            home.resolve(config)
             return
         }
         if (compatibilityCheckingOwner == owner && compatibilityJob?.isActive == true) return
@@ -2117,22 +1996,6 @@ class DashboardActivity private constructor(
             routeEpoch = config.haRouteEpoch(),
         )
 
-    private fun homeDashboardOwner(config: Config): HomeDashboardResolutionOwner =
-        HomeDashboardResolutionOwner(
-            authOwner = config.haAuthSnapshot().stableOwner(),
-            configuredPath = config.homeDashboard.trim(),
-        )
-
-    private fun invalidateHomeDashboardResolution(resetRetry: Boolean = true) {
-        homeDashboardJob?.cancel()
-        homeDashboardJob = null
-        homeDashboardCheckingOwner = null
-        homeDashboardResolution = null
-        provisionalHomeDashboardEpoch = null
-        homeDashboardAttempts.invalidate()
-        if (resetRetry) admissionRetryPolicy.reset()
-    }
-
     /** The one admission retry sequence — the automatic timer and the manual Retry button both run
      *  exactly this, so the two recovery paths cannot diverge. Only the button passes [resetBackoff]: a
      *  person asking again is also the consent to put a refused login to Home Assistant once more, which
@@ -2140,7 +2003,7 @@ class DashboardActivity private constructor(
     private fun retryAdmission(resetBackoff: Boolean) {
         if (!page.held) return
         if (resetBackoff) HaCredentialManager.forgetRefusal()
-        invalidateHomeDashboardResolution(resetRetry = resetBackoff)
+        home.invalidate(resetRetry = resetBackoff)
         compatibilityCheckingOwner = null
         compatibilityReadyUrl = null
         compatibilityAttempts.invalidate()
@@ -2158,7 +2021,6 @@ class DashboardActivity private constructor(
         if (visible) ServiceVoiceAudio.notifyActivityForeground()
     }
 
-    /** Resolve before WebView creation; entity learning may be disabled or may never have scanned. */
     /** A dashboard- or bridge-phase block replaces the admission verdict with BLOCKED, so the compatibility pass
      *  that admitted this URL no longer stands: a later rebuild must re-admit (recording ADMITTED again)
      *  rather than reuse it, or status keeps naming the block over a dashboard that rendered. */
@@ -2167,238 +2029,17 @@ class DashboardActivity private constructor(
         statusScreens.showBlockedAdmissionScreen(title, detail, outcome)
     }
 
-    private fun resolveHomeDashboardAndLoad(config: Config) {
-        val owner = homeDashboardOwner(config)
-        val owned = homeDashboardResolution?.takeIf { it.owner == owner && config.canOpenCentralAutoHome(it.resolution.path) }
-        if (owned == null && homeDashboardResolution?.owner == owner) homeDashboardResolution = null
-        fun cachedPath() = config.cachedHomeDashboardLaunchPath()?.takeIf { config.canOpenCentralAutoHome(it) }
-        if (owned != null && owned.confirmed) {
-            val path = owned.resolution.path
-            if (path == null) {
-                showDashboardBlocked(
-                    getString(R.string.no_dashboard_title),
-                    getString(R.string.no_dashboard_detail),
-                    AdmissionOutcome.NO_LEGAL_DASHBOARD,
-                )
-            } else {
-                buildCompatibleAndLoad(config, path)
-            }
-            return
-        }
-        // Launch accelerator, no-renderer branch. This is the ordinary cold-start route — a fresh
-        // process (and a genuine activity recreation, which brings a new instance with no page)
-        // arrives here, not at the still-held-renderer branch below. It also carries every rebuild
-        // that tore the renderer down first, which is why it comes BEFORE the in-flight-job early
-        // return: a renderer crash while the authenticated resolution is running would otherwise
-        // leave the panel blank until that resolution finishes or fails, defeating the immediate
-        // cached fallback at the one moment it is most needed.
-        if (page.surface == null) {
-            (owned?.resolution?.path ?: cachedPath())?.let { path ->
-                if (owned == null) {
-                    homeDashboardResolution = OwnedHomeDashboardResolution(
-                        owner,
-                        EntityLearningProtocol.HomeDashboardResolution(
-                            path, EntityLearningProtocol.HomeDashboardSource.CACHED,
-                        ),
-                        confirmed = false,
-                    )
-                }
-                Log.i(
-                    TAG,
-                    "home dashboard cache-accelerated launch path=$path renderer=none " +
-                        "(cold start or rebuild) — the authenticated resolution refreshes behind it",
-                )
-                buildCompatibleAndLoad(config, path)
-                provisionalHomeDashboardEpoch = dashboardNavigationEpoch
-            }
-        }
-        if (homeDashboardCheckingOwner == owner && homeDashboardJob?.isActive == true) return
-        homeDashboardJob?.cancel()
-        val ticket = homeDashboardAttempts.start(owner)
-        homeDashboardCheckingOwner = owner
-        // Launch accelerator, still-held-renderer branch: the last path a live resolution produced for
-        // this exact owner (endpoint + credential + configured home_dashboard) navigates immediately,
-        // and the authenticated resolution below re-runs behind the rendering page. Its answer always
-        // wins — the same path confirms the page, a different one corrects it, a confirmed empty list
-        // clears the cache.
-        //
-        // Reachable only when this activity instance still holds a renderer from an earlier load (an
-        // in-process relaunch or admission retry, where no teardown intervened). The branch above has
-        // already accelerated every launch that started with no renderer, and its provisional
-        // resolution makes `provisionalPath` non-null, so the two sites are mutually exclusive.
-        var provisionalPath = homeDashboardResolution?.takeIf { it.owner == owner && !it.confirmed }
-            ?.resolution?.path
-        if (provisionalPath == null && owned == null) {
-            cachedPath()?.let { cached ->
-                provisionalPath = cached
-                homeDashboardResolution = OwnedHomeDashboardResolution(
-                    owner,
-                    EntityLearningProtocol.HomeDashboardResolution(
-                        cached, EntityLearningProtocol.HomeDashboardSource.CACHED,
-                    ),
-                    confirmed = false,
-                )
-                Log.i(
-                    TAG,
-                    "home dashboard cache-accelerated launch path=$cached renderer=held " +
-                        "(relaunch over the renderer this activity still holds) — " +
-                        "the authenticated resolution refreshes behind it",
-                )
-                buildCompatibleAndLoad(config, cached)
-                provisionalHomeDashboardEpoch = dashboardNavigationEpoch
-            }
-        }
-        // Not a renderer CHECKING: compatibility already admitted this renderer, and recording CHECKING here
-        // outlived the dashboard it loaded (status `checking` while rendered, after every launch-cache miss).
-        if (provisionalPath == null && root !is DashboardLoadingScreen) statusScreens.showV2CompatibilityScreen(
-            getString(R.string.selecting_ha_dashboard), getString(R.string.selecting_ha_dashboard_detail), null,
-            AdmissionRetryClass.MANUAL_ONLY, null, getString(R.string.notice_hero_finding_dashboards), getString(R.string.notice_line_ha_dashboard),
-        )
-        homeDashboardJob = activityScope.launch {
-            val resolution = withContext(Dispatchers.IO) {
-                EntityLearningRuntime.resolveHomeDashboard(
-                    owner.configuredPath,
-                    stillCurrent = {
-                        page.held && homeDashboardAttempts.owns(ticket, homeDashboardOwner(activityConfig))
-                    },
-                    // Refreshing behind a rendered provisional page PROMISES a live answer, so the
-                    // process-local authority must not answer for it: a warm relaunch would
-                    // otherwise miss an account-default change, a removed dashboard or revoked
-                    // access and confirm the cached path against a stale in-process result.
-                    forceLive = provisionalPath != null || (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY &&
-                        io.panelassistant.android.util.DashboardPath.followsAccountDefault(owner.configuredPath)),
-                )
-            }
-            val currentConfig = activityConfig
-            val currentOwner = homeDashboardOwner(currentConfig)
-            if (!page.held || !homeDashboardAttempts.owns(ticket, currentOwner)) return@launch
-            homeDashboardCheckingOwner = null
-            val shownPath = homeDashboardResolution
-                ?.takeIf { it.owner == currentOwner && !it.confirmed }
-                ?.resolution?.path
-            if (resolution == null) {
-                // A transient failure neither erases the persisted cache nor tears down the page it
-                // admitted: with the provisional dashboard rendering, retry quietly behind it.
-                if (shownPath == null || page.surface == null) {
-                    showDashboardBlocked(
-                        getString(R.string.dashboard_list_unavailable),
-                        getString(R.string.dashboard_list_unavailable_detail),
-                        AdmissionOutcome.DASHBOARD_LIST_UNREADABLE,
-                    )
-                } else {
-                    statusScreens.cancelAdmissionAutoRetry()
-                    admissionRetryPolicy.nextDelayMs(
-                        admissionRetryClass(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE),
-                    )?.let { statusScreens.armAdmissionAutoRetry(it, getString(R.string.dashboard_list_unavailable)) }
-                }
-                return@launch
-            }
-            admissionRetryPolicy.reset()
-            if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) currentConfig.synchronizedTransaction {
-                io.panelassistant.android.dashboard.AutoScopeVerification.rendererResolved(currentConfig, resolution.path)
-            }
-            homeDashboardResolution = liveHomeDashboardResolution(currentOwner, resolution)
-            updateSubstituteChip()
-            val launchOwner = HomeDashboardLaunchCache.ownerFingerprint(
-                currentOwner.authOwner, currentOwner.configuredPath,
-            )
-            if (resolution.path == null) {
-                // Confirmed by a COMPLETED list read — distinct from the transient branch above: the
-                // account has no legal dashboards, so replaying the cache next launch would navigate
-                // somewhere the list just proved unreachable. The cache goes with the screen.
-                if (!currentConfig.clearHomeDashboardLaunchPathIfOwned(launchOwner)) {
-                    // The durable delete did not commit, so the stale row is still there for the next
-                    // launch (or a Retry) to replay. Reporting the settled no-dashboard state here
-                    // would claim a convergence that did not happen; keep the retry armed instead so
-                    // the invalidation is attempted again.
-                    Log.e(TAG, "home dashboard cache invalidation did not commit — retrying before settling")
-                    showDashboardBlocked(
-                        getString(R.string.no_dashboard_title),
-                        getString(R.string.no_dashboard_cache_clear_detail),
-                        AdmissionOutcome.DASHBOARD_LIST_UNREADABLE,
-                    )
-                    return@launch
-                }
-                showDashboardBlocked(
-                    getString(R.string.no_dashboard_title),
-                    getString(R.string.no_dashboard_detail),
-                    AdmissionOutcome.NO_LEGAL_DASHBOARD,
-                )
-                return@launch
-            }
-            currentConfig.setHomeDashboardLaunchPathIfOwned(launchOwner, resolution.path)
-            // The home is known now: where the page goes home is the configured one.
-            embodiment.reconciled(mapOf("home_dashboard" to rendererShownValue(currentConfig, "home_dashboard")), connected = page.connected)
-            publishPendingSettings()
-            Log.i(TAG, "home dashboard resolved source=${resolution.source} path=${resolution.path}")
-            val provisionalEpoch = provisionalHomeDashboardEpoch
-            provisionalHomeDashboardEpoch = null
-            when {
-                shownPath == null || page.surface == null -> buildCompatibleAndLoad(currentConfig, resolution.path)
-                HomeDashboardLaunchCache.refreshOutcome(shownPath, resolution) ==
-                    HomeDashboardLaunchCache.RefreshOutcome.CORRECTED -> {
-                    // A navigation chosen AFTER the provisional page (Home Assistant navigate, idle return,
-                    // pull-to-refresh target, a relaunch load) outranks the correction: the resolved
-                    // value is already stored for every later navigation, but the page the user is
-                    // looking at is not yanked back.
-                    if (dashboardNavigationEpoch != provisionalEpoch) {
-                        Log.i(
-                            TAG,
-                            "home dashboard corrected $shownPath -> ${resolution.path} in store only — newer navigation wins on screen",
-                        )
-                    } else {
-                        Log.i(TAG, "home dashboard corrected $shownPath -> ${resolution.path} (cached path superseded)")
-                        navigateAfterHomeDashboardCorrection(resolution.path)
-                    }
-                }
-                else -> Unit // CONFIRMED — the rendering page is already the resolved dashboard
-            }
-        }
-    }
-
-    /** Move an already rendering page onto the corrected home dashboard: instantly over the external
-     *  bus when the frontend is live, otherwise a fresh load of the corrected target — a mid-load or
-     *  interstitial page would otherwise finish on the superseded dashboard and stay there.
-     *
-     *  A bus navigate has no page-load events, so its completion is PROVEN, not assumed: one bounded
-     *  verification reads the page's location afterwards and, if the correction did not land (and no
-     *  newer navigation arrived meanwhile), escalates to the full corrected load, whose handshake
-     *  watchdog then owns convergence. Without this a silently dropped bus command would leave the
-     *  screen on the superseded dashboard while store and resolution both claim the corrected one. */
-    private fun navigateAfterHomeDashboardCorrection(path: String) {
-        val w = page.surface ?: return
-        if (page.connected && !page.authLatched && !page.reconnecting) {
-            sendBusNavigate(path)
-            val issuedEpoch = dashboardNavigationEpoch
-            val generation = page.generation
-            main.postDelayed(
-                {
-                    if (!page.held) return@postDelayed
-                    if (!page.current(generation, page.surface) || dashboardNavigationEpoch != issuedEpoch) return@postDelayed
-                    val currentPath = runCatching { android.net.Uri.parse(page.surface?.getUrl()).path }.getOrNull()
-                    if (!HomeDashboardLaunchCache.correctionConverged(currentPath, path)) {
-                        Log.w(TAG, "home dashboard correction unverified after bus navigate — loading the corrected target")
-                        loadCorrectedHomeDashboard()
-                    }
-                },
-                CORRECTION_VERIFY_MS,
-            )
-            return
-        }
-        loadCorrectedHomeDashboard()
-    }
-
-    /** Full-load half of the correction: the same rotate + load + watchdog route every other fresh
-     *  navigation uses, reading the corrected target through [currentUrl]. */
-    private fun loadCorrectedHomeDashboard() {
+    /** Load the home held now afresh in the page on screen, for a correction the bus could not make and for a
+     *  frontend that never answered: the same rotate + load + watchdog route every other fresh navigation uses. */
+    private fun loadHomeDashboard() {
         val w = page.surface ?: return
         val config = activityConfig
-        // Unresolved here means the owner moved after the correction; its rebuild loads the new home.
-        val home = resolvedHomeDashboard(config) ?: return
+        // Unresolved here means the credential or home setting has just changed; its rebuild loads the new home.
+        val homePath = home.path(config) ?: return
         if (!rotateBusDocument(w, config, page.generation)) return
-        noteDeliberateDashboardNavigation()
-        val target = currentUrl(config, home)
-        noteAppNavigationTarget(android.net.Uri.parse(target).path.orEmpty())
+        home.pageChosen()
+        val target = currentUrl(config, homePath)
+        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         w.loadUrl(target)
         pacer.loadStarted()
@@ -2433,7 +2074,7 @@ class DashboardActivity private constructor(
         val filterEpoch = entityGate.filterPreparationEpoch
         val generation = page.generation
         val compatibility = compatibilityOwner(config)
-        val homeOwner = homeDashboardOwner(config)
+        val homeOwner = config.homeDashboardOwner()
         val target = config.dashboardEntityTargetKey
         val navigate = BuiltinDashboard.navPath
         val instance = config.dashboardEntityInstanceKey
@@ -2442,8 +2083,8 @@ class DashboardActivity private constructor(
             createSequence == rendererCreateSequence && generation == page.generation &&
             filterEpoch == entityGate.filterPreparationEpoch &&
             compatibilityReadyUrl == compatibility.normalizedUrl &&
-            compatibility == compatibilityOwner(activityConfig) && homeOwner == homeDashboardOwner(activityConfig) &&
-            resolvedHomeDashboard(activityConfig) == homePath && activityConfig.canOpenCentralAutoHome(homePath) &&
+            compatibility == compatibilityOwner(activityConfig) && homeOwner == activityConfig.homeDashboardOwner() &&
+            home.path(activityConfig) == homePath && activityConfig.canOpenCentralAutoHome(homePath) &&
             BuiltinDashboard.navPath == navigate &&
             target == activityConfig.dashboardEntityTargetKey &&
             instance == activityConfig.dashboardEntityInstanceKey && origin == activityConfig.dashboardEntityInstanceOrigin &&
@@ -2543,7 +2184,7 @@ class DashboardActivity private constructor(
         replaceRoot(container)
         setContentView(container)
         statusScreens.clearRerender()
-        noteDeliberateDashboardNavigation()
+        home.pageChosen()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come
         // up looking calm.
@@ -2575,7 +2216,7 @@ class DashboardActivity private constructor(
         // A reload accepted after this page is chosen keeps its own relaunch.
         val observedReloads = BuiltinDashboard.reloadRequests()
         val target = currentUrl(config, homePath)
-        noteAppNavigationTarget(android.net.Uri.parse(target).path.orEmpty())
+        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         w.loadUrl(target)
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
@@ -2744,7 +2385,7 @@ class DashboardActivity private constructor(
         if (allowed && mainFrame) {
             // Ownership transfers when the navigation BEGINS. The history callback alone is too late: a
             // correction completing between the two would overwrite a navigation the user had already started.
-            if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+            home.pageWentTo(url)
             if (!rotateBusDocument(surface, config, generation)) return false
             bridge.expectPageStart(url)
             pacer.loadStarted()
@@ -2770,7 +2411,7 @@ class DashboardActivity private constructor(
         // are real navigations that were previously only claimed at doUpdateVisitedHistory,
         // leaving a window in which a delayed correction could still win; claim here too.
         // `expected == url` above already returned for echoes of app-issued loads.
-        if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+        home.pageWentTo(url)
         // Rotate only the typed document context here; both listeners were attached before the
         // first load and remain installed throughout this navigation.
         runCatching { bridge.beginDocument(surface, config, generation) }
@@ -2807,8 +2448,7 @@ class DashboardActivity private constructor(
      */
     private fun surfaceHistoryChanged(surface: DashboardSurface, generation: Long, url: String) {
         if (!page.current(generation, surface)) return
-        onPageHistory(url)
-        if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+        home.pageHistory(url)
     }
 
     /** Stop the pull-to-refresh spinner once the (main-frame) load settles, success or error, so it never
@@ -2930,8 +2570,6 @@ class DashboardActivity private constructor(
          *  setting turns on. Distinct from any other request code — this activity had none before. */
         private const val REQUEST_CAMERA_PERMISSION = 4801
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
-        private const val CORRECTION_VERIFY_MS = 10_000L        // bus correction must prove itself by then
-        private const val IDLE_CHECK_MS = 60_000L               // idle return-to-home tick
         private const val CARDS_POLL_MS = 250L
         private const val CARDS_WAIT_MS = 10_000L               // a dashboard with no cards, or fewer than before, still shows
         private const val NOT_A_DASHBOARD = -1

@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.os.SystemClock
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,15 +29,37 @@ class DashboardIdleReturnActivityTest {
 
     private fun ticks(n: Int): Long {
         val before = sent
-        repeat(n) { rig.call("onIdleCheck") }
+        repeat(n) { rig.idleCheck() }
         return sent - before
+    }
+
+    /** The clock itself: a check a minute, counted from the last touch and from a wake. */
+    @Test fun thePanelReturnsOnceItHasBeenLeftAloneLongEnough() {
+        SystemClock.beginSensorTest()
+        try {
+            val before = sent
+            rig.homeChoice.startIdleReturn()
+            SystemClock.advanceSensorTest(90_000)
+            assertEquals("a minute and a half in", 0L, sent - before)
+            rig.homeChoice.touched()
+            SystemClock.advanceSensorTest(100_000)
+            assertEquals("a touch starts it over", 0L, sent - before)
+            rig.pacer.onScreenChanged(false)
+            rig.pacer.onScreenChanged(true)
+            SystemClock.advanceSensorTest(100_000)
+            assertEquals("and so does a wake", 0L, sent - before)
+            SystemClock.advanceSensorTest(100_000)
+            assertEquals("left alone for the two minutes set", 1L, sent - before)
+        } finally {
+            SystemClock.endSensorTest()
+        }
     }
 
     /** What the frontend does with the return: it lands on the root, answers, and opens the first view. */
     private fun frontendLands() {
-        rig.call("onPageHistory", "$HA/dashboard-nspanel")
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/0")
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/0")
     }
 
     @Test fun anAnsweredReturnToADashboardRootIsSentOnce() {
@@ -48,18 +71,18 @@ class DashboardIdleReturnActivityTest {
     @Test fun anUnansweredReturnIsSentAgain() {
         // The rig has no bus session, so this navigate goes nowhere and no answer arrives.
         assertEquals(3L, ticks(3))
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", false)
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", false)
         assertEquals(1L, ticks(1))
     }
 
     @Test fun aHomeAssistantNavigateToAnotherViewWithoutATouchIsReturnedFrom() {
         ticks(1)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel")
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // Before the frontend opens the first view, Home Assistant sends the panel to another view of the
         // same dashboard: a direct child of home, which must not be taken for the first-view redirect.
-        rig.call("sendBusNavigate", "dashboard-nspanel/lights", false, false)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.homeChoice.navigate("dashboard-nspanel/lights", replace = false)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("the idle return goes home again, not holding on the other view", 1L, ticks(1))
     }
@@ -68,7 +91,7 @@ class DashboardIdleReturnActivityTest {
         // A link, Back or a notification navigate moves the page with no touch and no bus navigate.
         ticks(1)
         frontendLands()
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("the idle return goes home again", 1L, ticks(1))
     }
@@ -76,27 +99,27 @@ class DashboardIdleReturnActivityTest {
     @Test fun aPopupOpenedOnHomeAfterTheReturnIsReturnedFrom() {
         ticks(1)
         frontendLands()
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/0#popup")
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/0#popup")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/0#popup"))
         assertEquals("a popup the return did not open is cleared", 1L, ticks(1))
     }
 
     @Test fun aPopupReportedRightAfterTheRootLandingIsReturnedFrom() {
         ticks(1)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel")
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/0#popup")
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/0#popup")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/0#popup"))
         assertEquals("each due tick returns home from the popup", 3L, ticks(3))
     }
 
     @Test fun aNotificationLinkBeforeTheFirstViewOpensIsReturnedFrom() {
         ticks(1)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel")
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // A notification card's link to another view of home, before the frontend opens the first view.
-        rig.call("onBridgeNavigateChosen")
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.homeChoice.linkFollowed()
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("each due tick returns home from the linked view", 3L, ticks(3))
     }
@@ -140,12 +163,12 @@ class DashboardIdleReturnActivityTest {
 
     @Test fun aRemoteBackBeforeTheFirstViewOpensIsReturnedFrom() {
         ticks(1)
-        rig.call("onPageHistory", "$HA/dashboard-nspanel")
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
+        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // Home Assistant's back command, before the frontend opens the first view, to a view of home.
         rig.web = HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel")
         rig.call("goBackInHistory")
-        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("each due tick returns home from where Back went", 3L, ticks(3))
     }
