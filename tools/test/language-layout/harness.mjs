@@ -207,6 +207,7 @@ export function shellHtml({ s, catalogues, locale, theme, embed, active, section
 ${switcher}<div id="halifebar" class="notice" style="display:none"></div>
 <div id="hanetbar" class="notice" style="display:none"></div>
 ${notice(' id="verbar" style="display:none"', 'update', s.t('shell.new_version.installed'), '', `<a href="#" onclick="location.reload();return false">${s.t('shell.action.reload')}</a>`)}
+<div class="sr-only"><p id="halifebar-said" role="status"></p><p id="hanetbar-said" role="status"></p><p id="verbar-said" role="status"></p></div>
 ${body}
 ${extraScripts}<script src="assets/power-safety.js"></script>
 <script src="assets/buildwatch.js"></script>

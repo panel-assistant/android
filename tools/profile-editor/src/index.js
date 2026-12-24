@@ -39,13 +39,23 @@ export function create(parent, options = {}) {
   const phrases = options.phrases && typeof options.phrases === "object" && !Array.isArray(options.phrases)
     ? Object.fromEntries(Object.entries(options.phrases).filter(([, value]) => typeof value === "string"))
     : {};
+  // CodeMirror's own search, fold and panel colours do not reach readable contrast on these backgrounds. The current
+  // line's fill is translucent so that a selection still shows through it.
+  const accessible = (accent) => ({
+    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "rgba(127,153,204,.09)" },
+    ".cm-searchMatch, .cm-selectionMatch": { backgroundColor: "transparent", outline: `1px solid ${accent}` },
+    ".cm-searchMatch-selected": { backgroundColor: "transparent", outline: `2px solid ${accent}` },
+    ".cm-textfield": { borderColor: "#888" },
+    ".cm-foldPlaceholder": { color: "#595959" },
+    "&.cm-focused": { outline: `2px solid ${accent}`, outlineOffset: "-2px" },
+  });
   const darkTheme = EditorView.theme({
     "&": { backgroundColor: "#1f2329", color: "#e6edf3" },
     ".cm-content": { caretColor: "#e6edf3" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#e6edf3" },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "#264f78" },
-    ".cm-gutters": { backgroundColor: "#161b22", color: "#8b949e", borderRightColor: "#30363d" },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "#2a313c" },
+    ".cm-gutters": { backgroundColor: "#161b22", color: "#9aa4af", borderRightColor: "#30363d" },
+    ...accessible("#79c0ff"),
   }, { dark: true });
   const lightTheme = EditorView.theme({
     "&": { backgroundColor: "#ffffff", color: "#24292f" },
@@ -53,13 +63,13 @@ export function create(parent, options = {}) {
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#24292f" },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "#b6d7ff" },
     ".cm-gutters": { backgroundColor: "#f6f8fa", color: "#57606a", borderRightColor: "#d0d7de" },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "#f2f5f8" },
+    ...accessible("#0550ae"),
   });
   const darkHighlight = HighlightStyle.define([
     { tag: [tags.keyword, tags.bool, tags.null], color: "#ff7b72" },
     { tag: [tags.string, tags.regexp], color: "#a5d6ff" },
     { tag: [tags.number, tags.atom], color: "#79c0ff" },
-    { tag: [tags.comment], color: "#8b949e", fontStyle: "italic" },
+    { tag: [tags.comment], color: "#b1bac4", fontStyle: "italic" },
     { tag: [tags.propertyName, tags.variableName], color: "#d2a8ff" },
     { tag: [tags.operator, tags.punctuation], color: "#c9d1d9" },
   ]);
@@ -67,8 +77,8 @@ export function create(parent, options = {}) {
     { tag: [tags.keyword, tags.bool, tags.null], color: "#cf222e" },
     { tag: [tags.string, tags.regexp], color: "#0a3069" },
     { tag: [tags.number, tags.atom], color: "#0550ae" },
-    { tag: [tags.comment], color: "#6e7781", fontStyle: "italic" },
-    { tag: [tags.propertyName, tags.variableName], color: "#8250df" },
+    { tag: [tags.comment], color: "#4a5462", fontStyle: "italic" },
+    { tag: [tags.propertyName, tags.variableName], color: "#5a32a3" },
     { tag: [tags.operator, tags.punctuation], color: "#24292f" },
   ]);
   const media = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -79,6 +89,12 @@ export function create(parent, options = {}) {
     const dark = forced === "dark" || (forced !== "light" && media && media.matches);
     return dark ? [darkTheme, syntaxHighlighting(darkHighlight)] : [lightTheme, syntaxHighlighting(lightHighlight)];
   };
+  // A read-only editor takes focus too, so its text can be reached and scrolled from the keyboard.
+  const readOnlyExtensions = (value) => [
+    EditorState.readOnly.of(!!value),
+    EditorView.editable.of(!value),
+    EditorView.contentAttributes.of(value ? { tabindex: "0" } : {}),
+  ];
   const listener = EditorView.updateListener.of((update) => {
     if (update.docChanged && options.onChange) options.onChange(update.state.doc.toString());
   });
@@ -107,10 +123,7 @@ export function create(parent, options = {}) {
       EditorState.phrases.of(phrases),
       theme.of(currentTheme()),
       lintGutter(),
-      readOnly.of([
-        EditorState.readOnly.of(!!options.readOnly),
-        EditorView.editable.of(!options.readOnly),
-      ]),
+      readOnly.of(readOnlyExtensions(options.readOnly)),
       listener,
     ],
   });
@@ -129,10 +142,7 @@ export function create(parent, options = {}) {
     },
     setReadOnly(value) {
       view.dispatch({
-        effects: readOnly.reconfigure([
-          EditorState.readOnly.of(!!value),
-          EditorView.editable.of(!value),
-        ]),
+        effects: readOnly.reconfigure(readOnlyExtensions(value)),
       });
     },
     setTheme(value) {

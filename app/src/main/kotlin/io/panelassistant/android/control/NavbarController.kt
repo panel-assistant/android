@@ -14,6 +14,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,13 +25,18 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import io.panelassistant.android.PanelFont
 import io.panelassistant.android.R
 import io.panelassistant.android.nativeString
+import io.panelassistant.android.noticeWithAlpha
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
@@ -42,6 +48,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.math.roundToInt
 
 /**
  * Soft on-screen navigation bar drawn as a system overlay (`TYPE_APPLICATION_OVERLAY`). For panels
@@ -602,6 +609,7 @@ class NavbarController(
             if (autoHide) main.removeCallbacks(hideRunnable)   // keep the bar up while adjusting
             if (sliderKind == kind) dismissSlider() else showSlider(kind, cell)
         }
+        exposeAsButton(cell) { cell.performClick() }
         return cell
     }
 
@@ -626,6 +634,7 @@ class NavbarController(
             }
             resetSliderTimeout()
         }
+        slider.contentDescription = anchor.contentDescription
         val pad = dp(SLIDER_PAD_DP)
         val container = FrameLayout(context).apply {
             setPadding(pad, pad, pad, pad)
@@ -684,18 +693,54 @@ class NavbarController(
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    level = (1f - e.y / height).coerceIn(0f, 1f)
-                    onLevel(level); invalidate()
+                    moveTo(1f - e.y / height)
                 }
                 MotionEvent.ACTION_UP -> resetSliderTimeout()
             }
             return true
         }
+
+        private fun moveTo(next: Float) {
+            level = next.coerceIn(0f, 1f)
+            onLevel(level); invalidate()
+        }
+
+        // To a screen reader this is a SeekBar: its level as a percentage, and one step up or down.
+        private fun percent(): Int = (level * 100).roundToInt()
+
+        override fun getAccessibilityClassName(): CharSequence = SeekBar::class.java.name
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+                AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0f, 100f, percent().toFloat(),
+            )
+            if (level < 1f) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            if (level > 0f) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+
+        override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
+            super.onInitializeAccessibilityEvent(event)
+            event.itemCount = 100
+            event.currentItemIndex = percent()
+        }
+
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+            val step = when (action) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> SLIDER_STEP
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -SLIDER_STEP
+                else -> return super.performAccessibilityAction(action, arguments)
+            }
+            moveTo(level + step)
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)   // has the new level read out
+            return true
+        }
     }
 
-    /** Rounded charcoal background for the slider pop-up (same charcoal as the bar). */
+    /** Rounded charcoal background for the slider pop-up: the bar's charcoal, but opaque, because over a
+     *  light dashboard no track colour stands out from both a see-through pop-up and the white fill. */
     private fun roundedBg(): Drawable = android.graphics.drawable.GradientDrawable().apply {
-        setColor(BAR_BG); cornerRadius = dp(SLIDER_RADIUS_DP).toFloat()
+        setColor(noticeWithAlpha(BAR_BG, 0xFF)); cornerRadius = dp(SLIDER_RADIUS_DP).toFloat()
     }
 
     /** Slide the bar down off the bottom edge, then remove it (swipe-reveal auto-hide). */
@@ -877,6 +922,25 @@ class NavbarController(
         }
     }
 
+    /** Tell accessibility services [cell] is a button they can press, which runs [click]. Beside the touch
+     *  handling, never through it: a clickable view would change how a finger's press is tracked. */
+    private fun exposeAsButton(cell: View, click: () -> Unit) {
+        cell.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+                info.isClickable = true
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(host, action, args)
+                click()
+                return true
+            }
+        })
+    }
+
     /** Transparent normally, a translucent flash while pressed. No theme needed (overlay isn't themed). */
     private fun pressHighlight(): Drawable = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(PRESS_TINT))
@@ -891,34 +955,38 @@ class NavbarController(
 
     /** Single-tap nav button — weight 1.0, spread evenly across the bar (unchanged baseline). The press
      *  highlight is held from touch-down until [action] (a slow su / activity call, run off the UI
-     *  thread) completes, with a [FEEDBACK_MIN_MS] floor, so the tap stays acknowledged during the lag. */
+     *  thread) completes, with a [PRESS_SHOWN_MIN_MS] floor, so the tap stays acknowledged during the lag. */
     private fun navButton(icon: Int, description: Int, autoHide: Boolean, action: () -> Unit): View {
         val iv = iconCell(icon, description, 1f)
         val pressToken = AtomicLong()
+        fun press() {
+            iv.isPressed = true
+            if (autoHide) scheduleHide()
+            val token = pressToken.incrementAndGet()
+            val t0 = SystemClock.uptimeMillis()
+            submitNavWork(
+                action = action,
+                finish = finish@{
+                    if (isClosed() || pressToken.get() != token) return@finish
+                    val hold = (PRESS_SHOWN_MIN_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
+                    main.postDelayed({
+                        if (!isClosed() && pressToken.get() == token && iv.isAttachedToWindow) {
+                            iv.isPressed = false
+                        }
+                    }, hold)
+                },
+            )
+        }
         iv.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    iv.isPressed = true
-                    if (autoHide) scheduleHide()
-                    val token = pressToken.incrementAndGet()
-                    val t0 = SystemClock.uptimeMillis()
-                    submitNavWork(
-                        action = action,
-                        finish = finish@{
-                            if (isClosed() || pressToken.get() != token) return@finish
-                            val hold = (FEEDBACK_MIN_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
-                            main.postDelayed({
-                                if (!isClosed() && pressToken.get() == token && iv.isAttachedToWindow) {
-                                    iv.isPressed = false
-                                }
-                            }, hold)
-                        },
-                    )
+                    press()
                     true
                 }
                 else -> true // consume UP/MOVE/CANCEL — the action's completion clears the highlight
             }
         }
+        exposeAsButton(iv, ::press)
         return iv
     }
 
@@ -955,6 +1023,10 @@ class NavbarController(
                 }
                 else -> false
             }
+        }
+        exposeAsButton(iv) {
+            if (autoHide) scheduleHide()
+            step()
         }
         return iv
     }
@@ -1134,7 +1206,7 @@ class NavbarController(
         // caught it and scrolled.)
         private const val STRIP_HEIGHT_DP = BottomSwipeDetector.BAND_DP
         private const val SWIPE_MIN_DP = BottomSwipeDetector.MIN_TRAVEL_DP
-        private const val FEEDBACK_MIN_MS = 350L  // min press-highlight visible time (bridges su latency)
+        private const val PRESS_SHOWN_MIN_MS = 350L  // min press-highlight visible time (bridges su latency)
         private const val CLEANUP_DRAIN_MS = 4_000L
         private const val MAIN_ACK_TIMEOUT_MS = 2_000L
         private const val OVERSCAN_RECOVERY_FILE = "navbar-overscan-reset-pending"
@@ -1160,6 +1232,7 @@ class NavbarController(
         private const val SLIDER_PAD_DP = 10         // padding inside the rounded pop-up
         private const val SLIDER_GAP_DP = 6          // gap between the pop-up and the bar's top edge
         private const val SLIDER_RADIUS_DP = 14
+        private const val SLIDER_STEP = 0.1f         // one accessibility step up or down
         private const val SLIDER_IDLE_MS = 3000L     // auto-close after this long with no interaction
         private val SLIDER_TRACK_COLOR = PanelTokens.Overlay.NAVBAR_SLIDER_TRACK
     }

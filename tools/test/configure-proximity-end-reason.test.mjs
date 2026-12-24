@@ -76,10 +76,20 @@ for (const engine of engines) for (const c of cases) {
     const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
+    // Text written into a line of the card after it became a live region, which is what a screen reader speaks.
+    await p.addInitScript(() => {
+      const live = new Set(); window.spoken = [];
+      new MutationObserver((records) => records.forEach(({ type, target }) => {
+        if (type === 'attributes') live.add(target);
+        else if (live.has(target)) window.spoken.push(target.textContent);
+      })).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['role'] });
+    });
     await p.goto(`${h.url}/configure`);
     const evidence = p.locator('#cfg-proximity-learning .prox-learning-evidence');
     await assert.doesNotReject(p.waitForFunction(() => document.querySelector('#cfg-proximity-learning .prox-learning-evidence')?.textContent, null, { timeout: 5000 }));
     assert.equal(await evidence.textContent(), c.text);
+    assert.equal(await evidence.getAttribute('role'), 'status', 'later changes are announced');
+    assert.deepEqual(await p.evaluate(() => window.spoken), [], 'opening the page announces nothing');
     assert.equal(await evidence.getAttribute('lang'), c.lang);
     assert.equal(await p.locator('#cfg-proximity-learning button').first().isDisabled(), false, 'setup can be started again');
     // The long reason wraps inside the card at phone width: nothing clipped, no sideways scroll.

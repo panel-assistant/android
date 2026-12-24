@@ -4833,6 +4833,11 @@
       "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
       "state": "machine-cross-checked"
     },
+    "dashboard.notification.image": {
+      "text": "Picture",
+      "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+      "state": "english-fallback"
+    },
     "dashboard.notification.reminder": {
       "text": "Notificare",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",

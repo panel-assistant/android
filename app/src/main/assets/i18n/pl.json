@@ -3778,6 +3778,11 @@
     "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
     "state": "machine-cross-checked"
   },
+  "dashboard.notification.image": {
+    "text": "Picture",
+    "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+    "state": "english-fallback"
+  },
   "dashboard.notification.reminder": {
     "text": "Powiadomienie",
     "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
@@ -12974,7 +12979,7 @@
    "state": "machine-cross-checked"
   },
   "configure.gestures.reset_label": {
-   "text": "Przywróć dla gestu {gesture} wartość z ustawień „Wszystkie panele”",
+   "text": "Resetuj gest {gesture} do wartości z ustawień „Wszystkie panele”",
    "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
    "state": "machine-cross-checked"
   },
@@ -13269,7 +13274,7 @@
    "state": "machine-cross-checked"
   },
   "configure.renderer.central.reset_label": {
-   "text": "Przywróć dla „{setting}” wartość z ustawień „Wszystkie panele”",
+   "text": "Resetuj „{setting}” do wartości z ustawień „Wszystkie panele”",
    "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
    "state": "machine-cross-checked"
   },

@@ -47,7 +47,7 @@
     var tokenInput = document.querySelector("#cfg-ha_token input");
     if (tokenInput) tokenInput.value = "";
     cfg.haOauthButton.disabled = true;
-    setHaOauthStatus(cfg.i18nText("configure.oauth.starting", "Starting sign-in…"), false);
+    setHaOauthStatus(cfg.i18nText("configure.oauth.starting", "Starting sign-in…"));
     cfg.haOauthAuthorizationUrl = "";
     cfg.haOauthTargetUrl = "";
     cfg.haOauthLinks.hidden = true;
@@ -75,13 +75,13 @@
       var openLink = cfg.haOauthLinks.querySelector("a");
       openLink.href = authorizationUrl;
       cfg.haOauthLinks.hidden = false;
-      setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."), false);
+      setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."));
       if (signInWindow && !signInWindow.closed) signInWindow.location.replace(authorizationUrl);
     }).catch(function (error) {
       if (signInWindow && !signInWindow.closed) signInWindow.close();
       setHaOauthStatus(error && error.localizedMessage
         ? error.localizedMessage
-        : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."), false);
+        : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."));
     }).then(function () { syncHaOAuthAvailability(); });
   }
 
@@ -102,26 +102,35 @@
       : cfg.i18nText("configure.oauth.not_configured", "Not configured");
   }
 
-  function setHaOauthStatus(text, connected) {
+  // A sign-in step: shown on the row and announced.
+  function setHaOauthStatus(text) {
     if (!cfg.haOauthStatus) return;
     cfg.haOauthStatus.textContent = text;
-    cfg.haOauthStatus.classList.toggle("connected", connected === true);
+    cfg.haOauthStatus.classList.remove("connected");
+    cfg.announce(text);
   }
 
   function renderHaConnectionStatus() {
-    setHaOauthStatus(haConnectionStatusText(), cfg.haUserStatus.phase === "connected");
+    if (!cfg.haOauthStatus) return;
+    cfg.haOauthStatus.textContent = haConnectionStatusText();
+    cfg.haOauthStatus.classList.toggle("connected", cfg.haUserStatus.phase === "connected");
   }
 
-  var haUserStatusWatch = null;
+  var haUserStatusWatch = null, haReportedText = "";
   function loadHaUserStatus() {
     // An opaque sidebar cannot hear the LAN callback's BroadcastChannel. Follow the panel's
     // existing setup family instead; configured/oauth flags alone cannot identify a user switch.
     if (cfg.EMBEDDED) {
       if (!haUserStatusWatch) haUserStatusWatch = window.PaneldTransport.subscribe("setup", function (body, state) {
         var status = state === "known" && body && body["ha.oauth.status"];
-        if (!status) status = { phase: cfg.haAuth.configured ? "unavailable" : "not_configured" };
-        cfg.haUserStatus = status;
+        cfg.haUserStatus = status || { phase: cfg.haAuth.configured ? "unavailable" : "not_configured" };
         renderHaConnectionStatus();
+        // A sign-in finished in another tab shows only here; the panel's first report is not news.
+        if (status) {
+          var text = haConnectionStatusText();
+          if (status.phase === "connected" && haReportedText && haReportedText !== text) cfg.announce(text);
+          haReportedText = text;
+        }
         if (state === "known") cfg.reloadSchemaForHaLanguage();
       });
       return;
@@ -167,8 +176,8 @@
     var copyButton = cfg.el("button", { class: "pbtn", type: "button", text: cfg.i18nText("configure.oauth.copy_link", "Copy link") });
     copyButton.addEventListener("click", function () {
       copyText(cfg.haOauthAuthorizationUrl).then(function () {
-        setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."), false);
-      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link."), false); });
+        setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."));
+      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link.")); });
     });
     cfg.haOauthLinks = cfg.el("div", { class: "ha-oauth-links" }, [openLink, copyButton]);
     cfg.haOauthLinks.hidden = !cfg.haOauthAuthorizationUrl;
@@ -431,7 +440,7 @@
       return status ? cfg.el("div", { class: "frow frow-action voice-wake-word-download" }, [cfg.el("div", { class: "flabel" }, [title, status])]) : null;
     }
     var picked = offered.find(function (d) { return d.id === cfg.voiceWakeWordDownloadPick; }) || offered[0];
-    var select = cfg.el("select", { class: "voice-wake-word-download-pick" });
+    var select = cfg.el("select", { class: "voice-wake-word-download-pick", "aria-label": title.textContent });
     offered.forEach(function (d) {
       var op = cfg.el("option", { value: d.id, text: String(d.wake_word || d.id) });
       if (d.id === picked.id) op.selected = true;
@@ -469,6 +478,7 @@
   function downloadVoiceWakeWord(entry) {
     cfg.voiceWakeWordDownloading = true;
     cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.downloading", "Downloading {wake_word}…", { wake_word: String(entry.wake_word || entry.id) });
+    cfg.announce(cfg.voiceWakeWordDownloadStatus);
     cfg.render();
     window.PaneldTransport.request("voice.wake_words.set", { download: entry.id }).then(function (r) {
       cfg.voiceWakeWordDownloading = false;
@@ -476,11 +486,13 @@
       cfg.voiceWakeWordDownloadStatus = r.outcome === "applied"
         ? cfg.i18nText("configure.voice.download_done", "Downloaded {wake_word}.", { wake_word: String(body.wake_word || body.id || "") })
         : cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: String(body.error || "") });
+      cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
       cfg.voiceWakeWordDownloading = false;
       cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: "" });
+      cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.render();
     });
   }
@@ -489,7 +501,7 @@
   // manifest and .tflite model are picked together, and the panel checks them with its own engine
   // before offering the word. The way to train one is one tap away.
   function voiceWakeWordImportRow() {
-    var filesInput = cfg.el("input", { type: "file", multiple: "", accept: ".json,.tflite,application/json" });
+    var filesInput = cfg.el("input", { type: "file", multiple: "", accept: ".json,.tflite,application/json", "aria-label": cfg.i18nText("configure.voice.import_wake_word", "Import trained wake word") });
     var importButton = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.import_button", "Import") });
     importButton.addEventListener("click", function () {
       var files = Array.prototype.slice.call(filesInput.files || []);
@@ -497,6 +509,7 @@
       var manifestFile = files.find(function (file) { return /\.json$/i.test(file.name); });
       if (!manifestFile || !modelFile) {
         cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_choose_files", "Choose the .json manifest and the .tflite model first.");
+        cfg.announce(cfg.voiceWakeWordImportStatus);
         cfg.render();
         return;
       }
@@ -532,10 +545,12 @@
       cfg.voiceWakeWordImportStatus = result.ok
         ? cfg.i18nText("configure.voice.import_done", "Imported {wake_word}.", { wake_word: String(result.body.wake_word || result.body.id || "") })
         : cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: String(result.body.error || "") });
+      cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
       cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: "" });
+      cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.render();
     });
   }
@@ -827,6 +842,10 @@
   var GESTURE_TRIGGERS = ["edge_top", "edge_left", "edge_right", "two_left", "two_right", "two_up", "two_down",
     "two_double_tap", "hold_top_left", "hold_top_right", "hold_bottom_left", "hold_bottom_right", "wave"];
 
+  function gesturesUnavailableText() {
+    return cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.");
+  }
+
   function loadGestures() {
     if (cfg.gesturesCatalog !== null) return;
     var request = ++cfg.gesturesRequest;
@@ -840,6 +859,7 @@
     }).catch(function () {
       if (request !== cfg.gesturesRequest) return;
       cfg.gesturesCatalog = false;
+      cfg.announce(gesturesUnavailableText());
       cfg.render();
     });
   }
@@ -1100,7 +1120,7 @@
       var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
       return fleet;
     }).catch(function () {
-      if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+      if (request === cfg.gesturesRequest) { cfg.gesturesCatalog = false; cfg.announce(gesturesUnavailableText()); }
       return null;
     }).then(add);
   }
@@ -1168,7 +1188,7 @@
       summaryLanguage: f.labelLanguage
     }));
     if (cfg.gesturesCatalog === false) {
-      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
+      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: gesturesUnavailableText() });
       var setLabel = setRow.querySelector(".flabel");
       setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
     }
@@ -1268,7 +1288,7 @@
         document.getElementById("cfg-msg").textContent = cfg.i18nText("configure.oauth.configured", "Home Assistant configured.");
       } else {
         cfg.haOauthTargetUrl = "";
-        setHaOauthStatus(cfg.i18nText("configure.oauth.not_completed", "Sign-in was not completed. Start again."), false);
+        setHaOauthStatus(cfg.i18nText("configure.oauth.not_completed", "Sign-in was not completed. Start again."));
         syncHaOAuthAvailability();
       }
   }

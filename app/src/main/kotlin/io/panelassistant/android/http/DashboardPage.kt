@@ -14,7 +14,7 @@ internal fun dashboardProfileNote(links: List<ProfileLink>, strings: AppStrings)
             .orEmpty()
         """<a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><bdi class="profile-reference-label" dir="auto">${esc(link.label)}</bdi>$destination</a>"""
     }.takeIf { it.isNotBlank() }?.let { """<br><span class="profile-reference-links">$it</span>""" }.orEmpty()
-    return """<p class="note">${esc(strings.get("dashboard.profile_note.prefix"))} <a href="$DEVICE_PROFILES_DOC" target="_blank" rel="noopener" style="color:var(--link)">${esc(strings.get("dashboard.profile_note.link"))}</a>.$profileReferences</p>"""
+    return """<p class="note">${esc(strings.get("dashboard.profile_note.prefix"))} <a href="$DEVICE_PROFILES_DOC" target="_blank" rel="noopener" style="color:var(--accent2)">${esc(strings.get("dashboard.profile_note.link"))}</a>.$profileReferences</p>"""
 }
 
 internal fun dashboardScreenshotCard(
@@ -53,7 +53,7 @@ internal fun dashboardCameraCard(present: Boolean, strings: AppStrings): String 
     // rule the Camera row in Runtime diagnostics already follows.
     return if (!present) "" else
         """<div class="card" data-layout-key="camera-stream"><h2>${esc(strings.get("dashboard.camera.title"))} <small id="camhdr"></small></h2>
-<table id="camtbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.reading"))}</td></tr></table>
+<table id="camtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.reading"))}</td></tr></table>
 <p class="note">${esc(strings.get("dashboard.camera.note"))} ${esc(strings.get("dashboard.camera.settings_on"))} <a href="${localizedHref("configure", strings)}">${esc(strings.get("dashboard.camera.configure_link"))}</a>.</p></div>"""
 }
 
@@ -74,7 +74,7 @@ internal fun dashboardBody(
     controls: String,
     rowHtml: (String) -> String?,
 ): String {
-    val placeholder = """<tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.reading"))}</td></tr>"""
+    val placeholder = """<tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.reading"))}</td></tr>"""
     // One facts/value card: cold → placeholder rows (hydration fills or hides); warm → rows, and
     // an EMPTY card is omitted exactly as before.
     fun tcard(id: String, title: String, rows: String?, pre: String = "", post: String = ""): String = when {
@@ -84,7 +84,7 @@ internal fun dashboardBody(
     }
     val entityDiagnostics = if (config.localEntityFilterWritesBlocked) "" else
         """ <a href="${localizedHref("entities", strings)}">${esc(strings.get("dashboard.ha_stream.open_diagnostics"))}</a>."""
-    val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>
+    val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--accent2)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>
 <div class="note" id="supportreport"><button type="button" class="pbtn" id="supportreportsend" onclick="supportReportSend()">${esc(strings.get("dashboard.support_report.send"))}</button> <button type="button" class="pbtn" id="supportreportcancel" onclick="supportReportCancel()" hidden>${esc(strings.get("dashboard.support_report.cancel"))}</button>
 <p id="supportreportmsg" role="status" aria-live="polite">${esc(strings.get("dashboard.support_report.explanation"))}</p></div>"""
     return """<div id="bannerzone">${banners}</div>
@@ -98,24 +98,24 @@ ${tcard("proftbl", strings.get("dashboard.card.profile"), rowHtml("proftbl"), po
 ${tcard("contexttbl", strings.get("dashboard.card.runtime_diagnostics"), rowHtml("contexttbl"))}
 ${tcard("captbl", strings.get("dashboard.card.capabilities"), rowHtml("captbl"), post = capNote)}
 <div class="card" data-layout-key="responsiveness"><h2>${esc(strings.get("dashboard.card.responsiveness"))} <small id="smhdr"></small></h2>
-<canvas id="respchart" width="600" height="150" style="height:150px"></canvas>
+<canvas id="respchart" role="img" aria-label="${esc(listOf("interaction_latency", "state_updates", "main_thread_blocking").joinToString(", ") { strings.get("dashboard.chart.$it") })} · ~4 min" width="600" height="150" style="height:150px"></canvas>
 <div class="leg"><span style="color:var(--chart-interaction)">▬</span> ${esc(strings.get("dashboard.chart.interaction_latency"))}&nbsp;&nbsp;<span style="color:var(--chart-updates)">▬</span> ${esc(strings.get("dashboard.chart.state_updates"))}&nbsp;&nbsp;<span style="color:var(--chart-blocked)">▬</span> ${esc(strings.get("dashboard.chart.main_thread_blocking"))} · ~4 min</div>
-<table id="smtbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.measuring"))}</td></tr></table></div>
+<table id="smtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.measuring"))}</td></tr></table></div>
 <div class="card" data-layout-key="ha-state-stream"><h2>${esc(strings.get("dashboard.card.ha_state_stream"))} <small>· ${esc(strings.get("dashboard.card.builtin_renderer"))}</small></h2>
-<table id="streamtbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.waiting_state_traffic"))}</td></tr></table>
-<table class="dt" id="noisyentities"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.waiting_entity_contributors"))}</td></tr></table>
+<table id="streamtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.waiting_state_traffic"))}</td></tr></table>
+<table class="dt" id="noisyentities"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.waiting_entity_contributors"))}</td></tr></table>
 <p class="note">${esc(strings.get("dashboard.ha_stream.note"))}$entityDiagnostics</p></div>
 <div class="card" data-layout-key="sensors"><h2>${esc(strings.get("dashboard.card.sensors"))} <small id="sensage"></small></h2>
-<table id="senstbl"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.reading"))}</td></tr></table>
+<table id="senstbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.reading"))}</td></tr></table>
 <p class="note">${esc(strings.get("dashboard.sensors.note"))}</p></div>
 $cameraCard
 <div class="card" data-layout-key="performance"><h2>${esc(strings.get("dashboard.card.performance"))} <small id="perfage"></small></h2>
-<div style="color:var(--fg-faint);font-size:.78rem;margin-bottom:8px">${esc(strings.get("dashboard.performance.samples_note"))}</div>
-<canvas id="perfchart" width="600" height="96" style="height:96px"></canvas>
-<div class="leg"><span style="color:var(--chart-cpu)">■</span> CPU&nbsp;&nbsp;<span style="color:var(--chart-ram)">■</span> RAM&nbsp;&nbsp;<span style="color:var(--chart-gpu)">■</span> GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4&nbsp;min</div>
-<table id="perf"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.sampling"))}</td></tr></table></div>
+<div style="color:var(--dim);font-size:.78rem;margin-bottom:8px">${esc(strings.get("dashboard.performance.samples_note"))}</div>
+<canvas id="perfchart" role="img" aria-label="CPU, RAM, GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4 min" width="600" height="96" style="height:96px"></canvas>
+<div class="leg"><span><i style="border-top:2px solid var(--chart-cpu)"></i></span> CPU&nbsp;&nbsp;<span><i style="border-top:2px dashed var(--chart-ram)"></i></span> RAM&nbsp;&nbsp;<span><i style="border-top:2px dotted var(--chart-gpu)"></i></span> GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4&nbsp;min</div>
+<table id="perf"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.sampling"))}</td></tr></table></div>
 <div class="card" data-layout-key="top-processes"><h2>${esc(strings.get("dashboard.card.top_processes"))} <span class="seg top-process-modes" role="group" aria-label="${esc(strings.get("dashboard.processes.rank_by"))}"><button type="button" class="top-process-mode" data-mode="cpu" aria-pressed="true" onclick="setTopMode('cpu')">CPU</button><button type="button" class="top-process-mode" data-mode="ram" aria-pressed="false" onclick="setTopMode('ram')">RAM</button></span></h2>
-<table class="dt" id="topproc"><tr><td style="color:var(--fg-muted)">${esc(strings.get("dashboard.status.top_processes"))}</td></tr></table></div>
+<table class="dt" id="topproc"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.top_processes"))}</td></tr></table></div>
 <div class="card" data-layout-key="remote-webview"><h2>${esc(strings.get("dashboard.card.remote_webview"))} <small id="insthdr"></small></h2>
 <div style="display:flex;gap:8px;margin-bottom:4px">
  <button id="inspstart" type="button" class="pbtn" onclick="inspStart()">${esc(strings.get("dashboard.action.enable"))}</button>
@@ -125,8 +125,8 @@ ${tcard("livetbl", strings.get("dashboard.card.live_state"), rowHtml("livetbl"),
 ${tcard("behavtbl", strings.get("dashboard.card.behaviour"), rowHtml("behavtbl"))}
 ${tcard("disptbl", strings.get("dashboard.card.display_tuning"), rowHtml("disptbl"))}
 </div>
-<p class="note" style="text-align:center;margin-top:18px"><a href="${localizedHref("api", strings)}" style="color:var(--link)">${esc(strings.get("dashboard.footer.api_explorer"))}</a>
- · <a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">${esc(strings.get("dashboard.footer.diagnostics"))}</a> · <a href="$REPO_URL" target="_blank" rel="noopener" style="color:var(--link)">GitHub</a></p>"""
+<p class="note" style="text-align:center;margin-top:18px"><a href="${localizedHref("api", strings)}" style="color:var(--accent2)">${esc(strings.get("dashboard.footer.api_explorer"))}</a>
+ · <a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--accent2)">${esc(strings.get("dashboard.footer.diagnostics"))}</a> · <a href="$REPO_URL" target="_blank" rel="noopener" style="color:var(--accent2)">GitHub</a></p>"""
 }
 
 private const val DEVICE_PROFILES_DOC = "https://panel-assistant.io/go/docs?page=architecture/device-profiles"

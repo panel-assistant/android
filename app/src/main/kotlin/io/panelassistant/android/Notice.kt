@@ -157,6 +157,8 @@ internal class Notice(
     }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var brandLayout: LinearLayout? = null
+    /** What [announce] last said, for a card that replaces this one to carry on from. */
+    var announced: String? = null
 
     private val edgeWidth = maxOf(3, px(BORDER))
     private val face = GradientDrawable().apply {
@@ -265,6 +267,22 @@ internal class Notice(
         }
     }
 
+    /**
+     * Have a screen reader say the pill, the hero and the line. Safe to call on every redraw: it speaks when
+     * the card has just [appeared] or its pill or line changed, never because a hero counts.
+     */
+    fun announce(appeared: Boolean = false) {
+        val rows = (0 until body.childCount).map(body::getChildAt).filterIsInstance<TextView>()
+        fun said(tag: String) = rows.firstOrNull { it.tag == tag }?.text ?: ""
+        val step = "${pillText.text} ${said(LINE_TAG)}"
+        if (!appeared && step == announced) return
+        announced = step
+        view.announceForAccessibility(
+            listOf(pillText.text, said(HERO_TAG), said(LINE_TAG)).map { it.toString() }
+                .filter { it.isNotBlank() }.distinct().joinToString(", "),
+        )
+    }
+
     /** One number (a countdown, a count) at the hero size, or a word at the smaller hero size. */
     fun hero(value: CharSequence, word: Boolean = false): TextView = text(HERO_NUMBER, colours.text, PanelFont.light(context)).apply {
         tag = HERO_TAG
@@ -343,6 +361,7 @@ internal class Notice(
     fun progress(): View = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         isIndeterminate = true
         indeterminateTintList = ColorStateList.valueOf(colours.accent)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the pill names the work
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(SEGMENT))
     }
 
@@ -352,6 +371,7 @@ internal class Notice(
         val segments = labels.map {
             ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the pill names the current step
                 this.max = max
                 progressDrawable = LayerDrawable(arrayOf(
                     GradientDrawable().apply { cornerRadius = corner; setColor(noticeWithAlpha(colours.text, 0x1F)) },
@@ -384,12 +404,21 @@ internal class Notice(
             setColor(fill)
             if (stroke != null) setStroke(maxOf(1, px(1f)), stroke)
         }
+        // Inside the button in the card's own colour: an outline in the ink hardly shows against the accent.
+        fun focusRing(): LayerDrawable {
+            val inset = maxOf(3, px(3f))
+            val ring = GradientDrawable().apply {
+                cornerRadius = (corner - inset).coerceAtLeast(0f)
+                setStroke(maxOf(2, px(2f)), colours.surface)
+            }
+            return LayerDrawable(arrayOf(face(colours.accent, null), ring)).apply { setLayerInset(1, inset, inset, inset, inset) }
+        }
         val ink = colours.text
         background = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), face(noticeWithAlpha(ink, 0x14), null))
             if (primary) {
-                addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(colours.accent, 0xC0), null))
-                addState(intArrayOf(android.R.attr.state_focused), face(colours.accent, ink))
+                addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(colours.accent, PRESSED_ALPHA), null))
+                addState(intArrayOf(android.R.attr.state_focused), focusRing())
                 addState(intArrayOf(), face(colours.accent, null))
             } else {
                 addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(ink, 0x1F), noticeWithAlpha(ink, 0x3D)))
@@ -467,8 +496,10 @@ internal class Notice(
         const val BORDER = 4f
         /** The lock-up's mark height; the name is 0.71 of it. A quarter larger than the canvas's 24 (maintainer, 2026-10-08). */
         const val MARK = 30f
-        /** The build caption's opacity over the muted colour: lighter, still about 4.5:1 on the card. */
-        const val CAPTION_ALPHA = 0xD0
+        /** The build caption's opacity over the muted colour: lighter, still 4.5:1 on a see-through card. */
+        const val CAPTION_ALPHA = 0xF0
+        /** The filled action's opacity while it is pressed, which its label still reads on. */
+        const val PRESSED_ALPHA = 0xD0
         const val CAPTION = 11f
         const val PILL = 16f
         const val DOT = 9f
