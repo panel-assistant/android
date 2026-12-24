@@ -77,22 +77,39 @@ class DamagedDatabaseTest {
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_UNREADABLE)
     }
 
-    /** The refused start is what deletes the file: Android's default handler removes a database whose check fails to finish. */
-    @Test fun aDamagedSettingsPageIsRefusedOnceAndDeletedSoTheNextStartIsFreshAndEmpty() {
+    /** The check before opening cannot finish on such a page. Android's default handler would delete the file for that. */
+    @Test fun aDamagedSettingsPageIsKeptUnderANewNameAndThePanelStartsFreshAndEmpty() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        assertRefusedAndDeleted()
-        // Loses: every setting, although only one page of them was damaged.
-        assertEquals(FRESH_AND_EMPTY, startApp())
+        // Loses: every setting, although only one page of them was damaged. The kept file still holds the others.
+        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
     }
 
-    /** The page's own header is intact, so the check finishes and reports the damage, and nothing is deleted. */
+    @Test fun theLogOfADamagedDatabaseIsKeptWithIt() {
+        val pages = configuredPanel(powerCut = true) { store -> assertTrue(save(store, "saved into the log")) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        val log = wal.readBytes()
+        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+        assertArrayEquals(log, File(database.path + ".damaged-1-wal").readBytes())
+    }
+
+    @Test fun aDamagedDatabaseStaysWhereItIsWhileGuardMayBeWorkingOnIt() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        for (record in listOf("guard-db-prepared-arm.v1", "guard-db-maintenance.v1")) {
+            val session = File(context.noBackupFilesDir, record).apply { writeText("a session in progress") }
+            assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_UNREADABLE)
+            assertTrue(session.delete())
+        }
+    }
+
+    /** The page's own header is intact, so the check finishes and reports the damage, and the file stays where it is. */
     @Test fun aSettingsPageWithDamagedEntriesIsRefusedAtEveryStartAndTheFileIsKeptSinceAndroid9() {
         val pages = configuredPanel()
         damage(database, pages.offsetOf(pages.middleLeafOf("app_state")) + 12, 20)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            // Loses: every setting. The older SQLite stops at this damage too, and Android deletes the file.
-            assertRefusedAndDeleted()
+            // Loses: every setting. The older SQLite stops at this damage too.
+            assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
             return
         }
         // Loses: the whole panel, although most settings are intact.
@@ -115,22 +132,21 @@ class DamagedDatabaseTest {
         assertArrayEquals("the file is unchanged", before, database.readBytes())
     }
 
-    @Test fun aDamagedHistoryPageIsRefusedOnceAndDeletedSoTheNextStartIsFreshAndEmpty() {
+    @Test fun aDamagedHistoryPageMeansTheSameAlthoughEverySettingCanStillBeRead() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
         assertEquals("every setting can still be read", SETTINGS, settingsInTheFile())
-        assertRefusedAndDeleted()
-        // Loses: every setting, for a few damaged minutes of light history.
-        assertEquals(FRESH_AND_EMPTY, startApp())
+        // Loses: every setting, for a few damaged minutes of light history. The kept file still holds them all.
+        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
     }
 
-    /** An upgraded panel has a snapshot beside its database, which the deletion leaves behind. */
-    @Test fun aDamagedSettingsPageBesideASnapshotIsDeletedAndEveryLaterStartIsRefused() {
+    /** An upgraded panel has a snapshot beside its database. */
+    @Test fun aDamagedSettingsPageBesideASnapshotIsKeptUnderANewNameAndEveryStartIsRefused() {
         val pages = configuredPanel()
         snapshotFromTheLastUpgrade()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        assertRefusedAndDeleted()
         // Loses: the whole panel, although the snapshot holds the settings as they were at the upgrade.
+        assertKeptUnderANewNameAnd(Start("refused PRIMARY_MISSING_WITH_RECOVERY", null))
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
     }
 
@@ -272,6 +288,18 @@ class DamagedDatabaseTest {
         assertEquals(FRESH_AND_EMPTY, startApp())
     }
 
+    /** Every status request and backup opens one more store. The settings owner must go on saving into the real file. */
+    @Test fun damageThatALaterOpenOfTheRunningAppFindsLeavesTheDatabaseInPlace() {
+        val pages = configuredPanel()
+        runningApp { settings, _, _ ->
+            damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+            assertThrows(DatabaseCompatibilityException::class.java) { EntityCatalogStore(context) }
+            assertTrue(save(settings, "saved afterwards"))
+            assertTrue(database.exists())
+        }
+        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+    }
+
     @Test fun savingOntoADamagedSettingsPageWhileRunningDeletesTheDatabase() {
         val pages = configuredPanel()
         runningApp { _, _, preferences ->
@@ -300,9 +328,10 @@ class DamagedDatabaseTest {
     /** What a start decided, and the settings it then reads; none when it is refused. */
     private data class Start(val decision: String, val settings: Map<String, *>?)
 
-    /** Opens the store as the app does and reads the settings as its typed callers do. */
+    /** Opens the store as a new process does and reads the settings as its typed callers do. */
     private fun startApp(): Start {
         EntityCatalogStorePreOpen.lastSchemaReconcile = null
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
         return try {
             EntityCatalogStore(context).use { store ->
                 val from = checkNotNull(EntityCatalogStorePreOpen.lastSchemaReconcile).fromVersion
@@ -321,9 +350,11 @@ class DamagedDatabaseTest {
         before.forEach { (name, bytes) -> assertArrayEquals("$name is unchanged", bytes, after[name]) }
     }
 
-    private fun assertRefusedAndDeleted() {
-        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
-        assertFalse("the refusing start deletes the file", database.exists())
+    /** One start is enough: the damaged file keeps every byte, and [start] is what the panel then does without it. */
+    private fun assertKeptUnderANewNameAnd(start: Start) {
+        val before = database.readBytes()
+        assertEquals(start, startApp())
+        assertArrayEquals(before, File(database.path + ".damaged-1").readBytes())
     }
 
     private fun fileBytes() = checkNotNull(database.parentFile?.listFiles()).associate { it.name to it.readBytes() }

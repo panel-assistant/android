@@ -15,6 +15,7 @@ internal object HistoricalCatalogFixture {
         override fun getApplicationContext(): Context = this
         override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
         override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
+        override fun getNoBackupFilesDir(): File = File(root, "no_backup").apply { mkdirs() }
         override fun getDatabasePath(name: String): File = File(root, "databases/$name").also {
             it.parentFile!!.mkdirs()
         }

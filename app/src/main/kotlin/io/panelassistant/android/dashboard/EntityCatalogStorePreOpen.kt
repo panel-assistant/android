@@ -18,6 +18,7 @@ import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.createDirectoriesDurably
+import io.panelassistant.android.util.guardDbSessionPresent
 
 internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED, PRESERVED_FRESH }
 
@@ -271,6 +272,12 @@ internal object EntityCatalogStorePreOpen {
         if (failure is SQLException) StorageHealthRuntime.recordDatabaseFailure(operation, failure)
     }
 
+    /**
+     * Databases, by path, that a store of this process has been cleared to open. From then on a connection may exist,
+     * so a corrupt file is refused and left where it is. Read and written under the open lease.
+     */
+    internal val clearedToOpen = mutableSetOf<String>()
+
     /** Outcome of the most recent pre-open schema reconciliation, for health reporting. */
     @Volatile
     internal var lastSchemaReconcile: SchemaReconcile? = null
@@ -294,7 +301,15 @@ internal object EntityCatalogStorePreOpen {
             if (resumed is DatabaseRestoreResult.Hold) {
                 throw DatabaseRestoreHoldException(resumed.reason)
             }
-            val observation = DatabaseCompatibility.observe(context, boundary)
+            val mayMove = resumed is DatabaseRestoreResult.Absent && target.path !in clearedToOpen &&
+                !guardDbSessionPresent(context)
+            val observation = if (mayMove) {
+                DamagedDatabaseFiles(target) {
+                    StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it)
+                }.observeKeepingDamage { DatabaseCompatibility.observe(context, boundary) }
+            } else {
+                DatabaseCompatibility.observe(context, boundary)
+            }
             (observation.primary as? PrimaryDatabaseObservation.Unreadable)?.let { unreadable ->
                 val failure = SQLException(unreadable.detail ?: "database observation unreadable")
                 retainDatabaseFailure("database-version-read", failure)
@@ -310,6 +325,7 @@ internal object EntityCatalogStorePreOpen {
                 restoreTransaction = restore,
             )
             lastSchemaReconcile = retainFirstSchemaReconcile(lastSchemaReconcile, outcome)
+            clearedToOpen += target.path
             outcome
         } catch (failure: Throwable) {
             retainDatabaseFailure("database-preopen-reconcile", failure)

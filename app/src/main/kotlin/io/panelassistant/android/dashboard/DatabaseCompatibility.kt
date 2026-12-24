@@ -1,6 +1,7 @@
 package io.panelassistant.android.dashboard
 
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.nio.file.Files
@@ -33,7 +34,8 @@ internal data class DatabaseCompatibilityBoundary(
 internal sealed interface PrimaryDatabaseObservation {
     data object Missing : PrimaryDatabaseObservation
     data class Readable(val schema: Int) : PrimaryDatabaseObservation
-    data class Unreadable(val detail: String? = null) : PrimaryDatabaseObservation
+    /** [reportedCorrupt]: SQLite called the error handler, which is when Android's default one deletes the file. */
+    data class Unreadable(val detail: String? = null, val reportedCorrupt: Boolean = false) : PrimaryDatabaseObservation
 }
 
 internal enum class RecoveryDatabaseKind { PREMIGRATE, SUPERSEDED }
@@ -205,6 +207,7 @@ internal data class DatabaseFileInspection(
     val schema: Int,
     val integrityValid: Boolean,
     val hasSchemaObjects: Boolean = true,
+    val reportedCorrupt: Boolean = false,
 )
 
 /** Injectable file observer used by JVM tests to prove absent/unreadable/recovery classification. */
@@ -238,7 +241,10 @@ internal fun observeDatabaseCompatibility(
             } else if (it.integrityValid) {
                 PrimaryDatabaseObservation.Readable(it.schema)
             } else {
-                PrimaryDatabaseObservation.Unreadable("database quick_check failed")
+                PrimaryDatabaseObservation.Unreadable(
+                    if (it.reportedCorrupt) "database disk image is malformed" else "database quick_check failed",
+                    it.reportedCorrupt,
+                )
             }
         } ?: PrimaryDatabaseObservation.Unreadable("database could not be inspected read-only")
     }
@@ -257,11 +263,19 @@ internal fun observeDatabaseCompatibility(
     )
 }
 
-private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
+/** Only looks: without a handler of its own, Android would delete a file that it finds corrupt during the check. */
+private fun inspectSqlite(file: File): DatabaseFileInspection? {
+    var reportedCorrupt = false
+    return runCatching { readSqlite(file) { reportedCorrupt = true } }.getOrNull()
+        ?: DatabaseFileInspection(schema = 0, integrityValid = false, reportedCorrupt = true).takeIf { reportedCorrupt }
+}
+
+private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): DatabaseFileInspection =
     SQLiteDatabase.openDatabase(
         file.path,
         null,
         SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+        onCorruption,
     ).use { database ->
         val integrityValid = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
@@ -278,7 +292,6 @@ private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
         }
         DatabaseFileInspection(database.version, integrityValid, hasSchemaObjects)
     }
-}.getOrNull()
 
 /** How Android's helper records its locale table in `sqlite_master` (`CREATE TABLE IF NOT EXISTS android_metadata (locale TEXT)`). */
 internal const val ANDROID_LOCALE_TABLE_SQL = "CREATE TABLE android_metadata (locale TEXT)"
