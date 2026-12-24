@@ -384,9 +384,13 @@ class DashboardActivity private constructor(
         override fun onAdmissionRetryDue() {
             if (!page.held || page.authLatched) return
             Log.i(TAG, "renderer admission auto-retry firing")
-            // A provisional cached dashboard is already rendering: retry the live resolution behind it
-            // without invalidating what the user is watching. Everything else keeps the original
-            // clear-and-rebuild retry.
+            // A page on screen stays: only a home Home Assistant has yet to confirm is asked about again, behind it.
+            // One changed in the settings since is not held for them, and is asked about when the change is taken up.
+            if (page.surface != null) {
+                if (home.held(activityConfig)?.confirmed == false) home.resolve(activityConfig)
+                return
+            }
+            // No page yet: a remembered home is built from at once; everything else is cleared and built again.
             if (home.provisional) {
                 buildAndLoad(activityConfig)
             } else {
@@ -1125,10 +1129,12 @@ class DashboardActivity private constructor(
     }
 
     /** This dashboard's own gesture primitives, run on the main thread whichever thread asks. */
-    private val gesturePage = object : PanelGestureDispatcher.Page {
+    private val gesturePage = createGesturePage()
+    private fun createGesturePage(): PanelGestureDispatcher.Page = object : PanelGestureDispatcher.Page {
         override fun back() { main.post { if (!page.destroyed) goBackInHistory() } }
         override fun defaultDashboard() { main.post { gestureNavigate(home.path(activityConfig)) } }
-        override fun reload() { main.post { if (!page.destroyed) pacer.reload("gesture") } }
+        // A wave can ask while the on-panel sign-in is up: a reload would clear a half-typed password.
+        override fun reload() { main.post { if (!page.destroyed && !page.signInShown) pacer.reload("gesture") } }
         override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
         override fun settings() {
             main.post {

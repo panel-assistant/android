@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -29,17 +30,10 @@ import kotlin.coroutines.CoroutineContext
  */
 class DashboardHomeAnswerTest {
     private val mainThread = QueuedMain()
-    /** Counts the times building the dashboard starts over, once entity learning is on with nothing learned: the
-     *  build then begins with a hold screen, and goes no further here. */
-    private var buildsStarted = 0
-    private val holdScreens = CoroutineScope(object : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) { buildsStarted++ }
-    })
     /** What an answer's handling threw. Left to the JVM, it would fail whichever coroutine test runs next. */
     private var thrown: Throwable? = null
     private val rig = DashboardRendererRig(
         activityScope = CoroutineScope(mainThread + CoroutineExceptionHandler { _, error -> thrown = error }),
-        entityGateScope = holdScreens,
     )
     private var address = "$HA/lovelace/0"
     private val page = object : RecordingWebView(null, answerScripts = true) {
@@ -596,16 +590,63 @@ class DashboardHomeAnswerTest {
 
     /** The panel tries again by itself, behind a page it never takes away. */
     @Test fun aListThatCannotBeReadLeavesThePageAndIsAskedForAgain() {
+        val sent = rig.liveBus()
         homeChangesTo("/garden").unanswered()
 
         assertEquals("the page stays", emptyList<String>(), page.calls)
         assertEquals("nothing covers it", emptyList<AdmissionOutcome>(), rig.blocked)
-        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
-        assertEquals(0, buildsStarted)
+        rig.setupQuestion = true // building the dashboard again would start with this question
         SystemClock.advanceSensorTest(120_000)
-        assertTrue("asked for again", buildsStarted > 0)
+        assertNull("nothing is built again to ask", rig.question)
+        val again = asked()
         assertEquals("the page's own home is still home", "/lovelace", rig.home)
         assertEquals("and the page stays", emptyList<String>(), page.calls)
+
+        again.answered("/garden")
+        assertEquals("the late answer still moves it", 1, sent.count { "garden" in it })
+    }
+
+    /** The retry belonged to a question the owner's next choice has settled since. */
+    @Test fun aRetryLeftOverFromAnAnsweredHomeLeavesThePageAlone() {
+        rig.liveBus()
+        homeChangesTo("/garden").unanswered()
+        homeChangesTo("/attic").answered("/attic")
+        pageMovesTo("/attic")
+        pageMovesTo("/other/0") // someone opens another dashboard
+        page.calls.clear()
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNull("the dashboard is not built again", rig.question)
+        assertNull("nor is Home Assistant asked", rig.homeCheckingFor)
+        assertEquals("/attic", rig.home)
+        assertEquals("the page stays", emptyList<String>(), page.calls)
+    }
+
+    /** The retry comes due when the owner's new choice is saved but the renderer has yet to hear of it. */
+    @Test fun aRetryDueBeforeANewHomeIsTakenUpLeavesThePageAlone() {
+        homeChangesTo("/garden").unanswered()
+        rig.config.setHomeDashboard("/attic")
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNull("the dashboard is not built again", rig.question)
+        assertNull("nor is Home Assistant asked", rig.homeCheckingFor)
+        assertEquals("the page stays", emptyList<String>(), page.calls)
+    }
+
+    /** With no page to keep, the retry starts the build over, on the home remembered from last time. */
+    @Test fun aLaunchThatCouldNotReadTheListBuildsAgain() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.launchesWithNoPage()
+        asked().unanswered()
+        // The blocked screen arms this same retry; the JVM cannot paint that screen.
+        rig.statusScreens.retryQuietly(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE, R.string.dashboard_list_unavailable)
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNotNull("the build starts again", rig.question)
+        assertEquals("/garden", rig.home)
     }
 
     @Test fun aListThatCannotBeReadBeforeThereIsAPageSaysSo() {
@@ -647,7 +688,8 @@ class DashboardHomeAnswerTest {
         assertNull("nothing to open yet", rig.buildingAt)
 
         val question = asked()
-        assertFalse("an answer this process already has will do", question.forceLive)
+        assertEquals("an answer this process already has will do, unless only Home Assistant manages the filter",
+            BuildConfig.ENTITY_FILTER_CENTRAL_ONLY, question.forceLive)
         question.answered("/garden")
         assertEquals("/garden", rig.buildingAt)
     }
@@ -660,11 +702,11 @@ class DashboardHomeAnswerTest {
         rig.homeChoice.resolve(rig.config)
         val question = asked()
         rig.set("networkRecovery", NetworkRecoveryGate(initiallyAvailable = true).also { it.onLost() })
-        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
+        rig.setupQuestion = true // building the dashboard starts with this question
         rig.call("onNetworkAvailable")
 
         assertFalse("the old question is dropped", question.stillCurrent())
-        assertEquals("and the build starts again", 1, buildsStarted)
+        assertNotNull("and the build starts again", rig.question)
     }
 
     /** A launch builds the page on the home remembered from last time, before Home Assistant has answered. */
