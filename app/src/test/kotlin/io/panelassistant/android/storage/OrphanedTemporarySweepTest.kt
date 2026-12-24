@@ -157,8 +157,11 @@ class OrphanedTemporarySweepTest {
         Files.createSymbolicLink(File(inspection, "recovery.db-wal").toPath(), victim.toPath())
         inspection.setLastModified(old)
 
-        sweepDirectories()
+        val results = sweepDirectories()
 
+        // Whichever entry the directory lists first, a sweep that went ahead could not remove a
+        // directory still holding the link and would report that failure.
+        assertEquals("no removal is attempted", 0, results.sumOf { it.deleteFailures })
         assertTrue("the link's target is outside the app's storage", victim.exists())
         assertTrue(Files.isSymbolicLink(File(inspection, "recovery.db-wal").toPath()))
         assertTrue(File(inspection, "recovery.db").exists())
