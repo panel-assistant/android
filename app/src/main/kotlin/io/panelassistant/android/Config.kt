@@ -683,6 +683,13 @@ class Config private constructor(
     /** JSON object of wake-word model id to Home Assistant Assist pipeline id (blank = preferred). */
     val voicePipelines: String get() = stringPref("voice_pipelines")
 
+    /** Wake words that wake the panel only when its speech check heard someone; none when the stored value is damaged. */
+    val voiceRequireSpeech: Set<String>
+        get() = runCatching {
+            val ids = org.json.JSONArray(stringPref("voice_require_speech"))
+            (0 until ids.length()).mapTo(HashSet()) { ids.optString(it) }
+        }.getOrDefault(emptySet()).intersect(io.panelassistant.android.assist.wakeword.SpeechGate.HOLDABLE)
+
     val voiceAudioSource: String get() = stringPref("voice_audio_source")
 
     /** Capture route settings; `auto` follows the profile's `hardware.microphone_capture` block. */

@@ -11178,6 +11178,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Una palabra de activación marcada solo activa el panel si este también oye a alguien hablar en ese momento.\n\n**Marca una** si el panel se activa solo en una habitación en silencio. No evita las activaciones causadas por un televisor o una conversación, y es posible que alguna vez el panel no te haga caso.\n\nSolo aparecen las palabras de activación con las que esta comprobación funciona bien."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Activar solo si alguien habla"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignora una palabra de activación si nadie está hablando."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Umbral del detector de palabra de activación, aplicado como corrección a la puntuación de corte del modelo.\n\n- **Baja** exige una coincidencia más clara: menos activaciones falsas, más riesgo de omitir una llamada débil o lejana.\n- **Normal** no aplica corrección.\n- **Alta** acepta coincidencias más fácilmente: se activa antes, con más falsos positivos.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

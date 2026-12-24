@@ -9948,6 +9948,21 @@
    "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
    "state": "machine-cross-checked"
   },
+  "settings.voice_require_speech.help": {
+   "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+   "state": "machine-cross-checked",
+   "text": "Een aangevinkt activeringswoord activeert het paneel alleen als het paneel op dat moment ook iemand hoort praten.\n\n**Vink er een aan** als het paneel in een stille kamer vanzelf wordt geactiveerd. Een televisie of een gesprek kan het paneel nog steeds activeren, en af en toe kan het paneel je negeren.\n\nAlleen de activeringswoorden waarmee deze controle goed werkt, worden vermeld."
+  },
+  "settings.voice_require_speech.label": {
+   "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+   "state": "machine-cross-checked",
+   "text": "Spraak vereist voor activering"
+  },
+  "settings.voice_require_speech.summary": {
+   "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+   "state": "machine-cross-checked",
+   "text": "Negeer een activeringswoord als er niemand praat."
+  },
   "settings.voice_sensitivity.help": {
    "text": "Drempelwaarde voor de activeringswoorddetector, toegepast als offset op de afkapscore van het model.\n\n- **Laag** vereist een duidelijkere overeenkomst: minder valse activeringen, grotere kans dat een zachte of verre oproep wordt gemist.\n- **Normaal** past geen offset toe.\n- **Hoog** geeft sneller een overeenkomst: sneller activeren, meer valse activeringen.",
    "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

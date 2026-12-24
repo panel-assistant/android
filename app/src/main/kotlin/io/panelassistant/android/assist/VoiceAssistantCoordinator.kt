@@ -100,10 +100,11 @@ internal class MicroWakeWordEngineFactory(
      */
     private val speechModel: (() -> LoadedWakeWordModel?)? = null,
     /**
-     * Whether the speech check holds a wake nobody was heard saying. Off, it only measures: each fire line
-     * says what it heard and whether it would have held, so real and false wakes can be compared first.
+     * The wake words the speech check holds when nobody was heard saying them (`voice_require_speech`), read
+     * each time the listener is armed. For the others it only measures: each fire line says what it heard and
+     * whether it would have held.
      */
-    private val speechHolds: Boolean = false,
+    private val speechHolds: () -> Set<String>,
 ) : WakeWordEngineFactory {
     override fun create(modelIds: List<String>, onActivation: (WakeWordActivation) -> Unit): WakeWordEngine? {
         val models = ArrayList<LoadedWakeWordModel>()
@@ -111,12 +112,13 @@ internal class MicroWakeWordEngineFactory(
         try {
             modelIds.mapNotNullTo(models, load)
             if (models.isEmpty()) return null
+            val holds = speechHolds().intersect(models.mapTo(HashSet()) { it.config.id })
             speechModel?.let { loadSpeech ->
                 speech = loadSpeech()?.let(::SpeechGate)
                 log(
                     when {
                         speech == null -> "wake word speech check unavailable; wakes fire without it"
-                        speechHolds -> "wake word speech check armed"
+                        holds.isNotEmpty() -> "wake word speech check armed for ${holds.sorted().joinToString(", ")}"
                         else -> "wake word speech check measuring; wakes fire without it"
                     },
                 )
@@ -139,7 +141,7 @@ internal class MicroWakeWordEngineFactory(
                 nearMiss = { id, mean -> log("wake word $id heard at ${score(mean)}, short of its cutoff, ${level()}") },
                 cutoffOffset = io.panelassistant.android.assist.wakeword.WakeWordDetector.cutoffOffset(sensitivity()),
                 speech = speech,
-                holdWithoutSpeech = speechHolds,
+                holdWithoutSpeech = holds,
                 held = { hit ->
                     log(
                         "wake word ${hit.modelId} held at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), nobody speaking, " +

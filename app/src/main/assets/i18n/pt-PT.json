@@ -12118,6 +12118,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Uma palavra de ativação selecionada só ativa o painel se este também ouvir alguém a falar nesse momento.\n\n**Selecione uma** se o painel se ativar sozinho numa divisão silenciosa. Isto não impede ativações causadas por uma televisão ou uma conversa, e o painel pode ignorá-lo de vez em quando.\n\nSó são apresentadas as palavras de ativação com as quais esta verificação funciona bem."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Exigir fala para ativar"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignora uma palavra de ativação ouvida sem ninguém a falar."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Limiar do detetor da palavra de ativação, aplicado como correção ao limiar do modelo.\n\n- **Baixa** exige uma correspondência mais clara. Há menos ativações indevidas, mas pode falhar com voz baixa ou distante.\n- **Normal** não aplica correção.\n- **Alta** aceita correspondências com mais facilidade. Ativa mais depressa, com mais ativações indevidas.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

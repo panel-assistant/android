@@ -42,9 +42,9 @@ class LoadedWakeWordModel(val config: MicroWakeWordModelConfig, val scorer: Wake
  *   noise and gain estimates are still settling
  * - after a hit the ring is cleared and the model stays silent for [cooldownChunks] frames of capture
  *   time, so a lease paused for a turn comes back with the cooldown already spent
- * - with a [speech] check, each hit reports what it heard; only with [holdWithoutSpeech] is a mean at the
- *   cutoff nobody was heard saying held, not fired: the ring is kept and no cooldown starts, so speech heard
- *   while the match lasts still fires it
+ * - with a [speech] check, each hit reports what it heard; only for a model in [holdWithoutSpeech] is a mean
+ *   at the cutoff nobody was heard saying held, not fired: the ring is kept and no cooldown starts, so speech
+ *   heard while the match lasts still fires it
  *
  * Frames are scored on the delivering thread; [onFrame] does the inference inline and returns.
  * Nothing here touches the main looper.
@@ -62,15 +62,15 @@ class WakeWordDetector(
     private val nearMiss: (modelId: String, mean: Float) -> Unit = { _, _ -> },
     /** Added to every model's cutoff: negative wakes more readily, positive asks for a clearer match. */
     private val cutoffOffset: Float = 0f,
-    /** Holds a match heard while nobody speaks, so room noise does not wake the panel; owned and closed here. */
+    /** Judges whether anyone was speaking when a model matched; owned and closed here. */
     private val speech: SpeechGate? = null,
     /**
      * Hears each approach that met the cutoff but was held for want of speech, once it is over: its highest
      * mean and the highest speech reading while it was held. It takes the place of a near miss.
      */
     private val held: (WakeWordHit) -> Unit = {},
-    /** Hold a match nobody was heard saying; when false the [speech] check only reports, on each hit. */
-    private val holdWithoutSpeech: Boolean = false,
+    /** The model ids whose match is held when nobody was heard saying it; for the rest [speech] only reports. */
+    private val holdWithoutSpeech: Set<String> = emptySet(),
 ) : PcmConsumer, AutoCloseable {
 
     /** True once every loaded model has stopped: the listener is armed but can no longer hear. */
@@ -94,8 +94,16 @@ class WakeWordDetector(
             next = 0
         }
 
+        /** Forget the approach in progress, so neither a held nor a near-miss line is logged for it. */
+        fun forgetApproach() {
+            approachPeak = 0f
+            heldPeak = 0f
+            heldSpeech = 0f
+        }
+
         fun rearm() {
             clearWindow()
+            forgetApproach()
             inferences = 0
         }
     }
@@ -154,16 +162,14 @@ class WakeWordDetector(
             if (mean >= cutoff) {
                 val gate = speech?.takeIf { it.running }
                 val unheard = gate != null && !gate.heardWithin(frame.timestampNs, SPEECH_LOOKBACK_NS)
-                if (gate != null && unheard && holdWithoutSpeech) {
+                if (gate != null && unheard && slot.model.config.id in holdWithoutSpeech) {
                     if (slot.heldPeak == 0f) slot.heldSpeechAgoMs = gate.sinceHeardMs(frame.timestampNs)
                     slot.heldPeak = maxOf(slot.heldPeak, mean)
                     slot.heldCutoff = cutoff
                     slot.heldSpeech = maxOf(slot.heldSpeech, gate.level)
                     continue
                 }
-                slot.approachPeak = 0f
-                slot.heldPeak = 0f
-                slot.heldSpeech = 0f
+                slot.forgetApproach()
                 slot.clearWindow()
                 slot.cooldownUntilNs = if (cooldownChunks == 0) Long.MIN_VALUE else frame.timestampNs + cooldownChunks * FRAME_NS
                 listener(
@@ -192,9 +198,7 @@ class WakeWordDetector(
         for (slot in slots) {
             slot.model.scorer.reset()
             slot.clearWindow()
-            slot.approachPeak = 0f
-            slot.heldPeak = 0f
-            slot.heldSpeech = 0f
+            slot.forgetApproach()
         }
     }
 

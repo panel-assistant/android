@@ -89,6 +89,45 @@ browserTest('Configure offers the wake words as checkboxes and imports a trained
   assert.deepEqual(imported, { name: 'hey_panel.tflite', manifest: '{"wake_word":"Hey Panel"}', model: 'AQID' });
 });
 
+browserTest('Require speech offers only the wake words its check works for and saves the ticked ones', async (t) => {
+  const saved = deferred();
+  const schema = [
+    { key: 'voice_enabled', label: 'Voice assistant', group: 'Voice', type: 'BOOL', available: true },
+    { key: 'voice_require_speech', label: 'Require speech to wake', group: 'Voice', type: 'STRING', picker: 'voice_require_speech', available: true },
+  ];
+  const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') { saved.resolve(await requestBody(request)); return json({}); }
+      return json({ settings: { voice_enabled: 'true', voice_require_speech: '[]' }, ha_expose: {}, ha_auth: {} });
+    }
+    if (path === '/api/v1/voice/wake-words') {
+      return json({ wake_words: [
+        { id: 'alexa', wake_word: 'Alexa', imported: false, speech_check: false },
+        { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false, speech_check: true },
+        { id: 'okay_nabu', wake_word: 'Okay Nabu', imported: false, speech_check: true },
+        { id: 'porch', wake_word: 'Porch', imported: true, speech_check: false },
+      ] });
+    }
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/health') return { body: 'ok cfg=test' };
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1_500);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+
+  const rows = page.locator('#cfg-voice_require_speech .voice-wake-word-row');
+  await assert.doesNotReject(rows.nth(1).waitFor());
+  assert.deepEqual(await rows.allTextContents(), ['Hey Jarvis', 'Okay Nabu']);
+  assert.deepEqual(await rows.locator('input').evaluateAll((boxes) => boxes.map((b) => b.checked)), [false, false]);
+  await rows.nth(0).locator('input').check();
+  assert.equal(new URLSearchParams(await saved.promise).get('voice_require_speech'), '["hey_jarvis"]');
+});
+
 browserTest('An import made from the Panel Assistant sidebar says it goes to every panel; one on the panel itself does not', async (t) => {
   // Panel Assistant installs a wake word imported through its sidebar on every other panel with a
   // microphone, so the row says so there, and only there.

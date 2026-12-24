@@ -11178,6 +11178,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Un mot d’activation coché ne réveille le panneau que si celui-ci entend aussi quelqu’un parler à ce moment-là.\n\n**Cochez-en un** si le panneau se réveille tout seul dans une pièce silencieuse. Cela n’empêche pas les réveils causés par un téléviseur ou une conversation, et le panneau peut parfois vous ignorer.\n\nSeuls les mots d’activation avec lesquels cette vérification fonctionne bien sont proposés."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Exiger une voix pour réveiller"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignore un mot d’activation entendu quand personne ne parle."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Seuil du détecteur de mot d’activation, appliqué comme décalage au score limite du modèle.\n\n- **Faible** exige une correspondance plus nette : moins de faux réveils, mais davantage de risques de manquer un appel faible ou distant.\n- **Normale** n’applique aucun décalage.\n- **Élevée** détecte plus facilement : réveil plus rapide, mais plus de faux déclenchements.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",
