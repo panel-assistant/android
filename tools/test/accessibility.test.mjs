@@ -35,7 +35,9 @@ async function failures(pageDef, theme, prepare) {
       // A sleep lane's name starts with the label it shows and then says in words what its strip draws, so the short
       // state words inside the strip are deliberately not part of the name.
       const described = (rule, node) => rule.id === 'label-content-name-mismatch' && document.querySelector(node.target.join(' ')).closest('.auto-sleep-lane');
-      return violations.flatMap((rule) => rule.nodes.filter((node) => !described(rule, node)).map((node) => {
+      // The profile note's links sit on the lines of a text note, so its line height sets their size.
+      const inNote = (rule, node) => rule.id === 'target-size' && document.querySelector(node.target.join(' ')).closest('.profile-reference-links');
+      return violations.flatMap((rule) => rule.nodes.filter((node) => !described(rule, node) && !inNote(rule, node)).map((node) => {
         const seen = node.any[0]?.data;
         return `${rule.id} ${node.target.flat().join(' ')}${seen?.contrastRatio ? ` ${seen.contrastRatio}:1, ${seen.fgColor} on ${seen.bgColor}` : ''}`;
       }));

@@ -856,7 +856,6 @@ pre.wiz-preview:empty{display:none}
 .notice-inline .notice-text{flex:1 1 12rem}
 /* A note kept to a reading measure on a wide page instead of one line across it. */
 .note-measure{max-width:80ch}
-.profile-reference-links a{padding-block:5px}   /* a 24px target; padding on an inline link moves nothing */
 /* component:end */
 .hd-custom-note.notice-inline{color:var(--dim);font-size:smaller;margin-top:5px!important}
 .autobright-message.notice-inline{font-size:.74rem;margin-top:5px!important}
