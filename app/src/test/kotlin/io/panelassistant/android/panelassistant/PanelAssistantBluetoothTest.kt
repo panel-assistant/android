@@ -156,7 +156,7 @@ class PanelAssistantBluetoothTest {
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, identity)).has("bluetooth"))
     }
 
-    @Test fun `the hello result grants bluetooth only at version 1 and report_ble is in the contract`() {
+    @Test fun `the hello result grants bluetooth only at version 1`() {
         fun session(bluetooth: Any?) = (PanelAssistantTransportProtocol.helloOutcome(
             JSONObject().put("id", 1).put("type", "result").put("success", true).put("result", JSONObject()
                 .put("protocol", 5).put("session", "opaque").put("capabilities", JSONArray())
