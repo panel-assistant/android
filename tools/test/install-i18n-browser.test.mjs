@@ -459,6 +459,55 @@ browserTest('Install plural warnings use approved variants and preserve untransl
   }
 });
 
+browserTest('A health audit the panel refused or failed never shows the all-clear', async (t) => {
+  let answer;
+  const { page } = await rig(t, {
+    noHelper: true,
+    route(_request, response, url) {
+      if (url.pathname !== '/api/v1/status') return false;
+      response.writeHead(answer[0], { 'content-type': 'application/json' }); response.end(answer[1]); return true;
+    },
+  });
+  for (answer of [[403, '{"error":"rest_api_off"}'], [500, ''], [503, '{"warnings":[]}']]) {
+    await page.evaluate(() => healthAudit({ disabled: false }));
+    await page.waitForFunction(() => !/Checking/.test(document.querySelector('#audit-out').textContent));
+    assert.match(await page.locator('#audit-out').textContent(), /did not finish/, String(answer));
+  }
+  answer = [200, '{"warnings":[]}'];
+  await page.evaluate(() => healthAudit({ disabled: false }));
+  await page.waitForFunction(() => /No problems detected/.test(document.querySelector('#audit-out').textContent));
+});
+
+browserTest('A failed component install stays on the page, and a finished one reloads it', async (t) => {
+  let result, loads = 0;
+  const { page } = await rig(t, {
+    noHelper: true,
+    html: '<p id="comp-msg"></p><button id="go" onclick="installComp(\'companion\',\'update\',this)">Install</button>',
+    route(_request, response, url) {
+      if (url.pathname === '/') loads++;
+      const body = url.pathname === '/api/v1/install/component' ? { status: 'started' } : url.pathname === '/api/v1/install/status' ? result : null;
+      if (!body) return false;
+      response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); return true;
+    },
+  });
+  result = { running: false, component: 'companion', message: 'download failed', presentation: { code: 'install-download-failed', params: { component: 'companion' } } };
+  await page.locator('#go').click();
+  await page.waitForFunction(() => /download/.test(document.querySelector('#comp-msg').textContent));
+  await page.waitForTimeout(2500);
+  assert.equal(loads, 1, 'the failure is not reloaded away');
+  assert.equal(await page.locator('#go').isEnabled(), true);
+  // Success, and a panel that restarted during its install and so has no result, both reload.
+  for (result of [
+    { running: false, component: 'companion', message: 'installed', presentation: { code: 'managed-update-committed', params: { component: 'companion', version: '2.0' } } },
+    { running: false, component: '', message: '' },
+  ]) {
+    const reloaded = page.waitForEvent('load', { timeout: 10_000 });
+    await page.locator('#go').click();
+    await reloaded;
+  }
+  assert.equal(loads, 3);
+});
+
 browserTest('Install power warnings require matching typed advisory state and retain its dynamic prose as exact evidence', async (t) => {
   const typed = {
     state: 'caution', warning: true,
@@ -938,7 +987,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Release menu shows the
     route(request, response, url) {
       if (url.pathname === '/api/v1/install/versions') {
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ versions: [{tag:'too-new',version:'4.0',installable:false,unavailableReason:'above_panel_limit',maxVersion:'2.0'}, {tag:'v2',version:'2.0',installable:true}, {tag:'v1',version:'1.0',installable:true}] })); return true;
+        response.end(JSON.stringify({ versions: [{tag:'too-new',version:'4.0',installable:false,unavailableReason:'above_panel_limit',maxVersion:'2.0'}, {tag:'v2',version:'2.0',installable:true}, {tag:'v1',version:'1.0',installable:true}, {tag:'v0',version:'0.9',installable:true,action:'Downgrade'}] })); return true;
       }
       if (url.pathname === '/api/v1/install/component') {
         request.on('data', chunk => { posted = String(chunk); });
@@ -955,6 +1004,10 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Release menu shows the
   // The closed menu may clip a long label; the reason beside it must be whole and on screen.
   assert.equal(await page.locator('.cvsel').evaluate(node => node.getBoundingClientRect().right <= innerWidth), true);
   assert.equal(await page.locator('.cvreason').evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth), true);
+  // The panel refuses an older version, so the page offers no button for one and says why.
+  await page.locator('.cvsel').selectOption('v0');
+  assert.equal(await page.locator('.cinstall').isDisabled(), true);
+  assert.match(await page.locator('.cvreason').innerText(), /older than the installed/);
   await page.locator('.cvsel').selectOption('v1');
   assert.equal(await page.locator('.cvreason').isVisible(), false);
   await page.locator('.cinstall').click();

@@ -267,6 +267,7 @@
           o.setAttribute('data-notes', v.notes || ''); o.setAttribute('data-installable', v.installable ? '1' : '0');
           o.setAttribute('data-action', presentation(v.presentations && v.presentations.action, v.action || 'Install').text);
           o.setAttribute('data-apk', v.apk || '');
+          if (v.action === 'Downgrade') o.setAttribute('data-older', '1');
           if (firstInstallable < 0 && v.installable) firstInstallable = i;
           if (v.version === installed) installedIndex = i;
           vsel.appendChild(o);
@@ -295,12 +296,16 @@
     var r = row(name); if (!r) return;
     var o = selectedVersion(r);
     var notes = r.querySelector('.cnotes'), btn = r.querySelector('.cinstall'), dl = r.querySelector('.cdl'), why = r.querySelector('.cvreason');
-    if (why) { why.textContent = o ? o.getAttribute('data-reason') : ''; why.hidden = !why.textContent; }
     var url = o ? o.getAttribute('data-notes') : '', installable = o && o.getAttribute('data-installable') === '1';
+    var older = btn && installable && o.hasAttribute('data-older'); // the panel refuses to install an older version
+    if (why) {
+      why.textContent = older ? t('install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Nothing was changed. Choose a newer version.') : o ? o.getAttribute('data-reason') : '';
+      why.hidden = !why.textContent;
+    }
     setSafeLink(notes, url, 'visibility', 'visible', 'hidden');
     if (btn) {
-      btn.textContent = o ? (o.getAttribute('data-action') || t('install.components.install', 'Install')) : t('install.components.install', 'Install');
-      btn.disabled = !(btn.getAttribute('data-root') === '1' && installable);
+      btn.textContent = o && !older ? (o.getAttribute('data-action') || t('install.components.install', 'Install')) : t('install.components.install', 'Install');
+      btn.disabled = !(btn.getAttribute('data-root') === '1' && installable && !older);
     }
     // No-root panels render a Download link instead of the Install button (ha-paneld can't install
     // APKs without root): point it at the selected version's APK asset for a manual adb install -r.
@@ -332,15 +337,20 @@
     api('install.component', fields).then(function (d) {
         if (d.status === 'busy') { msg(t('install.progress.busy', 'Another install is already running — try again shortly.')); if (btn) btn.disabled = false; return; }
         if (d.status !== 'started') { var status = d.status || 'error'; msg(t('install.progress.could_not_start', 'Could not start: {status}', { status: closedToken(COMPONENT_STATUS, status) })); if (btn) btn.disabled = false; return; }
-        pollInstall();
+        pollInstall(btn);
       }).catch(function () { msg(t('install.progress.start_failed', 'This page could not confirm that the install started. Wait a minute, reload this page and check the installed version. If it has not changed, try again.')); if (btn) btn.disabled = false; });
   }
 
-  function pollInstall() {
+  var INSTALL_COMMITTED = ['managed-install-committed', 'managed-update-committed', 'managed-downgrade-committed'];
+  function pollInstall(btn) {
     // Transient loss (e.g. ha-paneld restarted itself after a self-update) is tolerated for two minutes.
     watchInstall(function (d) {
       var workingFallback = t('install.progress.working', '{component}: working…', { component: d.component || t('install.components.install', 'Install') }); msgPresented(d.presentation, workingFallback);
     }, function (d) {
+      // Reloading would erase a failure. A panel that restarted during the install reports no result: reload to see.
+      if ((d.presentation || d.message) && INSTALL_COMMITTED.indexOf(d.presentation && d.presentation.code) < 0) {
+        msgPresented(d.presentation, d.message); if (btn) btn.disabled = false; return;
+      }
       var result = presentation(d.presentation, d.message || 'done');
       var done = t('install.progress.done_reload', '{component}: {result} — reloading…', { component: d.component || t('install.components.install', 'Install'), result: result.text });
       if (result.rawEvidence && !result.fallback) msgPresented(d.presentation, d.message || 'done'); else msg(done);
@@ -365,14 +375,15 @@
   window.healthAudit = function (btn) {
     btn.disabled = true; var out = document.getElementById('audit-out');
     if (out) { out.textContent = ''; var checking = document.createElement('p'); checking.className = 'note'; checking.textContent = t('install.progress.audit_checking', 'Checking…'); out.appendChild(checking); scheduleInstallColumnAlignment(); }
-    api('status', { refresh: 1 }).then(function (d) {
-      var w = (d && d.warnings) || [];
+    transport.request('status', { refresh: 1 }).then(function (reply) {
+      var d = replyBody(reply), w = d.warnings;
+      if (reply.outcome !== 'applied' || !Array.isArray(w)) throw reply; // no answer is not an all-clear
       if (!out) return;
       if (!w.length) { out.textContent = ''; var clean = document.createElement('p'); clean.className = 'note'; clean.textContent = '✓ ' + t('install.progress.audit_clean', 'No problems detected — this panel looks ready.'); out.appendChild(clean); }
       else { renderWarnings(out, w, d.warning_presentations, d.power_safety, d.warning_severities); }
       btn.disabled = false; scheduleInstallColumnAlignment();
     }).catch(function () {
-      if (out) { out.textContent = ''; var failure = document.createElement('p'); failure.className = 'note'; failure.textContent = t('install.progress.audit_failed', 'Audit failed — try again.'); out.appendChild(failure); }
+      if (out) { out.textContent = ''; var failure = document.createElement('p'); failure.className = 'note'; failure.textContent = t('install.progress.audit_failed', 'The health audit did not finish, so problems may still be there. Try again, or reload this page if this keeps happening.'); out.appendChild(failure); }
       btn.disabled = false; scheduleInstallColumnAlignment();
     });
   };
