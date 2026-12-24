@@ -125,9 +125,15 @@ for (const engine of engines) {
     await picker.selectOption('Kitchen');
     await until('Kitchen persisted', () => h.state.settings.ha_area === 'Kitchen');
     await until('override displayed', async () => await picker.inputValue() === 'Kitchen' && await h.p.locator('#cfg-ha_area').textContent().then(text => text.includes('Home Assistant has')));
+    await until('override announced', async () => (await h.p.locator('#cfg-msg').textContent()).includes('Home Assistant has'));
+    await h.p.evaluate(() => { document.getElementById('cfg-msg').textContent = ''; });
+    await toggle(h.p, 'dashboard_fullscreen').click();
+    await until('Fullscreen persisted', () => h.state.settings.dashboard_fullscreen === true);
     await h.p.waitForTimeout(600);
     h.state.settings.ha_area = 'Office'; h.state.ha_area_user_override = false;
     await h.p.locator('#cfg-camera_kbps input').focus();
+    assert.equal(await h.p.locator('#cfg-msg').textContent(), '', 'another setting does not announce the Area again');
+    assert.equal(await h.p.locator('#cfg-ha_area [role=status]').count(), 0);
     await until('canonical Area adopted', async () => await picker.inputValue() === 'Office');
     h.state.settings.ha_area = 'Kitchen'; h.state.ha_area_user_override = true;
     await until('other page override adopted', async () => await picker.inputValue() === 'Kitchen');

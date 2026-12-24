@@ -155,7 +155,7 @@ for (const [name, engine, launch, executable] of engines) {
       eligible = false;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await page.getByText('Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.', { exact: true }).waitFor();
-      await tokenColor(page, '#auto-sleep-prerequisite-status', 'color', '--status-warn');
+      await tokenColor(page, '#auto-sleep-prerequisite-status', 'color', '--fg-warn');
       await statusRelation(page, '#cfg-auto_sleep [role=switch]', '#auto-sleep-prerequisite-status');
     });
 

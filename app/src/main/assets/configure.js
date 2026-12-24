@@ -179,11 +179,7 @@
     else delete cfg.rowMessages[key];
     var old = document.querySelector("#cfg-" + key + " .cfg-row-message");
     if (old) old.remove();
-    if (!message) return;
-    // Cleared first, so a refusal identical to the last one is announced again.
-    var live = document.getElementById("cfg-msg");
-    live.textContent = "";
-    setTimeout(function () { live.textContent = message; }, 50);
+    if (message) cfg.announce(message);
   }
 
   function refusal(reply, body) {
@@ -271,6 +267,8 @@
     adoptStatus(body);
     var haChanged = haConnectionChanged(previousUrl, previousAuth, key === "ha_url" || key === "ha_token");
     renderWhenIdle();
+    var pending = !expose && !partial && document.querySelector("#cfg-" + key + " .apply-pending-status,#cfg-" + key + " .renderer-pending-status,#cfg-" + key + " .ha-area-picker .hd-area-note:not([hidden])");
+    if (pending) cfg.announce(pending.textContent);
     refreshDependents([id], haChanged);
   }
 
@@ -300,6 +298,7 @@
       if (control.disabled || !control.checkValidity || control.checkValidity()) continue;
       // A step is the arrow increment, not a rule: the panel accepts any in-range value.
       if (validity && validity.stepMismatch && !validity.rangeUnderflow && !validity.rangeOverflow && !validity.badInput) continue;
+      if (validity && validity.customError) return control.validationMessage;
       return field.type === "INT" && field.min != null && field.max != null
         ? cfg.i18nText("configure.validation.whole_range", "{label} must be a whole number between {min} and {max}.", { label: field.label, min: field.min, max: field.max })
         : field.min != null && field.max != null

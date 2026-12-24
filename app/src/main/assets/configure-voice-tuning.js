@@ -91,7 +91,7 @@
   // The wizard is a basic Configure row; the level meter, the wake-word test and the last command are advanced.
   var root = el("div", { id: "voice-tuning", class: "voice-tuning" });
   var diagnosticsRoot = el("div", { id: "voice-diagnostics", class: "voice-tuning" });
-  var meter = el("meter", { id: "voice-level", min: "-70", max: "0", low: "-45", high: "-6", optimum: "-20", value: "-70", style: "width:100%" });
+  var meter = el("meter", { id: "voice-level", min: "-70", max: "0", low: "-45", high: "-6", optimum: "-20", value: "-70", style: "width:100%", "aria-label": L("title"), "aria-describedby": "voice-level-text" });
   var levelText = el("p", { id: "voice-level-text", class: "note", text: L("level_idle") });
   var levelToggle = button("voice-level-toggle", L("level_show"), function () { metering ? stopAll() : act("level"); });
   var wakeText = el("p", { id: "voice-wake-test-text", class: "note", text: L("wake_note") });
@@ -103,19 +103,20 @@
   var status = el("p", { id: "voice-tuning-status", class: "note", role: "status", "aria-live": "polite" });
 
   var wizardBox = el("div", { id: "voice-tuning-wizard", hidden: "" });
-  var stepTitle = el("p", { id: "voice-tuning-step", class: "prox-learning-state" });
+  var stepTitle = el("p", { id: "voice-tuning-step", class: "prox-learning-state", role: "heading", "aria-level": "3" });
   var stepText = el("p", { id: "voice-tuning-instruction", class: "note" });
   var stepProgress = el("p", { id: "voice-tuning-progress", class: "muted prox-learning-evidence" });
-  var sourcePick = el("select", { id: "voice-tuning-source" });
+  var sourcePick = el("select", { id: "voice-tuning-source", "aria-labelledby": "voice-tuning-step" });
   var sourceTry = button("voice-tuning-try", L("source_try"), function () { trySource(sourcePick.value); });
   var sourceRow = el("div", { class: "prox-learning-actions", hidden: "" }, [sourcePick, sourceTry]);
-  var sourceResults = el("div", { id: "voice-tuning-source-results" });
+  var sourceResults = el("div", { id: "voice-tuning-source-results", role: "status" });
   var nextButton = button("voice-tuning-next", L("next"), function () { advance(); });
   var skipButton = button("voice-tuning-skip", L("skip"), function () { review(); });
   var saveButton = button("voice-tuning-save", L("save"), function () { save(); });
   var cancelButton = button("voice-tuning-cancel", L("cancel"), function () { cancel(); });
   saveButton.className = "pbtn primary";
-  [stepTitle, stepText, stepProgress, sourceRow, sourceResults,
+  // The countdown in stepProgress changes every second, so it stays outside the announced part.
+  [el("div", { role: "status" }, [stepTitle, stepText]), stepProgress, sourceRow, sourceResults,
     el("div", { class: "prox-learning-actions" }, [nextButton, skipButton, saveButton, cancelButton])].forEach(function (n) { wizardBox.appendChild(n); });
 
   [el("div", { class: "frow frow-action voice-tuning-row" }, [
@@ -124,7 +125,7 @@
     wizardBox, status].forEach(function (n) { root.appendChild(n); });
   [el("div", { class: "prox-learning-actions" }, [levelToggle, wakeToggle]),
     meter, levelText, wakeText,
-    el("p", { class: "prox-learning-state", text: L("last_title") }),
+    el("p", { class: "prox-learning-state", role: "heading", "aria-level": "3", text: L("last_title") }),
     lastHeard, lastReply, lastResult].forEach(function (n) { diagnosticsRoot.appendChild(n); });
 
   async function post(action, owner) {
@@ -189,13 +190,14 @@
   // ---- What the panel reports, every 500 ms while the card is shown.
   function show(d) {
     latest = d;
-    var mine = d.session === session;
+    var mine = d.session === session, wasTesting = testing;
     // The panel reports a level while it holds the meter for this session, silence included.
     if (metering && !(mine && d.level)) metering = false;
     if (testing && !(mine && d.wake_test && d.wake_test.state === "running")) testing = false;
     if (wizard && mine && d.level) wizard.samples.push(d.level);
     paint();
     if (wizard) progress();
+    else if (wasTesting && !testing) cfg.announce(wakeText.textContent);   // the outcome, not each score on the way
   }
 
   function paint() {
@@ -519,6 +521,7 @@
       L("review_sensitivity", { value: optionLabel("voice_sensitivity", sensitivity.value) }), sensitivity.why,
       best ? L("review_source", { value: candidateLabel(best) }) : null
     ].forEach(function (line) { if (line) stepProgress.appendChild(el("span", { class: "voice-tuning-suggestion", text: line + " " })); });
+    cfg.announce(stepProgress.textContent);
   }
 
   async function write(values) {

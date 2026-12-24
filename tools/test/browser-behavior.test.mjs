@@ -2029,8 +2029,9 @@ browserTest('An empty custom dashboard path never reaches the server as Auto', a
   await input.fill('');
   await input.press('Tab');
 
-  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText('Home dashboard has an invalid value.', { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, 'Home dashboard has an invalid value.');
+  const rule = 'Enter a dashboard path such as /dashboard-name/tab-name.';
+  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText(rule, { exact: true }).waitFor();
+  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule);
   await noSend(page);
   assert.deepEqual(state.posts, []);
   assert.equal(await page.locator('#cfg-home_dashboard select').inputValue(), '/alpha', 'the panel value comes back');

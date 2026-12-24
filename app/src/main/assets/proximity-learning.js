@@ -39,6 +39,8 @@
     else cardRoot.appendChild(card);
   }
   placeCard();
+  // Every reading comes through here; only a changed line is written, so only a change is announced.
+  function say(line, text) { if (line.textContent !== text) line.textContent = text; }
 
   function stopHeartbeat() {
     clearTimeout(heartbeatTimer); heartbeatTimer = null; ownedSession = null;
@@ -62,12 +64,13 @@
       source_unavailable: ["unavailable", "Proximity source is unavailable"]
     };
     var status = phases[available ? phase : "source_unavailable"] || phases.calibration_required;
-    state.textContent = label(status[0], status[1]);
+    var stateText = label(status[0], status[1]);
     if (available && phase === "ready" && typeof d.presenceSupported === "boolean" && typeof d.waveSupported === "boolean") {
-      state.textContent = d.presenceSupported
+      stateText = d.presenceSupported
         ? (d.waveSupported ? label("ready_both", "Presence and wave are ready") : label("ready_presence", "Presence is ready; wave is unavailable"))
         : (d.waveSupported ? label("ready_wave", "Wave is ready; presence is unavailable") : label("ready_neither", "Presence and wave are unavailable"));
     }
+    say(state, stateText);
     var mode = d.signalMode || d.mode;
     detail.textContent = active
       ? label("follow", "Follow the instructions on the panel. Keep the browser tab open until setup finishes; you can leave it in the background.")
@@ -88,12 +91,12 @@
     // panel words it in English, so it is marked as such. A plain Cancel has no reason and keeps the line below.
     var reason = !active && progress && typeof d.endReason === "string" ? d.endReason.trim() : "";
     if (reason) evidence.setAttribute("lang", "en"); else evidence.removeAttribute("lang");
-    evidence.textContent = reason ? reason : active && stage === "intro" && d.health === "source_unavailable"
+    say(evidence, reason ? reason : active && stage === "intro" && d.health === "source_unavailable"
       ? label("waiting", "Waiting for sensor status…")
       : progress ? label("stage." + progress[0], progress[1], {
       seen: d.acceptedGestures == null ? 0 : d.acceptedGestures,
       required: d.requiredGestures == null ? 3 : d.requiredGestures
-    }) : "";
+    }) : "");
     start.hidden = active;
     start.disabled = busy || d.present === false || (!available && d.canCalibrate !== true) || d.canCalibrate === false || (d.canCalibrate == null && d.canTeach === false);
     cancel.hidden = !active;
@@ -106,8 +109,13 @@
     cardSizeInvalid = false;
   }
   function show(d) {
-    if (d) { render(d); changed(); return; }
-    state.textContent = label("status_unavailable", "Proximity status is unavailable");
+    if (d) {
+      render(d); changed();
+      // Live only once the first reading is written, so opening the page announces nothing.
+      [state, evidence].forEach(function (line) { line.setAttribute("role", "status"); });
+      return;
+    }
+    say(state, label("status_unavailable", "Proximity status is unavailable"));
     start.disabled = reset.disabled = true;
     cardSizeInvalid = true;
     if (window.configCardSizeGeometryInvalid) window.configCardSizeGeometryInvalid();
