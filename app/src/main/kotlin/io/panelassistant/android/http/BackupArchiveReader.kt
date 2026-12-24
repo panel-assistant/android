@@ -1,15 +1,19 @@
 package io.panelassistant.android.http
 
 import java.io.File
+import java.io.OutputStream
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.device.profile.ProfileBackup
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.nullIfInvalid
 import io.panelassistant.android.util.withStagedFiles
 
 internal class BackupArchiveReader(
     private val cacheDir: File,
+    /** Opens each private temporary file a restore writes: the received bundle, its plaintext and every extracted entry. */
+    val openStaging: (File) -> OutputStream = { it.outputStream() },
     private val installedCompanionPackages: () -> Set<String>,
 ) {
     fun readArchiveText(
@@ -25,6 +29,7 @@ internal class BackupArchiveReader(
                     archive,
                     listOf(PanelBackup.ArchiveTarget(ref.entry, target, ref.maxBytes, ref.allowEmpty)),
                     allowedEntries,
+                    openStaging,
                 ),
             )
             require(target.length() == ref.size)
@@ -41,7 +46,7 @@ internal class BackupArchiveReader(
         metadata: org.json.JSONObject,
         archive: File,
         allowedEntries: Set<String>,
-    ): io.panelassistant.android.device.profile.ProfileBackupDecodeResult? = runCatching {
+    ): io.panelassistant.android.device.profile.ProfileBackupDecodeResult? = nullIfInvalid {
         val ref = archiveTextRef(
             metadata,
             "entry",
@@ -51,7 +56,7 @@ internal class BackupArchiveReader(
             allowEmpty = false,
         )
         ProfileBackup.fromJson(org.json.JSONObject(readArchiveText(archive, ref, allowedEntries, "profile-restore-")))
-    }.getOrNull()
+    }
 
     fun planEntityArchive(
         metadata: org.json.JSONObject,
@@ -104,6 +109,7 @@ internal class BackupArchiveReader(
             files = encoded,
             installedPackages = installedCompanionPackages(),
             stagingDir = cacheDir,
+            openStaging = openStaging,
         )
     }
 
@@ -145,6 +151,7 @@ internal class BackupArchiveReader(
                 archive,
                 pending.map { PanelBackup.ArchiveTarget(it.entry, it.target, CompanionRestore.maxBytes(it.relativePath)) },
                 allowedEntries,
+                openStaging,
             )
             if (!extracted || pending.any { it.target.length() != it.size }) {
                 return@withStagedFiles invalidCompanionPayload("Companion archive files are missing, corrupt, or too large")

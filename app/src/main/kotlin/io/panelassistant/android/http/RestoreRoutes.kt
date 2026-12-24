@@ -23,6 +23,8 @@ import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
+import io.panelassistant.android.util.isStorageFull
+import io.panelassistant.android.util.nullIfInvalid
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
@@ -91,11 +93,7 @@ internal class RestoreRoutes(
             val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace)
             val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
-                return call.respondText(
-                    """{"ok":false,"error":"insufficient-storage"}""",
-                    ContentType.Application.Json,
-                    HttpStatusCode.InsufficientStorage,
-                )
+                return refuseForStorage(call)
             }
             // A body the caller fetches itself arrives only now, once this restore holds admission and its size
             // fits the storage left.
@@ -104,7 +102,7 @@ internal class RestoreRoutes(
             } else try {
                 withContext(Dispatchers.IO) {
                     call.receiveStream().use { input ->
-                        receivedFile.outputStream().use { output ->
+                        reader.openStaging(receivedFile).use { output ->
                             DeadlineBoundedBody.copy(
                                 input,
                                 output,
@@ -115,12 +113,11 @@ internal class RestoreRoutes(
                     }
                 }
             } catch (_: ByteLimitExceeded) {
-                val storageBound = stagingLimit < MAX_RESTORE_BYTES
+                if (stagingLimit < MAX_RESTORE_BYTES) return refuseForStorage(call)
                 return call.respondText(
-                    if (storageBound) """{"ok":false,"error":"insufficient-storage"}"""
-                    else """{"ok":false,"error":"bundle-too-large"}""",
+                    """{"ok":false,"error":"bundle-too-large"}""",
                     ContentType.Application.Json,
-                    if (storageBound) HttpStatusCode.InsufficientStorage else HttpStatusCode.PayloadTooLarge,
+                    HttpStatusCode.PayloadTooLarge,
                 )
             } catch (_: BodyReceiptTimeout) {
                 return call.respondText(
@@ -152,7 +149,7 @@ internal class RestoreRoutes(
                 val opened = try {
                     withContext(Dispatchers.IO) {
                         receivedFile.inputStream().use { input ->
-                            decrypted.outputStream().use { output ->
+                            reader.openStaging(decrypted).use { output ->
                                 PanelBackup.open(input, output, pw, MAX_RESTORE_BYTES)
                             }
                         }
@@ -323,13 +320,13 @@ internal class RestoreRoutes(
                 )
             }
             val entityState = entityObj?.let {
-                runCatching {
+                nullIfInvalid {
                     if (archiveManifest != null && it.has("filter_ids_entry")) {
                         reader.planEntityArchive(it, plainFile, archiveEntries)
                     } else {
                         planEntityBackup(it)
                     }
-                }.getOrNull()
+                }
             }
             if (entityObj != null && entityState == null) return call.respondText(
                 withInstallPresentation(
@@ -358,7 +355,7 @@ internal class RestoreRoutes(
             val restorableState = if (
                 archiveManifest != null && stateDisposition == StateArchiveSection.Disposition.RESTORABLE
             ) {
-                runCatching {
+                nullIfInvalid {
                     val ref = archiveTextRef(
                         stateObj,
                         "entry",
@@ -372,7 +369,7 @@ internal class RestoreRoutes(
                     ) ?: throw IllegalArgumentException("corrupt app_state payload")
                     archivedState = decoded.rows
                     StateBackupPolicy.restorableRows(decoded.rows, samePanel)
-                }.getOrNull() ?: return call.respondText(
+                } ?: return call.respondText(
                     withInstallPresentation(
                         """{"ok":false,"error":"invalid app_state payload"}""",
                         InstallPresentation("restore-app-state-invalid"),
@@ -481,11 +478,11 @@ internal class RestoreRoutes(
             // Decoded here so a malformed section refuses the whole restore before anything is written;
             // whether the engine accepts each model is only known when it is imported, in the job below.
             val restoreWakeWords = wakeWordsObj?.let { section ->
-                runCatching {
+                nullIfInvalid {
                     withContext(Dispatchers.IO) {
-                        io.panelassistant.android.backup.WakeWordBackup.read(plainFile, section, archiveEntries, cacheDir)
+                        io.panelassistant.android.backup.WakeWordBackup.read(plainFile, section, archiveEntries, cacheDir, reader.openStaging)
                     }
-                }.getOrNull() ?: return call.respondText(
+                } ?: return call.respondText(
                     withInstallPresentation(
                         """{"ok":false,"error":"invalid wake word archive entry"}""",
                         InstallPresentation("restore-archive-entries-invalid"),
@@ -563,6 +560,10 @@ internal class RestoreRoutes(
             requestAccepted = true
             InstallProgress.finishOnFailure(applyTicket, job)
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
+        } catch (error: Exception) {
+            // Every step above only stages; the job is what applies. So a disk that fills here changed nothing.
+            if (transferredToJob || !error.isStorageFull()) throw error
+            refuseForStorage(call)
         } finally {
             if (!transferredToJob) {
                 // Rejected before any restore ran, for example due to an invalid bundle or missing helper.
@@ -584,6 +585,12 @@ internal class RestoreRoutes(
             }
         }
     }
+
+    private suspend fun refuseForStorage(call: OpCall) = call.respondText(
+        """{"ok":false,"error":"insufficient-storage"}""",
+        ContentType.Application.Json,
+        HttpStatusCode.InsufficientStorage,
+    )
 
     private fun profileIssueText(issue: io.panelassistant.android.device.profile.ProfileIssue): String =
         "${issue.path}: ${issue.message}"
