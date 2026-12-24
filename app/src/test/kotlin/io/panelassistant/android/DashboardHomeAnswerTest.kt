@@ -230,6 +230,51 @@ class DashboardHomeAnswerTest {
         assertEquals("home as shown, then the new home", listOf("lovelace", "garden"), sent.map { if ("garden" in it) "garden" else "lovelace" })
     }
 
+    /** The entity filter changes with the home, and reloads the page: often before it has got to the new one. */
+    @Test fun aReloadWhileThePageIsMovingOpensTheNewHome() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.pace("reload", "test")
+        rig.pace("reload", "test")
+        assertEquals("not the old home, however often", listOf("garden", "garden"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/garden")
+        rig.pace("reload", "test")
+        assertEquals("once there, a reload is one again", listOf("reload"), loads)
+    }
+
+    /** A busy page can open its own first view, or say where it is again, after it was told to move. */
+    @Test fun anOldHomeStillSettlingDoesNotEndTheMove() {
+        rig.aimedAt("/lovelace")
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/lovelace")
+        pageMovesTo("/lovelace/0")
+        rig.pace("reload", "test")
+        assertEquals("a reload opens the new home", listOf("garden"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/lovelace/0")
+        SystemClock.advanceSensorTest(10_000)
+        assertEquals("and so does the check", listOf("garden"), loads)
+    }
+
+    /** Home Assistant and the idle return name a dashboard without its slash. */
+    @Test fun beingSentToTheNewHomeAgainDoesNotEndTheMove() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("garden"), loads)
+    }
+
+    @Test fun aReloadAfterSomeoneLeftTheMovingPageKeepsTheirs() {
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/other/0")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("reload"), loads)
+    }
+
     /** Refused while the move is still being checked: the page saying so is not loaded over either. */
     @Test fun aLoginRefusedRightAfterTheMoveIsNotLoadedOver() {
         rig.withoutPhoneSignIn()

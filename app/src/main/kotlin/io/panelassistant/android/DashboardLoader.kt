@@ -102,7 +102,7 @@ internal class DashboardLoader(
 
     /** Re-load the dashboard: a plain reload normally, but a fresh loadUrl of the real dashboard when
      *  the WebView is currently showing the "Reconnecting…" interstitial (reloading THAT would just
-     *  re-show the interstitial forever). */
+     *  re-show the interstitial forever), and of the new home while the page is on its way there. */
     override fun reloadTarget(): Boolean {
         val w = page.surface ?: return false
         val config = readConfig()
@@ -113,7 +113,7 @@ internal class DashboardLoader(
                 readmitForHome("reload over the reconnecting page")
                 return false
             }
-        } else null
+        } else home.movingTo
         if (!rotate(w, config, page.generation)) return false
         if (homePath != null) {
             val target = targetUrl(config, homePath)
