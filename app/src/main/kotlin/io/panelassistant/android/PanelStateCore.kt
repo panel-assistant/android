@@ -6,29 +6,14 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.control.AdbController
-import io.panelassistant.android.control.BootChimeController
-import io.panelassistant.android.control.BrightnessController
-import io.panelassistant.android.control.CpuController
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.screenOffTimeoutSeconds
-import io.panelassistant.android.control.LedEffectController
-import io.panelassistant.android.control.RelayController
-import io.panelassistant.android.control.ScreenController
-import io.panelassistant.android.control.SystemController
-import io.panelassistant.android.control.VolumeController
-import io.panelassistant.android.sensors.AndroidBatteryTelemetry
 import io.panelassistant.android.sensors.BatteryTelemetry
 import io.panelassistant.android.control.WifiDiagnosticDemand
-import io.panelassistant.android.control.WifiDiagnosticSnapshot
 import io.panelassistant.android.control.WifiOutageCounts
-import io.panelassistant.android.control.ZigbeeController
-import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.control.ZigbeeHealthState
-import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.input.ButtonBus
 import io.panelassistant.android.metrics.PanelMetrics
-import io.panelassistant.android.metrics.RoomClimate
 import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantChannelShape
 import io.panelassistant.android.sensors.ProximityReportGate
@@ -61,67 +46,63 @@ import org.json.JSONObject
  */
 internal class PanelStateCore(
     private val config: Config,
-    private val brightness: BrightnessController,
-    private val screen: ScreenController,
-    private val led: LedController,
-    // Service-owned + injected so a runtime rebuild (reconfigure) can never orphan a running effect loop.
-    private val ledEffect: LedEffectController,
-    private val volume: VolumeController,
-    private val system: SystemController,
-    private val bootChime: BootChimeController,
-    private val zigbee: ZigbeeController,
-    private val relay: RelayController,
-    private val cpu: CpuController,
-    private val adb: AdbController,
+    display: StateDisplayInputs,
+    controls: StateControlInputs,
     private val buttonsEnabled: Boolean,
     // Panel has hardware buttons instrumented via the daemon (evdev): the event channel exists even when
     // the accessibility key capture is off (e.g. the WF1589T power button).
     private val buttonKeys: PanelButtonKeys,
     // Capability snapshot supplier (null = no gating, used by tests). Called off the main thread.
     capabilities: (() -> Capabilities)? = null,
-    private val hasProximity: Boolean,
-    private val hasTemperature: Boolean,
-    private val hasHumidity: Boolean,
+    sensors: StateSensorInputs,
     // Panel carries a CHT8305 room temp/humidity chip (daemon-read) — gates the opt-in Room sensors.
     private val hasCht8305: Boolean,
     private val hasButtonBacklight: Boolean,
     /** The profile's key-backlight curve; the reported state stays the Home Assistant level. */
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
-    // The panel's media player, or null when the profile declares no speaker: the native `media`
-    // channel is then stated unsupported rather than described.
-    private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
+    audio: StateAudioInputs,
     // Live profile/probe capability: null keeps the camera channels while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
-    // Whether this runtime generation offers a microphone (profile or Android, proven or not), as the command
-    // dispatcher's gate reads it; without one the microphone mute channel is stated unsupported.
-    private val microphoneOffered: Boolean = false,
-    // Live light-sensor answer: true described, false settled absent, null left out until it settles.
-    private val lightChannel: () -> Boolean? = { true },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
-    // Service-owned auto-sleep policy projection.
-    private val autoSleepActivity: () -> AutoSleepActivitySnapshot = { AutoSleepActivitySnapshot() },
     // Inputs for the update channels: installed versions, same-policy catalog targets, install-lane
     // ownership and Panel Assistant ownership. Null registers no update channels.
     private val softwareUpdateSources: (() -> SoftwareUpdateSources)? = null,
-    private val zigbeeHealth: () -> ZigbeeHealthSnapshot = { ZigbeeHealthSnapshot() },
     private val storageHealth: () -> StorageHealthSnapshot = StorageHealthRuntime::snapshot,
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
-    private val wifiDiagnostics: (WifiDiagnosticDemand) -> WifiDiagnosticSnapshot = { WifiDiagnosticSnapshot() },
-    private val wifiOutages: () -> WifiOutageCounts? = { null },
     // The Bluetooth proxy's status; null on a panel without BLE hardware, which describes no channel.
     private val bluetoothStatus: (() -> io.panelassistant.android.panelassistant.PanelBleStatus)? = null,
-    private val learnedProximityEligibility: () -> Boolean = { false },
-    // Learned proximity once it is settled; null while the calibration is still loading or has closed, so a
-    // transient false is never stated to Home Assistant as a panel without the sensor.
-    private val learnedProximityState: () -> Boolean? = { null },
-    private val battery: AndroidBatteryTelemetry? = null,
-    private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
     private val processDiagnostics: AppProcessDiagnostics? = null,
-    private val roomClimate: () -> RoomClimate? = { PanelMetrics.shared.roomClimate() },
 ) {
+    private val brightness = display.brightness
+    private val screen = display.screen
+    private val autoSleepActivity = display.autoSleepActivity
+    private val led = controls.led
+    private val ledEffect = controls.ledEffect
+    private val volume = controls.volume
+    private val system = controls.system
+    private val bootChime = controls.bootChime
+    private val zigbee = controls.zigbee
+    private val relay = controls.relay
+    private val cpu = controls.cpu
+    private val adb = controls.adb
+    private val zigbeeHealth = controls.zigbeeHealth
+    private val usbDebugging = controls.usbDebugging
+    private val media = audio.media
+    private val microphoneOffered = audio.microphoneOffered
+    private val hasProximity = sensors.hasProximity
+    private val hasTemperature = sensors.hasTemperature
+    private val hasHumidity = sensors.hasHumidity
+    private val lightChannel = sensors.lightChannel
+    private val wifiDiagnostics = sensors.wifiDiagnostics
+    private val wifiOutages = sensors.wifiOutages
+    private val learnedProximityEligibility = sensors.learnedProximityEligibility
+    private val learnedProximityState = sensors.learnedProximityState
+    private val battery = sensors.battery
+    private val roomClimate = sensors.roomClimate
+
     private val lifecycle = RetirableMutationGate()
     /** Notified when a local pass observed the capability probes; [CapabilityObservation.grew] means new channels. */
     @Volatile var onCapabilitiesObserved: ((CapabilityObservation) -> Unit)? = null

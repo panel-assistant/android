@@ -12,7 +12,6 @@ import io.panelassistant.android.requiresOwnedHomeProof
 import io.panelassistant.android.Config
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.DiscoveryResult
-import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.peersJson
 import io.panelassistant.android.config.Capabilities
@@ -34,15 +33,8 @@ import io.panelassistant.android.control.DensityController
 import io.panelassistant.android.control.FrameworkSizing
 import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.PrivilegedRouteObservation
-import io.panelassistant.android.control.PowerRepairCapability
-import io.panelassistant.android.control.PowerSafetyAssessment
-import io.panelassistant.android.control.PowerSafetyRepairResult
-import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.KioskAdminUi
-import io.panelassistant.android.control.TameController
-import io.panelassistant.android.control.VolumeController
-import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.SuForm
@@ -50,9 +42,7 @@ import io.panelassistant.android.device.TameCandidate
 import io.panelassistant.android.device.profile.PassiveProfileDraft
 import io.panelassistant.android.device.profile.PassiveProfileReport
 import io.panelassistant.android.device.profile.ProfileAdmin
-import io.panelassistant.android.logship.LogCapture
 import io.panelassistant.android.persistence.AppState
-import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.setHaBaseUrl
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
@@ -62,7 +52,6 @@ import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
 import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
-import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.storage.PanelStorageUsage
 import io.panelassistant.android.util.GenerationSingleFlight
@@ -93,27 +82,12 @@ class PaneldServer internal constructor(
     private val cacheDir: File,
     private val scope: CoroutineScope,
     private val appContext: Context,
-    private val sensors: SensorReporter,
+    diagnostics: ServerDiagnosticsInputs,
     private val profile: DeviceProfile,
-    // For the on-screen Controls card (software navbar) on panels with no physical nav bar.
-    private val system: SystemController,
-    private val volume: VolumeController,
-    // Service-owned latest-wins audio lane. False means teardown has closed admission.
-    private val playAudio: (String) -> Boolean,
-    // Called after this server has written new settings to [config]; the service rebuilds the network runtime.
-    private val onReconfigure: (Set<String>) -> Unit,
-    // Applies a single behaviour setting through the command dispatcher (persist → drive hardware →
-    // report HA state). Lets the config API set those keys identically to an HA command while preserving whether durable desired state is still waiting for actuation.
-    private val applySetting: (String, String) -> LiveSettingRequestOutcome,
-    // The settings page's Network ADB ON, made as Home Assistant's switch makes it (pressNetworkAdbOn). Required,
-    // so the service cannot lose it; only a test fixture that builds the server without its constructor has none,
-    // and its ON is then the generic live-setting request.
-    private val pressNetworkAdbOn: ((io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome)?,
-    private val onProximityCalibration: (String, String) -> Boolean = { _, _ -> false },
-    private val pendingLiveSettings: () -> Map<String, String> = { emptyMap() },
-    // The subset of the above whose apply path independent boots have found absent. Still durable, still
-    // replayed; reported separately only so the Configure page can stop promising it is about to apply.
-    private val stalledLiveSettings: () -> Set<String> = { emptySet() },
+    controls: ServerControlInputs,
+    audio: ServerAudioInputs,
+    network: ServerNetworkInputs,
+    display: ServerDisplayInputs,
     // Fresh non-transient controller authorities for config export/diff/concurrency (touch sound,
     // network ADB and Zigbee intent). ManagementProjection owns the broader render/capability view.
     private val configLiveValues: () -> Map<String, String> = { emptyMap() },
@@ -122,18 +96,8 @@ class PaneldServer internal constructor(
     // Per-panel "HA-optimised" density + text-scale suggestions (DeviceProfile), or null.
     private val recommendedDensity: Int? = null,
     private val recommendedFontScale: Float? = null,
-    // Vendor-taming: the controller (applies the action) and the profile's curated recommendations (the
-    // picker's "Recommended" group).
-    private val tame: TameController,
+    // Vendor-taming: the profile's curated recommendations (the picker's "Recommended" group).
     private val tameProfileCandidates: List<TameCandidate> = emptyList(),
-    // Sources of the session `logs` family. App = own-process logcat (no root); system = full logcat
-    // through the helper, gated on its LOGCAT capability at subscribe time. Null → the source is unavailable.
-    private val logApp: LogCapture? = null,
-    private val logSystem: LogCapture? = null,
-    private val systemLogAvailable: () -> Boolean = ::systemLogReadable,
-    // EFFECTIVE backlight (sysfs actual_brightness via BrightnessController, cached) — the sensors
-    // endpoint + Live-state row report what the hardware is doing, not just the Android setting.
-    private val effectiveBrightness: () -> Int = { -1 },
     // Repair a Companion server row with an empty internal_url (the HA 2026.7 "Missing Host header"
     // incident). False means the shared destructive-operation lane is busy.
     private val onRepairCompanionUrl: (() -> io.panelassistant.android.util.InstallOperationResult) -> Boolean = { false },
@@ -141,35 +105,13 @@ class PaneldServer internal constructor(
     // action ∈ {update, reinstall}; version = a specific release tag to install (blank = channel newest).
     // Runs off-thread; progress is reported via InstallProgress. Injected by the service.
     private val onInstallComponent: (String, String, String) -> Boolean = { _, _, _ -> false },
-    // A Panel Assistant entry declared on its status poll that it owns the ha-paneld update entity.
-    // One read-only Android power assessment shared by every user and diagnostic surface.
-    private val powerSafety: () -> PowerSafetyAssessment,
-    // Uncached harmless direct-root capability probe. Explicit acknowledgement and repair paths only;
-    // passive rendering derives capability from the bounded management snapshot instead.
-    private val freshPowerSafetyRepairCapability: () -> PowerRepairCapability = { PowerRepairCapability.DEGRADED },
-    // Explicit repair only. Per-step readback decides whether the result is complete.
-    private val onRepairPowerSafety: () -> PowerSafetyRepairResult,
-    // Bounded EFR32 health snapshot, or null when this panel has no radio gateway.
-    private val radioStatus: () -> ZigbeeHealthSnapshot? = { null },
-    // Reassert Repeater mode through the service-owned serialized Zigbee actuator. Admitted only when
-    // the persisted router switch is explicitly ON; false means the runtime lane is unavailable.
-    private val onZigbeeJoinRetry: () -> Boolean = { false },
     // The panels Panel Assistant states — powers the header panel switcher. Injected by the service; reads the
     // stored roster, called on Ktor IO threads.
     private val peers: () -> List<io.panelassistant.android.Peer> = { emptyList() },
-    // mDNS can fail independently of HTTP, leaving the panel absent from Panel Assistant's discovery.
-    // Legacy text and typed metadata come from one observation so a liveness transition cannot pair
-    // one warning with another warning's presentation envelope.
-    private val mdnsWarningProjection: () -> Pair<String?, InstallPresentation?> = { null to null },
-    // Proposed value for a blank HA URL field. Discovery is blocking, so the route invokes this on IO;
-    // values remain unsaved until the user accepts them with the normal Configure Save action.
-    private val configDiscoverySuggestions: () -> ConfigDiscoverySuggestions = { ConfigDiscoverySuggestions() },
     // Shared with the service startup path: serializes renderer config commit → atomic Companion borrow →
     // launch, and retries an interrupted built-in switch from its durable blank-URL state.
     private val rendererPreparation: RendererPreparationCoordinator,
     private val entityLearning: EntityLearningManager,
-    private val autoBrightnessHttpApi: AutoBrightnessHttpApi = AutoBrightnessHttpApi.UNAVAILABLE,
-    private val autoSleepHttpApi: AutoSleepHttpApi = AutoSleepHttpApi.UNAVAILABLE,
     private val haOAuthExchange: (String, String, String) -> HaLink.AuthorizationCodeExchange =
         HaLink::exchangeAuthorizationCode,
     private val companionDataOperationState: CompanionDataOperationState =
@@ -207,22 +149,6 @@ class PaneldServer internal constructor(
     // and answers `absent` truthfully; the service wires the real session owner once profile.hasCamera.
     private val camera: CameraSurface = AbsentCameraSurface,
     private val permissionStatus: () -> Map<PanelPermissionRepair.Grant, PanelPermissionRepair.State>,
-    // Home Assistant Assist pipeline catalogue for the Configure voice_pipelines picker.
-    private val assistPipelines: io.panelassistant.android.assist.AssistPipelineDirectory,
-    // One-shot voice-assistant test trigger for POST /api/v1/voice/test.
-    private val voiceTest: io.panelassistant.android.assist.VoiceTestTrigger,
-    // The owner's voice diagnostics (level meter, wake-word test, last command) for the Voice card.
-    private val voiceDiagnostics: io.panelassistant.android.assist.VoiceDiagnosticsControl =
-        io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE,
-    // The microphone and its capture check as the voice coordinator holds them; null reports the
-    // capability alone, with no check run.
-    private val voiceMicrophone: () -> io.panelassistant.android.audio.MicrophoneStatus? = { null },
-    // Wake clips (protocol section 29): their grant makes the setting available, their status rides on voice.microphone.
-    private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
-    // The wake words this panel holds, bundled and imported, for the Configure wake-word picker; null
-    // answers 503. [onWakeWordsChanged] rearms the listener and tells Home Assistant after an import.
-    private val wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog? = null,
-    private val onWakeWordsChanged: () -> Unit = {},
     // The native transport, for its restart notice on the health line and its phase and refusal on status.
     private val panelAssistantTransport: io.panelassistant.android.panelassistant.PanelAssistantTransportOwner? = null,
     /** Read a bundled static asset (info.js / info.css) as text. */
@@ -232,10 +158,6 @@ class PaneldServer internal constructor(
     },
     /** The named operations the routes below register as they mount (protocol section 20.3). */
     internal val manageTable: io.panelassistant.android.ManageTable = io.panelassistant.android.ManageTable(),
-    /** The current runtime generation's dispatcher, which the stub's pages and `/ui` door enter (section 20.7). */
-    private val door: () -> io.panelassistant.android.ManageDoor? = { null },
-    /** Report one state channel's stored value to Home Assistant again, after a write made outside its command. */
-    private val republishState: (String) -> Unit = {},
     /** The bundle Panel Assistant keeps for the sidebar (protocol section 20.5): the APK's assets. */
     private val bundleAssets: UiBundleAssets = UiBundleAssets.ofApk { appContext.applicationInfo.sourceDir },
     /** Whether this panel's system font replaces Roboto, so its own WebView's pages take the bundled face. */
@@ -243,6 +165,40 @@ class PaneldServer internal constructor(
     /** The panel's own DNS host names, accepted by the Host guard alongside the operator's list. */
     private val ownHostNames: () -> Set<String> = OwnHostNames.android(appContext),
 ) {
+    private val sensors = diagnostics.sensors
+    private val onProximityCalibration = diagnostics.onProximityCalibration
+    private val logApp = diagnostics.logApp
+    private val logSystem = diagnostics.logSystem
+    private val systemLogAvailable = diagnostics.systemLogAvailable
+    private val system = controls.system
+    private val volume = controls.volume
+    private val tame = controls.tame
+    private val radioStatus = controls.radioStatus
+    private val playAudio = audio.playAudio
+    private val assistPipelines = audio.assistPipelines
+    private val voiceTest = audio.voiceTest
+    private val voiceDiagnostics = audio.voiceDiagnostics
+    private val voiceMicrophone = audio.voiceMicrophone
+    private val wakeClips = audio.wakeClips
+    private val wakeWords = audio.wakeWords
+    private val onWakeWordsChanged = audio.onWakeWordsChanged
+    private val onReconfigure = network.onReconfigure
+    private val applySetting = network.applySetting
+    private val pressNetworkAdbOn = network.pressNetworkAdbOn
+    private val pendingLiveSettings = network.pendingLiveSettings
+    private val stalledLiveSettings = network.stalledLiveSettings
+    private val onZigbeeJoinRetry = network.onZigbeeJoinRetry
+    private val mdnsWarningProjection = network.mdnsWarningProjection
+    private val configDiscoverySuggestions = network.configDiscoverySuggestions
+    private val door = network.door
+    private val republishState = network.republishState
+    private val effectiveBrightness = display.effectiveBrightness
+    private val powerSafety = display.powerSafety
+    private val freshPowerSafetyRepairCapability = display.freshPowerSafetyRepairCapability
+    private val onRepairPowerSafety = display.onRepairPowerSafety
+    private val autoBrightnessHttpApi = display.autoBrightnessHttpApi
+    private val autoSleepHttpApi = display.autoSleepHttpApi
+
     /** The dispatcher the sidebar relay enters, as the stub's door does (protocol section 20.2). */
     internal fun manageDoor(): io.panelassistant.android.ManageDoor? = door()
 

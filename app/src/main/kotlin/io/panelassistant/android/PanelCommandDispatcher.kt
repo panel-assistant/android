@@ -6,24 +6,12 @@ import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
-import io.panelassistant.android.control.AdbController
-import io.panelassistant.android.control.AutoBrightnessController
-import io.panelassistant.android.control.BootChimeController
-import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.ControlApplyOutcome
-import io.panelassistant.android.control.CpuController
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
 import io.panelassistant.android.control.LedCommandPolicy
-import io.panelassistant.android.control.NavbarController
-import io.panelassistant.android.control.NavigateController
 import io.panelassistant.android.control.openForNetworkAdbOn
-import io.panelassistant.android.control.RelayController
-import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
-import io.panelassistant.android.control.TouchSoundController
-import io.panelassistant.android.control.VolumeController
-import io.panelassistant.android.control.WatchdogController
 import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -54,46 +42,22 @@ import java.util.concurrent.atomic.AtomicReference
 internal class PanelCommandDispatcher(
     private val config: Config,
     private val core: PanelStateCore,
-    private val brightness: BrightnessController,
-    private val screen: ScreenController,
-    private val navigate: NavigateController,
-    private val volume: VolumeController,
-    private val system: SystemController,
-    // Soft on-screen navbar overlay (select: Off / Always on / Swipe reveal).
-    private val navbar: NavbarController,
-    // App watchdog (switch): self-heals a dead/abandoned dashboard. Toggling restarts its poll loop.
-    private val watchdog: WatchdogController,
-    private val touchSound: TouchSoundController,
-    private val bootChime: BootChimeController,
-    private val zigbee: ZigbeeController,
-    private val relay: RelayController,
-    private val cpu: CpuController,
-    private val adb: AdbController,
+    display: CommandDisplayInputs,
+    controls: CommandControlInputs,
     private val hasProximity: Boolean,
     private val hasButtonBacklight: Boolean,
     /** The profile's key-backlight curve; the reported state stays the Home Assistant level. */
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
-    // The profile-authoritative microphone capability, captured per runtime generation: a profile switch
-    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it,
-    // and the microphone_mute handler, which refuses both ways without it.
-    private val hasMicrophone: Boolean = false,
-    // The panel's media player, or null when the profile declares no speaker.
-    private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
+    audio: CommandAudioInputs,
     // Live profile/probe capability; null while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
-    // Optional service-owned adaptive-brightness engine.
-    private val autoBright: AutoBrightnessController,
-    private val onAutoBrightnessConfigChanged: () -> Unit = {},
     // A camera switch commanded remotely performs the same actuation the HTTP reconfigure path performs,
     // so both routes converge on one owner rather than two.
     private val onCameraEnabledChanged: () -> Unit = {},
     // Home-dashboard commands change the automatic entity-learning ownership target. Notify only after
     // the normalized path is durably visible so the manager can hide/rebuild the correct subscription.
     private val onDashboardTargetChanged: () -> Unit = {},
-    // The service-owned kiosk controller. Every kiosk change and its start-up recovery runs on this
-    // dispatcher's worker, whichever door it came through, so they apply in the order they were asked for.
-    private val kioskApply: (Boolean) -> Boolean,
     // Android's Back through the panel's live input route (InteractiveController.back); false when none acted.
     private val goBack: () -> Boolean = { false },
     private val restartApp: () -> Boolean,
@@ -101,33 +65,45 @@ internal class PanelCommandDispatcher(
     private val goRecents: () -> Boolean = { false },
     /** Show the panel's identify overlay with this name; false when it could not be shown. */
     private val identify: (String) -> Boolean = { false },
-    private val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
     // A successfully executed remote setting is newer truth than any HTTP generation which timed out
     // ahead of it, even though their dispatcher conflation keys intentionally differ.
     private val onExternalSettingApplied: (String) -> Boolean = { true },
-    private val onZigbeeExplicitRetry: () -> Unit = {},
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
-    private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
-    // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
-    // pending Auto-sleep switch write alone.
-    private val onAutoSleepInputsChanged: () -> Unit = {},
-    // Re-reads the room noise and adaptive-volume settings into the running monitor.
-    private val onRoomNoiseConfigChanged: () -> Unit = {},
-    // Whether this panel has a Home Assistant Area, the check Configure makes before auto-sleep starts
-    // following Home Assistant presence. Blocks on Home Assistant; called only for that transition.
-    private val haAreaAssigned: () -> Boolean = { false },
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
-    private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
-        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
-    },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
     // Where a command's outcome lines go; a test passes its own to read them.
     private val commandLog: CommandLog = CommandLog.Android,
 ) : LiveSettingHandlers, ManageDoor {
+    private val brightness = display.brightness
+    private val screen = display.screen
+    private val autoBright = display.autoBright
+    private val onAutoBrightnessConfigChanged = display.onAutoBrightnessConfigChanged
+    private val onAutoSleepConfigChanged = display.onAutoSleepConfigChanged
+    private val onAutoSleepInputsChanged = display.onAutoSleepInputsChanged
+    private val haAreaAssigned = display.haAreaAssigned
+    private val navigate = controls.navigate
+    private val volume = controls.volume
+    private val system = controls.system
+    private val navbar = controls.navbar
+    private val watchdog = controls.watchdog
+    private val touchSound = controls.touchSound
+    private val bootChime = controls.bootChime
+    private val zigbee = controls.zigbee
+    private val relay = controls.relay
+    private val cpu = controls.cpu
+    private val adb = controls.adb
+    private val kioskApply = controls.kioskApply
+    private val kioskRecover = controls.kioskRecover
+    private val onZigbeeExplicitRetry = controls.onZigbeeExplicitRetry
+    private val applyUsbAdbPersist = controls.applyUsbAdbPersist
+    private val hasMicrophone = audio.hasMicrophone
+    private val media = audio.media
+    private val onRoomNoiseConfigChanged = audio.onRoomNoiseConfigChanged
+
     enum class Kind { LATEST, ACTION }
 
     private val lifecycle = RetirableMutationGate()

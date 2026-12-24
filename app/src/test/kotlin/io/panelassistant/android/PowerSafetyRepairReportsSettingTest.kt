@@ -64,6 +64,7 @@ internal class PowerSafetyRepairReportsSettingTest : PanelRuntimeRig() {
             profile = { error("repair reads no profile") },
             runtime = { runtime },
             runtimeInstalled = { true },
+            liveSettingAuthority = { error("repair queues no live setting") },
             haLinks = { error("repair touches no HA link") },
             sensors = { error("repair reads no sensor") },
             sensorsReady = { false },

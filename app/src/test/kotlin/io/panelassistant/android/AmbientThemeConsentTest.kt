@@ -26,7 +26,7 @@ internal fun ambientServiceDisplay(
         service = ContextWrapper(null), scope = scope,
         teardownBoundary = ServiceTeardownBoundary(), config = { config },
         profile = { error("unused") }, runtime = { error("unused") }, runtimeInstalled = { false },
-        haLinks = { error("unused") },
+        liveSettingAuthority = { error("unused") }, haLinks = { error("unused") },
         sensors = sensors, sensorsReady = { false }, controls = { controls },
     )
 }

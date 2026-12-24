@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.util.ServiceRuntimeOwner
+import io.panelassistant.android.util.firstUsableIpv4
 import java.net.Inet6Address
 import java.net.InetAddress
 
@@ -12,6 +13,9 @@ import java.net.InetAddress
  * of a dual-stack panel.
  */
 internal data class MdnsLanAddresses(val primary: String, val secondary: String? = null)
+
+internal fun defaultNetworkIpv4(addresses: Iterable<InetAddress>): String? =
+    firstUsableIpv4(addresses)
 
 /**
  * The IPv6 address to advertise: global or unique-local, never loopback, link-local or multicast. A

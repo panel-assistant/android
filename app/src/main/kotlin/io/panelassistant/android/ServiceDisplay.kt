@@ -20,6 +20,7 @@ import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.http.AutoSleepHttpApi
+import io.panelassistant.android.http.ServerDisplayInputs
 import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.sensors.HaAmbientLuxSubscriber
 import io.panelassistant.android.sensors.HaAmbientSourcePhase
@@ -131,6 +132,7 @@ internal class ServiceDisplay(
     private val profile: () -> DeviceProfile,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val runtimeInstalled: () -> Boolean,
+    private val liveSettingAuthority: () -> LiveSettingAuthority,
     private val haLinks: () -> ServiceHaLinks,
     private val sensors: () -> SensorReporter,
     private val sensorsReady: () -> Boolean,
@@ -658,6 +660,38 @@ internal class ServiceDisplay(
             screen.refreshRoute()
         }
     }
+
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateDisplayInputs(
+        brightness, screen,
+        autoSleepActivity = { autoSleep.activitySnapshot() },
+    )
+
+    /** What commands drive on this owner. */
+    fun commandInputs() = CommandDisplayInputs(
+        brightness, screen, autoBright,
+        onAutoBrightnessConfigChanged = { refreshAdaptiveBrightnessInputs() },
+        onAutoSleepConfigChanged = {
+            acceptCommittedAutoSleepSetting(liveSettingAuthority()) { refreshAutoSleepPresence() }
+        },
+        onAutoSleepInputsChanged = { refreshAutoSleepPresence() },
+        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
+        haAreaAssigned = {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { autoSleepHttpApi().prerequisite() }
+            }?.eligible == true
+        },
+    )
+
+    /** What the HTTP surface drives on this owner. */
+    fun serverInputs() = ServerDisplayInputs(
+        effectiveBrightness = { brightness.getBrightness() },
+        powerSafety = { powerSafety.assess(config().keepAwake, config().preventIdleDim) },
+        freshPowerSafetyRepairCapability = powerSafety::repairCapabilityFresh,
+        onRepairPowerSafety = ::repairPowerSafety,
+        autoBrightnessHttpApi = autoBrightnessHttpApi(),
+        autoSleepHttpApi = autoSleepHttpApi(),
+    )
 
     private companion object {
         const val TAG = PaneldService.TAG
