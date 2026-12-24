@@ -817,10 +817,12 @@ internal class PanelStateCore(
     /**
      * Local-state observation: panel values can change OUTSIDE ha-paneld's API (auto-brightness and
      * any local app writing the setting, hardware volume keys, vendor firmware dimming the backlight
-     * node), and HA must track them without being flooded. One pass per tick per channel: report only
-     * when the value differs from the LAST REPORTED beyond the channel's deadband AND has settled (change
-     * since the previous tick within the settle band) — fast oscillation reports nothing until it stops,
-     * a slow ramp reports at most once per tick. Runs on the convergence pump (su-safe, off-main).
+     * node), and HA must track them without being flooded. A brightness or volume change is adopted
+     * and logged only when it differs from the LAST REPORTED value beyond the channel's deadband AND has settled
+     * (change since the previous tick within the settle band). The pass then reports every channel, changed or
+     * not, because Home Assistant's history refresh depends on it. Which reports become history is Panel
+     * Assistant's decision, not this pass's.
+     * Runs on the convergence pump (su-safe, off-main).
      */
     private fun syncLocalState() {
         runCatching {
@@ -891,13 +893,12 @@ internal class PanelStateCore(
                 Log.i(TAG, "local volume changed outside the panel's API: $lastPublishedVolume -> $cur — syncing")
                 syncLog.record(SystemClock.elapsedRealtime(), "volume $lastPublishedVolume→$cur")
                 lastPublishedVolume = cur
-                reconcile("volume")
             }
             prevTickVolume = cur
         }
 
         // Channel: CPU governor — a thermal daemon or another app can change the scaling governor;
-        // currentTier() reads the LIVE sysfs governor. Categorical (not numeric) — report on any change vs
+        // currentTier() reads the LIVE sysfs governor. Categorical (not numeric) — log any change vs
         // the baseline, no deadband. The baseline is set at startup, so this fires only on an external change.
         runCatching {
             if (capabilityShape.current().live.cpu) {
@@ -906,19 +907,12 @@ internal class PanelStateCore(
                     Log.i(TAG, "cpu governor changed outside the panel's API: $lastPublishedGovTier -> $tier — syncing")
                     syncLog.record(SystemClock.elapsedRealtime(), "cpu_governor $lastPublishedGovTier→$tier")
                     lastPublishedGovTier = tier
-                    reconcile("cpu_governor")
                 }
             }
         }
 
-        // Diagnostic sensors — refresh each exposed one.
-        runCatching { syncDiagnostics() }
-
-        // Update channels: a Companion installed or removed outside ha-paneld or a changed install
-        // route surface here within one tick.
-        runCatching { reconcileSoftwareUpdatesNow() }
-
-        // Architectural safety net: audit every registered state channel from its declared authority.
+        // Report every registered channel from its declared authority. This is the only report the pass makes of a
+        // diagnostic, update, volume or governor channel; for a measurement a second one can become a second history row.
         runCatching { converger.reconcileAll() }
     }
 
@@ -958,15 +952,6 @@ internal class PanelStateCore(
 
     /** The diagnostic channels this hardware registers. */
     fun diagKeys(): List<String> = if (hasCht8305) DIAG_KEYS + ROOM_KEYS else DIAG_KEYS
-
-    /** Per-tick refresh of the exposed diagnostic sensors. */
-    private fun syncDiagnostics() {
-        for (key in diagKeys()) {
-            val exposedByDefault = requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
-            if (!config.haExposed(key, exposedByDefault)) continue
-            reconcile(key)
-        }
-    }
 
     /** Sync predicate — delegates to the pure [SyncGate] (unit-tested). */
     private fun settled(cur: Int, prevTick: Int, published: Int, deadband: Int): Boolean =
