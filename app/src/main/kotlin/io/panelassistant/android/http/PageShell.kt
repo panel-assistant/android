@@ -160,7 +160,8 @@ $extraScripts<script src="assets/power-safety.js"></script>
             strings = strings,
             translationPrefixes = buildSet {
                 addAll(listOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."))
-                if (active == "install") add("dashboard.banner.webview_old.")
+                // Texts Install shows under another page's name: an old WebView, and a restore whose profile step failed.
+                if (active == "install") addAll(listOf("dashboard.banner.webview_old.", "profiles.result."))
             },
             embed = embed,
         )
