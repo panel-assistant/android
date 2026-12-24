@@ -77,8 +77,15 @@ std::optional<std::vector<uint8_t>> read_file(const std::string& path) {
     return out;
 }
 
-// Writes a sibling temp file, fsyncs it and renames it over path, so a reader never sees a torn blob.
+// Writes a sibling temp file, fsyncs it and renames it over path, so a reader never sees a torn blob. A file that
+// already holds these bytes is left alone: the record is saved at every voice session, and a full disk would
+// refuse the copy.
 bool write_file_atomic(const std::string& path, const uint8_t* data, size_t len) {
+    if (auto saved = read_file(path)) {
+        const bool same = saved->size() == len && std::equal(saved->begin(), saved->end(), data);
+        std::fill(saved->begin(), saved->end(), 0);  // the blob can hold a key
+        if (same) return true;
+    }
     const std::string tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (f == nullptr) {
