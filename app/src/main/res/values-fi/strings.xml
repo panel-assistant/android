@@ -32,6 +32,7 @@
     <string name="open_configuration">Avaa määritys</string>
     <string name="panel_not_set_up">Tätä paneelia ei ole vielä otettu käyttöön.</string>
     <string name="panel_not_set_up_hint">Skannaa koodi puhelimellasi. Siihen kuluu noin kaksi minuuttia. Voit myös tehdä sen tällä näytöllä napauttamalla painiketta %1$s.</string>
+    <string name="panel_not_connected_hint">Tämä paneeli ei ole yhdistetty Wi-Fi-verkkoon. Yhdistä se napauttamalla painiketta %1$s.</string>
     <string name="browser_engine_too_old">Paneelin selainmoottori on liian vanha.</string>
     <string name="browser_engine_too_old_hint">Käyttöönoton voi tehdä loppuun, mutta Home Assistantin kojelaudat tarvitsevat uudemman selainmoottorin. Päivitysohjeet ovat selaimessa avattavalla käyttöönottosivulla.</string>
     <string name="choose_dashboard_app">Valitse kojelautasovellus.</string>

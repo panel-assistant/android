@@ -32,6 +32,7 @@
     <string name="open_configuration">開啟設定</string>
     <string name="panel_not_set_up">此面板尚未完成設定。</string>
     <string name="panel_not_set_up_hint">用手機掃描代碼，約需兩分鐘。也可點按「%1$s」，直接在此螢幕上設定。</string>
+    <string name="panel_not_connected_hint">此面板尚未連線至 Wi-Fi。請點按「%1$s」進行連線。</string>
     <string name="browser_engine_too_old">此面板的瀏覽器引擎版本過舊。</string>
     <string name="browser_engine_too_old_hint">仍可完成設定，但 Home Assistant 儀表板需要較新的瀏覽器引擎。請用瀏覽器開啟設定頁面，查看更新方式。</string>
     <string name="choose_dashboard_app">選擇儀表板應用程式。</string>

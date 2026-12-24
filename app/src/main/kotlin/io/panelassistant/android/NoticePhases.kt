@@ -133,9 +133,17 @@ internal data class SetupStageLine(@androidx.annotation.StringRes val line: Int,
 /**
  * The standing screen's line for the setup journey's `next` stage: a passer-by always learns what stage the
  * panel is at and whether they need to act. Null when setup is complete or the stage has no line.
+ * When the screen has no network address ([hasAddress] is false), no QR code is shown, so it never asks
+ * anyone to scan a code or open a browser page against the panel.
  */
-internal fun setupStageLine(complete: Boolean, next: String, rendererDetail: String): SetupStageLine? = when {
+internal fun setupStageLine(
+    complete: Boolean,
+    next: String,
+    rendererDetail: String,
+    hasAddress: Boolean = true,
+): SetupStageLine? = when {
     complete -> null // the launcher's own auto-return takes over; show the pre-wizard screen
+    !hasAddress -> SetupStageLine(R.string.panel_not_set_up, R.string.panel_not_connected_hint)
     next == "identity" -> SetupStageLine(R.string.panel_not_set_up, R.string.panel_not_set_up_hint)
     // A too-old engine is advisory, so it is never itself the next stage: name it at every later stage,
     // or a panel below the floor would never say so on its own screen.
@@ -151,6 +159,14 @@ internal fun setupStageLine(complete: Boolean, next: String, rendererDetail: Str
     next == "render_proof" -> SetupStageLine(R.string.loading_dashboard, R.string.nothing_to_do_here)
     else -> null
 }
+
+/**
+ * The standing screen's fallback line before a setup stage arrives or after setup completes. When the panel
+ * has no network address (no QR code shown), it points to Network settings rather than a code to scan.
+ */
+@androidx.annotation.StringRes
+internal fun standingFallbackLine(hasAddress: Boolean): Int =
+    if (hasAddress) R.string.panel_generic_description else R.string.panel_not_connected_hint
 
 /**
  * The standing screen's pill: "Setup" while a later setup stage is running, "Not set up" on a panel that

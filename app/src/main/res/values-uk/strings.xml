@@ -32,6 +32,7 @@
     <string name="open_configuration">Відкрити конфігурацію</string>
     <string name="panel_not_set_up">Ця панель ще не налаштована.</string>
     <string name="panel_not_set_up_hint">Відскануйте код телефоном — це займе близько двох хвилин. Або натисніть %1$s, щоб зробити це на цьому екрані.</string>
+    <string name="panel_not_connected_hint">Ця панель не підключена до Wi-Fi. Натисніть %1$s, щоб підключити її.</string>
     <string name="browser_engine_too_old">Браузерний рушій цієї панелі занадто застарілий.</string>
     <string name="browser_engine_too_old_hint">Налаштування можна завершити, але інформаційним панелям Home Assistant потрібен новіший рушій. Як його оновити, показує сторінка налаштувань у браузері.</string>
     <string name="choose_dashboard_app">Оберіть застосунок для інформаційної панелі.</string>
