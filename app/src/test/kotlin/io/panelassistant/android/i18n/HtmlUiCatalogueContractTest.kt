@@ -120,7 +120,8 @@ class HtmlUiCatalogueContractTest {
             val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
             fun isHeld(key: String, string: TargetString): Boolean =
                 EarlyAccessReviewHold.holds(locale, key, string) || (
-                    approvedClassCSourceHold(locale, key, string) && string.text == source.strings.getValue(key).text
+                    string.state == TranslationState.ENGLISH_FALLBACK && releaseReady(locale, key, string) &&
+                        string.text == source.strings.getValue(key).text
                 )
 
             for ((labelKey, referenceKeys) in internalReferences) {

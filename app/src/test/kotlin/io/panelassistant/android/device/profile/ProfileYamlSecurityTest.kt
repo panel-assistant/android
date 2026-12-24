@@ -475,7 +475,7 @@ class ProfileYamlSecurityTest {
         assertTrue(issues.any { it.path.endsWith(".node") })
         assertTrue(issues.any { it.path.endsWith(".code") })
         assertTrue(issues.any { it.path.endsWith(".event_type") })
-        assertTrue(issues.any { "Duplicate" in it.message })
+        assertTrue(issues.any { "already uses this code" in it.message })
     }
 
     @Test fun `relay fallback duplicates and overflowing gpio block are rejected`() {

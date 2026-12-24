@@ -15,7 +15,7 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
 private const val NO_AREA_PENDING_TRANSLATION = "configure.auto_sleep.no_area_touch_delay"
 
 /** English records rewritten or added since the last translation pass, with the English each one was judged at. */
-private val FAILURE_MESSAGES_PENDING_TRANSLATION: Map<String, String> by lazy {
+internal val FAILURE_MESSAGES_PENDING_TRANSLATION: Map<String, String> by lazy {
     checkNotNull(object {}.javaClass.getResource("/i18n/failure-messages-pending-translation.txt")).readText()
         .lines().filter { it.isNotBlank() && !it.startsWith("#") }
         .associate { it.substringBefore(' ') to it.substringAfter(' ') }
