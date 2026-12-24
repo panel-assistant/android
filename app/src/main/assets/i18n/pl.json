@@ -49,9 +49,9 @@
    "state": "english-fallback"
   },
   "configure.action.failed": {
-   "text": "Operacja się nie powiodła ({error}).",
-   "sourceHash": "4acca2deec62ac51cb2dd452216e9edf6e7b8b46625982f24c6c9395c1e57443",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})",
+   "sourceHash": "7dfde0ec12813b515351b030a713cd04352948e3d73695e76b5675cff33b0fd1",
+   "state": "english-fallback"
   },
   "configure.action.updated": {
    "text": "Zaktualizowano.",
@@ -134,14 +134,24 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.area_check_failed": {
-   "text": "Nie udało się sprawdzić obszaru Home Assistant tego panelu. Sprawdź połączenie z Home Assistant.",
-   "sourceHash": "be69ffdff660dfd52e999025c0f26a340af7f967539482671fcba90848ccde35",
-   "state": "machine-cross-checked"
+   "text": "This panel does not know its Home Assistant Area yet. Check that it is connected under Configure → Home Assistant connection, and that Panel Assistant is running in Home Assistant.",
+   "sourceHash": "9fc323c7ea0f777cdee468f5cf73604dd526527f556a6547fef2e800c52fd781",
+   "state": "english-fallback"
+  },
+  "configure.auto_sleep.area_check_no_answer": {
+   "text": "This page could not get this panel’s Home Assistant Area. Reload this page to try again.",
+   "sourceHash": "b43572d6171fe284f29a69a72923739295a6a3a18206ff2c82e1eacb4c7ac9bf",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.area_checking": {
    "text": "Sprawdzanie obszaru Home Assistant tego panelu…",
    "sourceHash": "9bc464eac5f6f3930514030210d900555c8c0fe883fa5096071cee9f5083d21a",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.area_unknown": {
+   "text": "not known",
+   "sourceHash": "b99520f7c4ef95a800edfa044fd42a780bf9b44f4ee1cca56003543a16d9e455",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.assign_area_first": {
    "text": "Przypisz ten panel do obszaru Home Assistant przed włączeniem automatycznego uśpienia.",
@@ -172,6 +182,11 @@
    "text": "Obliczone automatyczne uśpienie: utrzymuj czuwanie {awake}, zezwól na uśpienie {sleep}, zablokowane {inhibited}.",
    "sourceHash": "67a577299abe6083e8e087e7fd70e777a25f82c49c471640e3f32ad59b19440a",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.chosen_sensors_missing": {
+   "text": "Home Assistant does not list any of the sensors you chose, so Auto-sleep uses the touch inactivity delay. Choose another sensor, or select Back to automatic.",
+   "sourceHash": "972ce04dab5f48610ef38a694464c3d02181aa0c549df7737e5a6a5dacdff2ca",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.clear": {
    "text": "Brak wykrycia",
@@ -224,9 +239,9 @@
    "state": "english-fallback"
   },
   "configure.auto_sleep.ha_history_retrying": {
-   "text": "Historia Home Assistant jest chwilowo niedostępna. Automatyczne ponawianie próby…",
-   "sourceHash": "f8670fc64b08cd7dc979e51f559409b04d5fc8e643ba2ca11b0facb20196ae7e",
-   "state": "machine-cross-checked"
+   "text": "This panel could not get the activity history from Home Assistant. This page keeps trying. If this continues, check that Panel Assistant is running in Home Assistant.",
+   "sourceHash": "3310162bd337f8e9dde7f6635c59b25c8d842208a17e9099df6afcbb227e55e9",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.history_period": {
    "text": "Okres historii aktywności",
@@ -241,11 +256,6 @@
   "configure.auto_sleep.history_refreshing": {
    "text": "Odświeżanie historii aktywności…",
    "sourceHash": "2fb381028706cc27b4a68657556ed96902948fbcdc5cadacdb06a904bc06f5e1",
-   "state": "machine-cross-checked"
-  },
-  "configure.auto_sleep.history_rejected": {
-   "text": "Home Assistant odrzucił żądanie historii. Połącz się ponownie z Home Assistant.",
-   "sourceHash": "b2a3fcb3faeecce1fc30bddb99ffd46031898b6b709515235d9eb234f8f98d14",
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.history_replaying": {
@@ -263,11 +273,6 @@
    "sourceHash": "2646ef9893147b68d18075d2b4ee801bfebb93c0356136e948471539d47a6874",
    "state": "machine-cross-checked"
   },
-  "configure.auto_sleep.history_retrying": {
-   "text": "Historia aktywności jest chwilowo niedostępna. Próbuję ponownie automatycznie…",
-   "sourceHash": "db309a78b9e2b5a65c68851007e65fe631e3c2770c1750b493658b0c653c14c6",
-   "state": "machine-cross-checked"
-  },
   "configure.auto_sleep.history_rows_exceeded": {
    "text": "There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.",
    "sourceHash": "6692b4f72876bdc5c8de8e8c2ed24a6246643c0178b3f9c23564544d13fd1a4d",
@@ -279,14 +284,9 @@
    "state": "english-fallback"
   },
   "configure.auto_sleep.history_unavailable": {
-   "text": "Historia aktywności trybu automatycznego uśpienia jest niedostępna.",
-   "sourceHash": "5aaf10839ba6548520e231457a3d610731375f0c03eb5fb668a82656ff0949de",
-   "state": "machine-cross-checked"
-  },
-  "configure.auto_sleep.history_unreadable": {
-   "text": "Home Assistant zwrócił historię aktywności, której ta kompilacja nie mogła odczytać.",
-   "sourceHash": "db5e16b3ed5b2267f932e70e20a893501ec73d599bd03b113911ca199a4991ac",
-   "state": "machine-cross-checked"
+   "text": "Auto-sleep activity cannot be shown right now. Reload this page in a few minutes.",
+   "sourceHash": "c95d2377aabe5e4c9cbe81794f2b358080f270ab1fd8ca4e953e5dfe4a0efa3c",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.hold_awake": {
    "text": "Utrzymuj czuwanie",
@@ -314,9 +314,9 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.insufficient_history": {
-   "text": "Czujniki aktywności w tym obszarze mają zbyt mało użytecznej historii lub są niedostępne.",
-   "sourceHash": "a597055604b131dde0d5ef789cae122fb0cd1f7a42449e14733cc4e8c0656fdb",
-   "state": "machine-cross-checked"
+   "text": "The activity sensors in this Area are unavailable or have recorded too little, so Auto-sleep uses the touch inactivity delay. Check them in Home Assistant, or choose sensors under Activity sensors.",
+   "sourceHash": "41dc2a33c2a9a679e329880d2d4036a8ec97cfc5dfe804c4757c90905cfada27",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.interval_count": {
    "text": "{state}, liczba interwałów: {count}",
@@ -339,9 +339,9 @@
     "state": "machine-cross-checked"
   },
   "configure.auto_sleep.lights_all_unavailable": {
-    "text": "Wszystkie uwzględnione światła są niedostępne, więc nie są teraz sygnałem obecności.",
-    "sourceHash": "142c20ea0a559fae5ba0f111ec2596fcb282cac756d54285c1aebdf272ee46b5",
-    "state": "machine-cross-checked"
+   "text": "Home Assistant reports every counted light as unavailable, so lights do not keep the screen on for now. Check the lights in Home Assistant.",
+   "sourceHash": "7e1b8f32a68345a85d34b7f31be502eaece8acf1abc9733b3783325a3568268a",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.lights_area": {
     "text": "Uwzględniane są światła z obszaru tego panelu.",
@@ -398,11 +398,6 @@
     "sourceHash": "c0f7fb001bcce83e986132a9ef8163e5dde4dc5c4f0674362764fc3e69cbe114",
     "state": "machine-cross-checked"
   },
-  "configure.auto_sleep.lights_save_failed": {
-    "text": "Nie udało się zapisać wyboru świateł.",
-    "sourceHash": "600acc2fdf74ee096a49df2d22e52b39327827d6a4fbb6807d292c2049cefd59",
-    "state": "machine-cross-checked"
-  },
   "configure.auto_sleep.lights_state_off": {
     "text": "Zgaszone",
     "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
@@ -434,14 +429,14 @@
    "state": "english-fallback"
   },
   "configure.auto_sleep.no_credible_sources": {
-   "text": "W tym obszarze nie ma żadnego wiarygodnego źródła aktywności opartego na urządzeniu.",
-   "sourceHash": "1fafdf61adcae38c76552e518a2883c4dc158891ef5ac59ef17f4d51af719158",
-   "state": "machine-cross-checked"
+   "text": "Auto-sleep found no activity sensor it can use, so it uses the touch inactivity delay. Choose a sensor under Activity sensors.",
+   "sourceHash": "1ce7b7bb6fc2ff0b3c9430b2872f73862962603506dac4e76277412cd4e384bc",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.no_device_source": {
-   "text": "W tym obszarze nie ma czujnika binarnego ruchu, zajętości ani obecności pochodzącego z integracji urządzenia.",
-   "sourceHash": "d693f089f0719dc40b248a657c8f2cc9c2ba3ee13f347ec8eda03dee650f1b18",
-   "state": "machine-cross-checked"
+   "text": "Auto-sleep found no motion, occupancy or presence sensor it can use in this Area, so it uses the touch inactivity delay. Add one to the Area in Home Assistant, or choose a sensor under Activity sensors.",
+   "sourceHash": "1c27bc312f89887c25e7a00444584d131e9f3dd10778c4af0d26c8663d694900",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.no_intervals": {
    "text": "brak interwałów",
@@ -458,15 +453,15 @@
    "sourceHash": "99a78a5ae37fb889fc91bffd2877ac8c3cd3781288354cb278f4619a05c9ea4a",
    "state": "machine-cross-checked"
   },
-  "configure.auto_sleep.panel_reconnecting": {
-   "text": "Zmieniło się połączenie z panelem. Ponowne łączenie historii aktywności…",
-   "sourceHash": "ea27e92ae4067d4f065ca5a4cc381d869d9a955c6f2fdbf658491cb79c5bed3a",
-   "state": "machine-cross-checked"
-  },
   "configure.auto_sleep.phase": {
    "text": "Faza: {phase}",
    "sourceHash": "f369627c960bce7a3ca2e521cc0283fe777e141a358664722ed9188764e8fa11",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.presence_too_old": {
+   "text": "Update Panel Assistant in Home Assistant to use activity sensors. Until then, Auto-sleep uses the touch inactivity delay.",
+   "sourceHash": "e11054f6557fe6480d35d4b944e5066da096ddf5b2434ae9350ea480d65115ec",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.reason": {
    "text": "Powód: {reason}",
@@ -479,14 +474,19 @@
    "state": "english-fallback"
   },
   "configure.auto_sleep.response_unreadable": {
-   "text": "Nie udało się odczytać odpowiedzi z historią aktywności.",
-   "sourceHash": "8029f2a27f8fc34805040e8f609dfd1bf119a57c6d21226b722fe2e80b47c306",
-   "state": "machine-cross-checked"
+   "text": "This page could not show the activity history. Reload this page to try again.",
+   "sourceHash": "790becf3c607a9eac4fd4f2f10d526851c050bef71500e3a8ec598341511def3",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.result_separator": {
    "text": " wynik, ",
    "sourceHash": "176f8e7ed6a899a9a73dccadf9898621bcf24caf9c0243b83fb3cea9d8f0b4c6",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.sensor_history_retrying": {
+   "text": "Panel Assistant could not read the sensors’ history from Home Assistant, so Auto-sleep is paused. It tries again by itself. If this continues, check that History works in Home Assistant.",
+   "sourceHash": "871cd51dafb55f7c0e03509ab3def981aef21e42a1163ef7f032e35e58bd76a7",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.sensors_add": {
    "text": "Dodaj czujnik",
@@ -543,15 +543,10 @@
    "sourceHash": "e6a3c4a1250a6ad3f10faa22333e5e50a6ba78e5b28a3b26f5743d9f8c7ede93",
    "state": "machine-cross-checked"
   },
-  "configure.auto_sleep.sensors_save_failed": {
-   "text": "Nie udało się zapisać wyboru czujników.",
-   "sourceHash": "8a6e7cb4d77b0e4c381253d461449d25d7661efa7f6144e59630b4cb3e8db0a4",
-   "state": "machine-cross-checked"
-  },
   "configure.auto_sleep.sensors_unavailable": {
-   "text": "Lista czujników Home Assistant jest niedostępna.",
-   "sourceHash": "2fdb70ec1722643de3eab6b56b215c69b8e2227d7d3a3fe54e9f9de384f18a34",
-   "state": "machine-cross-checked"
+   "text": "This panel could not get the sensor list from Panel Assistant. Check that Panel Assistant is running and up to date in Home Assistant, then reload this page.",
+   "sourceHash": "d7b4f60e3f69fb77a5c91dc3d008ff8df6cf66bf070e47bcaa30801d04ddc986",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.source_lanes_shown": {
    "text": "Wyświetlane ścieżki źródeł: {count}.",
@@ -559,19 +554,14 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.source_update_failed": {
-   "text": "Nie udało się zaktualizować tego źródła aktywności.",
-   "sourceHash": "20f147602e00214857ab0183b98da66b0977d11a22395d2052ac093f796c6050",
-   "state": "machine-cross-checked"
+   "text": "The panel did not accept this change, so nothing was changed. Reload this page, then try again.",
+   "sourceHash": "70c8b2bc2a8486c48a17d2c2ceb3ea49c47b2f4874020f64bf2b6e7e4b551557",
+   "state": "english-fallback"
   },
-  "configure.auto_sleep.source_update_failed_http": {
-   "text": "Nie udało się zaktualizować tego źródła aktywności (HTTP {status}).",
-   "sourceHash": "87894782371124039cce663036e1b44b83600b868ef273e6ef61cd2bc1918fd7",
-   "state": "machine-cross-checked"
-  },
-  "configure.auto_sleep.sources_changed": {
-   "text": "Źródła aktywności uległy zmianie. Odświeżam historię…",
-   "sourceHash": "97fd9da37ab57733286cbf1cfc4e60408260d9a1990de2765a46816b7405796d",
-   "state": "machine-cross-checked"
+  "configure.auto_sleep.sources_stopped": {
+   "text": "This panel has no live connection to the activity sensors, so Auto-sleep is paused. Check Configure → Home Assistant connection, then turn Auto-sleep off and on again.",
+   "sourceHash": "7d3f7e78b5b334ee1b92c8a6879aefa496e29dda5d7ab3338c4a6101504252bb",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.status_failed": {
    "text": "The panel refused to show Auto-sleep activity. Reload this page to try again. Code: {status}",
@@ -579,9 +569,9 @@
    "state": "english-fallback"
   },
   "configure.auto_sleep.status_waiting": {
-   "text": "Czekam na stan automatycznego uśpienia…",
-   "sourceHash": "b0fc4aab0e7a1a410f404d8e1f9af4cf6b67e839e4dee2a0d816966a7b9e1250",
-   "state": "machine-cross-checked"
+   "text": "This page cannot read Auto-sleep activity from the panel right now. It keeps trying. If this continues, reload this page.",
+   "sourceHash": "c93309a9ea9a730826657ac2ca0b9107ba8ff09c82b7b0840198da459f811bc6",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.summary_accessible": {
    "text": "Obszar Home Assistant: {area} · Faza: {phase} · Powód: {reason} · Wyuczone opóźnienie: {delay} · Źródła: {count} · Ręczne sterowanie ekranem: {state}",
@@ -596,11 +586,6 @@
   "configure.auto_sleep.suppressed_suffix": {
    "text": " · Pominięte",
    "sourceHash": "aef22950fc7f0def0168ad339d096caa458d6c00e7651196b2b21674ca758b80",
-   "state": "machine-cross-checked"
-  },
-  "configure.auto_sleep.timestamps_unreadable": {
-   "text": "Home Assistant zwrócił znaczniki czasu aktywności, których ten panel nie mógł odczytać.",
-   "sourceHash": "e92b03d3c12c9ff62897a7e3b1bff6466f8c0a2b9ac1fd0a6e1dce3133a1b080",
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.updating_suffix": {
@@ -672,6 +657,11 @@
    "text": "Brak dołączonych źródeł",
    "sourceHash": "2dc9996436b4b55a2c4aa0cd1cf32ce84464416b4acfab7b371eb0ce15b7ee4e",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.value.no_presence_device": {
+   "text": "No usable sensor",
+   "sourceHash": "53b3a7993b7385e9d9e39c018b8e215b193e59db6b3f4746324fd72fa00a5796",
+   "state": "english-fallback"
   },
   "configure.auto_sleep.value.no_sources_configured": {
    "text": "Nie skonfigurowano żadnych źródeł",
@@ -779,9 +769,9 @@
    "state": "machine-cross-checked"
   },
   "configure.brightness.load_failed": {
-   "text": "Nie udało się załadować funkcji adaptacyjnej jasności.",
-   "sourceHash": "b1e87568fb548ca650b2b0550fa00a27d487b3a44d4588f51fb8b9cc01b6eacd",
-   "state": "machine-cross-checked"
+   "text": "The brightness chart could not be read from this panel. No settings were changed. This page tries again within 5 minutes; reload it to try now.",
+   "sourceHash": "29451b49fb971750121e4dab5a7ed05d9d6c53f268ba8636414b821895ae4537",
+   "state": "english-fallback"
   },
   "configure.brightness.loading": {
    "text": "Ładowanie adaptacyjnej jasności…",
@@ -833,11 +823,6 @@
    "sourceHash": "c83cd37928e25326389e1a1bb82ca363d3436de99b1722833c08c6965ca735fa",
    "state": "machine-cross-checked"
   },
-  "configure.brightness.runtime_unavailable": {
-   "text": "Mechanizm adaptacyjnej jasności jest niedostępny.",
-   "sourceHash": "ff261271c47217afa1f2616da075c1c72d5551b8750ffbd17ce8acdaabf041d5",
-   "state": "machine-cross-checked"
-  },
   "configure.brightness.samples_none": {
    "text": "Jeszcze nie ma próbek",
    "sourceHash": "3771959669bb52d1dd55f1dc14102813fa85814c46dcab364376cece7def061e",
@@ -846,11 +831,6 @@
   "configure.brightness.select_ha_sensor": {
    "text": "Wybierz czujnik natężenia oświetlenia Home Assistant",
    "sourceHash": "b8b9edb6a77b0a423856ce4e977a3707815f9e4d2041a43553fab906dc063a8b",
-   "state": "machine-cross-checked"
-  },
-  "configure.brightness.select_source_first": {
-   "text": "Najpierw wybierz źródło światła otoczenia.",
-   "sourceHash": "15f69000aa49c052c92c4b0d9f54b6df9e658504fe4c30bfe8c6e268b93e084f",
    "state": "machine-cross-checked"
   },
   "configure.brightness.selected_history_loading": {
@@ -882,6 +862,11 @@
    "text": "Sprawdzam źródło światła otoczenia…",
    "sourceHash": "560abe5235adc8e3dd0f77658f659c7af5f7533c5b93ba9d59f22584060877dc",
    "state": "machine-cross-checked"
+  },
+  "configure.brightness.source_no_level": {
+   "text": "Home Assistant has no light level for {source}. Check that sensor in Home Assistant, or choose another one under Ambient light source.",
+   "sourceHash": "64c829a14e5adfb7dcc5ad6e6624659afb20a750a3b17d5df21c8feb6b0fd249",
+   "state": "english-fallback"
   },
   "configure.brightness.source_updating": {
    "text": "Aktualizowanie źródła światła otoczenia… · Źródło: {source}",
@@ -943,20 +928,15 @@
    "sourceHash": "24d95b0bcd6e5ab2ad803b07f354293284e2e6e17a87942f118c0a1a7416fcf2",
    "state": "machine-cross-checked"
   },
-  "configure.brightness.status_unavailable": {
-   "text": "Stan adaptacyjnej jasności jest niedostępny.",
-   "sourceHash": "9b0d196bc84e8c0a0d11d181657e5615eec79106378321e87728a0e48a545520",
-   "state": "machine-cross-checked"
-  },
   "configure.brightness.waiting": {
    "text": "Czekam na światło otoczenia… · Źródło: {source}",
    "sourceHash": "0c8c21cd0a9a25e4a91bd5a6eb5f7b23d30215ea952fb1de85cc7c345288de0d",
    "state": "machine-cross-checked"
   },
   "configure.brightness.waiting_valid_reading": {
-   "text": "Czekam na prawidłowy odczyt oświetlenia otoczenia.",
-   "sourceHash": "edd5ed1e90d7e79bd34ca9d5b5cf71c03665e8e81068a346681493bb771c8f38",
-   "state": "machine-cross-checked"
+   "text": "To use this, choose an Ambient light source that is reporting a light level.",
+   "sourceHash": "00b305d37fbb09c380ffd9a08eebf665bb42ffbab8e0a629fe2808a2ce8c1617",
+   "state": "english-fallback"
   },
   "configure.dashboard.auto_account_default": {
    "text": "Auto — stosuj domyślne ustawienia tego konta",
@@ -973,15 +953,20 @@
    "sourceHash": "7b82f22b1413e07c8671b4d4a7b847856157697f2b735396d3b9af343799326c",
    "state": "machine-cross-checked"
   },
+  "configure.dashboard.connect_first": {
+   "text": "Connect this panel under Home Assistant connection to see its dashboards here. You can also choose Custom and enter a path.",
+   "sourceHash": "7283be339ec7d5c56a4abe4cf74d4483e3fe26c3ed6f06a32483767f582d8f60",
+   "state": "english-fallback"
+  },
   "configure.dashboard.custom": {
    "text": "Niestandardowy — wpisz ścieżkę do pulpitu…",
    "sourceHash": "354213584eda4f955950c5954d8ffd233f23e57b87147153f0c369d21d2390f4",
    "state": "machine-cross-checked"
   },
   "configure.dashboard.fetch_failed": {
-   "text": "Nie udało się jeszcze pobrać z Home Assistant listy pulpitów tego konta. Spróbuj ponownie, gdy połączenie zostanie przywrócone.",
-   "sourceHash": "34f5a5ab707babb51ca05d6f7504708ce34846cfe9f4ec3c45ba2d2c27c7238c",
-   "state": "machine-cross-checked"
+   "text": "The list of dashboards could not be read from Home Assistant. Check the status under Home Assistant connection, then reload this page. You can still choose Custom and enter a path.",
+   "sourceHash": "38ffe1773373d9c9b95b0098eee21bb49be93e31f9e0a8c16e56f69466f559a7",
+   "state": "english-fallback"
   },
   "configure.dashboard.group_ha": {
    "text": "Pulpity Home Assistant",
@@ -1056,16 +1041,6 @@
   "configure.empty": {
    "text": "W tym widoku nie ma żadnych ustawień.",
    "sourceHash": "98d6ce0ae7ddc3af8406b87feaba58535a5f45b9a47286fa83adcc6db2df7808",
-   "state": "machine-cross-checked"
-  },
-  "configure.error.http": {
-   "text": "Nie udało się (HTTP {status})",
-   "sourceHash": "0b638daf70a6ba80fcd9b50cd3327832e0aea06ac8468a918ebe019140e937ac",
-   "state": "machine-cross-checked"
-  },
-  "configure.error.network": {
-   "text": "Nie udało się (sieć)",
-   "sourceHash": "9556f262b2a69e7e8150850a01cc520a268fbde7b022fad59e0850df2b355d6f",
    "state": "machine-cross-checked"
   },
   "configure.exposure.expose_title": {
@@ -1178,11 +1153,6 @@
    "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
    "state": "machine-cross-checked"
   },
-  "configure.load_failed": {
-   "text": "Nie udało się załadować ustawień ({error}).",
-   "sourceHash": "c2f0b0f12e2b21748d5a23f46604652f1dce8c71799052d73de2533abfa63f81",
-   "state": "machine-cross-checked"
-  },
   "configure.loading": {
    "text": "Ładowanie…",
    "sourceHash": "ba3bbbe10d8bef66441c88536ce7b8e724e2829b59a3da658654f4961cd61ae5",
@@ -1288,10 +1258,20 @@
    "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
    "state": "machine-cross-checked"
   },
+  "configure.oauth.start_elsewhere": {
+   "text": "Sign-in cannot start from this page while the REST API is off. Start it on the panel, or from this panel's Configure page in Panel Assistant.",
+   "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
+   "state": "english-fallback"
+  },
   "configure.oauth.start_failed": {
-   "text": "Nie udało się rozpocząć logowania.",
-   "sourceHash": "1b939793efe69babdad069463d47dcc05702bc4842503f4b125eb61b656deaf0",
-   "state": "machine-cross-checked"
+   "text": "Sign-in could not start. Try again, or sign in on the panel.",
+   "sourceHash": "a5b2f410074684131bbd663cc474a3ed84d01db8d1988f9848474fdb3507c028",
+   "state": "english-fallback"
+  },
+  "configure.oauth.start_unanswered": {
+   "text": "The panel did not answer, so sign-in has not started. Check that the panel is on and connected, then try again.",
+   "sourceHash": "a0c9e3e50cbf2c2a94e29133ed05eaf419ce29d45ce0b839e4133b2f6ee4a615",
+   "state": "english-fallback"
   },
   "configure.oauth.starting": {
    "text": "Rozpoczynam logowanie…",
@@ -1299,9 +1279,9 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.status_unavailable": {
-   "text": "{method} · status niedostępny",
-   "sourceHash": "ab0e35c6fb00cb0480abe12c1a0e0e07d50d15612f847984dd64e6d960474474",
-   "state": "machine-cross-checked"
+   "text": "{method}. The sign-in could not be checked just now. Reload this page to check again.",
+   "sourceHash": "babca047071c7c4b35c315e4bf8080ea036fcf3bcbccb9e7debc1e1f0119b553",
+   "state": "english-fallback"
   },
   "configure.oauth.valid_url_first": {
    "text": "Najpierw wpisz prawidłowy adres URL Home Assistant.",
@@ -1333,246 +1313,6 @@
    "sourceHash": "f8fb0a14618193c399c5bec8a9ddc9e6896c329df3c77401f3d14488abbdbbe9",
    "state": "english-fallback"
   },
-  "configure.proximity.action.cancel_teaching": {
-   "text": "Anuluj uczenie",
-   "sourceHash": "ad661665ed155a3a035fc1fe7b20240364695b1fbf2ca09fad9f3717050b6813",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.action.forget": {
-   "text": "Usuń zapamiętaną historię zbliżeń",
-   "sourceHash": "927b237d21171bc190bb81d522ccb3d7fa3d7cd7ca4853cc7fed49379993b308",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.action.teach": {
-   "text": "Naucz machnięcia ręką",
-   "sourceHash": "c3ce1f1ebb479291e2a6c9b790d389ae27fa94edee81cdfa95d16f37310d1eae",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.detail.local": {
-   "text": "Uczenie się odbywa się lokalnie. Funkcja „dotknij, by wybudzić” działa normalnie podczas uczenia się.",
-   "sourceHash": "ff3e4e04eb0ec954515fa15931aa7054f7e9b9506c9319cb3cf03544822ac207",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.detail.with_health": {
-   "text": "{detail} · {health}",
-   "sourceHash": "c6963df97dd5ad3f6755a614da94cd9efec9c9f4a80a7b58543c9b9a5308e62a",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.error.not_available": {
-   "text": "Ta czynność nie jest jeszcze dostępna.",
-   "sourceHash": "42c46d9868454892617f3c5dbbb213c9de4244e22f929485c8b1db8a0a58d20d",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.error.rejected": {
-   "text": "Panel nie zaakceptował tej czynności.",
-   "sourceHash": "55ddb5d1f8e307a60e0209ba1f8c9082649275d810a70313b26e9f96db673413",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.evidence": {
-   "text": "Zaobserwowany tryb: {mode} · zaakceptowane machnięcia {seen}/{required}",
-   "sourceHash": "d9fed30f5f765714535781664c2c97a950c2d3ece4a2fbd80233d1dfe0bfc59c",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.evidence_level": {
-   "text": "Zaobserwowany tryb: {mode} · zaakceptowane machnięcia {seen}/{required} · bieżący poziom {level}%",
-   "sourceHash": "bab0085f5995d31af3019e1a5546e1884ec41a8e3ed5b8a8707ea9e387fd9cfd",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.clock_regression": {
-   "text": "błąd zegara",
-   "sourceHash": "2183ca54dfca554a864bc4deb8d480602fd99fafca3bd29a347bec83ca6cb09f",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.invalid_sample": {
-   "text": "nieprawidłowa próbka",
-   "sourceHash": "abc0a63eb98de5b12afcda6941cb5ebdf6d5de56ef8ccc201c57436df3e7c142",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.learning": {
-   "text": "uczenie",
-   "sourceHash": "edd95740e339e6aa0a1dab45741b0521185680b051631a7c265b5630da4f2158",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.model_shift": {
-   "text": "sygnał się zmienił",
-   "sourceHash": "4b542b4909a7aaefe5e84b90e61cecec3407ff641803307a33ff66253116a3e3",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.no_data": {
-   "text": "brak danych",
-   "sourceHash": "492b95abbcff8a283406537a2fe137bb485d03a4d950a04e4b344b2f8b896e65",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.source_unavailable": {
-   "text": "źródło niedostępne",
-   "sourceHash": "44c6277bb469eb998a03b2e5e050f5095ff47a8f177d039c7a2b39ecc5364fae",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.health.stale": {
-   "text": "nieaktualne",
-   "sourceHash": "a03f2386ae06b21109577020844df367857b72c2fcce384c1896fed98a89c82b",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.checking_previous": {
-   "text": "Znaleziono poprzedni zasięg; jest on sprawdzany z bieżącymi odczytami wolnej przestrzeni przed panelem.",
-   "sourceHash": "5d60de1f3671ac47cb6c50a451f4fce201f137e1bdf481b4a6b0e7adfa43445b",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.movement_not_armed": {
-   "text": "Wykryto ruch, ale nie było to celowe machnięcie po uzbrojeniu wykrywania. Odsuń się na dwie sekundy, a potem spróbuj jeszcze raz.",
-   "sourceHash": "7a9e061dc272218bd2b9d8ab7c199fa3fcdb5e03aafece54180f0702d99b0e1d",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.movement_partial": {
-   "text": "Wykryto ruch, ale był on niepełny, zbyt szybki lub trwał zbyt długo. Odsuń się, odczekaj dwie sekundy, a potem spróbuj jeszcze raz.",
-   "sourceHash": "6c7ba25eae4f8647f7344ba8032612f69b0196d51e1d7595122f45ffe105fd49",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.normalized_learning": {
-   "text": "Obecność jest normalizowana dla Home Assistant. Jeszcze kilka pełnych gestów włączy wybudzanie machnięciem.",
-   "sourceHash": "470e97d0e474502a3c78dcfb1f36bd3cede88fbff61f9899318578c280de3cb4",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.normalized_ready": {
-   "text": "Zbliżenie jest normalizowane dla Home Assistant, a wybudzenie wymaga pełnego, celowego machnięcia ręką.",
-   "sourceHash": "94a80a00c1a8148b468b8ff46ceb445bc941b0ce3e8ff77b862edd9740064e12",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.signal_changed_paused": {
-   "text": "Sygnał się zmienił. Raportowanie do Home Assistant i wybudzanie machnięciem są wstrzymane na czas uczenia się nowego bezpiecznego zasięgu.",
-   "sourceHash": "640ef548d9152bca5c18d4c3321aef87170832e4aa156270fa4dccca4b7db38d",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.signal_changed_restart": {
-   "text": "Sygnał zbliżeniowy się zmienił. Odsuń się na chwilę, a potem znów zacznij wykonywać celowe machnięcia.",
-   "sourceHash": "d8a9caf85e0e234df680e0b9ea81a471baadef083322a0d1dd2367d0c48b22d2",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.teaching_cancelled": {
-   "text": "Nauka gestu anulowana.",
-   "sourceHash": "ae7ec0fba98e202fa471d4f9344d0d75ee940031bbd155719cc45ac775025a7e",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.teaching_complete": {
-   "text": "Nauka zakończona. Gesty celowego wybudzania są gotowe.",
-   "sourceHash": "6212f20aa3e340739226a5ce2d6389b88c0e0b28e2a083563db2373c4cc1b2f0",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.teaching_timed_out": {
-   "text": "Upłynął limit czasu nauki. Nie włączono niczego niebezpiecznego; spróbuj ponownie, kiedy będzie ci wygodnie.",
-   "sourceHash": "a2cfd8723f61c19910f98c5ffaa1787877ae669073a39d7528777073eee854af",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.test_cancelled": {
-   "text": "Test machnięcia anulowany.",
-   "sourceHash": "25b91195b85bd43485cd148518a8e4fb6247294b2ae36d0fd7d5f98dbd9e9f72",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.test_instruction": {
-   "text": "Odsuń się na dwie sekundy, potem pomachaj raz i znowu się odsuń.",
-   "sourceHash": "5693506fc01c3d423c82245de21ec2bd42dff5f3e85309ae2be4dd29d8f754c6",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.touch_until_ready": {
-   "text": "Nie trzeba nic ustawiać. Dopóki nauka nie będzie gotowa, wybudzaj ekran dotknięciem.",
-   "sourceHash": "4f35417beb53edd5c6cf243e99715270cd1b458e0f0c5fbd8c92db6377409d07",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.use_normally": {
-   "text": "Korzystaj z panelu jak zwykle albo wybierz „Naucz machnięcia ręką”, żeby skończyć szybciej.",
-   "sourceHash": "b9c3c88a57c501beb1bf93674a1ead5fcb42df0b3b7e8cb1095c7c3e5ded34a5",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.message.waiting_trustworthy": {
-   "text": "Oczekiwanie na wiarygodny odczyt ze źródła zbliżeniowego panelu.",
-   "sourceHash": "0840e1126e15a510d0b8b587ef7ee68d998919adab5d1f7c9caf962a5fdee649",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.mode.binary": {
-   "text": "binarny",
-   "sourceHash": "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.mode.graded": {
-   "text": "stopniowany",
-   "sourceHash": "a20f6f9419f532136fc52d02e13fb6e194821d6289cbaf84d6e0884b4240d0da",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.mode.identifying": {
-   "text": "identyfikowanie",
-   "sourceHash": "a5bed2020bd1f4ea3eca933398c4f0d07a24548ea54c7f3bdbc60612c8384935",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.no_source.detail": {
-   "text": "Wybudzanie machnięciem jest niedostępne; funkcja „Dotknij, by wybudzić” działa bez zmian.",
-   "sourceHash": "99d78923cc8f2ddc3779dc461178e7979607ef37b34afe5d1e18e3d27166e4c0",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.no_source.title": {
-   "text": "Na tym panelu nie ma dostępnego źródła zbliżeniowego",
-   "sourceHash": "a84e41ef34d04d952e385684f256856d38829285843d7588049295bba39e809a",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.degraded": {
-   "text": "Wstrzymane — sygnał zbliżeniowy wymaga uwagi",
-   "sourceHash": "4dafa860246f38989bc4870d910de88191dd287fbd1efaf42e81ab07dcdc25c7",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.identifying": {
-   "text": "Ustalanie, jak ten czujnik zgłasza zbliżenie",
-   "sourceHash": "ae5044054bdea6377e01fec56ce7549cdc5dd737f1613722960d5d80c01f92d6",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.learning_baseline": {
-   "text": "Uczenie się podstawowych parametrów pomieszczenia",
-   "sourceHash": "d8d545301a5616fef5fcf3cf3848744f39c89662963c3acf80a1f9c43328882e",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.learning_gestures": {
-   "text": "Uczenie się, jak wygląda celowe machnięcie ręką",
-   "sourceHash": "1648c4dc0eeccfedd636c4414a7cac88871c7daf72aa863e2ba68dea020f4f3f",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.ready": {
-   "text": "Gotowe — zapamiętano celowe machnięcie",
-   "sourceHash": "be77a278191c612d48b21acd25a4b92b4f42da681dd93a21de93dd51e0386ba5",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.rebasing": {
-   "text": "Dostosowanie do zmiany pomieszczenia lub czujnika",
-   "sourceHash": "34b2195dd8edc9d5ead3aea7232f21d2ee782d6beca635cf4c6987bd0534ce72",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.phase.waiting_for_reading": {
-   "text": "Oczekiwanie na pierwszy odczyt czujnika",
-   "sourceHash": "f1a509223c30161c772c1b1fa564ef00f55f2ec1c0aa02630e9eeed613bd1672",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.status.unavailable": {
-   "text": "Stan nauki zbliżeniowej jest niedostępny",
-   "sourceHash": "db261933ff311133bb00c4203464d98f6041b8fcd6014c9ee6a4facaed2cb8b9",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.status.waiting": {
-   "text": "Oczekiwanie na stan czujnika…",
-   "sourceHash": "9b41a512c3d01fe96fa05a91f39ba09c2c4ab0d6aad4a173879859801f1f2044",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.status.waiting_deliberate": {
-   "text": "Oczekiwanie na celowe machnięcie ręką…",
-   "sourceHash": "48d53c6f1fb366031c973bf2fd97eafca703f15f36169fa1b0bf83b5f9bdcf1a",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.status.waiting_one": {
-   "text": "Oczekiwanie na jedno machnięcie…",
-   "sourceHash": "0f6151ff6e1a70b753564d84e87d83a3cc92ca37344925348e302b01d60d5f8b",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.status.working": {
-   "text": "Trwa…",
-   "sourceHash": "5474eef8d0f179c707cf418e2bbb468c77cc24edc5e9f5f4e137e85e06a8eea0",
-   "state": "machine-cross-checked"
-  },
   "configure.proximity.title": {
    "text": "Obecność i wybudzanie",
    "sourceHash": "285ddd52ae6ab42b287d85dbaa0dd509fece2d3cb53dbb3cde9c1c7915e5b4f8",
@@ -1597,6 +1337,11 @@
    "text": "Czyści dane pulpitu z pamięci podręcznej. Logowanie zostaje.",
    "sourceHash": "de5965dc388b46e57b80e0069a3ab9883397d841ca82c47787e9107978378b3b",
    "state": "machine-cross-checked"
+  },
+  "configure.renderer.clear_unconfirmed": {
+   "text": "The panel did not confirm that it cleared the stored dashboard data. Check that the panel is on and connected, then select Clear renderer storage again.",
+   "sourceHash": "539d1639208f0391f04915caebe953b5aa76eaaa5b181b0a3950bee409d41806",
+   "state": "english-fallback"
   },
   "configure.renderer.clearing": {
    "text": "Czyszczenie…",
@@ -1632,6 +1377,11 @@
    "text": "Nie zapisano: {reason}",
    "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
    "state": "machine-cross-checked"
+  },
+  "configure.save.unconfirmed": {
+   "text": "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.",
+   "sourceHash": "92a5771554c16b7b32d5913e5dc9bec4ebad93c798fec1c7273dfeaf26ba06d9",
+   "state": "english-fallback"
   },
   "configure.secret.blank_keeps_current": {
    "text": "puste pole zachowuje aktualną wartość",
@@ -1748,11 +1498,6 @@
    "sourceHash": "f30f0038ab9360511cab3626792d2c21140065599d0e2d78bca81a55b116ba63",
    "state": "machine-cross-checked"
   },
-  "configure.validation.invalid": {
-   "text": "{label} ma nieprawidłową wartość.",
-   "sourceHash": "0777a1e67635c2883095675c05a9cbc18ff3d9649867f6105e9e77a580cd7655",
-   "state": "machine-cross-checked"
-  },
   "configure.validation.range": {
    "text": "{label} musi mieścić się w przedziale od {min} do {max}.",
    "sourceHash": "054c9181365746dd56b7fd3565f1e9a019456a996732f3d0caff9184baa22585",
@@ -1814,19 +1559,29 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.download_failed": {
-   "text": "Pobieranie nie powiodło się: {reason}",
-   "sourceHash": "a9cba27e078073edbace171f6262b4e66249bd4e1e0936ec33dfd8be9824cd94",
-   "state": "machine-cross-checked"
+   "text": "{wake_word} was not installed, and the wake words on this panel are unchanged. Choose another one, or try again later. Reason: {reason}",
+   "sourceHash": "3d8c04ff45efe8f32617e488f3a825ba8997c0c8f4a84dee75a229f13b95fad1",
+   "state": "english-fallback"
   },
   "configure.voice.download_help": {
    "text": "Modele wyszkolone i opublikowane przez innych. Przed pobraniem sprawdź, kto jest autorem modelu i jaka jest jego licencja.",
    "sourceHash": "befe3100a7df4079f6806ae60599068dbcde6083cbb2dbf5221df08e344a3bad",
    "state": "machine-cross-checked"
   },
+  "configure.voice.download_incomplete": {
+   "text": "The download of {wake_word} did not finish, so nothing was installed. Check this panel's internet connection, then select Download again.",
+   "sourceHash": "46c025e7c0f2fae5f159c243a2095754d6988d070cb16f2924af77eb7ee810d8",
+   "state": "english-fallback"
+  },
   "configure.voice.download_license": {
    "text": "Licencja: {license}",
    "sourceHash": "c8c093b130e9e68910fca2abed0fd293dcf5be83e653051d2e80e0cac02f2c17",
    "state": "machine-cross-checked"
+  },
+  "configure.voice.download_unanswered": {
+   "text": "The panel did not confirm the download, so {wake_word} may still be installed. Reload this page in a minute and check the list of wake words.",
+   "sourceHash": "f9eedc379a38c1c9ed9e70b6892977c513a0d96753909508391cd970e7859a68",
+   "state": "english-fallback"
   },
   "configure.voice.download_wake_word": {
    "text": "Pobierz słowo aktywujące od społeczności",
@@ -1854,8 +1609,13 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.import_failed": {
-   "text": "Import failed: {reason}",
-   "sourceHash": "9660b716434b0e4fe2e4aead3463c5084fffbaba0a243f5ce8ddd02bc6a50964",
+   "text": "This wake word was not added, and the ones on this panel are unchanged. Check the reason, then try the import again. Reason: {reason}",
+   "sourceHash": "c73c22a6ed215794c4a73e32958bd78ec1da7dbc6f9fd740c17fec3babf9b647",
+   "state": "english-fallback"
+  },
+  "configure.voice.import_files_refused": {
+   "text": "This panel cannot use these files, so nothing was added. Choose the .json manifest and .tflite model from the same microWakeWord training. Reason: {reason}",
+   "sourceHash": "ec2a4142e6567b726663aeadaff5dd4d66e55e11002603bbea26e7222466da25",
    "state": "english-fallback"
   },
   "configure.voice.import_guide": {
@@ -1868,10 +1628,20 @@
    "sourceHash": "4f5fb189552c28937a37b6125ac56114733f4d41c102b12d39ade8ed4dea00ff",
    "state": "machine-cross-checked"
   },
+  "configure.voice.import_name_refused": {
+   "text": "This panel cannot use the name of the .tflite file, so nothing was added. Rename the file so that it starts with a letter from a to z and is not the name of a built-in wake word, then import it again.",
+   "sourceHash": "2c85596ea9ff7b2132281f0ef9aa4b8e0732a85c7da140bb53f180434373005c",
+   "state": "english-fallback"
+  },
   "configure.voice.import_shared": {
    "text": "Panel Assistant instaluje je też na każdym innym panelu z mikrofonem.",
    "sourceHash": "e8bebf90e50dc037f119d5615c484c66999dc4f65e9c6c0ca5c32425d89ceb87",
    "state": "machine-cross-checked"
+  },
+  "configure.voice.import_unanswered": {
+   "text": "The panel did not confirm the import. Reload this page and check the list of wake words before importing again.",
+   "sourceHash": "ce52026483fe40f093f1bb0e6c952fedbd2cb85c57b0c93089ee083c78298f55",
+   "state": "english-fallback"
   },
   "configure.voice.import_wake_word": {
    "text": "Importuj wyuczone słowo aktywujące",
@@ -1898,15 +1668,25 @@
    "sourceHash": "f199f52a53f3d02c180b4cdb110fc6809a2b599f8f6de24003d3fd97bbec60ce",
    "state": "machine-cross-checked"
   },
+  "configure.voice.pipeline_not_connected": {
+   "text": "This panel is not signed in to Home Assistant, so it has no pipelines to list. Sign in under Configure → Home Assistant connection.",
+   "sourceHash": "f58ebf7338d20be2e93c9f5f024a43e83bd59a25b3ab29455d044e8d6d39f66a",
+   "state": "english-fallback"
+  },
   "configure.voice.pipeline_not_listed": {
    "text": "{pipeline} · nie ma na liście Home Assistant",
    "sourceHash": "71773debc9e3b12cc0d7cd4efd8241dd25e5e42e51532072c309dabbd180dd46",
    "state": "machine-cross-checked"
   },
+  "configure.voice.pipeline_not_sent": {
+   "text": "Panel Assistant has not sent this panel the list of pipelines. Your pipeline choices are unchanged. Check in Home Assistant that Panel Assistant is connected to this panel, then reload this page.",
+   "sourceHash": "c5334c2be55cbec9dc19e0e1f10a8b8571cdff69d5640496686bf07ef9d8b360",
+   "state": "english-fallback"
+  },
   "configure.voice.pipeline_unavailable": {
-   "text": "Lista potoków niedostępna — edytuj jako JSON.",
-   "sourceHash": "286405ce6216743cba4d977faa5d8c49ff9f98f965ae330bb5dd1a5b33d16e1a",
-   "state": "machine-cross-checked"
+   "text": "The list of pipelines could not be read from this panel. Your pipeline choices are unchanged. Reload this page to try again.",
+   "sourceHash": "237b62709e3ba564be6e01dcb754557d6feecf2dfc9ef400cd6e5eb05f26b4c7",
+   "state": "english-fallback"
   },
   "configure.voice.preferred_pipeline": {
    "text": "Preferowany potok",
@@ -1994,9 +1774,34 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.tuning.refused": {
-   "text": "Panel tego nie zaakceptował: {reason}",
-   "sourceHash": "daf356cb5cf63cb4a65b9a84b8f0d6c87b8b7e0102055f49e450bf6baf98ce71",
-   "state": "machine-cross-checked"
+   "text": "The panel could not start that. Wait a few seconds, then try again. Details: {reason}",
+   "sourceHash": "87562e0264a839f1c20fcb02898e9c313bbb03d2c410c420b267e553bc1cd461",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.refused_muted": {
+   "text": "The microphone is muted, so it cannot be measured. Unmute it, then try again.",
+   "sourceHash": "92bd1964ff8cf50ad666b96d825589034a3497d0474f3599c66edbad98c1a9fb",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.refused_not_listening": {
+   "text": "The panel is not listening for a wake word, so there is nothing to test. Check that one is chosen under Wake words, then try again.",
+   "sourceHash": "32b69fe0a57715dd34eb94bc5d2516d686fab05821ff06c5be1229d117cbb254",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.refused_other_session": {
+   "text": "This panel's microphone is being tuned from another browser or tab. Finish or cancel it there, then try again.",
+   "sourceHash": "4935a18806da42a5d69777882c451c1697ce7537d478675e4a6c21be7c7d0618",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.refused_page_recording": {
+   "text": "A dashboard page is using the microphone. Stop using it there, then try again.",
+   "sourceHash": "8a88ef3f74304980fcace1ef2ad45be07a7c14f514099c2c7d38dd0fbccdf67c",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.restore_failed": {
+   "text": "Some settings could not be put back as they were. Select Cancel to try again. Details: {reason}",
+   "sourceHash": "2e87c9ebd5a6f48d92ef556936632c4577f1ab15c5fbd699fbca3846a80642dc",
+   "state": "english-fallback"
   },
   "configure.voice.tuning.result_action_done": {
    "text": "Wynik: wykonano.",
@@ -2004,9 +1809,9 @@
    "state": "machine-cross-checked"
   },
   "configure.voice.tuning.result_error": {
-   "text": "Wynik: niepowodzenie ({code}).",
-   "sourceHash": "fe6cc7ba9931e297e283fb29f777066823aea408e730de3c6a02a1a67d4c7e88",
-   "state": "machine-cross-checked"
+   "text": "Result: the command could not be completed. Try again; if it keeps failing, check the Assist pipeline in Home Assistant. Code: {code}",
+   "sourceHash": "7c603797e99ada35d804bbb95f431fe7d8f9b8b609b2203d9178c74e41931df8",
+   "state": "english-fallback"
   },
   "configure.voice.tuning.result_no_intent_match": {
    "text": "Wynik: nie zrozumiano.",
@@ -2017,6 +1822,21 @@
    "text": "Wynik: brak odpowiedzi.",
    "sourceHash": "64a73ea60ad227e7dd4b4920cd304c05645d4c85436f946ddc663c53f4eac13d",
    "state": "machine-cross-checked"
+  },
+  "configure.voice.tuning.result_no_words": {
+   "text": "Result: no words were recognised. Speak closer to the panel, or select Tune the microphone.",
+   "sourceHash": "ca3b90dcd89bd857c9a0d7a30faf3d57ed34d989de0f55752e87a6de6f4851c3",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.result_not_connected": {
+   "text": "Result: Panel Assistant was not connected, so the command was not sent. Check in Home Assistant that it is connected to this panel, then try again.",
+   "sourceHash": "547c687f863d3b519b713480d0387e978b2edc448ee5ce55e4ea0c0e75c536fa",
+   "state": "english-fallback"
+  },
+  "configure.voice.tuning.result_not_played": {
+   "text": "Result: the reply was stopped or could not be played on this panel. If you did not stop it, check the panel's volume and try again.",
+   "sourceHash": "e2e2fc03cf95e91f0a86785dc919bedcc22dc67cfe76315e7d1061c5cbe7e855",
+   "state": "english-fallback"
   },
   "configure.voice.tuning.result_query_answer": {
    "text": "Wynik: odpowiedziano na pytanie.",
@@ -2087,6 +1907,11 @@
    "text": "Zapisz",
    "sourceHash": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
    "state": "machine-cross-checked"
+  },
+  "configure.voice.tuning.save_failed": {
+   "text": "Not every suggested setting was saved. Select Save to try again, or Cancel to go back to the settings you had. Details: {reason}",
+   "sourceHash": "a5ee65ac9bd49e4c5590c581e12420eac87e9d5f89258e70f53bb37e68cdf68c",
+   "state": "english-fallback"
   },
   "configure.voice.tuning.saved": {
    "text": "Zapisano.",
@@ -2168,6 +1993,11 @@
    "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
    "state": "machine-cross-checked"
   },
+  "configure.voice.tuning.unreachable": {
+   "text": "No answer came from the panel. Check that it is on and connected, then try again.",
+   "sourceHash": "5d3dcd37891d125e0dbfa6ef015123c81894bde39bbdf23a1747f39f35a350f7",
+   "state": "english-fallback"
+  },
   "configure.voice.tuning.wake_done": {
    "text": "Najlepszy wynik {peak}, wymagany był {cutoff}; wykryto {fired} razy.",
    "sourceHash": "085b78523ecc99ef3015ee6f1091988db0b42748d6f8e941330c3f392232af67",
@@ -2214,9 +2044,9 @@
    "state": "machine-cross-checked"
   },
   "configure.zigbee.join_failed": {
-   "text": "Żądanie dołączenia nie powiodło się ({error}).",
-   "sourceHash": "aed9a2e33685d3085c2f032eaad81b8c833fdc8d6c2267cbe4e0c5d159bfa52d",
-   "state": "machine-cross-checked"
+   "text": "The panel did not start joining. Reload this page, then try again. Details: {error}",
+   "sourceHash": "0cd57d0ffbdaadaba27408ce97063bae4b4a782e97db281ac608c2fe0a92da35",
+   "state": "english-fallback"
   },
   "configure.zigbee.join_help": {
    "text": "Włącz opcję „Zezwól na dołączanie” na swoim koordynatorze, a następnie poproś o tryb Repeater.",
@@ -2227,6 +2057,11 @@
    "text": "Dołącz do sieci Zigbee",
    "sourceHash": "ebbf14574beb960f63afdacf11d337ac5ec3da4907880b3fafb798ff20235066",
    "state": "machine-cross-checked"
+  },
+  "configure.zigbee.join_unanswered": {
+   "text": "No answer came from the panel, so it may or may not have started joining. Check that it is on and connected, then try again.",
+   "sourceHash": "f2882780e45de88290bd5648725ded610300606c3b018910c2f204bdf90795d6",
+   "state": "english-fallback"
   },
   "configure.zigbee.recent_request": {
    "text": "Niedawno wysłano prośbę o dołączenie.",
@@ -2269,14 +2104,24 @@
    "state": "machine-cross-checked"
   },
   "dashboard.actions.failed_http": {
-   "text": "Operacja nie powiodła się (HTTP {status}).",
-   "sourceHash": "94ed1dd9dd4565ff3e5427a953b37e8c3ea3cdeab817a8864ecf7f5639d9a6d0",
-   "state": "machine-cross-checked"
+   "text": "The panel could not complete that action. Wait a few seconds, then try again. ({status})",
+   "sourceHash": "b01eca476c4d2d30bbbf7d65312bcb8801ba1d7babe1858d1950613e84410059",
+   "state": "english-fallback"
   },
   "dashboard.actions.failed_network": {
-   "text": "Operacja nie powiodła się (problem z siecią).",
-   "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm that action, so it may or may not have run. Check the panel before you try again.",
+   "sourceHash": "81d85e516c432346dc8a92134c8a71cd59d34e606ad438409190db22dfea0140",
+   "state": "english-fallback"
+  },
+  "dashboard.actions.reboot_no_answer": {
+   "text": "The panel is not answering, which is normal while it reboots. Reload this page in a few minutes. If it does not open, check the panel.",
+   "sourceHash": "db3c07c6b2b6fef39ad1969a3f93906e72b48d95a1388c14faf7f47baff0dd1f",
+   "state": "english-fallback"
+  },
+  "dashboard.actions.reboot_screen_lock": {
+   "text": "The panel was not rebooted, because it has a screen lock and someone would have to unlock it afterwards. Restart it at the panel when you are there to unlock it.",
+   "sourceHash": "e6c99ea613df810b584eb19074825787f7006233f14cc2b89fd6f85c9a49fc2d",
+   "state": "english-fallback"
   },
   "dashboard.banner.auth_rejected.action": {
    "text": "Konfiguracja → połączenie z Home Assistant",
@@ -2358,6 +2203,16 @@
    "sourceHash": "3a44b8764e7cc637360c1249abf2574724b61a152b99714fd55f09cdccd6999a",
    "state": "machine-cross-checked"
   },
+  "dashboard.banner.no_address.explanation": {
+   "text": "The dashboard cannot open until it has one. Add it under",
+   "sourceHash": "55716e33ea9640a2909fb435e7564280a5c138014fd96616e4c77615d818e390",
+   "state": "english-fallback"
+  },
+  "dashboard.banner.no_address.title": {
+   "text": "This panel has no Home Assistant address yet.",
+   "sourceHash": "157ee0204be52b2425753fb8db21b1310e5ebdff00f1c75fb2bb3311b0658e4d",
+   "state": "english-fallback"
+  },
   "dashboard.banner.no_renderer.configure_prefix": {
    "text": "Wybierz wbudowany renderer Panel Assistant na stronie",
    "sourceHash": "347dcddfe6ed4b781e2df904a5b062bd74247f2dae27fd9f19f9fb4ffad57070",
@@ -2374,9 +2229,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.banner.no_renderer.title": {
-   "text": "Dalej: wybierz renderer pulpitu.",
-   "sourceHash": "24902b84c7258c68268c292d74ae609f87c4567ae4b1ab633c50ca4c10a186ef",
-   "state": "machine-cross-checked"
+   "text": "The chosen dashboard app is not installed.",
+   "sourceHash": "1fca79dfd809e12430163a13fe6425647b6545f9a76d0d9d9e1cecd7835e74c2",
+   "state": "english-fallback"
   },
   "dashboard.banner.panel_bridge_running": {
    "text": "Na tym panelu w Termux działa mostek Zigbee. Może on zakłócać działanie bramki Zigbee panelu. Sprawdź mostek w Termux przed włączeniem funkcji bramki Zigbee.",
@@ -2474,28 +2329,43 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.action.check_hardware": {
-   "text": "sprawdź sprzęt kamery; nowy klient po okresie wstrzymania ponowi próbę",
-   "sourceHash": "090d1ef719dc1159410c638eac487771bb3151e5dfe1deebeaa9b19e0d6ce11f",
-   "state": "machine-cross-checked"
+   "text": "The camera kept failing, so the panel closed it. Open the stream again after 30 seconds. If it still fails, download the Diagnostics dump from this page and open an issue.",
+   "sourceHash": "94e7bd56d5a002024fb1f1f7c0cfe93e89dc9025c66880f3bd8e66b53bb81e4c",
+   "state": "english-fallback"
   },
   "dashboard.camera.action.check_indicator": {
-   "text": "nie udało się wyświetlić lampki „kamera w użyciu”; sprawdź uprawnienie do nakładki i diodę LED",
-   "sourceHash": "f215faa3267178604f1d4d8c8fa70f5d6e4ab132f7942ffa677d64eb1726e37c",
-   "state": "machine-cross-checked"
+   "text": "The camera is closed because the panel could not show its red camera light. Wake the panel, wait 30 seconds, then open the stream again. If the screen was already on, allow Panel Assistant to display over other apps in the panel's Android settings.",
+   "sourceHash": "b99c1bca8430596b585845fd1ce17b3e84ee86ba32879aec04107977be06bc59",
+   "state": "english-fallback"
   },
   "dashboard.camera.action.enable": {
    "text": "Turn Camera on in Configure → Camera to stream from this panel.",
    "sourceHash": "984d3fd4c0cf4aee9f0c2dd6e48330639936b73765667b939c23e8803d1e8285",
    "state": "english-fallback"
   },
+  "dashboard.camera.action.encoder_missing": {
+   "text": "Android lists no hardware video encoder that this panel can use, so its camera cannot stream. No setting changes this. Turn Camera off in Configure → Camera.",
+   "sourceHash": "e9a8fe1ef4756553da76baeea19e3292af2b10d1c63b55633ebb4be23cc8acaf",
+   "state": "english-fallback"
+  },
+  "dashboard.camera.action.encoder_size": {
+   "text": "This panel's video encoder does not support the stream's picture size. Choose a different Resolution in Configure → Camera, or change it in the stream's address if it is set there. Then wait 30 seconds and open the stream again.",
+   "sourceHash": "3445ca5efb1a2444e20fd633251e4d5538a3f67f6903b13743af9f3e3a46b6a4",
+   "state": "english-fallback"
+  },
   "dashboard.camera.action.encoder_unavailable": {
-   "text": "żaden sprzętowy koder H.264 nie mieści się w limicie przepływności kamery; migawki nadal działają, strumieniowanie nie",
-   "sourceHash": "62374b18e506772270e18c91afafca04ccb240b69e763ad83de6b8350a21f082",
-   "state": "machine-cross-checked"
+   "text": "The panel's video encoder failed or did not start, so the stream stopped. Open the stream again after 30 seconds. If it still fails, download the Diagnostics dump from this page and open an issue.",
+   "sourceHash": "c7c750d562d4f652a8cc7fea6450dde2932b29d6fbf6d4dff1979ff46b0602dd",
+   "state": "english-fallback"
   },
   "dashboard.camera.action.grant_permission": {
    "text": "Android has not yet allowed Panel Assistant to use the camera. Wake the panel, open Panel Assistant on its screen, and allow the camera when Android asks.",
    "sourceHash": "459fca802146a7c8b0a6de05413433acc2f0c6b06f8bd2e89cabdcbd95515895",
+   "state": "english-fallback"
+  },
+  "dashboard.camera.action.in_use": {
+   "text": "Another app was using this panel's camera. Close that app, wait 30 seconds, then open the stream again.",
+   "sourceHash": "241ee67e94a5aaf30fcc418a0bbbda1a6a273731b0eb5909ed0aac57f472c27e",
    "state": "english-fallback"
   },
   "dashboard.camera.action.reenable_permission": {
@@ -2503,24 +2373,14 @@
    "sourceHash": "6c04322533b70f9de752d2c3a75548c67f418a7ffbc1e84c7f4238379a37b4f9",
    "state": "english-fallback"
   },
-  "dashboard.camera.action.report_encode_failure": {
-   "text": "kamera dostarcza klatki, ale nie udało się ich zakodować; zgłoś to, dołączając diagnostykę panelu",
-   "sourceHash": "e357e35fdd3e41b26dfcd530e77a10a34b239a0b525a735f9ed401554bf40eb6",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.action.wake_panel": {
-   "text": "wybudź panel: sesja kamery może się rozpocząć tylko wtedy, gdy pulpit jest widoczny",
-   "sourceHash": "e88ad0895ee4cc2d7f5cd28e848d4c0aedc45e90ae7958a5517605497a6fd85f",
-   "state": "machine-cross-checked"
+   "text": "The camera could not open. Android may block it while Panel Assistant is not on the panel's screen. Wake the panel, open Panel Assistant there, then open the stream again after 30 seconds.",
+   "sourceHash": "b64bf9df2ffc83993843b376b45bc738d3c4b5cb62e912c922105514413e3903",
+   "state": "english-fallback"
   },
   "dashboard.camera.bitrate.cap": {
    "text": "· limit {cap} kbps",
    "sourceHash": "747e84d559f969df60a9060b54e4ac8d3beca53410849ce9034c246f8e2ea08a",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.bitrate.cap_unavailable": {
-   "text": "· limit niedostępny",
-   "sourceHash": "4de5c8d30a27b3b44efbb37a9e74d46d2646b7b22152456ae7706822dda335c2",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.bitrate.nothing": {
@@ -2583,11 +2443,6 @@
    "sourceHash": "df7455427a2aa173ab64715f3d544617593051440b36c4dc33aa5d30533b97fc",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.encoder.output_unavailable": {
-   "text": "· rozmiar wyjściowy niedostępny",
-   "sourceHash": "22f1442df9b228b9b287aa441c2ccc7db7db297a2344a2d77ac4bc45d9d48988",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.encoding.idle_cost": {
    "text": "· bezczynna kamera nic nie kosztuje panelu",
    "sourceHash": "6cb549a11ad9b56c4aef4f0a9ae4e5ff3124beb2583e09d0b46f10c7b5e95a01",
@@ -2603,11 +2458,6 @@
    "sourceHash": "9eeb0506641023080a6906ef60f4963fa7f7d88cc5ccc28ee06fc03760af9cad",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.encoding.snapshot": {
-   "text": "· kamera jest otwarta w celu wykonania zdjęcia",
-   "sourceHash": "17d887e88648cde718c676c471ba816a85ae2afa5d547081b9bdd0fb65e41def",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.encoding.waiting": {
    "text": "oczekiwanie na koder",
    "sourceHash": "466e8eb1b3a8786ee3270a2b42477a3d2a32761a2a00b7272b554d4c487769da",
@@ -2618,24 +2468,14 @@
    "sourceHash": "58f7975017f3a195af3fc588d54d9d6445870ad4b4b730fb4ba62ca8044257d9",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.encoding.waiting_without_rate": {
-   "text": "· strumieniowi nie przypisano jeszcze kodera",
-   "sourceHash": "2fade1864038e22d960bccb639d2ce33c8db39f40b8479d6aba35347b3697a34",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.error.no_answer": {
-   "text": "· panel nie udzielił odpowiedzi",
-   "sourceHash": "e311f42e351214caade4db0e83fa99c77150c0e7a088d8524ed74f7f7a584d12",
-   "state": "machine-cross-checked"
+   "text": "· this page could not get the camera's status. Reload this page. If that does not help, check that the panel is on and connected to your network.",
+   "sourceHash": "14a079b3ec063a71d7e8c45a6a92ee271dd108612ebab479b896ae0ddb9224e9",
+   "state": "english-fallback"
   },
   "dashboard.camera.error.status_unavailable": {
    "text": "status niedostępny",
    "sourceHash": "180119be630b8959719594b6094fda28ea2fd054860d95730af0c0c3b47aa64f",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.configure": {
-   "text": "konfiguracja kamery nie powiodła się",
-   "sourceHash": "3ef2a58a429f53dcfbdbc571ef6a2ee3c1ecc925678f2a6411d66f54b7b692dc",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.fault.device_error": {
@@ -2648,41 +2488,6 @@
    "sourceHash": "b58446cb14cebaab1e8ef3a6c9a0db7a4ef47b21bd6c1fa0c35cb275f377aeea",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.fault.encode": {
-   "text": "nie udało się zakodować klatki",
-   "sourceHash": "54274a8a62fbbb757df1686604a6f2220be75671ff26a7753dfc8c9e710ea8d8",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.foreground": {
-   "text": "system odmówił uruchomienia usługi pierwszoplanowej",
-   "sourceHash": "b08e73f27623e299432281a9a7e16f1d174b10048cfe2efecb9040d0d0ab53f3",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.indication": {
-   "text": "nie zadziałała sygnalizacja użycia kamery",
-   "sourceHash": "ce7ed97611a2429091a87b70434de24f04c56fdd61a2985ac5f3e6223ac03ba9",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.open": {
-   "text": "nie udało się otworzyć kamery",
-   "sourceHash": "7526b42b99c08d918585e3d3d6dc08abfc093105c2bfe4164548daad36317e3e",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.permission": {
-   "text": "brak uprawnień do kamery",
-   "sourceHash": "7487273eba77da5fbe1abf855e6d80b10df248bb211fdcb0e39dafe3c047a170",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.starved": {
-   "text": "kamera przestała dostarczać klatki",
-   "sourceHash": "73f2507a615ac16a76659beef2277218df8f549ab95468ffac627c6775051776",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.fault.stream_encoder": {
-   "text": "błąd kodera strumienia",
-   "sourceHash": "5215cc3544b062d51644fdec7db0c1db9dce1f6f4f9e529d728136d4b7031c49",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.frame_rate.asked": {
    "text": "· zażądano {rate} fps",
    "sourceHash": "26f2f0b0dd0dfab787d6bc4a910ffd17dd35a4c1f4d6c5af4aad726aaa6a0cd2",
@@ -2693,11 +2498,6 @@
    "sourceHash": "e89313db19102da00d7745687f8b78bc49b4dfb11ff058df3d9f51e00bc33be0",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.frame_rate.delivered": {
-   "text": "dostarczono {rate} fps",
-   "sourceHash": "fec4f974ab19e874a46eeec270462c45edcf4e54f8658fe9bf1143e9ad60f33b",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.frame_rate.no_frames": {
    "text": "brak klatek od {seconds} s",
    "sourceHash": "e76570d9bcd60a396b991fa27f03b918fbf8dc1aa8497b9e286961677e8279e1",
@@ -2706,11 +2506,6 @@
   "dashboard.camera.frame_rate.of_requested": {
    "text": "{delivered} z {requested} fps",
    "sourceHash": "540948ca12bba416dc5adff38135d0f266a705afb1ee9df1a17323144bd7d261",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.frame_rate.request_unavailable": {
-   "text": "· żądana częstotliwość niedostępna",
-   "sourceHash": "74373138fe65a4054112af2989f9687d93730e11c13b328ffb10b5befb02dc5b",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.frame_rate.stopped": {
@@ -2748,11 +2543,6 @@
    "sourceHash": "68e19e4ca3a5670a9f2af8b18a5b437332601a9660565681abf4555d5e67c32d",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.label.requested": {
-   "text": "Żądane",
-   "sourceHash": "2d9e28289facab94b41f9592b7f55bc4fc10fed54e789669468e8da31c9a5caf",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.label.session": {
    "text": "Sesja",
    "sourceHash": "6959b4159575d8dd76d9f3bbe2c6437904f861e7860c35abd18deffb1c3425a0",
@@ -2761,16 +2551,6 @@
   "dashboard.camera.note": {
    "text": "O co poproszono strumień i co on dostarcza. To nie jest wskaźnik obciążenia CPU: kodowanie odbywa się na sprzęcie kodeku i w kompozytorze, a także w tej aplikacji, więc żaden pojedynczy proces nie oddaje kosztu kamery — całkowite obciążenie panelu sprawdź na kartach „Wydajność” i „Najważniejsze procesy”.",
    "sourceHash": "bb5a06ff9300a2fa1d7bba9f81f2cedb4f380f6f1ac622abfb2c080c640e67c8",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.requested.bound": {
-   "text": "· sesja jest powiązana z {rate} fps, ustawionymi przy otwieraniu kamery",
-   "sourceHash": "d09de2d910244d57d1e609b094babec9ec06ebcb15615a6a6b25fe9c46a285bb",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.camera.requested.value": {
-   "text": "zażądano {rate} fps",
-   "sourceHash": "175a064a8f5e57bb3a642998e7d809ecd05b82f583aa780abbf147b04b469764",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.session.absent": {
@@ -3019,9 +2799,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.daemon_needed": {
-   "text": "WYMAGANE, ale nie działa",
-   "sourceHash": "3e7b2f9f5409d62f70a2137e4674155e7d8f5542365fcc257ea3e1e4b05d80b7",
-   "state": "machine-cross-checked"
+   "text": "not answering",
+   "sourceHash": "01347ed2d6a667a8f3827b2b000a7f08f1b3d8f8e1055893b45b144cfa4d18ca",
+   "state": "english-fallback"
   },
   "dashboard.capability.note.daemon_running": {
    "text": "działa",
@@ -3044,9 +2824,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.dim_android_sleep_grant": {
-   "text": "wymaga WRITE_SETTINGS lub aktywnego administratora urządzenia, aby uśpić system Android",
-   "sourceHash": "9c5a2f2c9f2d61b9b83be94d36dfd1fe35364fae0c7d42ad670d200bd4c0d4de",
-   "state": "machine-cross-checked"
+   "text": "the screen cannot sleep until Android lets Panel Assistant modify system settings",
+   "sourceHash": "85704c2cf23b7074c1e24cf3aa5307757a4428a03fd3dcacfc6a60fdc0ae2404",
+   "state": "english-fallback"
   },
   "dashboard.capability.note.dim_backlight_powered": {
    "text": "the backlight stays on, because Panel Assistant has no system access right now",
@@ -3058,6 +2838,11 @@
    "sourceHash": "49361392d902ac3b22f9d5597a3796a44c77b5f1eaa17912d825a93b99213569",
    "state": "machine-cross-checked"
   },
+  "dashboard.capability.note.dim_device_admin": {
+   "text": "the screen cannot sleep, because Panel Assistant is not a device admin app in Android",
+   "sourceHash": "7a1093752bb1b027d2f787f830f50991f028184e299992a1420cfbf08843e1c8",
+   "state": "english-fallback"
+  },
   "dashboard.capability.note.dim_keycode_sleep": {
    "text": "the screen cannot sleep, because Panel Assistant has no system access right now",
    "sourceHash": "f77c086947a30ea67d3c30ae3bbe97d973099a7eab9420e92a5048d52a2b066c",
@@ -3068,15 +2853,20 @@
    "sourceHash": "566087c8cb755bd8c6f4af9d07008a957ecf50a377eb32e5b851bbf81cf3de3c",
    "state": "machine-cross-checked"
   },
+  "dashboard.capability.note.dim_stay_awake": {
+   "text": "Android is set to keep the screen on while plugged in, so the screen cannot sleep",
+   "sourceHash": "229500b1c57f743a2d1c7c6de15dbd24cc59cc51f7d93d0416a19926928f08ce",
+   "state": "english-fallback"
+  },
   "dashboard.capability.note.helper_routed": {
    "text": "niedostępne bezpośrednio dla Panel Assistant — działania z uprawnieniami są kierowane przez demona pomocniczego",
    "sourceHash": "43516d445b467b00c7a6d5bdea7988277be756766499ad5b90f86bec252ed1d4",
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.led_unreachable": {
-   "text": "brak osiągalnego węzła LED; wymaga demona pomocniczego root (instalacja jednorazowo wymaga su)",
-   "sourceHash": "6c32a3e8242a947d1c8e684587cfa1b63bfdb3c63e108a985bc724f272df055d",
-   "state": "machine-cross-checked"
+   "text": "Panel Assistant cannot find an RGB LED that it can control on this panel",
+   "sourceHash": "552aa672bc20040349f5a4659efb545ac067a2ccdd2abc289b219a4fc99d0640",
+   "state": "english-fallback"
   },
   "dashboard.capability.note.needs_privileged_access": {
    "text": "limited or unavailable, because Panel Assistant has no system access",
@@ -3343,6 +3133,11 @@
    "sourceHash": "c153ea6d73b01f15a2ab31f1ca5fd96ed9d1c04982a777772fc1759df1159592",
    "state": "machine-cross-checked"
   },
+  "dashboard.common.view_only": {
+   "text": "This page can only view the panel, so that was not carried out. Open the panel from Panel Assistant in Home Assistant and try again there.",
+   "sourceHash": "f16022913c0f93ab5fb69312af059dfecab431bdb55841b81a0da4caebd7c8c1",
+   "state": "english-fallback"
+  },
   "dashboard.controls.admin_launcher": {
    "text": "Launcher administratora",
    "sourceHash": "9eb21edbd62bb8c67ed58687e8d853b3965faf19f4b68ad587e0667e3667e582",
@@ -3397,11 +3192,6 @@
    "text": "Needs system access, which Panel Assistant does not have on this panel right now.",
    "sourceHash": "e9515be0ec2cae4843847c96622adf5e6c3dfb9794532f6bb55fde2a7247b32f",
    "state": "english-fallback"
-  },
-  "dashboard.controls.unavailable": {
-   "text": "Niedostępne podczas ładowania pulpitu",
-   "sourceHash": "23b08e93ff70b56bc7f1414f564d98196c64ccf6c6e8d19cdccd3059e21c2f6e",
-   "state": "machine-cross-checked"
   },
   "dashboard.diagnostics_dump.explanation": {
    "text": "raport do skopiowania i wklejenia do zgłoszeń błędów, zawierający sprzęt, oprogramowanie układowe, SELinux, su i sondy węzłów tego panelu.",
@@ -3648,10 +3438,15 @@
    "sourceHash": "2d5a9099e0dcb14a9a7ae946b7d49b9c5056f4f9700849e158180758c7afc976",
    "state": "machine-cross-checked"
   },
+  "dashboard.inspect.enable_builtin": {
+   "text": "The panel found no dashboard open to remote debugging, so nothing was started. The built-in renderer allows it only while Network ADB is on (Configure → System), and a change there takes effect after the panel restarts. Network ADB is a security risk, so turn it on only while you need it.",
+   "sourceHash": "eb9fdbda57154fbef0466997bb512c5e1a03b524e82aaf8803e5027d30bc2411",
+   "state": "english-fallback"
+  },
   "dashboard.inspect.enable_in_companion": {
-   "text": "Najpierw włącz tę funkcję w aplikacji Companion na panelu wyświetlającym pulpit: Companion → Ustawienia → Rozwiązywanie problemów → „Zdalne debugowanie WebView”, a potem uruchom ponownie pulpit i ponownie naciśnij „Włącz”.",
-   "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
-   "state": "machine-cross-checked"
+   "text": "The panel found no dashboard app open to remote debugging, so nothing was started. In Home Assistant Companion, turn on Settings → Troubleshooting → \"WebView remote debugging\". Then restart the dashboard app and press Enable again.",
+   "sourceHash": "2225552ea80ca321546c2393c6606d9f3512821fd132ce8ff2e21666d9c0b7cc",
+   "state": "english-fallback"
   },
   "dashboard.inspect.instructions": {
    "text": "Aby przeprowadzić dokładniejszą analizę, otwórz chrome://inspect → Configure…, dodaj {host}, a potem naciśnij „Włącz”. Companion wymaga też włączenia opcji Ustawienia → Rozwiązywanie problemów → Zdalne debugowanie WebView oraz ponownego uruchomienia pulpitu. Przekaźnik wymaga uprawnień root.",
@@ -3679,9 +3474,19 @@
    "state": "machine-cross-checked"
   },
   "dashboard.inspect.start_failed": {
-   "text": "Nie udało się uruchomić przekaźnika.",
-   "sourceHash": "6d35dd65046d7633824867470f051411b6013e6a7be45a3677d6f2e4862b4cfd",
-   "state": "machine-cross-checked"
+   "text": "Remote debugging could not be started. The dashboard is not affected. Press Enable to try again.",
+   "sourceHash": "09feed52933a00481d1c7fcdba336d249426257898af6c39f256ecd7a7e1a0b3",
+   "state": "english-fallback"
+  },
+  "dashboard.inspect.start_unconfirmed": {
+   "text": "The panel did not answer, so remote debugging may or may not be on. Reload this page to check.",
+   "sourceHash": "3b3b1cdd41a61a994d669c53733ac247df14b9c4e8ab242554d529950d8191b4",
+   "state": "english-fallback"
+  },
+  "dashboard.inspect.stop_failed": {
+   "text": "Remote debugging may still be open to your network, because the panel could not confirm that it is closed. Press Stop. If this message returns, restart the panel.",
+   "sourceHash": "7982059ad7eb0100ba7fa2377cd63199142724546527e5bb3af39b0b10250b90",
+   "state": "english-fallback"
   },
   "dashboard.link.edit": {
    "text": "Edytuj",
@@ -3768,24 +3573,9 @@
     "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
     "state": "machine-cross-checked"
   },
-  "dashboard.notification.empty": {
-    "text": "Brak powiadomień",
-    "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
-    "state": "machine-cross-checked"
-  },
-  "dashboard.notification.expired": {
-    "text": "Powiadomienie wygasło lub zostało usunięte.",
-    "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
-    "state": "machine-cross-checked"
-  },
   "dashboard.notification.reminder": {
     "text": "Powiadomienie",
     "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
-    "state": "machine-cross-checked"
-  },
-  "dashboard.notification.surface": {
-    "text": "Powiadomienia na panelu",
-    "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
     "state": "machine-cross-checked"
   },
   "dashboard.notification.time_sensitive": {
@@ -3848,56 +3638,6 @@
    "sourceHash": "6c19166398f5f8511969fe7145afb7da147b9c1a60194b35013e4dcf789606c1",
    "state": "machine-cross-checked"
   },
-  "dashboard.proximity.adapting": {
-   "text": "Bezpieczne dostosowanie się do zmienionego sygnału zbliżeniowego",
-   "sourceHash": "5ca43fc74da45ad9124fbe82cb4e5c83990e956de60ab7d6e7aa63d370f7ee9a",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.checking_previous_range": {
-   "text": "Porównanie poprzednio zapamiętanego zasięgu z aktualnymi odczytami",
-   "sourceHash": "8d149efcb95a9578c5e158fd8a4d47127baa8205ce8152bc0e3e4c44d0aad38f",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.learning_gestures": {
-   "text": "Gotowość do wykrywania obecności; nauka celowych gestów wybudzania",
-   "sourceHash": "bcfb4fefb4dc05108ad8035b32a4497a4dcfe27d324c457a8095d64a40494080",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.mode.binary": {
-   "text": "binarny",
-   "sourceHash": "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.mode.graded": {
-   "text": "stopniowy",
-   "sourceHash": "a20f6f9419f532136fc52d02e13fb6e194821d6289cbaf84d6e0884b4240d0da",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.no_source": {
-   "text": "Brak źródła zbliżeniowego",
-   "sourceHash": "c1e1450f923c38e6346abb88bb8ea3d019c03887b79b3e25f066f7ac88abdd9d",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.ready": {
-   "text": "Gotowy · {mode} · znormalizowane w skali 0–100",
-   "sourceHash": "66bac97ad4e184973e0a8a287875250f360521ffaf081481dd274af6ee5794af",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.waiting_first_reading": {
-   "text": "Oczekiwanie na pierwszy wiarygodny odczyt ze źródła zbliżeniowego",
-   "sourceHash": "4349215e0cbf815aa0d54ea8d5e716471830b4e205a8a611e69a39fb64db31f9",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.waiting_movements": {
-   "text": "Wyuczono stan bazowy; oczekiwanie na pełne ruchy zbliżenia i oddalenia",
-   "sourceHash": "37561a40be70db6f873dad23a1c28094bc4e75e75343da6e517631ffe9d495de",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.proximity.waiting_readings": {
-   "text": "Oczekiwanie na wiarygodne odczyty zbliżenia",
-   "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
-   "state": "machine-cross-checked"
-  },
   "dashboard.renderer.core_percent": {
    "text": "{percent}% jednego rdzenia",
    "sourceHash": "6768dbdc201c72ab2e61e69193ae0470f855a0171afd83ed0cc67d1c1fbcc6cc",
@@ -3934,9 +3674,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.renderer.needs_root": {
-   "text": "Wskaźnik zastępczy zewnętrznego renderera wymaga dostępu root/pomocnika",
-   "sourceHash": "0dc334c498e2303d2b20e5ab15cae1132dfc68f974d4776c5e0b37a6fbcde8c7",
-   "state": "machine-cross-checked"
+   "text": "no measurement yet; some panels cannot give one",
+   "sourceHash": "39cc7fe67cc419af0b5a125dcb83ab9a128ea0516bb85e5a658a61f4e6982773",
+   "state": "english-fallback"
+  },
+  "dashboard.renderer.not_running": {
+   "text": "no running dashboard app seen yet",
+   "sourceHash": "be19e30ac54ed381d477f366f91422cc5eb8b3fb2abfe1a4fd56ccdad9c4426e",
+   "state": "english-fallback"
   },
   "dashboard.renderer.not_tap_latency": {
    "text": "· nie jest to rzeczywiste opóźnienie dotknięcia",
@@ -4093,11 +3838,6 @@
    "sourceHash": "c3eefb58d7c42440a9d4abec51d629544d635a6d936ff3c4d3fca96d611b3cf3",
    "state": "machine-cross-checked"
   },
-  "dashboard.runtime.audio_failed": {
-   "text": "niepowodzenie",
-   "sourceHash": "5d28a90f4498a81461efbaf6f628a19d9778390bb5c81a393dd936181cc3d826",
-   "state": "machine-cross-checked"
-  },
   "dashboard.runtime.audio_failed_detail": {
    "text": "the last sound did not finish playing; the panel tries the next one as usual · {detail}",
    "sourceHash": "500bdd1bb52e1acf523998e2e0c2e9908ef8059b9f39031bea17004b0dab36d1",
@@ -4203,11 +3943,6 @@
    "sourceHash": "29b56e24a75f4a6383f997457c73f05afbe3b340d56c8d168262435986d36447",
    "state": "machine-cross-checked"
   },
-  "dashboard.runtime.ha_connection_lost": {
-   "text": "utrata połączenia",
-   "sourceHash": "fbe3bc3f09bc50985c450238be89be3c60b2291e769203da0f8865d147a0cc36",
-   "state": "machine-cross-checked"
-  },
   "dashboard.runtime.ha_network_failing": {
    "text": "awaria; {evidence}",
    "sourceHash": "6f6d79370acaca16ce643baf92f423497ffa6ac5091490b6892d5ccc8782d337",
@@ -4261,11 +3996,6 @@
   "dashboard.runtime.ha_network_settling": {
    "text": "stabilizowanie po uruchomieniu; na razie bez oceny",
    "sourceHash": "c45b8d624d6e049fe75cf223a5860df0b642f1e46fc31613b41465176c12511c",
-   "state": "machine-cross-checked"
-  },
-  "dashboard.runtime.ha_network_severe": {
-   "text": "znaczne pogorszenie; {evidence}",
-   "sourceHash": "64f356940f9a3373feecedc98764165f8b1c405307b52a5d1cd7d0e2616e7142",
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_slow": {
@@ -4378,6 +4108,11 @@
    "sourceHash": "0e91610117029a62a478b7fa7df0b8598bebe3ab1e192d4b1882e310719c9671",
    "state": "machine-cross-checked"
   },
+  "dashboard.screenshot.refresh_failed": {
+   "text": "The screenshot could not be refreshed, so this is the previous one. Try again.",
+   "sourceHash": "3117edd289f91a45b9a36ff01f29e83593bbbcabd36b66622a8691ff99940f6c",
+   "state": "english-fallback"
+  },
   "dashboard.screenshot.refreshing": {
    "text": "Odświeżanie zrzutu ekranu…",
    "sourceHash": "35f2bb7b769820ffaac1665e2b02f1f6527413c71a61954dbb52e2e200a66f4d",
@@ -4399,9 +4134,14 @@
    "state": "english-fallback"
   },
   "dashboard.screenshot.tap_rejected": {
-   "text": "Dotknięcie nie zostało zaakceptowane.",
-   "sourceHash": "5c7e8af4e7b00f46d59a5ee8143592c6ea3c3d0cd3eced0ca8cbf0031a5b8596",
-   "state": "machine-cross-checked"
+   "text": "The tap was not carried out. Wait a moment, then tap again.",
+   "sourceHash": "6afa2190a72027afbe9b6f4d76e5640cb7467cadcb52a585ba08ffa9e163b827",
+   "state": "english-fallback"
+  },
+  "dashboard.screenshot.tap_unconfirmed": {
+   "text": "The panel could not confirm the tap. Select Refresh and check the picture before you tap again.",
+   "sourceHash": "66a81d7eb49aaa9f087de9764c02adf4ad8bad0480dd19c4cb1a827e5d53d033",
+   "state": "english-fallback"
   },
   "dashboard.screenshot.updated": {
    "text": "Zrzut ekranu zaktualizowany.",
@@ -4614,9 +4354,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.top_processes.needs_root": {
-   "text": "wymaga uprawnień root (su)",
-   "sourceHash": "81a61a7141f718dbaecd630bafd4b3c1d7f8db6bd98585e2380b27b0d861b043",
-   "state": "machine-cross-checked"
+   "text": "No process list yet. It needs the panel's helper, which has not answered. The dashboard works without it.",
+   "sourceHash": "b41286690f478ffc9c58419f45109cd99dadd41d883e51a9c158f23275e49c02",
+   "state": "english-fallback"
   },
   "dashboard.top_processes.process": {
    "text": "Proces",
@@ -4624,9 +4364,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.top_processes.ram_unavailable": {
-   "text": "Brak danych o RAM",
-   "sourceHash": "a4e90fbfc242e8767ae0c7ffc3d5de345d769df9bfbdd347e18577e4a0637dcd",
-   "state": "machine-cross-checked"
+   "text": "Memory use by process is not available from this panel's helper. Select CPU for the other list.",
+   "sourceHash": "1613ade3ab3e200641f4ba0931b1af767af07384f97ee87016d336f494c9d489",
+   "state": "english-fallback"
   },
   "dashboard.value.auto_detail": {
    "text": "auto ({value})",
@@ -4714,9 +4454,9 @@
    "state": "machine-cross-checked"
   },
   "entities.apply.failed": {
-   "text": "Zastosowanie nie powiodło się.",
-   "sourceHash": "db995af502a14773306243a2cf53a61ea0cd39bbe303ab0d2740bf9717d0511f",
-   "state": "machine-cross-checked"
+   "text": "The panel did not finish applying the entity set. The status above shows how many entities the dashboard uses now. Select Scan dashboard now, then apply again when the scan finishes.",
+   "sourceHash": "0ae449a9fb4b3e680e985373247514ecfa978e9e35d358e1f0ad71011110d4f1",
+   "state": "english-fallback"
   },
   "entities.apply.replace_confirm": {
    "text": "Zastąpić bieżący strumień (liczba encji: {current}) zestawem wybranym przez zasady (liczba encji: {desired})? Do dodania: {added}; do usunięcia: {removed}. Spowoduje to ponowne załadowanie pulpitu.",
@@ -4759,9 +4499,9 @@
    "state": "machine-cross-checked"
   },
   "entities.bulk.failed": {
-   "text": "Nie udało się zbiorczo nadpisać",
-   "sourceHash": "36941e6910702fea428a60ceeeed35583842648c0bba0264ae63a77bcfec913f",
-   "state": "machine-cross-checked"
+   "text": "The panel did not save these overrides. Select Scan dashboard now, wait for the scan to finish, then try again.",
+   "sourceHash": "3798730f28fc272da758c413fc08f28b6ca261ac00c85fa6ca5c148d497af669",
+   "state": "english-fallback"
   },
   "entities.bulk.pin_all_confirm.one": {
    "text": "Przypiąć {count} sugerowaną encję?",
@@ -4899,24 +4639,19 @@
    "state": "machine-cross-checked"
   },
   "entities.dynamic.unavailable": {
-   "text": "Uwagi dotyczące konfiguracji pulpitu są chwilowo niedostępne.",
-   "sourceHash": "97d2f9ead197e0a0f6d72fbc2ec76b03e1b3d7a5f90688459226ab29fc796c7c",
-   "state": "machine-cross-checked"
+   "text": "The compatibility checks could not be shown. If they do not come back within a minute, reload this page.",
+   "sourceHash": "9c3523a973da9b3322b90b33e907494642c9b1aa329b451b4bc75499517c554e",
+   "state": "english-fallback"
   },
-  "entities.error.mutation_ownership_changed": {
-   "text": "zmiana właściciela mutacji encji",
-   "sourceHash": "51a27bda55e91fb4c7c10831f0361f218210190aac463b96faec5b7b76d7b90f",
-   "state": "machine-cross-checked"
+  "entities.error.managed": {
+   "text": "Panel Assistant now manages which entities this dashboard uses, so this page can no longer change them. Nothing was changed. Use Panel Assistant in Home Assistant instead.",
+   "sourceHash": "ba71445ca1e0ee8fc43ff9b20e589666895a7a5b2886757b442730af9d963d52",
+   "state": "english-fallback"
   },
-  "entities.error.request_unavailable": {
-   "text": "żądanie niedostępne",
-   "sourceHash": "1234cb6dc3fca8e3ddb2ad853b786605838aa96fdd7405bdd2d0f2c6697a4d02",
-   "state": "machine-cross-checked"
-  },
-  "entities.error.unknown": {
-   "text": "nieznany błąd",
-   "sourceHash": "3e4443e52275a9a092994d93853ea05b985abc67238b4b482c7b90b3a76e6098",
-   "state": "machine-cross-checked"
+  "entities.error.no_answer": {
+   "text": "The panel did not answer, so this may or may not have gone through. When the panel is reachable again, reload this page and check before you try again.",
+   "sourceHash": "2f7f0a18c1597b4c59acb978cceb6f49b12b70ed9e19f5d90d652190d515a889",
+   "state": "english-fallback"
   },
   "entities.filter.checking": {
    "text": "Sprawdzanie subskrypcji…",
@@ -4958,15 +4693,25 @@
    "sourceHash": "dda675bc755948affbbbd7bf2fa1a259de167e9530e5e674731415d104620ebc",
    "state": "english-fallback"
   },
+  "entities.issue.area-missing-id.recommendation": {
+   "text": "Choose a fixed area in the Area card's settings.",
+   "sourceHash": "26c3db6d537914b6e3f77199d554971bf18984ee0899a8bb50ca516e03a07866",
+   "state": "english-fallback"
+  },
   "entities.issue.area-missing-id.summary": {
    "text": "Karta obszaru nie ma statycznego ID obszaru",
    "sourceHash": "96f1bb3976e5f7e232bbe3cef6d90da628247f136d69569a2156e7a965f944ec",
    "state": "machine-cross-checked"
   },
   "entities.issue.area-registry-incomplete.summary": {
-   "text": "Metadane rejestru dla karty obszaru są niekompletne",
-   "sourceHash": "d25c1fe35add58e9f0e38d8c03485387e1f1ff193fc1830b5387cda97495c1f7",
-   "state": "machine-cross-checked"
+   "text": "The panel could not confirm which entities belong to this card's area",
+   "sourceHash": "67ffee3c6ac85b51886046b0fd05387c152e12ade3f480a6571edb28fd1e4da2",
+   "state": "english-fallback"
+  },
+  "entities.issue.auto-entities-dynamic.recommendation": {
+   "text": "Remove templates, JavaScript and custom row types from the rows this card adds. Otherwise, allow this check and pin the entities the card shows.",
+   "sourceHash": "cd31e2175b58915dea758f422a04f1c390ce82b58b17a2ab42738a089f194aea",
+   "state": "english-fallback"
   },
   "entities.issue.auto-entities-options-dynamic.summary": {
    "text": "Opcje karty auto-entities mogą generować zależności od encji w czasie wykonywania",
@@ -5058,6 +4803,11 @@
    "sourceHash": "577c853d33d7495cf113c9e8813b28b4763746cff05da594189337eabb46e66c",
    "state": "machine-cross-checked"
   },
+  "entities.issue.default-allow-pin.recommendation": {
+   "text": "If you allow this check, pin the entities behind any card that is missing or incomplete on this panel.",
+   "sourceHash": "26abc8785aecce228f37f399334db31aa6ae582d1f805646f50a8ea462e982c2",
+   "state": "english-fallback"
+  },
   "entities.issue.default-broad.reason": {
    "text": "More entities match than the panel accepts at once from one card or rule. Filtering by state, sorting or limiting how many are shown does not reduce that number.",
    "sourceHash": "6a8050af133db6fe6e85075af7f5980cdee55b3254beb01df439d62aa0557c94",
@@ -5074,9 +4824,9 @@
    "state": "english-fallback"
   },
   "entities.issue.default-unbounded.recommendation": {
-   "text": "Dodaj jawne ograniczenie: ID encji, wzorzec encji, domenę, obszar, piętro lub etykietę.",
-   "sourceHash": "d714413bd8c2e44d31e88af3b74b728fe19cfc282c90d2d77af0aaa986ce1939",
-   "state": "machine-cross-checked"
+   "text": "In the card's include rule, name an entity ID, entity pattern, domain, area, floor or label.",
+   "sourceHash": "b4cc273d02504f2673b844adf0f68748d5d8c05ac6258947c41461954cb1225f",
+   "state": "english-fallback"
   },
   "entities.issue.default_dashboard": {
    "text": "Pulpit",
@@ -5138,15 +4888,20 @@
    "sourceHash": "c9e5190b8c38b4b229b6d2daab82903f342aa822d7e708f4d835fc5e17172c32",
    "state": "machine-cross-checked"
   },
+  "entities.issue.map-dynamic-enumeration.recommendation": {
+   "text": "List the entities the map should show, and remove show_all and geo_location_sources from the card.",
+   "sourceHash": "02b2bddf1d2bbecc02300e14b4682e37708102d94ea823309954bd3bb17d6400",
+   "state": "english-fallback"
+  },
   "entities.issue.map-dynamic-enumeration.summary": {
    "text": "Karta mapy dynamicznie wylicza encje",
    "sourceHash": "b111a3e84686fe9239a5c1e667c61725cda8c4d80fa6295e738525a5733f33b1",
    "state": "machine-cross-checked"
   },
   "entities.issue.map-zone-registry-incomplete.summary": {
-   "text": "Aby wyświetlić lokalizacje osób na mapie, potrzebne są pełne metadane z rejestru stref",
-   "sourceHash": "a1ce3f18abe80b0e3acac6fb137177e8cb27af87fd4c84d8a2932fe8c76750d7",
-   "state": "machine-cross-checked"
+   "text": "The panel could not confirm the full list of zones for the people on this map",
+   "sourceHash": "c256e1dd9f73de9e7d5a9ba384c4e2a752cf0b81b4ce91f563ce7614e6c28001",
+   "state": "english-fallback"
   },
   "entities.issue.map-zones-broad.summary": {
    "text": "This map may need too many zones to show where people are",
@@ -5168,6 +4923,16 @@
    "sourceHash": "6df1092397377b4a3a7bf825e9a58c0435a04bc95f868a48ae61e233e7752705",
    "state": "machine-cross-checked"
   },
+  "entities.issue.registry-incomplete.reason": {
+   "text": "The details the panel read from Home Assistant were missing or incomplete. Entities this card needs may be missing until a scan can read them all.",
+   "sourceHash": "445b6e56f76a761f7edc2c1239bed80cb63428dbc55fb8a94c1d66a73e6715b5",
+   "state": "english-fallback"
+  },
+  "entities.issue.registry-incomplete.recommendation": {
+   "text": "Select Scan dashboard now to try again. If this check stays, allow it and pin any entity a card is missing.",
+   "sourceHash": "191faaa4c1a9eeaf58e225f110501d9679e0f7e3df8bf318192abfe352029c12",
+   "state": "english-fallback"
+  },
   "entities.issue.rule": {
    "text": "Reguła",
    "sourceHash": "62845f31a2fe00be3ebaaeb93f5b27af82ab81dfcbaa1871c76f596cd98cf3c9",
@@ -5179,9 +4944,9 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.safety_failed": {
-   "text": "Nie udało się zaktualizować kontroli bezpieczeństwa",
-   "sourceHash": "0c76f43b08a9dd23b36c17732e0289ae0656f118fa44f3ef3d99d2ddf1fd9e4f",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm this change. This list is refreshed when you close this message; if the check has not changed, try again.",
+   "sourceHash": "61b9dc19ce9c3a989fa42c7f952416fcfd655ee1077a0b1d670e37faeca613b4",
+   "state": "english-fallback"
   },
   "entities.issue.search": {
    "text": "Przeszukaj katalog encji",
@@ -5199,9 +4964,9 @@
    "state": "english-fallback"
   },
   "entities.issue.selector-registry-incomplete.summary": {
-   "text": "Selektor encji wymaga niekompletnych metadanych rejestru",
-   "sourceHash": "1660048cec84e73c46fb601b775b6d846b48ca9c8eb24814e284160122d69420",
-   "state": "machine-cross-checked"
+   "text": "The panel could not confirm which entities match this rule's area, floor or label",
+   "sourceHash": "094c9afd5fabce2af1df2ec806fa2c4c819054b1b130cc2e453079a33c1ac8e0",
+   "state": "english-fallback"
   },
   "entities.issue.selector-total-budget.reason": {
    "text": "Together, the rules and cards on this dashboard match more entities than the panel accepts for one dashboard.",
@@ -5298,15 +5063,25 @@
    "sourceHash": "a6373efa0c0388c76fbfaff8c85718c444fd22dd8cc9667c3cd02aabc7f84786",
    "state": "machine-cross-checked"
   },
+  "entities.issues.summary.allowed.few": {
+   "text": "{count} previously allowed checks. They no longer pause automatic entity updates, but cards that need the entities behind them may be missing or unavailable.",
+   "sourceHash": "a9471a4fa8aaed02d822d24a81067305936862598d2ef7eca2a357713979192e",
+   "state": "english-fallback"
+  },
+  "entities.issues.summary.allowed.many": {
+   "text": "{count} previously allowed checks. They no longer pause automatic entity updates, but cards that need the entities behind them may be missing or unavailable.",
+   "sourceHash": "a9471a4fa8aaed02d822d24a81067305936862598d2ef7eca2a357713979192e",
+   "state": "english-fallback"
+  },
   "entities.issues.summary.allowed.one": {
-   "text": "Wcześniej dozwolone kontrole: {count}. Wykrywanie encji jest aktywne; nie trzeba nic robić.",
-   "sourceHash": "0fc5ba0d68061746d736429945aa2cb8c7ec0f63fc715d220ff9e4618a369cca",
-   "state": "machine-cross-checked"
+   "text": "{count} previously allowed check. It no longer pauses automatic entity updates, but cards that need the entities behind it may be missing or unavailable.",
+   "sourceHash": "a9c58a48a5517b2d2749c49b9abcf067b684d032bee59801428b9627f778b806",
+   "state": "english-fallback"
   },
   "entities.issues.summary.allowed.other": {
-   "text": "Wcześniej dozwolone kontrole: {count}. Wykrywanie encji jest aktywne; nie trzeba nic robić.",
-   "sourceHash": "c1ae8bdbc66f37d9f6dd17b0a62a2c2fd4d232f6bf8109e8c81e13dc577fb3b8",
-   "state": "machine-cross-checked"
+   "text": "{count} previously allowed checks. They no longer pause automatic entity updates, but cards that need the entities behind them may be missing or unavailable.",
+   "sourceHash": "a9471a4fa8aaed02d822d24a81067305936862598d2ef7eca2a357713979192e",
+   "state": "english-fallback"
   },
   "entities.issues.summary.blocking.few": {
    "text": "Automatic entity updates are paused: {count} checks need your attention. Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
@@ -5374,9 +5149,9 @@
    "state": "machine-cross-checked"
   },
   "entities.override.failed": {
-   "text": "Nie udało się zmienić trybu encji",
-   "sourceHash": "b42ba8ad55e097922c0c1b5bb2122a798ffa01e071c205d78086dc166c3e8347",
-   "state": "machine-cross-checked"
+   "text": "The panel did not save this override. Select Scan dashboard now, wait for the scan to finish, then try again.",
+   "sourceHash": "4717ef2b3f92045eef3985c8609d1fc01a7cf6dba660bdf9fd6630b0439c752b",
+   "state": "english-fallback"
   },
   "entities.pagination.loading": {
    "text": "Ładowanie…",
@@ -5394,29 +5169,29 @@
    "state": "machine-cross-checked"
   },
   "entities.policy.failed": {
-   "text": "Nie udało się zaktualizować zasad",
-   "sourceHash": "f2a7b7fe6d1d385454a300df0157b0360a1e33c2f06a1be617fbe81c3c7e1912",
-   "state": "machine-cross-checked"
+   "text": "The panel did not save this change. When you close this message, the check boxes show the setting in use. Try again.",
+   "sourceHash": "ae84c511d78ac65a642e91d34fe929b8dc48315ca1dc81e74b41a4b0a131ac0f",
+   "state": "english-fallback"
   },
   "entities.policy.legend": {
-   "text": "Automatyczne promowanie",
-   "sourceHash": "372f3c684e518a002fa11b80b3fe86e3fbdaae24f4b7c51cf68befd1a1f32db4",
-   "state": "machine-cross-checked"
+   "text": "Add entities automatically",
+   "sourceHash": "77dc072b007bc04e77c10a8b649af69bc5c99f261db967e3ae65b30e6a90d82f",
+   "state": "english-fallback"
   },
   "entities.policy.note": {
-   "text": "Wyłącz dowolne źródło, żeby nadal zbierać z niego dane bez zmiany subskrypcji na żywo.",
-   "sourceHash": "057787a0d21860cbb6efd521e5059d84221464d94381451cd29615f0a7f0c740",
-   "state": "machine-cross-checked"
+   "text": "Leave both on unless you want to choose entities by hand. If you turn one off, cards can lose entities found only that way until you pin them under Suggested.",
+   "sourceHash": "eba7ae87227e6404dd1bfbb59e3c1f587e5c13c41c317d7ed599510afcf88409",
+   "state": "english-fallback"
   },
   "entities.policy.runtime": {
-   "text": "Dodaj brakujące encje odczytywane przez hass.states",
-   "sourceHash": "6451de60e846286045878311b2bdaedeb2d3cc35eaa12e47daa449d547f2f383",
-   "state": "machine-cross-checked"
+   "text": "Add other entities a card asks for while the dashboard is running",
+   "sourceHash": "0cb988d84d055995cebb89e47c16b89bd41c372e70f4e8927e35062e42565604",
+   "state": "english-fallback"
   },
   "entities.policy.static": {
-   "text": "Dodaj encje z konfiguracji pulpitu",
-   "sourceHash": "ab548e1a8d2f9568a455bfebdc0b65ecd7dd593c4e850ab62116c4d54223c298",
-   "state": "machine-cross-checked"
+   "text": "Add entities your dashboard’s cards are set up to use",
+   "sourceHash": "f5925bd5f4d183f509c61eb8e688b9476008e9aba6265d0dedec46b353095db6",
+   "state": "english-fallback"
   },
   "entities.reason.config": {
    "text": "Konfiguracja pulpitu",
@@ -5459,9 +5234,9 @@
    "state": "machine-cross-checked"
   },
   "entities.reset.failed": {
-   "text": "Resetowanie nie powiodło się.",
-   "sourceHash": "58468d4a827c6964aed84bda2d797fb1ef5d0162ff99b65c9bdcf9489147ca6a",
-   "state": "machine-cross-checked"
+   "text": "The panel did not complete the reset. If a scan is running, wait for it to finish; otherwise select Scan dashboard now and let it finish. Then select Reset learned data again.",
+   "sourceHash": "7b10fece7cd1394950b3863399bf02772c9485aa877eb77b4040750f92a6d1ea",
+   "state": "english-fallback"
   },
   "entities.reset.resetting": {
    "text": "Resetowanie danych o encjach zebranych podczas uczenia zależności przy zachowaniu bieżącej subskrypcji na żywo…",
@@ -5469,9 +5244,9 @@
    "state": "machine-cross-checked"
   },
   "entities.row.list_unavailable": {
-   "text": "Lista encji niedostępna",
-   "sourceHash": "f1dc90d780c019c794f81449f77ecb6fb57babbe1c43e43045c601c96c7d305a",
-   "state": "machine-cross-checked"
+   "text": "This list could not be loaded. Reload this page to try again.",
+   "sourceHash": "1e9d71f4969dee69db72c570ddd0ce60753c785dd34bd1bb142771159979de5e",
+   "state": "english-fallback"
   },
   "entities.row.option.auto": {
    "text": "Auto",
@@ -5498,15 +5273,45 @@
    "sourceHash": "64af6de234a62a3e39742f6bcc4995cb28140f24848ac8ecc53dff6803ee33b4",
    "state": "machine-cross-checked"
   },
+  "entities.scan.blocked.few": {
+   "text": "The scan finished, but {blocking} checks need your decision before the entities can update automatically. The dashboard keeps its current entities ({stream_count}). Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "bea4e7f266eac7ce1f38319a8460adf26c93da2cc388f8e6662b1bed4f326f43",
+   "state": "english-fallback"
+  },
+  "entities.scan.blocked.many": {
+   "text": "The scan finished, but {blocking} checks need your decision before the entities can update automatically. The dashboard keeps its current entities ({stream_count}). Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "bea4e7f266eac7ce1f38319a8460adf26c93da2cc388f8e6662b1bed4f326f43",
+   "state": "english-fallback"
+  },
   "entities.scan.blocked.one": {
-   "text": "Skanowanie zakończone: liczba kontroli bezpieczeństwa wykrywania encji wymagających wyboru: {blocking}. Home Assistant i pulpit są nadal dostępne; poprzednia subskrypcja na żywo została zachowana (liczba encji: {stream_count}).",
-   "sourceHash": "03419581172c169e5d109b2d8d4a2c95e69c824ee077ae4a678703cad540ef24",
-   "state": "machine-cross-checked"
+   "text": "The scan finished, but {blocking} check needs your decision before the entities can update automatically. The dashboard keeps its current entities ({stream_count}). Review the check under Entity-discovery compatibility below.",
+   "sourceHash": "027b08401df96e3f2ead31871aaa60fd61625e2ddcaf467c9b5543e67d061c54",
+   "state": "english-fallback"
   },
   "entities.scan.blocked.other": {
-   "text": "Skanowanie zakończone: liczba kontroli bezpieczeństwa wykrywania encji wymagających wyboru: {blocking}. Home Assistant i pulpit są nadal dostępne; poprzednia subskrypcja na żywo została zachowana (liczba encji: {stream_count}).",
-   "sourceHash": "c7d400c1aba614c65e828a9c8b803646f29cf74f2475a1258f70874d6f387891",
-   "state": "machine-cross-checked"
+   "text": "The scan finished, but {blocking} checks need your decision before the entities can update automatically. The dashboard keeps its current entities ({stream_count}). Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "bea4e7f266eac7ce1f38319a8460adf26c93da2cc388f8e6662b1bed4f326f43",
+   "state": "english-fallback"
+  },
+  "entities.scan.blocked_held.few": {
+   "text": "The scan finished, but {blocking} checks need your decision, and the dashboard on the panel is waiting for them. Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "2affe3a75bb4a8548d4048cad15b06ce9b11215e957421eefb974060de27aa37",
+   "state": "english-fallback"
+  },
+  "entities.scan.blocked_held.many": {
+   "text": "The scan finished, but {blocking} checks need your decision, and the dashboard on the panel is waiting for them. Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "2affe3a75bb4a8548d4048cad15b06ce9b11215e957421eefb974060de27aa37",
+   "state": "english-fallback"
+  },
+  "entities.scan.blocked_held.one": {
+   "text": "The scan finished, but {blocking} check needs your decision, and the dashboard on the panel is waiting for it. Review the check under Entity-discovery compatibility below.",
+   "sourceHash": "6def01e58458a68b0dd0118d993f46c845c2580ab2edb51f1179b57b2799ccdd",
+   "state": "english-fallback"
+  },
+  "entities.scan.blocked_held.other": {
+   "text": "The scan finished, but {blocking} checks need your decision, and the dashboard on the panel is waiting for them. Review the checks under Entity-discovery compatibility below.",
+   "sourceHash": "2affe3a75bb4a8548d4048cad15b06ce9b11215e957421eefb974060de27aa37",
+   "state": "english-fallback"
   },
   "entities.scan.complete_changed": {
    "text": "Skanowanie zakończone. Skatalogowano: {catalogued}; sugerowane: {suggested}. Subskrypcja na żywo wcześniej: {previous}; po: {current}.",
@@ -5518,20 +5323,25 @@
    "sourceHash": "700d9dd54f5cbdb25b1daf336f7ac7afc0bd5713f4e109c8065af376a65b2033",
    "state": "machine-cross-checked"
   },
-  "entities.scan.failed": {
-   "text": "Skanowanie nie powiodło się.",
-   "sourceHash": "b0daf47f06fda541769b292ad485375f029e47f9f4ac708df8accba0daf5ef5e",
-   "state": "machine-cross-checked"
-  },
   "entities.scan.finished_error": {
-   "text": "Skanowanie zakończyło się błędem. Poprzednia subskrypcja na żywo została zachowana.",
-   "sourceHash": "7112692ae0bd8d7fd7f21d93f15c637cbabe8415f6f733de191ac7d10bec86e4",
-   "state": "machine-cross-checked"
+   "text": "The scan did not finish, so the dashboard was not changed. Check that Home Assistant is running and that this panel can reach it, then select Scan dashboard now again.",
+   "sourceHash": "cfe22f496ce4692f6b2e65438b80de01c0be36c8624a6e6a39d8646fd163f7cd",
+   "state": "english-fallback"
+  },
+  "entities.scan.no_result": {
+   "text": "The panel has not reported how this scan ended. Check the last scan time above. If it has not changed, select Scan dashboard now again.",
+   "sourceHash": "3892ee1cfc6d62c20eabeb71636fccfde6f7bed6e7acac3bbe8bdae2ff464066",
+   "state": "english-fallback"
+  },
+  "entities.scan.sign_in_rejected": {
+   "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Use Browser sign-in under Configure, then select Scan dashboard now again.",
+   "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
+   "state": "english-fallback"
   },
   "entities.scan.start_failed": {
-   "text": "Nie udało się uruchomić skanowania.",
-   "sourceHash": "067b6083c50d5f164647851df7663b034faf208178b3425392e1b057be627523",
-   "state": "machine-cross-checked"
+   "text": "The panel could not start the scan. Wait a minute, then select Scan dashboard now again. If it still fails, use Send to the developer on the Dashboard tab.",
+   "sourceHash": "fb08a147b47febdc96bd9ca93c2ef4984b07888a4ab580af3bea420ef62a6e42",
+   "state": "english-fallback"
   },
   "entities.scan.starting": {
    "text": "Skanowanie katalogu encji Home Assistant i pulpitu; subskrypcja na żywo zmienia się tylko wtedy, gdy włączone zasady znajdą inny zestaw.",
@@ -5544,9 +5354,9 @@
    "state": "english-fallback"
   },
   "entities.scan.still_running": {
-   "text": "Skanowanie wciąż trwa; status będzie się nadal aktualizował powyżej.",
-   "sourceHash": "51b0e7bee9d55f665313c9c424bfa6f481d09d04cba3f63c144a1990111a0d1f",
-   "state": "machine-cross-checked"
+   "text": "The scan is still running. The status above updates when it finishes, so there is nothing to do yet.",
+   "sourceHash": "2544e68a47904e3c5b628d4beab93dc1a87c6a0e258bfd1e24f62183c9911000",
+   "state": "english-fallback"
   },
   "entities.search.label": {
    "text": "Przeszukaj cały katalog encji Home Assistant",
@@ -5719,9 +5529,9 @@
    "state": "machine-cross-checked"
   },
   "entities.status.unavailable": {
-   "text": "Status niedostępny",
-   "sourceHash": "7eb5af92e49c32f0e22097bda3e39b3b9b3bcdeb80d5c278b5d74504b96c2beb",
-   "state": "machine-cross-checked"
+   "text": "The entity status could not be read from the panel. If it does not come back within a minute, reload this page.",
+   "sourceHash": "49a1cbb655147ba362bd45b3f35d750b0be4d9fcd812588779729cdf7b1a025a",
+   "state": "english-fallback"
   },
   "entities.status.unfiltered": {
    "text": "bez filtrowania",
@@ -5739,9 +5549,9 @@
    "state": "machine-cross-checked"
   },
   "entities.status.unresolved_help": {
-   "text": "Skanowanie statyczne nie mogło przyporządkować tych dynamicznych szablonów ani wyrażeń kart niestandardowych do konkretnych identyfikatorów encji. Konkretne identyfikatory wykryte później w czasie wykonywania są zapisywane, a następnie automatycznie subskrybowane lub wyświetlane w sekcji „Sugerowane” zgodnie z zasadami promowania w czasie wykonywania. Ta liczba odnosi się do wyrażeń źródłowych i nie zmniejsza się w miarę wykrywania identyfikatorów.",
-   "sourceHash": "f6b1ac744a4fa93aa65ce3bbc3642a8f702205578cd332e0abee79505c11dbe7",
-   "state": "machine-cross-checked"
+   "text": "Static scanning could not map these dynamic templates or custom-card expressions to exact entity IDs. Concrete IDs later observed at runtime are persisted, then automatically subscribed or shown under Suggested as chosen under Add entities automatically. This count describes source expressions and does not count down as IDs are observed.",
+   "sourceHash": "c1b8ff67c3426e323a8321bb077e8bc66c4b3776af4bd3a43e1ac68e472f4971",
+   "state": "english-fallback"
   },
   "entities.table.accesses": {
    "text": "Dostępy",
@@ -5863,15 +5673,10 @@
    "sourceHash": "6f2ee2f67be132054bfdbc436d286109b8caa118e50dafbe8b97b5558120566c",
    "state": "machine-cross-checked"
   },
-  "install.apk.dynamic.download_failed": {
-   "text": "Pobieranie nie powiodło się",
-   "sourceHash": "eae34ccbc4432c1358da668b091e7c952fe8be24b02dd4f8ec5ea2edef5ca1a4",
-   "state": "machine-cross-checked"
-  },
   "install.apk.dynamic.download_failed_sentence": {
-   "text": "Pobieranie nie powiodło się.",
-   "sourceHash": "22edbe1fbf1555f3bd4988fa3997c0c314bc37e3926880d29c0e10cc025b71b8",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm this download. Nothing was installed. Check that the panel is on and connected, then press Fetch and inspect again.",
+   "sourceHash": "aa6b940d5f0e582abd9b8b4be897841549e9f4aad84577ef7f867b98da398b8b",
+   "state": "english-fallback"
   },
   "install.apk.dynamic.downloading": {
    "text": "Pobieranie + sprawdzanie…",
@@ -5934,19 +5739,14 @@
    "state": "english-fallback"
   },
   "install.apk.dynamic.start_failed": {
-   "text": "Nie udało się uruchomić.",
-   "sourceHash": "dc0f7e1538e7e57b8ca4f6f0955123148d7d27999fb76ffbfd197f6d2f10c1f0",
-   "state": "machine-cross-checked"
-  },
-  "install.apk.dynamic.upload_failed": {
-   "text": "Przesyłanie nie powiodło się",
-   "sourceHash": "6efc5d27f30b20c103ca1a855bfc65cdbdf9de98c3f8ac93a3df3f319c3388bd",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm that this install started. Check on the panel whether the app was installed. If it was not, press Install again.",
+   "sourceHash": "cba55a8bd19a47743de56e90c52ea4235b6ed001518c8129d0d1dc5a861831fa",
+   "state": "english-fallback"
   },
   "install.apk.dynamic.upload_failed_sentence": {
-   "text": "Przesyłanie nie powiodło się.",
-   "sourceHash": "3d209f4648d487b456bcd3690b347fdbab9818502d677d52ff6fa2af90d4267f",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm this upload. Nothing was installed. Check that the panel is connected and has free space, then choose the APK again.",
+   "sourceHash": "dcc7cf803b89347d5c26075fe99a10b57cfb3a0743edac7f57a9f6b7af34ad48",
+   "state": "english-fallback"
   },
   "install.apk.dynamic.uploading": {
    "text": "Przesyłanie + sprawdzanie {filename}…",
@@ -5958,105 +5758,90 @@
    "sourceHash": "4fcb877bd56da08219bc3b758587ad70704501ae995ea2147f9e299584ee642f",
    "state": "machine-cross-checked"
   },
-  "install.apk.error.too_large": {
-   "text": "ten plik jest za duży, żeby panel go zaakceptował",
-   "sourceHash": "9330e470a1af07012a9b663e321cab06805c4d91de958e17bc5031839359c297",
-   "state": "machine-cross-checked"
-  },
-  "install.apk_status.busy": {
-   "text": "zajęty",
-   "sourceHash": "c9bc072f4fa8189466c2a8f2c36a56a4ef1e60a2ffa4986ba2f155cd176c128b",
-   "state": "machine-cross-checked"
-  },
-  "install.apk_status.cancelled": {
-   "text": "pobieranie zostało przerwane",
-   "sourceHash": "b1279fd2e6b6d172f68fb16222e030261d7805d626edad4acb8c9b14aa9d2a2c",
-   "state": "machine-cross-checked"
-  },
   "install.apk_status.disabled": {
-   "text": "Instalacja APK jest wyłączona na tym panelu",
-   "sourceHash": "ac71df7a441ae1e93ecb9f50564974dfb9cb65d8a3cd6d0e26a216cdd3421dfd",
-   "state": "machine-cross-checked"
+   "text": "APK install is switched off on this panel, so nothing was installed. Turn “Enable APK install on this panel” off and on again above, then try again.",
+   "sourceHash": "e3e8604c83db6d501bb2daf6d4473dc1fec37911babf37239b24041bcc196373",
+   "state": "english-fallback"
   },
   "install.apk_status.fetch_failed": {
-   "text": "panel nie mógł pobrać pliku z linku",
-   "sourceHash": "f42498880844fec60487847c9df29ce4b684942fef96f3f8a925cfd39ae30ccd",
-   "state": "machine-cross-checked"
+   "text": "The panel could not download this link, so nothing was installed. Open the link in your browser. If it downloads an APK, use Choose APK… to upload that file instead.",
+   "sourceHash": "00a0a15ce4b4c490d9564d6bc256c358d07245f0ceb1532e3b3c06d2f379d40a",
+   "state": "english-fallback"
   },
   "install.apk_status.fetch_timeout": {
-   "text": "pobieranie się zawiesiło lub trwało zbyt długo",
-   "sourceHash": "a41e7468c133d4eb92e87951ad0f5eb4a54d45d775581477f16c06b0b9b71475",
-   "state": "machine-cross-checked"
-  },
-  "install.apk_status.fetch_too_large": {
-   "text": "ten plik jest za duży, żeby panel go zaakceptował",
-   "sourceHash": "9330e470a1af07012a9b663e321cab06805c4d91de958e17bc5031839359c297",
-   "state": "machine-cross-checked"
+   "text": "The download stalled or took too long, so the panel stopped it. Nothing was installed. Try again in a few minutes.",
+   "sourceHash": "5662675dac47fb9e443f5cd2c2d24c33148f497f205a7c7ddf6588486d448a38",
+   "state": "english-fallback"
   },
   "install.apk_status.insufficient_storage": {
-   "text": "za mało wolnego miejsca na panelu",
-   "sourceHash": "a9d8dac2dbe2160ac02672638f7124a4112818a490e996faa3911ff689a2b404",
-   "state": "machine-cross-checked"
-  },
-  "install.apk_status.invalid_request": {
-   "text": "panel odrzucił ten identyfikator żądania",
-   "sourceHash": "cb02224edc3532d5ea6d2e153b58680eab7ebbac49bef09f76ea50682774307e",
-   "state": "machine-cross-checked"
+   "text": "There is not enough free space on the panel for this APK, so nothing was installed. Remove an app you no longer need from the panel, then try again.",
+   "sourceHash": "06761c59a6c64146ab4aae6eb94ac6e79a6c985a459ed8ea6c3d0aa0bd33469a",
+   "state": "english-fallback"
   },
   "install.apk_status.invalid_url": {
-   "text": "to nie jest prawidłowy link https://",
-   "sourceHash": "5eb237ea5f1be950341465cf5f0c7314d0464884c3b95bdafb75124d48949a51",
-   "state": "machine-cross-checked"
+   "text": "The panel cannot use this link. Paste the whole link, starting with https://, then try again.",
+   "sourceHash": "6b2a9ae755a8f3a77d6cf8ace522b9fc91c376a4b90554da3a2d4a7998a6de03",
+   "state": "english-fallback"
   },
   "install.apk_status.no_root": {
-   "text": "ten panel nie ma uprawnień root ani demona pomocniczego",
-   "sourceHash": "ccacf47c8e35732eeb3c5a32f4bb40643b3bcaf95b27c22a8e5b39134e10412d",
-   "state": "machine-cross-checked"
+   "text": "Panel Assistant cannot install apps on this panel at the moment, so nothing was installed. Wait a minute, reload this page, then try again.",
+   "sourceHash": "10629ecc683da31ebc3dbc14676e6ab08c06309d11cae7b3854d96048772c1e4",
+   "state": "english-fallback"
   },
   "install.apk_status.not_an_apk": {
-   "text": "ten plik nie jest czytelnym plikiem APK",
-   "sourceHash": "207a2e014af320b15e04f7c05aa0b5843f6e4befe37f20164ae10154dc09e916",
-   "state": "machine-cross-checked"
+   "text": "The panel could not read this file as an APK, so nothing was installed. Check that it is the app's APK, or a direct link to it, then try again.",
+   "sourceHash": "a08a48f833773f1590a273bf5e06921c90a87cb5953301f21a5bb850f1db6a55",
+   "state": "english-fallback"
   },
-  "install.apk_status.stale_or_missing": {
-   "text": "ten plik APK został zastąpiony lub wygasł",
-   "sourceHash": "c712c03387730b25eeeae4f474ab54675661abf49b6d40de44ddab004ee829b2",
-   "state": "machine-cross-checked"
-  },
-  "install.apk_status.started": {
-   "text": "rozpoczęto",
-   "sourceHash": "03494afd4248c42f5fa1237bf2eeebe751ab8d9c977d55405fcb17469dbd91f8",
-   "state": "machine-cross-checked"
+  "install.apk_status.panel_confirmation_unavailable": {
+   "text": "Panel Assistant cannot ask Android to install this app, so nothing was installed. In Android settings on the panel, allow Panel Assistant to install unknown apps, then try again. Some managed panels do not allow this at all.",
+   "sourceHash": "9ce4ba9536bdc8a02215bbd7d18eb39926855839559516e28754f6e3fad94787",
+   "state": "english-fallback"
   },
   "install.apk_status.stopping": {
-   "text": "panel się wyłącza",
-   "sourceHash": "c8dd0b5133b020fe13449d8fd6485a23e30845b6b1f9c55b0ae6b7b696717b5b",
-   "state": "machine-cross-checked"
+   "text": "The panel stopped handling this APK before it was ready, so nothing was installed. Wait a minute, reload this page, then try again.",
+   "sourceHash": "a14438663af1a914bd1ee5f380fa50be2d657963a753b95e7a9a851b344cfe45",
+   "state": "english-fallback"
   },
   "install.apk_status.upload_busy": {
-   "text": "panel jest nadal zajęty innym plikiem APK — spróbuj ponownie za chwilę",
-   "sourceHash": "57f6dab19faac726963f491fb5b283fd48cf46f145942394343250a1979560db",
-   "state": "machine-cross-checked"
+   "text": "Another APK is still being uploaded to this panel, so this one was not accepted. Try again in a few minutes.",
+   "sourceHash": "b50dbc1ac06d6de832971cb5b0873dbe970844c7b39cc2fd4ecc1b0aa58bffce",
+   "state": "english-fallback"
   },
   "install.apk_status.upload_staging_failed": {
-   "text": "panel nie mógł otworzyć pliku tymczasowego",
-   "sourceHash": "8a4ea06166f3cb0dcbf9309b3cf9646c9e030f1f472326e2257d88227c5eb2e0",
-   "state": "machine-cross-checked"
+   "text": "The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, use Send to the developer on the Dashboard tab.",
+   "sourceHash": "afc2771f3b3f417ff02014c868c7ff07fc756ba0c370de30bc17df0a424e96fe",
+   "state": "english-fallback"
   },
   "install.apk_status.upload_timeout": {
-   "text": "przesyłanie trwało zbyt długo",
-   "sourceHash": "9f6766e89a507d7be8719e9dc7d3b399435583e862aa8bfe6172f5d2f3656dd6",
-   "state": "machine-cross-checked"
+   "text": "The upload took too long, so the panel stopped it. Nothing was installed. Check the panel's network connection, then choose the APK again.",
+   "sourceHash": "1e30b094c076d576d66ad0bd3c18ef3c962a3ac8adbb4978a8bb9ee5677ce290",
+   "state": "english-fallback"
   },
   "install.apk_status.upload_too_large": {
-   "text": "ten plik jest za duży, żeby panel go zaakceptował",
-   "sourceHash": "9330e470a1af07012a9b663e321cab06805c4d91de958e17bc5031839359c297",
-   "state": "machine-cross-checked"
+   "text": "This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.",
+   "sourceHash": "4c44a793b14f62f8ca1ccf26a635ea50e5325ae0337e377c8d43ab30da452bb9",
+   "state": "english-fallback"
   },
-  "install.backup.dynamic.accepted_without_archive": {
-   "text": "Kopia zapasowa została zaakceptowana bez archiwum.",
-   "sourceHash": "dfeabb50516e6c317db6cb96c74c6bceab73a7fc964a6b627944cad2ca26ba38",
-   "state": "machine-cross-checked"
+  "install.apk_status.webview_downgrade": {
+   "text": "This panel already has this version of Android System WebView or a newer one, so nothing was installed. There is nothing to do.",
+   "sourceHash": "e38b015905814aeb9e896c8b4038baa803d85e00e076ff93bc932a5071c7d173",
+   "state": "english-fallback"
+  },
+  "install.apk_status.webview_play_managed": {
+   "text": "Google Play manages Android System WebView on this panel, so nothing was installed. Update it in the Play Store on the panel.",
+   "sourceHash": "c705f0edaf10959d505cf90b4b2bb306837799a9c259f8c9ecfa7afddd0ece72",
+   "state": "english-fallback"
+  },
+  "install.apk_status.webview_unknown": {
+   "text": "The panel could not check its current Android System WebView, so nothing was installed. Try again in a minute.",
+   "sourceHash": "5fd71fd094f5dfabbfad09b5a922bcced1fae9708f22c8445424413a0e4340a7",
+   "state": "english-fallback"
+  },
+  "install.apk_status.webview_unsuitable": {
+   "text": "The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.",
+   "sourceHash": "541824aa64d6fc0ae0c79bc8bde31a70bffcec08ac70c88fee531601206e7c10",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.building_encrypted": {
    "text": "Tworzenie zaszyfrowanej kopii zapasowej…",
@@ -6068,6 +5853,16 @@
    "sourceHash": "a8f8b4d61714d0a462abeed68075150268a8faa15bc4abed725528eaac396229",
    "state": "machine-cross-checked"
   },
+  "install.backup.dynamic.download_failed": {
+   "text": "No file was downloaded.",
+   "sourceHash": "e6f659071a5b6c5e6f68cce4919e3c97ed96f63f1e0c70a569ed9d270f0b88b9",
+   "state": "english-fallback"
+  },
+  "install.backup.dynamic.download_no_answer": {
+   "text": "The file did not reach this page. Check that the panel is switched on and connected, then try again.",
+   "sourceHash": "37b6f846d5e83b3cf5288c6ea1b5ea06c77c65fdcb4754d1fe526cee7ed1eaa8",
+   "state": "english-fallback"
+  },
   "install.backup.dynamic.downloaded_encrypted": {
    "text": "Kopia zapasowa pobrana (zaszyfrowana) — zachowaj hasło.",
    "sourceHash": "273aa9b4b0de3263dd02476c261e8834dc306ebf2c1ef30b92fa6d6590b92084",
@@ -6076,11 +5871,6 @@
   "install.backup.dynamic.downloaded_plain": {
    "text": "Kopia zapasowa pobrana (niezaszyfrowany plik ZIP).",
    "sourceHash": "e81e8548da1ae25cffa032446ba64ad700212ac82122619a7e882a30decafb4e",
-   "state": "machine-cross-checked"
-  },
-  "install.backup.dynamic.export_accepted_without_download": {
-   "text": "Eksport został zaakceptowany bez pobierania.",
-   "sourceHash": "db4d7593a4cbf55f25e70f703b5f19105b1af3ca49595b4990923628cf931eed",
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.export_building": {
@@ -6114,14 +5904,19 @@
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.form_failed": {
-   "text": "Nie udało się wprowadzić tej zmiany.",
-   "sourceHash": "0f9e7ca0d08107ef88aedb80e715ab09e5dda9b112b46c38465003c2f23f3aa1",
-   "state": "machine-cross-checked"
+   "text": "The panel could not complete this change. Reload this page to see the current state.",
+   "sourceHash": "3464e51dad31869c831bb9e2dee03efa6af699302af27d55343ef49ec3b90a2b",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.form_returning": {
    "text": "Powrót do tej karty…",
    "sourceHash": "8a11fdd7da7f22cf100a40819b071ccca25462c66f617aac977d01fc0ecb4eff",
    "state": "machine-cross-checked"
+  },
+  "install.backup.dynamic.form_unconfirmed": {
+   "text": "The panel did not answer, so this change may or may not have been made. Reload this page to check before you try again.",
+   "sourceHash": "38cec7005ae3b719cec32d7074c1e6112e83116f1737ce839451816acfd673f9",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.import_cancelled": {
    "text": "Import został anulowany.",
@@ -6133,6 +5928,11 @@
    "sourceHash": "32278e4a67374659ec954df5b64136502a99a4b380bc0af724744f9233f11b1b",
    "state": "machine-cross-checked"
   },
+  "install.backup.dynamic.import_partial_next": {
+   "text": "Some settings were not applied or are still waiting; see the details above. Check your settings in Configure.",
+   "sourceHash": "39a1676a46d08a1b6b7a0dd0026f08a5b2163ebad7b161ecd77b09cf6c60d9de",
+   "state": "english-fallback"
+  },
   "install.backup.dynamic.import_reloading": {
    "text": "Ponowne ładowanie, aby wyświetlić zaimportowane ustawienia…",
    "sourceHash": "46da33cca444867c597c3c3aca9966107a8c42fd187e8a5ddf9468ddc948a66f",
@@ -6142,6 +5942,11 @@
    "text": "Import {status} · zastosowano {applied}, pominięto {skipped}",
    "sourceHash": "8874d556b53bc527d77eb5b2d74f22038b2907ebf044efa961a5e96428a10190",
    "state": "machine-cross-checked"
+  },
+  "install.backup.dynamic.import_unconfirmed": {
+   "text": "This page could not confirm the import, so some settings may have changed. Reload this page and check them before you import again.",
+   "sourceHash": "aa260f379559273b4a6ef116b398dd45e98dbe03414cd1a4d39d894cbce99016",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.passphrase_required": {
    "text": "Wprowadź hasło lub wyraźnie potwierdź użycie niezaszyfrowanego pliku ZIP z tekstem jawnym.",
@@ -6174,14 +5979,19 @@
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.request_failed": {
-   "text": "żądanie nie powiodło się",
-   "sourceHash": "fbbc1b5ba8644e5c54c2af5b1616eeb8644446465dfaae001bf9167a2ed30567",
-   "state": "machine-cross-checked"
+   "text": "The panel did not give a reason. Try again.",
+   "sourceHash": "f97de25deb6ce7ddd4bc26b154fade34bd9e85aafea925123cdb051c9fb052bc",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.restore_confirm": {
    "text": "Przywracanie nadpisze konfigurację panelu i dane z Home Assistant Companion, jeśli są w kopii zapasowej. Kontynuować?",
    "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
    "state": "machine-cross-checked"
+  },
+  "install.backup.dynamic.restore_no_space": {
+   "text": "This panel does not have enough free space to restore this backup. Nothing was changed. Free some space on the panel, then choose the file again.",
+   "sourceHash": "44c03f8837e287d19166374acbff29c7d66c85bf752362e44c157950033c2f19",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.restore_now": {
    "text": "Przywróć ten pakiet teraz",
@@ -6203,10 +6013,15 @@
    "sourceHash": "e31758e697f869136286327c39a792d2c2f9a10f4c277bfd61930a11b6a9277c",
    "state": "english-fallback"
   },
+  "install.backup.dynamic.restore_too_large": {
+   "text": "This file is larger than any backup this panel can restore. Nothing was changed. Choose a file made with Download backup.",
+   "sourceHash": "f83ab8d5384393684648145b992982f4a454db359a79a469f383beeef1d7cdb5",
+   "state": "english-fallback"
+  },
   "install.backup.dynamic.restore_unreadable": {
-   "text": "nie udało się odczytać pakietu",
-   "sourceHash": "23e1af7a9c50f5f0a0af66bf21f67abcc1ea651606abe83db9f7ae30314effb6",
-   "state": "machine-cross-checked"
+   "text": "The panel could not check this backup. Nothing was changed. Choose the file again to retry.",
+   "sourceHash": "dea7e3a14c559f5a611088ab7a8770ca83cd9d15010e1c3e388deaad159208db",
+   "state": "english-fallback"
   },
   "install.backup.dynamic.restoring": {
    "text": "Przywracanie…",
@@ -6223,16 +6038,6 @@
    "sourceHash": "007cdfe27ca4b2548adec165b46a9e8a92d243d21265a3dacabee99a8ddfda33",
    "state": "machine-cross-checked"
   },
-  "install.companion.error.helper_busy": {
-   "text": "Home Assistant Companion: pomocnik zajęty",
-   "sourceHash": "adca81cf589f7bb3e5e2aeeecb6c19532d3d7e6af993c90a0ded421149f3fbef",
-   "state": "machine-cross-checked"
-  },
-  "install.companion.error.helper_unavailable": {
-   "text": "Pomocnik Home Assistant Companion jest niedostępny",
-   "sourceHash": "91c572b84e2e5f12f23152ddd4e4e399b6d8cb5ea58449f7254e5096f0b05192",
-   "state": "machine-cross-checked"
-  },
   "install.companion.urls_repaired.one": {
    "text": "naprawiono serwer ({count}) — wewnętrzny URL ustawiono na zewnętrzny URL; ponownie uruchomiono Home Assistant Companion",
    "sourceHash": "2e0bb1dd0e69e1022aa67cf1bfbb97102454607c03b2f95b8d5a3d82c846e29a",
@@ -6243,35 +6048,10 @@
    "sourceHash": "1c1dddc8e2952fdcd5bf4e55fb24974c77d7db64cc12946a835b2975db6d6662",
    "state": "machine-cross-checked"
   },
-  "install.component_status.bad_action": {
-   "text": "nieznana akcja",
-   "sourceHash": "04852b17ebf0a245cab7804ced1f31f6934a67a857db347e3db44c13c9bac1ed",
-   "state": "machine-cross-checked"
-  },
-  "install.component_status.bad_component": {
-   "text": "nieznany komponent",
-   "sourceHash": "dc883dcda18e319e5e3401682c844005123642bba2cc6b9a6bfdf0e1d50d95d9",
-   "state": "machine-cross-checked"
-  },
-  "install.component_status.bad_version": {
-   "text": "nieprawidłowa wersja",
-   "sourceHash": "abb0efe95296c1a5009db15d861e7e5c48fc96b5bcfa34f465d2cf94cdf9b4e2",
-   "state": "machine-cross-checked"
-  },
-  "install.component_status.busy": {
-   "text": "zajęty",
-   "sourceHash": "c9bc072f4fa8189466c2a8f2c36a56a4ef1e60a2ffa4986ba2f155cd176c128b",
-   "state": "machine-cross-checked"
-  },
   "install.component_status.downgrade_refused": {
-   "text": "odmowa przejścia na starszą wersję",
-   "sourceHash": "a754df63eaa7f7814ff5e348e8bb16435ff438309235a3fbf3ea4759122738d0",
-   "state": "machine-cross-checked"
-  },
-  "install.component_status.started": {
-   "text": "rozpoczęto",
-   "sourceHash": "03494afd4248c42f5fa1237bf2eeebe751ab8d9c977d55405fcb17469dbd91f8",
-   "state": "machine-cross-checked"
+   "text": "This version is older than the installed Home Assistant Companion, so it cannot be installed here. Choose a newer version.",
+   "sourceHash": "be1663e473bbd3714b0c74d9935192e2c80431da5019cf640c46f622bb198848",
+   "state": "english-fallback"
   },
   "install.component_status.uncomparable_version": {
    "text": "The panel could not compare that version with the installed Home Assistant Companion, so it was not installed. Nothing was changed. Update Home Assistant Companion the same way it was installed.",
@@ -6289,19 +6069,14 @@
    "state": "machine-cross-checked"
   },
   "install.config_import_status.bad_bundle": {
-   "text": "nieprawidłowy pakiet",
-   "sourceHash": "433fac887a5132324d675b401decfdc8ad6765067e549d95027ef197ddb7b11e",
-   "state": "machine-cross-checked"
-  },
-  "install.config_import_status.bad_expected_cfg": {
-   "text": "nieprawidłowa oczekiwana konfiguracja",
-   "sourceHash": "2d52814276499238e2ca67fe4515f3908670e12688f6a6240b30fdc88d9ef8bd",
-   "state": "machine-cross-checked"
+   "text": "This file is not a settings export that this panel can read. Nothing was changed. Choose a file made with Export settings.",
+   "sourceHash": "68af7ac50eeb29174df71ce1bb4b04e5aeb41b7a557248d49577bf4826e1204c",
+   "state": "english-fallback"
   },
   "install.config_import_status.database_compatibility_refused": {
-   "text": "sprawdzenie zgodności bazy danych odrzuciło import",
-   "sourceHash": "20a539acc8bf064780369707ca97f27d6c613a8f87503bbdc4dca72a55d3379a",
-   "state": "machine-cross-checked"
+   "text": "The panel did not accept this import, so nothing was changed. The reason is below. If another operation is running, try again when it finishes.",
+   "sourceHash": "ca7ae9ad106300c1bd0fc7c8cbe68536bd265104c0bb5d1e83bcaf56bab59dbe",
+   "state": "english-fallback"
   },
   "install.config_import_status.dry_run": {
    "text": "wyświetlono podgląd",
@@ -6309,9 +6084,9 @@
    "state": "machine-cross-checked"
   },
   "install.config_import_status.error": {
-   "text": "błąd",
-   "sourceHash": "ca00fccfb408989eddc401062c4d1219a6aceb6b9b55412357f1790862e8f178",
-   "state": "machine-cross-checked"
+   "text": "The panel could not apply the imported settings. Reload this page and check them in Configure before you import the file again.",
+   "sourceHash": "cc9cb14452f38c2f7c8ac783470686a0f074d9ba7ec676cdc62386190d292bb6",
+   "state": "english-fallback"
   },
   "install.config_import_status.no_op": {
    "text": "brak zmian",
@@ -6324,34 +6099,24 @@
    "state": "machine-cross-checked"
   },
   "install.config_import_status.rejected": {
-   "text": "odrzucone",
-   "sourceHash": "20cd938a2ea64f612b3523bc9219130c6fc66cd09b394ea38437488c0b8898b2",
-   "state": "machine-cross-checked"
+   "text": "The panel did not accept the settings in this file. Nothing was changed. The details below say why; correct them or choose another file.",
+   "sourceHash": "b6c5186e9b52b9dcf757df5ce59606bfded547214be9ea8c7ced7577b57676b5",
+   "state": "english-fallback"
   },
   "install.config_import_status.restored": {
    "text": "przywrócono",
    "sourceHash": "eb00bf0aba491c620ddf47bf68068be4cc52c39bf3b8b554e2c51ff74e5e915e",
    "state": "machine-cross-checked"
   },
-  "install.config_import_status.stale_preview": {
-   "text": "podgląd jest nieaktualny",
-   "sourceHash": "128a2589910b546cff344f57cb79852a579cdceef9c12f58853166878910f6c8",
-   "state": "machine-cross-checked"
-  },
   "install.config_import_status.timeout": {
-   "text": "przekroczono limit czasu żądania",
-   "sourceHash": "93deb3798f1b6a3ee1a01f97dd9a20c5c28a42a29504b25612525876c282bf4a",
-   "state": "machine-cross-checked"
+   "text": "The file took too long to reach the panel. Nothing was changed. Choose the file again, on a faster connection if you can.",
+   "sourceHash": "8f613d8e239e01529079cc14e324e3a9eeed74701a7de0c8ffe2f8e39acd946e",
+   "state": "english-fallback"
   },
   "install.config_import_status.too_large": {
-   "text": "pakiet jest za duży",
-   "sourceHash": "323f05efa912718108ba219e1e7929be22eba6980e18b91ee51769b0d9166fd7",
-   "state": "machine-cross-checked"
-  },
-  "install.config_import_status.wrong_kind_or_schema": {
-   "text": "niewłaściwy typ pakietu lub schemat",
-   "sourceHash": "1c21c6d03f0d44225159a00471cbcdf0692fe355be05f6282fd8aaa78c4c0460",
-   "state": "machine-cross-checked"
+   "text": "This file is larger than the panel accepts for settings. Nothing was changed. Choose a file made with Export settings.",
+   "sourceHash": "5dd6b79253081ffa9373ed44131f929f2bcfd0732037adcd1712979cd6ce9108",
+   "state": "english-fallback"
   },
   "install.import.apply_question": {
    "text": "Zastosować teraz?",
@@ -6378,6 +6143,11 @@
    "sourceHash": "c9efd4041c2aa5376169a7d76fee3e12c44045d6357dc8e83212c233e215651f",
    "state": "machine-cross-checked"
   },
+  "install.presentation.backup_companion_failed": {
+   "text": "The Home Assistant Companion login could not be read, so nothing was downloaded. Try again, or untick Include Home Assistant Companion login to back up everything else.",
+   "sourceHash": "a5becfa9a3654caa50e5b8a36e9d285f8232f15af7fb6b516ddaf5f17d44dce2",
+   "state": "english-fallback"
+  },
   "install.presentation.backup_companion_too_large": {
    "text": "The backup is too large to create, so nothing was downloaded. If Include Home Assistant Companion login is ticked, untick it and try again.",
    "sourceHash": "bac2ee93487d1ae04938b5eb3a708c5f96ba53faa83004c031e2e483a5caf8ad",
@@ -6392,6 +6162,11 @@
    "text": "Wersje profili zaimportowano bez aktywacji, ale nie udało się przygotować wyboru.",
    "sourceHash": "f14487fd769331c313b786fc7750c13494039dc58f0f0fc7c5c8b0b6ba46b735",
    "state": "machine-cross-checked"
+  },
+  "install.presentation.backup_no_space": {
+   "text": "This panel does not have enough free space to build a backup. Free some space on the panel, then try again.",
+   "sourceHash": "86ad079d60ff9ffb3f59aeeeb5a5411fd44dec3836fb3518a6fbd582b44606df",
+   "state": "english-fallback"
   },
   "install.presentation.backup_ready": {
    "text": "kopia zapasowa gotowa",
@@ -6894,14 +6669,9 @@
    "state": "machine-cross-checked"
   },
   "install.progress.audit_failed": {
-   "text": "Audyt się nie powiódł — spróbuj jeszcze raz.",
-   "sourceHash": "92ef48b5511c479ba16193ca379cba613c8d42a19e5d7b321601097492611d96",
-   "state": "machine-cross-checked"
-  },
-  "install.progress.busy": {
-   "text": "Trwa już inna instalacja — spróbuj ponownie za chwilę.",
-   "sourceHash": "19e8c5aca9efddb205589b314c3f685b38ed8955e53d4f4f4b9c7b16726da5d9",
-   "state": "machine-cross-checked"
+   "text": "The health audit did not finish, so problems may still be there. Try again, or reload this page if this keeps happening.",
+   "sourceHash": "7baa7e89c1a0a45df7175a35bd6b7641d16e4f71318f6cd58a690a260dc412ff",
+   "state": "english-fallback"
   },
   "install.progress.check_failed": {
    "text": "sprawdzenie nie powiodło się",
@@ -6921,11 +6691,6 @@
   "install.progress.companion_repairing": {
    "text": "Naprawianie i restartowanie Home Assistant Companion…",
    "sourceHash": "a3685b30f8a336f5ddf1b4d1d993b52e76fc67925c031fd862457aad4cd182ec",
-   "state": "machine-cross-checked"
-  },
-  "install.progress.could_not_start": {
-   "text": "Nie udało się uruchomić: {status}",
-   "sourceHash": "18e2e48d4bb00852505658c6a8a0d721c59cb8beb133864c6b32c1be6177d54b",
    "state": "machine-cross-checked"
   },
   "install.progress.done_reload": {
@@ -6952,6 +6717,11 @@
    "text": "nie znaleziono żadnych wersji",
    "sourceHash": "9951218352e8274cb230343e99f457c76b845f808b2679eb52dc5e51f808a4c1",
    "state": "machine-cross-checked"
+  },
+  "install.progress.no_versions_reason": {
+   "text": "The panel got no Home Assistant Companion versions from GitHub. Check that the panel can reach the internet, then reload this page. If it is online, try again later.",
+   "sourceHash": "0f86e91f2f2930ae31ce80219272aef5615942306611d7614e1fada265dc0639",
+   "state": "english-fallback"
   },
   "install.progress.operation_busy": {
    "text": "Trwa inna operacja — spróbuj ponownie za chwilę.",
@@ -7068,6 +6838,11 @@
    "sourceHash": "e9363f76e1145505f670e682d00a8497f163aa9aa81034d513260edf155923c9",
    "state": "machine-cross-checked"
   },
+  "install.shared.rest_api_off": {
+   "text": "Changes from this page are switched off on this panel, so nothing was changed. Open the panel from Panel Assistant in the Home Assistant sidebar and try again there.",
+   "sourceHash": "6603564115d538be759d6a514b570b600ba111504cf5786f59bf200c891b52a3",
+   "state": "english-fallback"
+  },
   "install.shared.version": {
    "text": "Wersja",
    "sourceHash": "dd167905de0defcaf72de673ee44c07431770d129ccffab286bd2edfdaf62396",
@@ -7129,9 +6904,14 @@
    "state": "machine-cross-checked"
   },
   "oauth.callback.ambient_warning": {
-   "text": "Home Assistant jest skonfigurowany, ale wybrane źródło pomiaru natężenia oświetlenia wymaga uwagi.",
-   "sourceHash": "c78fcf2f6d3db79e150a52552aea094c1fa8af3dad4accfd061ef4a5dc5fa251",
-   "state": "machine-cross-checked"
+   "text": "The panel could not get a reading from the chosen light sensor. Check Ambient light source in Configure → Display.",
+   "sourceHash": "dfa1e3f4c258ba24f86e1376afa918b58fa18c4fdaa27ccf8c35372eaf5ec7f1",
+   "state": "english-fallback"
+  },
+  "oauth.callback.busy": {
+   "text": "The panel was busy with another change, such as an installation or a restore, so this sign-in was not saved. When that has finished, start a new sign-in.",
+   "sourceHash": "2830d9c43953d74d605d39e651f114cac12ed8311bdf8e472729072753d1b3c1",
+   "state": "english-fallback"
   },
   "oauth.callback.cancelled": {
    "text": "Home Assistant ended this sign-in before it was complete. Nothing was changed. Start a new sign-in when you are ready.",
@@ -7164,9 +6944,9 @@
    "state": "machine-cross-checked"
   },
   "oauth.callback.reload_may_be_needed": {
-   "text": "Może być konieczne ręczne odświeżenie pulpitu.",
-   "sourceHash": "4b4b7b8ab047d3e32f58824bb9e92f45928bfdf5a26e9c78615758b7f778d647",
-   "state": "machine-cross-checked"
+   "text": "If the panel's screen does not update, select Reload on the Dashboard tab.",
+   "sourceHash": "0cbc32a653e170f940cb1d228149a59bb70625719a0c392f871a2208d7d62d6a",
+   "state": "english-fallback"
   },
   "oauth.callback.stale": {
    "text": "This panel's Home Assistant connection changed, or another sign-in was started, while this one was open. This sign-in was not used. If the panel is still not connected, start a new sign-in.",
@@ -10268,30 +10048,10 @@
    "sourceHash": "1bd3ae94a54c3e9446bb243cd96b0f3e7858f8eac7a9b3900fd7314c90d0627c",
    "state": "machine-cross-checked"
   },
-  "setup.discovery.unavailable.error": {
-   "text": "Nie udało nam się tego znaleźć automatycznie — próba wykrywania w sieci podjęta przez ten panel nie powiodła się. W niektórych sieciach to normalne — wpisz to poniżej; działa dokładnie tak samo.",
-   "sourceHash": "7b47377022930368a5a4c581149b3b9edc3f717bf9d85f617183030d78cf3f68",
-   "state": "machine-cross-checked"
-  },
   "setup.discovery.unavailable.generic": {
    "text": "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way.",
    "sourceHash": "87ff30e8c8791e83d23b5943299a8a7a9cbd0ce19c3c9b3e9f95e31f07dba745",
    "state": "english-fallback"
-  },
-  "setup.discovery.unavailable.mdns_not_running": {
-   "text": "Nie udało nam się tego znaleźć automatycznie — usługa wykrywania w sieci na tym panelu nie działa. W niektórych sieciach to normalne — wpisz to poniżej; działa dokładnie tak samo.",
-   "sourceHash": "66d2c8429c4a9b102eff209963011bf3d44e8267ea7457ab8fe72776ccd2d904",
-   "state": "machine-cross-checked"
-  },
-  "setup.discovery.unavailable.no_multicast_lock": {
-   "text": "Nie udało nam się tego znaleźć automatycznie — ten panel nie może odbierać ruchu wykrywania w sieci. W niektórych sieciach to normalne — wpisz to poniżej; działa dokładnie tak samo.",
-   "sourceHash": "6970651bef2273450c24d8ba4c41bfe6846bf04bd61b23345e3f828d1a6de658",
-   "state": "machine-cross-checked"
-  },
-  "setup.discovery.unavailable.no_responses_at_all": {
-   "text": "Nie udało nam się tego znaleźć automatycznie — nic nie odpowiedziało na zapytanie wykrywania wysłane przez ten panel, więc Home Assistant może znajdować się w innym segmencie sieci lub ruch wykrywania może być zablokowany. W niektórych sieciach to normalne — wpisz to poniżej; działa dokładnie tak samo.",
-   "sourceHash": "8053098bad44436c2f186c4e6285a21ec802cfef2795a96d854fccd765bca37d",
-   "state": "machine-cross-checked"
   },
   "setup.done.action.configure": {
    "text": "Skonfiguruj panel",
@@ -10343,10 +10103,40 @@
    "sourceHash": "007ad0032603cc60e91992c1e9b066da5bb774b036759cd53e2572a2d4c5c3a6",
    "state": "english-fallback"
   },
+  "setup.error.busy": {
+   "text": "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again.",
+   "sourceHash": "f1c716012d50847d75acdcd73a52f107889b9246c6c530b40ac2c76ace507010",
+   "state": "english-fallback"
+  },
+  "setup.error.changed": {
+   "text": "The panel’s settings changed while this step was being saved. Try again.",
+   "sourceHash": "aa0ea452f84451b6984a7ea8880e0c5f736f90bc9f7eb217fd524af000154709",
+   "state": "english-fallback"
+  },
   "setup.error.http_refused": {
-   "text": "Panel to odrzucił (HTTP {status}).",
-   "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
-   "state": "machine-cross-checked"
+   "text": "The panel did not accept this step. Reload this page and try again. Details: {status}",
+   "sourceHash": "127039e66a29a837dc48eeb20f568f6ba14ee14b4ef42a8faec50fdd70a09ff5",
+   "state": "english-fallback"
+  },
+  "setup.error.invalid_value": {
+   "text": "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}",
+   "sourceHash": "4c8908ab57e334474d869b6446d5b8b70820f5e2d4091ee6e0f6f01b47d681f1",
+   "state": "english-fallback"
+  },
+  "setup.error.load_unreachable": {
+   "text": "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network.",
+   "sourceHash": "c18f429db9256c358f2c5dc05cb13d339bc71f5747982aac7e15c00c8f6263b7",
+   "state": "english-fallback"
+  },
+  "setup.error.managed": {
+   "text": "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.",
+   "sourceHash": "68012e1f5296d3b07e7363f7376baa4eb4495fdcde975ca3a8bf23a690b147f9",
+   "state": "english-fallback"
+  },
+  "setup.error.not_finished": {
+   "text": "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}",
+   "sourceHash": "1780918132ebc31b2cf3645560666cea4b0a14b4b89548a5879cd3dcf8c350bf",
+   "state": "english-fallback"
   },
   "setup.error.panel_unreachable": {
    "text": "Nie udało się połączyć z panelem — sprawdź połączenie i spróbuj ponownie.",
@@ -10399,9 +10189,9 @@
    "state": "machine-cross-checked"
   },
   "setup.filter.confidence.counting_explanation": {
-   "text": "Odczytuję listę twoich encji. Rekomendacja będzie ostateczna po zakończeniu liczenia.",
-   "sourceHash": "e40620797658003121ff4aa9917df9e43c82e0a4c9071859e03d5a5911756b68",
-   "state": "machine-cross-checked"
+   "text": "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting.",
+   "sourceHash": "c7d0f40cc210ea5bd18d2fdfdaf7c838bf1967f683089096157ad7a76d4e3a00",
+   "state": "english-fallback"
   },
   "setup.filter.confidence.estimated": {
    "text": "Szacunkowe",
@@ -10566,11 +10356,6 @@
   "setup.ha_url.handover.unresolvable": {
    "text": "Ten panel nie mógł odnaleźć tego adresu w swojej sieci.",
    "sourceHash": "69b4cc0e2371cf0f76677d9487594e37cc3fd8648d5dc3401d4b1f3db32bde3f",
-   "state": "machine-cross-checked"
-  },
-  "setup.ha_url.handover.unreachable": {
-   "text": "Nic nie odpowiedziało pod tym adresem z sieci tego panelu.",
-   "sourceHash": "9271ab701f200ba895b1e8a80eadc7b65288bfcc23c04b97809d7f708bb8ce40",
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.timeout": {
@@ -10753,45 +10538,15 @@
    "sourceHash": "750a358a4affcdd22d5a3a8fa8dae764132b73e8a95ff2be408fe71907aefb8b",
    "state": "machine-cross-checked"
   },
-  "setup.renderer.action.open_dashboard_setting": {
-   "text": "Otwórz ustawienie „Aplikacja pulpitu”",
-   "sourceHash": "c5d268cd415c70ca4aea5846a37468004b27384beabc5f9ca171e7ed1ecb484d",
-   "state": "machine-cross-checked"
-  },
-  "setup.renderer.failure.explanation": {
-   "text": "Wybierz wbudowany renderer Panel Assistant (lub inną zainstalowaną aplikację) na karcie Pulpit w sekcji Wszystkie ustawienia, a potem wróć tutaj.",
-   "sourceHash": "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",
-   "state": "machine-cross-checked"
-  },
-  "setup.renderer.failure.package_missing": {
-   "text": "„{package}” jest ustawiony jako aplikacja pulpitu, ale nie jest zainstalowany na tym panelu.",
-   "sourceHash": "70b629f6057b064596a9a4cb7b121cbb963a31ce656d180885977d33164934a1",
-   "state": "machine-cross-checked"
-  },
-  "setup.renderer.failure.title": {
-   "text": "Wybrana aplikacja pulpitu jest niedostępna.",
-   "sourceHash": "f124b11bac29595c963cc2bec57abe03fe65161d516c1286e2b3f30659aebfa5",
-   "state": "machine-cross-checked"
-  },
-  "setup.renderer.failure.unresolved": {
-   "text": "Nie udało się znaleźć żadnej aplikacji pulpitu dla tego panelu.",
-   "sourceHash": "7ad3852774eb0101f6c42c6d1e007d4bc14470995d3c423ee636462f1f138429",
-   "state": "machine-cross-checked"
-  },
-  "setup.renderer.title": {
-   "text": "Wybierz, co ma się wyświetlać na tym ekranie",
-   "sourceHash": "14aa0862ea25962ece822547492ce334ceb761d669208f16d5cd99754182021d",
-   "state": "machine-cross-checked"
-  },
   "setup.repair.explanation": {
    "text": "Ustawienia nadal tu są — nic nie zostało zresetowane. Jedna rzecz poniżej wymaga uwagi.",
    "sourceHash": "c4ab1bbb196d9f326a880ca9ccae6bb7379404d0dc3a3b093419128d3e366684",
    "state": "machine-cross-checked"
   },
   "setup.repair.title": {
-   "text": "Ten panel przestał w pełni działać.",
-   "sourceHash": "9bdb93d664d81388f48ec5691545733067f9c97140a7d065d57e9eaf51d1b175",
-   "state": "machine-cross-checked"
+   "text": "This panel has a setup step to finish.",
+   "sourceHash": "b0d1415c360f99e98a06ff92eac1f7e18481693ef10cbb349f6714bafe23794b",
+   "state": "english-fallback"
   },
   "setup.revisit.continue": {
    "text": "Kontynuuj konfigurację →",
@@ -10903,6 +10658,26 @@
    "sourceHash": "4027f515418b77482d033970fe4e6cc2c9b6dbd8d19201c31afd06d080a07f41",
    "state": "machine-cross-checked"
   },
+  "shell.connection.download_failed": {
+   "text": "The panel answered, but the result could not be downloaded. Try again.",
+   "sourceHash": "1ba6dd47e8c6fad9ff2150d15f451663bef8923f13938b439b8dc5f902766228",
+   "state": "english-fallback"
+  },
+  "shell.connection.lost": {
+   "text": "The connection to the panel was lost before it answered. Reload this page, then check the result before you try again.",
+   "sourceHash": "2c72652c149cb73bab4e2d5302daf47f394a3e63ad3a2bc1e3db604f3bba65a0",
+   "state": "english-fallback"
+  },
+  "shell.connection.unreachable": {
+   "text": "This did not reach the panel, so nothing was changed. Check that the panel is on and connected to your network, then try again.",
+   "sourceHash": "3eb0b8281f01ab5c5b414394f0d3df199e781003c74314983da36812c4705db6",
+   "state": "english-fallback"
+  },
+  "shell.connection.upload_failed": {
+   "text": "The file could not be sent to the panel, so nothing was changed. Try again.",
+   "sourceHash": "a938cc673af7082e7f536b8bc5112ff8e586f28f9d1ecbbccb227c9828f70352",
+   "state": "english-fallback"
+  },
   "shell.github.title": {
    "text": "Panel Assistant na GitHubie",
    "sourceHash": "f5a3f0d6d16ca9fe0f1f8cca2494622b9d1b32b33d516463370460f68e71e18c",
@@ -10912,6 +10687,11 @@
    "text": "Zamknij ostrzeżenie sieciowe",
    "sourceHash": "9623329d5d5b5b5741a136663841b55eecd90bb0bac4bcde34b59c0f2f90f5a7",
    "state": "machine-cross-checked"
+  },
+  "shell.host_not_allowed": {
+   "text": "The panel cannot be opened with this address. Open it from Panel Assistant in Home Assistant, or use the panel’s IP address.",
+   "sourceHash": "7b6564ba6112d086b72fd6034e6bdfa4cb719043489213b579216ccaa1cdeebf",
+   "state": "english-fallback"
   },
   "shell.microphone_muted": {
    "text": "Mikrofon wyciszony",
@@ -11039,9 +10819,9 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.offline": {
-   "text": "Home Assistant jest offline — sterowanie może być chwilowo niedostępne.",
-   "sourceHash": "bc0771747fb73bf88b5191f576ebbccc4ec6687e7de8f6437a0249f368117a76",
-   "state": "machine-cross-checked"
+   "text": "This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. If this lasts, check that Home Assistant is running and the network is up.",
+   "sourceHash": "4513b459290ba7cea494a687b4172874adbdb1d616c67b9888055029cb693b44",
+   "state": "english-fallback"
   },
   "shell.runtime.ha_lifecycle.overdue": {
    "text": "{duration} po przewidywanym czasie",
@@ -11111,11 +10891,6 @@
   "shell.runtime.ha_network_evidence_no_reply_missed": {
    "text": "brak odpowiedzi, {missCount} z {probeCount} sond utraconych w ciągu ostatnich 5 minut",
    "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
-   "state": "machine-cross-checked"
-  },
-  "shell.runtime.ha_network_evidence_no_reply_no_misses": {
-   "text": "brak odpowiedzi, brak utraconych sond w ciągu ostatnich 5 minut",
-   "sourceHash": "fed3de412af67c81a2d9919ce2f95cbe85a66cf5f703cb83f8b57d65ce7d0528",
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_network_evidence_p95_missed": {
@@ -11272,6 +11047,16 @@
    "text": "Zapisano. W tym panelu nie ma jeszcze możliwości zastosowania tej zmiany; zostanie ona zastosowana, jeśli sytuacja się zmieni.",
    "sourceHash": "67b5afeafe3ae46c4d5fe55a308ba88d39ff45f61c663e5fae47d17317334f3b",
    "state": "machine-cross-checked"
+  },
+  "configure.save.not_applied": {
+   "text": "Not saved. The panel could not make this change. Try again; if it keeps failing, open an issue and attach the Diagnostics dump from the Dashboard tab.",
+   "sourceHash": "fbbb15df1efd2564c436d358a9918591e1f019805d86816eca88300adabc2dc3",
+   "state": "english-fallback"
+  },
+  "configure.save.partial": {
+   "text": "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.",
+   "sourceHash": "f074cebca2a4a983aa5dc2fe2dd8d6e441160dce83ace5d78909ccb56a884ca1",
+   "state": "english-fallback"
   },
   "dashboard.live.led": {
    "text": "LED",
@@ -11599,9 +11384,9 @@
    "state": "machine-cross-checked"
   },
   "install.display.result.failed": {
-   "text": "Nie zastosowano zmiany rozmiaru wyświetlania; uprzywilejowane polecenie wyświetlacza nie powiodło się lub nie zażądano żadnej prawidłowej zmiany.",
-   "sourceHash": "9085a4a51781ac21a82a34b13505d3e35804e0f4f70796c3f7a3dac6db41224a",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm the new display size, and part of it may have changed. Check how the dashboard looks, then try again.",
+   "sourceHash": "64b84db7a575482fc02680e6f6faacfd506eac51b28b79ad078070e79a443572",
+   "state": "english-fallback"
   },
   "install.display.return": {
    "text": "Powrót do sekcji „Rozmiar wyświetlacza”",
@@ -11623,15 +11408,10 @@
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
-  "install.lock.privileged_required": {
-   "text": "Wymagany jest uprzywilejowany dostęp do panelu — nie ma gotowej zatwierdzonej ścieżki, więc poniższe opcje są wyłączone. {detail}",
-   "sourceHash": "7bba913f96fed236e76dad8b50defd81d4df49a0da2a2b64197edfb666326e51",
-   "state": "machine-cross-checked"
-  },
   "install.lock.root_required": {
-   "text": "Potrzebny jest zrootowany panel — ten nie ma uprawnień root, więc poniższe opcje są wyłączone. {detail}",
-   "sourceHash": "1b85272342ba6c37ff54316c3a29125e382a401aa596d0f37725dce332c48a43",
-   "state": "machine-cross-checked"
+   "text": "Controls that need system access are off — Panel Assistant has not found working system access on this panel. {detail}",
+   "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
+   "state": "english-fallback"
   },
   "install.presentation.backup_ready_state_unavailable": {
    "text": "kopia zapasowa gotowa bez stanu panelu",
@@ -11679,9 +11459,9 @@
    "state": "machine-cross-checked"
   },
   "install.radio_join.cancelled": {
-   "text": "anulowano przed wysłaniem",
-   "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-   "state": "machine-cross-checked"
+   "text": "stopped before it finished",
+   "sourceHash": "3f64ae2cd4029ae290b53a6da6c532cffb069c34c4b721e1ffff2226e1d16437",
+   "state": "english-fallback"
   },
   "install.radio_join.joined": {
    "text": "dołączono do sieci",
@@ -11768,6 +11548,11 @@
    "sourceHash": "a51a6c19a1ffc7416827e89adf20749d23ad42452c396cf7e627409f2896922c",
    "state": "machine-cross-checked"
   },
+  "install.shared.list_failed": {
+   "text": "This page could not get this list from the panel. Reload this page to try again.",
+   "sourceHash": "74d523e79b9d6acbd507f6c9d0d4fd5ea0a9d923039e42ba98a7949caa7d8473",
+   "state": "english-fallback"
+  },
   "install.tame.action.reenable": {
    "text": "Włącz ponownie",
    "sourceHash": "63de421725fe824d9997872b1130d48e684b08da4b2784054049002f95684303",
@@ -11794,9 +11579,9 @@
    "state": "machine-cross-checked"
   },
   "install.tame.dialog.list_failed": {
-   "text": "Nie udało się wyświetlić listy pakietów.",
-   "sourceHash": "531a8caebdccc2a084ce37e0f045e2c12b7480dae2317d72077feabb318da5e0",
-   "state": "machine-cross-checked"
+   "text": "The panel could not list its apps. Close this window, then press Find a package… to try again.",
+   "sourceHash": "034eba6c309a6ca596713eed5ab144ad6d43cabe197cc64c10e44c6ff5047e6d",
+   "state": "english-fallback"
   },
   "install.tame.dialog.title": {
    "text": "Znajdź pakiet do sterowania",
@@ -11809,19 +11594,19 @@
    "state": "machine-cross-checked"
   },
   "install.tame.error.invalid_or_protected": {
-   "text": "nieprawidłowy lub chroniony pakiet",
-   "sourceHash": "90087905ff9c9f3a0c2a97476a419ae53497edf6984f94172b9ef5e95a100d9c",
-   "state": "machine-cross-checked"
+   "text": "The panel cannot tame this app: the panel or your dashboard needs it, or the panel could not check it. Nothing was changed. Choose a different app.",
+   "sourceHash": "91bdd49d3d50464c6567f897ad2052d366c00bc3d338d510dd17c3c5bd91c0c1",
+   "state": "english-fallback"
   },
   "install.tame.error.reenable_failed": {
-   "text": "nie udało się ponownie włączyć pakietu",
-   "sourceHash": "174308fa4d6223b8b7392e54304ee3f79ae604e0a36370c6b1c8187f9cc4a9d4",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm that this app was re-enabled, and your list of tamed apps was not changed. If the app is still installed, try again in a minute.",
+   "sourceHash": "1eff34a575ba1ebbed782822adfe5a42a81b07ff1b297a9de19321f5e54265d4",
+   "state": "english-fallback"
   },
   "install.tame.error.selection_commit": {
-   "text": "Nie udało się zapisać wyboru aplikacji producenta",
-   "sourceHash": "6d59b2bd714654f51c7eaba2f074088b469cb849da87ba2cd9215737c34348c4",
-   "state": "machine-cross-checked"
+   "text": "The panel could not save this change. Try again. If it keeps failing, use Send to the developer on the Dashboard tab.",
+   "sourceHash": "04bc0c0c09ae9ec86cb459989e699a97e3f5f7d0b22bf55645567ac5fe2fdc45",
+   "state": "english-fallback"
   },
   "install.tame.find": {
    "text": "Znajdź pakiet…",
@@ -11922,11 +11707,6 @@
    "text": "— brak —",
    "sourceHash": "13915b13d9ae64ddbe741da3fea94afbf3f422848a695f74accf6c6fabee2f9f",
    "state": "machine-cross-checked"
-  },
-  "install.tame.suggest.none_found": {
-   "text": "The panel could not list its apps. Close this window, then press Find a package… to try again.",
-   "sourceHash": "034eba6c309a6ca596713eed5ab144ad6d43cabe197cc64c10e44c6ff5047e6d",
-   "state": "english-fallback"
   },
   "install.tame.suggest.recommended_hint": {
    "text": "poniższe wyróżnione propozycje na początek, jednym kliknięciem",
@@ -12159,9 +11939,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.action.misdeclared_profile": {
-   "text": "profil deklaruje kamerę, której ta płyta nie udostępnia; popraw hardware.camera w profilu",
-   "sourceHash": "a21c61954e1a191d0d9a3e4864a132a68878650930555cc74a9e99653099bd48",
-   "state": "machine-cross-checked"
+   "text": "This panel's device profile lists a camera, but Android finds none, so there is nothing to stream. Turn Camera off in Configure → Camera.",
+   "sourceHash": "9e3058fd25f8d20bad2c08f62102d7d3b5d7091f56366b59dd92eb37120e5ba5",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.required": {
    "text": "Proximity is not set up on this panel. Setup is optional.",
@@ -12178,11 +11958,6 @@
    "sourceHash": "c17bac18b5a6250d0f1b9919516de8d9f155d87af5e80d2ffd30d799bad0102e",
    "state": "machine-cross-checked"
   },
-  "configure.proximity.setup.ready_neither": {
-   "text": "Obecność i machnięcie są niedostępne",
-   "sourceHash": "2146a9427945a9bab0bf1b33b8d79376ea3b6b2553efdec2a321adeee115781b",
-   "state": "machine-cross-checked"
-  },
   "configure.auto_sleep.source_panel": {
    "text": "Czujnik zbliżeniowy tego panelu",
    "sourceHash": "38ed801329da3585b3aac7b8d59d2e6462881da0cf9826164c4ebd5c2c84312a",
@@ -12193,15 +11968,15 @@
    "sourceHash": "5474eef8d0f179c707cf418e2bbb468c77cc24edc5e9f5f4e137e85e06a8eea0",
    "state": "machine-cross-checked"
   },
-  "configure.proximity.setup.rejected": {
-   "text": "Panel nie zaakceptował tej czynności.",
-   "sourceHash": "55ddb5d1f8e307a60e0209ba1f8c9082649275d810a70313b26e9f96db673413",
-   "state": "machine-cross-checked"
-  },
   "configure.proximity.setup.start": {
    "text": "Skonfiguruj czujnik zbliżeniowy na panelu",
    "sourceHash": "e2e988d28e2af97b8efe9904775644d54099e54fd770cc808cd5b2f20a597c9c",
    "state": "machine-cross-checked"
+  },
+  "configure.proximity.setup.start_refused": {
+   "text": "Setup did not start. If setup is already open on the panel, finish or cancel it there. Otherwise check that the panel's screen turns on, then try again.",
+   "sourceHash": "ef00bd61a3446576ec7b04e18601b44642fda2ff453abc6737697aae72a4e636",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.stage.wave_capture": {
    "text": "Pomiar celowego machnięcia dłonią",
@@ -12254,9 +12029,14 @@
    "state": "machine-cross-checked"
   },
   "configure.camera.not_enumerated": {
-   "text": "Ten panel nie zgłasza kamery. Jeśli ją ma, zadeklaruj hardware.camera w profilu urządzenia, wraz z diodą LED, którą panel może zapalić, gdy kamera jest aktywna.",
-   "sourceHash": "331f1ddebf379a9351bf10e42bf20b13e6cb055eca836a67be47d20c0dd65c5e",
-   "state": "machine-cross-checked"
+   "text": "Android lists no camera on this panel, so there are no camera settings here. Changing the device profile cannot add one.",
+   "sourceHash": "81605f1297593b885d4d2afdf08f4738f33c408f9fb695ef31971271b91a4807",
+   "state": "english-fallback"
+  },
+  "configure.camera.not_offered": {
+   "text": "This panel does not offer a camera. If no reason appears here, reload this page.",
+   "sourceHash": "ce62910e319fbbce5bb92917a9bc7b39723f548f024d5a139a7845737297de21",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.stage.clear": {
    "text": "Pomiar obserwacji wolnej przestrzeni",
@@ -12264,14 +12044,24 @@
    "state": "machine-cross-checked"
   },
   "configure.proximity.setup.stage.failed": {
-   "text": "Konfiguracja nie powiodła się. Istniejąca kalibracja bez zmian.",
-   "sourceHash": "65df06ff7addcf60e627a755d0edf4fc5aa65e598f1273cc179ef92e8f3aa970",
-   "state": "machine-cross-checked"
+   "text": "Setup stopped because the proximity sensor's readings stopped or could not be used. Your saved calibration was not changed. Start setup again.",
+   "sourceHash": "1ef1d5042ba7e03d4b6aff3aeb5c73887661c968ce55faa5dd8b1b057ec6575a",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.reset": {
    "text": "Przywróć wartości domyślne profilu",
    "sourceHash": "8ce491fb3c0b3e323b74408d14bc079e230a7b02841006762c14803f7114f38b",
    "state": "machine-cross-checked"
+  },
+  "configure.proximity.setup.reset_refused": {
+   "text": "The profile defaults were not restored, and the current calibration is still in use. If setup is running on the panel, let it finish, then try again.",
+   "sourceHash": "3d908fcbb8b5092d192c7ab58c03aef99ae5ef71ebdb72371a4469217de9f653",
+   "state": "english-fallback"
+  },
+  "configure.proximity.setup.stage.browser_lost": {
+   "text": "Setup stopped because the panel lost contact with the page that started it. Your saved calibration was not changed. Start setup again and keep this page open until it finishes.",
+   "sourceHash": "20a9119eaafc9b4b5ecab41a0c3739f73d02e6ad3738d8e49eabe83dc1fb5ce6",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.stage.return_clear": {
    "text": "Sprawdzanie powrotu do wolnej przestrzeni",
@@ -12283,10 +12073,25 @@
    "sourceHash": "fbbac7552bfee05473bf42fa6a4cf4a19ad22cd840756839a50697709516de91",
    "state": "machine-cross-checked"
   },
+  "configure.proximity.setup.stage.save_failed": {
+   "text": "The new calibration could not be saved, so nothing was changed. Run setup again to repeat the measurements.",
+   "sourceHash": "af509dce6b076e1be64286821b7f6195039c1c332c053b67d9e89d19b966f14b",
+   "state": "english-fallback"
+  },
   "configure.proximity.setup.stage.near": {
    "text": "Pomiar obserwacji bliskiej",
    "sourceHash": "3d445e91de250e07c3e2bb480250d41d19a4ee253372996790caff603ccdc3f8",
    "state": "machine-cross-checked"
+  },
+  "configure.proximity.setup.stage.no_reading": {
+   "text": "Setup stopped because the proximity sensor sent no reading for 30 seconds. Nothing was changed. Check that nothing covers the sensor, such as a case or film over the edge of the screen, then start setup again.",
+   "sourceHash": "c58deced9d7b1413d12645decaf0bb2f1f2bc32c74ca1411840481e603ecdcce",
+   "state": "english-fallback"
+  },
+  "configure.proximity.setup.stage.not_shown": {
+   "text": "Setup stopped because its screen was not showing on the panel. Your saved calibration was not changed. Check that the panel's screen is on, then start setup again and stay on the setup screen until it finishes.",
+   "sourceHash": "c3b224616af855788cf8135a728cc45250f90e1c0a45496807fca6b599dfb834",
+   "state": "english-fallback"
   },
   "configure.group.auto_sleep": {
    "text": "Automatyczne uśpienie",
@@ -12297,6 +12102,11 @@
    "text": "Urządzenia obszaru Home Assistant",
    "sourceHash": "16b74be3e8e11ec69dd90f2975d97e8028a6a43cf1bf0381c1b3291c974b8c01",
    "state": "machine-cross-checked"
+  },
+  "configure.auto_sleep.source_is_chosen": {
+   "text": "You chose these sensors yourself, so they cannot be suppressed here. To stop using one, select Remove under Activity sensors.",
+   "sourceHash": "ade5337302b13ed52dadef0b8475de39cb3bc143c099ffe5c17bf3e7618c6ed6",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.stage.saved": {
    "text": "Kalibracja zapisana",
@@ -12329,9 +12139,9 @@
    "state": "machine-cross-checked"
   },
   "configure.proximity.setup.status_unavailable": {
-   "text": "Stan czujnika zbliżeniowego jest niedostępny",
-   "sourceHash": "83f5d80d878c1e031fc49359618b20fe97392604a4c57e0e841938b9f7078347",
-   "state": "machine-cross-checked"
+   "text": "The proximity status cannot be read right now. It normally returns by itself. If it does not, check that the panel is on, then reload this page.",
+   "sourceHash": "d2c7582eba8a660b1e1cff8f0bd714a9cafae0a859c816a9c494adbb57902def",
+   "state": "english-fallback"
   },
   "configure.camera.undetermined": {
    "text": "This panel is still checking whether it has a camera. Reload this page in a few minutes.",
@@ -12354,9 +12164,24 @@
    "state": "machine-cross-checked"
   },
   "configure.proximity.setup.unavailable": {
-   "text": "Źródło zbliżenia jest niedostępne",
-   "sourceHash": "a39446a3ec289ecf6c55b4f5e6cc9b28ee5985bd07dafd53cbfa33d6e3c5c60c",
-   "state": "machine-cross-checked"
+   "text": "The proximity sensor is not giving usable readings",
+   "sourceHash": "eb012b084fad6f47f4f44a20acfada4504d024c7569e0bb07ca1f402caa99baa",
+   "state": "english-fallback"
+  },
+  "configure.proximity.setup.unconfirmed": {
+   "text": "The panel did not confirm this action, so it may not have taken effect. Check the status on this card, then try again if needed.",
+   "sourceHash": "b566e08450f1f910f74ea23bb895a0da62b27b7bd3a6ce5bbab98b84bbf435a0",
+   "state": "english-fallback"
+  },
+  "configure.proximity.setup.unreadable": {
+   "text": "The saved proximity calibration could not be read",
+   "sourceHash": "e000d9999038e5563fe6d363be3e17e7fc8b419e7af6341bbae2520e110d9397",
+   "state": "english-fallback"
+  },
+  "configure.proximity.setup.unreadable_detail": {
+   "text": "The saved calibration has not been changed. Restart the panel to read it again.",
+   "sourceHash": "d23b19cea73aa8522277e815a7a08b186efdeb366058aefba5b135cf920ff7fa",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.binary": {
    "text": "Ten czujnik zgłasza wyłącznie stan „blisko” lub „wolne”. Odległości wykrywania nie można dostosować.",
@@ -12389,9 +12214,19 @@
    "state": "machine-cross-checked"
   },
   "install.tame.hand_back.failed": {
-   "text": "Nie udało się potwierdzić przywrócenia ekranu głównego. Niektóre zmiany mogły zostać wprowadzone.",
-   "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
-   "state": "machine-cross-checked"
+   "text": "The panel did not confirm that the home screen was restored, and some changes may have been made. Press Restore the home screen to try again. Keep Panel Assistant installed until this page says it is done.",
+   "sourceHash": "73d4d85ac61f8006a876f04633b3fef62a75402a19cae3c5469e4f347b57a0bf",
+   "state": "english-fallback"
+  },
+  "install.tame.hand_back.no_home": {
+   "text": "This panel has no other home screen app it can use, so nothing was changed. Install one or turn one on, then try again. Keep Panel Assistant installed until then.",
+   "sourceHash": "80d382b76d48ad554a8440274ccdc4689d49aa62776d1791929c06bd598ccf6a",
+   "state": "english-fallback"
+  },
+  "install.tame.hand_back.original_missing": {
+   "text": "The home screen this panel used before, {package}, is missing or turned off, so nothing was changed. Reinstall it or turn it back on, then try again. Keep Panel Assistant installed until then.",
+   "sourceHash": "9a09a4304ddfc427743985d14b5fa0b2000727e7112bdddf864d0e1334acc4c5",
+   "state": "english-fallback"
   },
   "install.tame.hand_back.scope": {
    "text": "Żadna inna aplikacja nie ulega zmianie. Operację tę można wykonać więcej niż raz.",
@@ -12477,6 +12312,16 @@
    "text": "Nie znaleziono pulpitu",
    "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
    "state": "machine-cross-checked"
+  },
+  "shell.download.failed": {
+   "text": "The file could not be downloaded. Try again.",
+   "sourceHash": "c0031d75d7a80aea35e0f1f71643dc33bbffb9635643050960085bc3ccce4898",
+   "state": "english-fallback"
+  },
+  "shell.form.refused": {
+   "text": "The panel did not confirm this change. Reload this page and check it before you try again.",
+   "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",
+   "state": "english-fallback"
   },
   "shell.runtime.ha_network_echo_evidence": {
    "text": "p95 {p95Ms} ms, {missCount} z {probeCount} kontroli sieci bez odpowiedzi w {burstCount} seriach",
@@ -13143,6 +12988,11 @@
    "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
    "state": "machine-cross-checked"
   },
+  "configure.voice.wake_clips.delete_failed": {
+   "text": "Home Assistant did not confirm the deletion, so the clips may still be there. Reload this page and check the list.",
+   "sourceHash": "66c31c9f8920bc7ffd07e4d42ce243058f4904c039441be60cc413b2c0ebd1f1",
+   "state": "english-fallback"
+  },
   "configure.voice.wake_clips.download": {
    "text": "Pobierz wszystkie",
    "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
@@ -13156,6 +13006,11 @@
   "configure.voice.wake_clips.empty": {
    "text": "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.",
    "sourceHash": "85d1e1089ba4778fd1a0a3d41dd134cb55325e008b61e8436638ee63f1a7a752",
+   "state": "english-fallback"
+  },
+  "configure.voice.wake_clips.get_failed": {
+   "text": "The clip could not be played or downloaded. Try again; if it keeps failing, reload this page.",
+   "sourceHash": "240f5fc297a9f0ea08a38db1f0243d5441e9125adf19d07eaed1139adb8691f6",
    "state": "english-fallback"
   },
   "configure.voice.wake_clips.hour": {
@@ -13182,6 +13037,11 @@
    "text": "Home Assistant odebrał ostatnie nagranie {time}.",
    "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
    "state": "machine-cross-checked"
+  },
+  "configure.voice.wake_clips.list_failed": {
+   "text": "The wake clips could not be read from Home Assistant. Reload this page to try again.",
+   "sourceHash": "e77231d0e580472220bc95387aabd15bb6163805188d1462c82ae327d793765b",
+   "state": "english-fallback"
   },
   "configure.voice.wake_clips.more": {
    "text": "Pokaż starsze nagrania ({count})",
