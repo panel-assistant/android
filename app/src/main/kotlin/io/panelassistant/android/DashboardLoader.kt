@@ -217,8 +217,8 @@ internal class DashboardLoader(
     fun pageShown(surface: DashboardSurface, config: Config, generation: Long, url: String) {
         if (!page.current(generation, surface)) return
         page.shown.onCommitVisible(url)
-        // Non-HA documents (the reconnecting page) suspended the bus session in [pageStarted], so
-        // only a Home Assistant document can commit here.
+        // The bus session is suspended for any other document (the reconnecting page, by the cover that shows
+        // it), so only a Home Assistant document can commit here.
         bridge.commitDocument(generation)
         Log.d(TAG, "page shown (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
     }

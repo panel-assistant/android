@@ -257,6 +257,9 @@ internal class GeckoDashboardSurface(
         "${uri.scheme.lowercase()}://${uri.host.lowercase()}$port"
     }.getOrNull()
 
+    /** Whether [url] is a page of the origins this surface's listeners serve. */
+    private fun serves(url: String?) = originOf(url)?.let { origin -> listeners.values.any { origin in it.origins } } == true
+
     override fun evaluate(js: String, result: ((String?) -> Unit)?) = questions.ask(result) { port, id ->
         port.postMessage(JSONObject().put("reply", JSONObject().put("e", id).put("src", js).toString()))
     }
@@ -312,6 +315,8 @@ internal class GeckoDashboardSurface(
         override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
             // The app's own loads were decided before they started; the system WebView asks only for others.
             if (request.isDirectNavigation) return GeckoResult.allow()
+            // This surface opens no other window, so a link for a new one is not a load of this page.
+            if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) return GeckoResult.deny()
             if (!events.loadAllowed(this@GeckoDashboardSurface, request.uri, mainFrame = true)) return GeckoResult.deny()
             // A load the page starts uses the registered set; register the current one first.
             if (commits.settled) return GeckoResult.allow()
@@ -338,11 +343,16 @@ internal class GeckoDashboardSurface(
 
     private fun progress() = object : GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
+            // A refused link is reported here before it is refused, and a new session first reports a blank
+            // page. Neither replaces the page.
+            if (!serves(url)) return
             this@GeckoDashboardSurface.url = url
             events.pageStarted(this@GeckoDashboardSurface, url)
         }
 
-        override fun onPageStop(session: GeckoSession, success: Boolean) = events.pageFinished(this@GeckoDashboardSurface)
+        override fun onPageStop(session: GeckoSession, success: Boolean) {
+            if (url != "about:blank") events.pageFinished(this@GeckoDashboardSurface)
+        }
     }
 
     private fun content() = object : GeckoSession.ContentDelegate {
@@ -380,7 +390,7 @@ internal class GeckoDashboardSurface(
             session: GeckoSession,
             perm: GeckoSession.PermissionDelegate.ContentPermission,
         ): GeckoResult<Int> {
-            val dashboard = originOf(perm.uri)?.let { origin -> listeners.values.any { origin in it.origins } } == true
+            val dashboard = serves(perm.uri)
             val granted = dashboard && perm.permission in DASHBOARD_PERMISSIONS
             if (!granted) Log.i(TAG, "GeckoView permission ${perm.permission} refused for ${originOf(perm.uri)}")
             return GeckoResult.fromValue(

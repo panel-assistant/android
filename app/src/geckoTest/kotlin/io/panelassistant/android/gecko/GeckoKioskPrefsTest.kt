@@ -20,7 +20,6 @@ import org.mozilla.geckoview.GeckoSession
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
-import java.net.URLClassLoader
 
 /**
  * Bundled GeckoView kiosk prefs and leave-page prompt handling, exercised through GeckoView's own
@@ -187,16 +186,7 @@ class GeckoKioskPrefsTest {
         assertEquals(listOf("dashboard"), loads)
     }
 
-    @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() {
-        // Gecko caches the UI thread on first use. An earlier test without a main looper can
-        // leave ThreadUtils permanently failed in this worker. Give the real delegate a fresh Gecko.
-        val classpath = System.getProperty("java.class.path").split(File.pathSeparator)
-            .map { File(it).toURI().toURL() }
-        URLClassLoader(classpath.toTypedArray(), ClassLoader.getSystemClassLoader().parent).use { loader ->
-            val check = loader.loadClass(BeforeUnloadCheck::class.java.name).getConstructor().newInstance()
-            (check as Runnable).run()
-        }
-    }
+    @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() = inFreshGecko(BeforeUnloadCheck::class.java)
 
     /** Parse [file] through GeckoView's own [DebugConfig.fromFile] in Android field-access mode. */
     private fun parseConfig(file: File): Map<String, Any?> {
