@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Process
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructStat
 import io.panelassistant.android.persistence.canonicalGuardDbSettingsAuthority
 import java.io.File
 import java.io.FileOutputStream
@@ -31,6 +32,7 @@ internal data class GuardDbSettingsAuthority(
 internal class GuardDbSettingsAuthorityStore(
     private val directory: File,
     private val syncDirectory: (File) -> Boolean = ::syncGuardDbSettingsAuthorityDirectory,
+    private val readMetadata: (String) -> StructStat = Os::lstat,
 ) {
     private val authority = File(directory, "guard-db-settings-authority-v2")
     private val pending = File(directory, ".guard-db-settings-authority-v2.pending")
@@ -74,7 +76,7 @@ internal class GuardDbSettingsAuthorityStore(
     }
 
     private fun validFile(file: File): Boolean = runCatching {
-        val stat = Os.lstat(file.absolutePath)
+        val stat = readMetadata(file.absolutePath)
         (stat.st_mode and OsConstants.S_IFMT) == OsConstants.S_IFREG && stat.st_nlink == 1L &&
             stat.st_uid == Process.myUid() && stat.st_gid == Process.myUid() &&
             (stat.st_mode and 0x1ff) == 0x180
