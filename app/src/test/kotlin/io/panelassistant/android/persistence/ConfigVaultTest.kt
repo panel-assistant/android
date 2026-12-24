@@ -1,5 +1,7 @@
 package io.panelassistant.android.persistence
 
+import io.panelassistant.android.testsupport.Interruption
+import io.panelassistant.android.testsupport.PowerCut
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -92,8 +94,28 @@ class ConfigVaultTest {
         assertEquals("v5", ConfigVault.newestValid(dir)?.rows?.single()?.valueText)
 
         File(dir, "config-99.vault.partial").writeText("junk")
+        File(dir, ".config-99.vault.tmp").writeText("junk")
         ConfigVault.write(dir, export("ha_url" to "v6"), 7, keep = 3)
-        assertTrue(dir.listFiles()!!.none { it.name.endsWith(".partial") })
+        assertEquals(listOf("config-5.vault", "config-6.vault", "config-7.vault"), dir.list()!!.sorted())
+    }
+
+    @Test fun aGenerationWrittenWithAClockThatWentBackIsStillTheNewest() {
+        ConfigVault.write(dir, export("ha_url" to "before the power cut"), 1_800_000_000_000)
+        ConfigVault.write(dir, export("ha_url" to "after it"), 1_000)
+        assertEquals("after it", ConfigVault.newestValid(dir)?.rows?.single()?.valueText)
+    }
+
+    @Test fun aPowerCutOrARefusedStepLeavesTheOldGenerationOrTheNewOne() {
+        val writer = PowerCut(prepare = { ConfigVault.write(it, export("ha_url" to "old"), 1_000) }) { root, files ->
+            ConfigVault.write(root, export("ha_url" to "new"), 2_000, files = files)
+        }
+        fun found(next: Interruption<File?>) = ConfigVault.newestValid(next.root)?.rows?.single()?.valueText
+        writer.afterEveryStep { next ->
+            assertTrue(found(next) in if (next.returned == null) listOf("old", "new") else listOf("new"))
+        }
+        writer.whenEveryStepIsRefused { next ->
+            assertTrue(found(next) in if (next.returned?.getOrThrow() == null) listOf("old", "new") else listOf("new"))
+        }
     }
 
     /**

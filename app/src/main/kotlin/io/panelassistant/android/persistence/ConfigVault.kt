@@ -1,5 +1,8 @@
 package io.panelassistant.android.persistence
 
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import java.io.File
 import java.security.MessageDigest
 
@@ -39,22 +42,25 @@ object ConfigVault {
     data class Export(val rows: List<StateRow>, val profiles: Map<String, String>)
 
     /**
-     * Writes a new generation. Returns the file, or null when there is genuinely nothing to protect —
-     * never because space was tight. An empty row set is refused so a database that failed to open
-     * cannot quietly overwrite good generations with an empty one.
+     * Writes a new generation, which survives a power cut once this returns it. Returns null when there is genuinely
+     * nothing to protect or the storage refuses, never because space was tight. An empty row set is refused so a
+     * database that failed to open cannot quietly overwrite good generations with an empty one.
      */
-    fun write(vaultDir: File, export: Export, atMillis: Long, keep: Int = DEFAULT_GENERATIONS): File? {
+    internal fun write(
+        vaultDir: File,
+        export: Export,
+        atMillis: Long,
+        keep: Int = DEFAULT_GENERATIONS,
+        files: DurableFiles = DeviceFiles,
+    ): File? {
         if (export.rows.isEmpty()) return null
         return runCatching {
-            vaultDir.mkdirs()
-            val body = encode(export)
-            val file = File(vaultDir, "config-$atMillis.vault")
-            val temporary = File(vaultDir, file.name + ".partial")
-            // Write then rename: a torn write must never be visible as a candidate for restore.
-            temporary.writeText(body)
-            temporary.renameTo(file)
-            prune(vaultDir, keep)
-            file.takeIf { it.isFile }
+            // A restore takes the newest name, and a panel's clock can start years behind.
+            val newest = generations(vaultDir).firstOrNull()?.let(::stamp) ?: 0L
+            val file = File(vaultDir, "config-${maxOf(atMillis, newest + 1)}.vault")
+            files.replace(file, encode(export).toByteArray(Charsets.UTF_8))
+            prune(vaultDir, keep, files)
+            file
         }.getOrNull()
     }
 
@@ -127,11 +133,12 @@ object ConfigVault {
         return "$FORMAT\n$HASH_PREFIX${digest(payload)}\n$payload"
     }
 
-    private fun prune(vaultDir: File, keep: Int) {
-        generations(vaultDir).drop(keep.coerceAtLeast(1)).forEach { runCatching { it.delete() } }
-        // Abandoned partial writes are never restore candidates; do not let them accumulate.
-        (vaultDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".partial") }
-            .forEach { runCatching { it.delete() } }
+    private fun prune(vaultDir: File, keep: Int, files: DurableFiles) {
+        generations(vaultDir).drop(keep.coerceAtLeast(1)).forEach { runCatching { files.delete(it) } }
+        // Abandoned partial writes are never restore candidates; do not let them accumulate. Older versions of the app
+        // named theirs `.partial`.
+        (vaultDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".partial") || it.name.startsWith(".config-") }
+            .forEach { runCatching { files.delete(it) } }
     }
 
     private fun stamp(file: File): Long =
