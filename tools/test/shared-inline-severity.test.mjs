@@ -130,7 +130,7 @@ for (const [name, engine, launch, executable] of engines) {
       await tokenColor(page, '#cfg-home_dashboard-path-note', 'color', '--dim');
       await tokenColor(page, '#cfg-home_dashboard-path-note .notice-pill', 'color', '--dim');
       const customSize = await page.locator('#cfg-home_dashboard-path-note .notice-detail').evaluate((el) => getComputedStyle(el).fontSize);
-      assert.match(await page.locator('#cfg-home_dashboard-path-note').innerText(), /\/missing.*fall back to its default/);
+      assert.match(await page.locator('#cfg-home_dashboard-path-note').innerText(), /\/missing is not in this panel’s list/);
       await statusRelation(page, '#cfg-home_dashboard-path', '#cfg-home_dashboard-path-note');
       await page.locator('#cfg-home_dashboard-path').fill('/home/view');
       assert.equal(await page.locator('#cfg-home_dashboard-path-note .notice-pill').count(), 0, 'known root returns to ordinary help');
@@ -145,12 +145,12 @@ for (const [name, engine, launch, executable] of engines) {
       releaseHistory({ status: 401 });
       await severity(page, '#auto-sleep-history-message', 'Warning');
       assert.equal(await page.locator('#auto-sleep-history-message .notice-detail').evaluate((el) => getComputedStyle(el).fontSize), historySize, 'history error retains ordinary message typography');
-      assert.match(await page.locator('#auto-sleep-history-message').innerText(), /History request failed \(HTTP invalid_value\)/);
+      assert.match(await page.locator('#auto-sleep-history-message').innerText(), /refused to show this activity history.*Code: invalid_value/);
       assert.equal(await page.locator('#auto-sleep-history-message').getAttribute('aria-live'), 'polite');
       page.on('dialog', (dialog) => dialog.accept());
       await page.getByRole('button', { name: 'Reset learned history', exact: true }).click();
       await severity(page, '#auto-brightness-learning .autobright-message', 'Warning');
-      assert.match(await page.locator('#auto-brightness-learning .autobright-message').innerText(), /Action failed/);
+      assert.match(await page.locator('#auto-brightness-learning .autobright-message').innerText(), /did not confirm this action/);
       await tokenColor(page, '#auto-sleep-prerequisite-status', 'color', '--dim');
       eligible = false;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -169,7 +169,7 @@ for (const [name, engine, launch, executable] of engines) {
       await tokenColor(page, '#wiz-home_dashboard_custom_note .notice-pill', 'color', '--dim');
       const customSize = await page.locator('#wiz-home_dashboard_custom_note .notice-detail').evaluate((el) => getComputedStyle(el).fontSize);
       await statusRelation(page, '#wiz-home_dashboard_custom', '#wiz-home_dashboard_custom_note');
-      assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /\/missing.*fall back to its default/);
+      assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /\/missing is not in this panel’s list/);
       await page.locator('#wiz-home_dashboard_custom').fill('/home/view');
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note .notice-pill').count(), 0);
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note').evaluate((el) => getComputedStyle(el).fontSize), customSize, 'custom warning retains ordinary help typography');

@@ -494,7 +494,7 @@ class AutoSleepControllerTest {
     }
 
     @Test fun `typed history failure detail survives the replay projection`() {
-        Harness(history = { _, _ -> error("history_parse") }).use { h ->
+        Harness(history = { _, _ -> error("history_transport") }).use { h ->
             h.wallNow.set(8 * 60 * MINUTE)
             val request = h.start()
             h.offer(aggregate(request, 0L, HaPresenceValue.OFF))
@@ -503,7 +503,7 @@ class AutoSleepControllerTest {
             val json = JSONObject(runBlocking { h.controller.historyJson(6) })
 
             assertFalse(json.getBoolean("available"))
-            assertEquals("history_parse", json.getString("detail"))
+            assertEquals("history_transport", json.getString("detail"))
         }
     }
 

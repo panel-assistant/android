@@ -161,6 +161,8 @@
     screenshot: 120000, "config.export": 120000, "dashboard.entities.export": 120000,
     // Building the report and the upload's own connect and read timeouts (SupportReport.kt), with headroom.
     support_report: 40000,
+    // A wake-word download, which the panel fetches from the internet before it answers.
+    "voice.wake_words.set": 120000,
   };
   var BLOB_LIMIT = 256 * 1024;
 

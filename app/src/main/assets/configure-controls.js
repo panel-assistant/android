@@ -241,7 +241,7 @@
         "aria-checked": v === "true" && !sourceBlocked ? "true" : "false", "aria-disabled": blocked ? "true" : "false"
       });
       if (f.key === "auto_sleep") t.setAttribute("aria-describedby", "auto-sleep-prerequisite-status");
-      if (sourceBlocked) t.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "Waiting for a valid ambient light reading.");
+      if (sourceBlocked) t.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "To use this, choose an Ambient light source that is reporting a light level.");
       function toggleValue() {
         if (locked || blockingPrerequisites(f).length) return;
         v = (cfg.values[f.key] === "true") ? "false" : "true";
@@ -344,6 +344,9 @@
         var wakeRaw = cfg.el("textarea", { class: "voice-wake-words-raw", rows: "2", text: v == null ? "" : v });
         wakeRaw.addEventListener("input", function () { cfg.values[f.key] = wakeRaw.value; cfg.localChange(f.key); });
         wakeWrap.appendChild(wakeRaw);
+        if (cfg.voiceWakeWordsCatalog === false) {
+          wakeWrap.appendChild(cfg.el("small", { text: cfg.i18nText("configure.auto_sleep.lights_unavailable", "This page could not load this list from the panel. Reload this page to try again.") }));
+        }
         return wakeWrap;
       }
       var activeWakeWords = [];
@@ -399,7 +402,10 @@
         });
         pipelinesWrap.appendChild(pipelinesRaw);
         if (cfg.voicePipelinesCatalog === false) {
-          pipelinesWrap.appendChild(cfg.el("small", { text: cfg.i18nText("configure.voice.pipeline_unavailable", "Pipeline list unavailable — edit as JSON.") }));
+          pipelinesWrap.appendChild(cfg.el("small", { text:
+            cfg.voicePipelinesError === "not-configured" ? cfg.i18nText("configure.voice.pipeline_not_connected", "This panel is not signed in to Home Assistant, so it has no pipelines to list. Sign in under Configure → Home Assistant connection.")
+            : cfg.voicePipelinesError === "unavailable" ? cfg.i18nText("configure.voice.pipeline_not_sent", "Panel Assistant has not sent this panel the list of pipelines. Your pipeline choices are unchanged. Check in Home Assistant that Panel Assistant is connected to this panel, then reload this page.")
+            : cfg.i18nText("configure.voice.pipeline_unavailable", "The list of pipelines could not be read from this panel. Your pipeline choices are unchanged. Reload this page to try again.") }));
         }
         return pipelinesWrap;
       }
@@ -574,9 +580,13 @@
       });
       syncCustom();
       var notes = [];
-      if (!cfg.homeDashboardQueried) {
+      if (cfg.haAuth.configured !== true) {
         notes.push(cfg.el("small", { class: "hd-area-note", text:
-          cfg.i18nText("configure.dashboard.fetch_failed", "Couldn’t fetch this account’s dashboard list from Home Assistant yet. Try again after the connection recovers.") }));
+          cfg.i18nText("configure.dashboard.connect_first", "Connect this panel under Home Assistant connection to see its dashboards here. You can also choose Custom and enter a path.") }));
+      } else if (!cfg.homeDashboardQueried) {
+        // Nothing to say while the list is still loading.
+        if (cfg.homeDashboardFailed) notes.push(cfg.el("small", { class: "hd-area-note", text:
+          cfg.i18nText("configure.dashboard.fetch_failed", "The list of dashboards could not be read from Home Assistant. Check the status under Home Assistant connection, then reload this page. You can still choose Custom and enter a path.") }));
       } else if (!cfg.homeDashboardItems.length) {
         notes.push(cfg.el("small", { class: "hd-area-note", text:
           cfg.i18nText("configure.dashboard.none_accessible", "This account cannot access any dashboards. Create one or grant access in Home Assistant.") }));
@@ -715,7 +725,7 @@
     if (f.type === "FLOAT" && f.step == null) inp.step = "any";
     if (blockingPrerequisites(f).length) {
       inp.disabled = true;
-      inp.title = cfg.i18nText("configure.brightness.select_source_first", "Select an ambient light source first.");
+      inp.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "To use this, choose an Ambient light source that is reporting a light level.");
     }
     inp.addEventListener("input", function () {
       cfg.values[f.key] = inp.value; cfg.localChange(f.key);

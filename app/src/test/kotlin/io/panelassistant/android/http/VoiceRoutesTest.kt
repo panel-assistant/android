@@ -126,7 +126,7 @@ class VoiceRoutesTest {
         refusal = "another browser is tuning this panel's microphone"
         val busy = submit("level", session = "tab-2")
         assertEquals(HttpStatusCode.Conflict, busy.status)
-        assertEquals("""{"error":"another browser is tuning this panel's microphone"}""", busy.bodyAsText())
+        assertEquals("""{"error":"another browser is tuning this panel's microphone","code":"other_session"}""", busy.bodyAsText())
         refusal = null
 
         enabled = false

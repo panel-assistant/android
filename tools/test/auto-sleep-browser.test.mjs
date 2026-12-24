@@ -344,11 +344,9 @@ browserTest('Auto-sleep card stays continuously painted across unrelated startup
     });
   });
 
-  homeDashboards.resolve(json({
-    queried: true, items: [{ path: 'overview', title: 'Overview', group: 'dashboard' }],
-    default: { explicit: true, path: 'overview' },
-  }));
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('#cfg-home_dashboard option')).some((option) => option.textContent.includes('Overview')));
+  // A failed list adds its note above Auto-sleep, so the page has to correct the scroll position.
+  homeDashboards.resolve(json({}, 503));
+  await page.getByText('The list of dashboards could not be read from Home Assistant.').waitFor();
   await page.waitForTimeout(150);
   brightnessStatus.resolve(json({
     available: true, state: 'enabled', sourceAvailable: true, entityId: source, latestLux: 42, sourceRevision: revision,
@@ -499,9 +497,11 @@ browserTest('Auto-sleep hydration does not scroll toward an off-screen Auto-slee
 });
 
 for (const [detail, message] of [
-  ['no_device_source', 'This Area has no motion, occupancy or presence binary sensor from a device integration.'],
-  ['insufficient_history', 'This Area’s activity sensors have too little usable history or are unavailable.'],
-  ['unknown_source_reason', 'No credible device-backed activity source is available in this Area.'],
+  // The panel sends the cause inside a sentence while the touch delay stands in.
+  ['No usable Home Assistant presence device (no_device_source); using the touch delay.', 'Auto-sleep found no motion, occupancy or presence sensor it can use in this Area, so it uses the touch inactivity delay. Add one to the Area in Home Assistant, or choose a sensor under Activity sensors.'],
+  ['No usable Home Assistant presence device (insufficient_history); using the touch delay.', 'The activity sensors in this Area are unavailable or have recorded too little, so Auto-sleep uses the touch inactivity delay. Check them in Home Assistant, or choose sensors under Activity sensors.'],
+  ['No usable Home Assistant presence device (chosen_sources_missing); using the touch delay.', 'Home Assistant does not list any of the sensors you chose, so Auto-sleep uses the touch inactivity delay. Choose another sensor, or select Back to automatic.'],
+  ['unknown_source_reason', 'Auto-sleep found no activity sensor it can use, so it uses the touch inactivity delay. Choose a sensor under Activity sensors.'],
 ]) {
   browserTest(`Auto-sleep explains ${detail} in the inline history warning`, async (t) => {
     let historyCalls = 0;
@@ -573,7 +573,7 @@ browserTest('Auto-sleep blank-Area discovery failure is terminal without cold-ch
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
-  await page.getByText('Auto-sleep source discovery failed. Check the Home Assistant connection.').waitFor();
+  await page.getByText('This panel could not work out which activity sensors to use, so Auto-sleep is paused. Turn Auto-sleep off and on again.').waitFor();
   assert.equal(statusCalls, 2);
 
   const panel = await page.locator('#auto-sleep-status').elementHandle();
@@ -921,7 +921,7 @@ browserTest('Auto-sleep retains chart geometry and swaps a refreshed source snap
   assert.equal(await page.locator('.auto-sleep-track').nth(1).getAttribute('title'), 'Click to include this source');
 
   await page.getByRole('button', { name: '6h' }).click();
-  await page.getByText('History request failed (HTTP not_commandable).').waitFor();
+  await page.getByText('The panel refused to show this activity history. Auto-sleep is not affected. Reload this page to try again. Code: not_commandable').waitFor();
   assert.equal(await page.locator('.auto-sleep-lane.source').count(), 20);
   assert.equal(requestedHistoryHours.at(-1), '6');
   assert.equal(await page.getByRole('button', { name: '24h' }).getAttribute('aria-pressed'), 'true');
@@ -1197,7 +1197,7 @@ browserTest('Auto-sleep source failure keeps the exact focused and scrolled char
   await page.locator('.auto-sleep-loading-overlay').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#auto-sleep-chart').getAttribute('aria-busy'), 'true');
   failedSourcePost.resolve(json({ error: 'failed' }, 500));
-  await page.getByText('Could not update this activity source (HTTP failed).').waitFor();
+  await page.getByText('The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.').waitFor();
   await page.locator('.auto-sleep-loading-overlay').waitFor({ state: 'hidden' });
   assert.equal(await snapshot.evaluate((node) => node.isConnected), true);
   assert.equal(await scroll.evaluate((node) => node.isConnected && node.scrollTop), 61);
@@ -1526,7 +1526,7 @@ browserTest('Auto-sleep stops waiting for sensors that are not live, and looks a
   await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Area A', { exact: true }).waitFor();
   await page.clock.install();
   await checkArea();
-  await pass('Auto-sleep activity history is unavailable.');
+  await pass('Auto-sleep activity cannot be shown right now. Reload this page in a few minutes.');
   assert.equal(await page.getByText(NEEDS_AREA).count(), 0, 'the panel has an Area');
   const settledCalls = calls.status;
   await page.clock.runFor(30_000);
@@ -1540,7 +1540,7 @@ browserTest('Auto-sleep stops waiting for sensors that are not live, and looks a
     await page.waitForTimeout(50);
   }
   assert.ok(calls.status >= settledCalls + 2, 'the check waits for the sensors again');
-  assert.ok(await page.getByText('Auto-sleep activity history is unavailable.').count() > 0);
+  assert.ok(await page.getByText('Auto-sleep activity cannot be shown right now. Reload this page in a few minutes.').count() > 0);
   sensorsLive = true;
   await pass('Area A motion');
 });
@@ -1560,7 +1560,7 @@ browserTest('Auto-sleep keeps a failed source switch and its chart on screen whe
   await row.focus();
   await scroll.evaluate((node) => { node.scrollTop = 61; });
   await row.press('Enter');
-  const failure = page.getByText('Could not update this activity source (HTTP failed).');
+  const failure = page.getByText('The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.');
   await failure.waitFor();
   const before = { ...calls };
 
@@ -1588,7 +1588,7 @@ browserTest('Auto-sleep keeps a period that could not be read and the chart befo
   await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
   await page.locator('.auto-sleep-lane.source').first().waitFor();
   await page.getByRole('button', { name: '48h' }).click();
-  const reason = page.getByText('Home Assistant returned more activity history rows than the replay safety bound allows.');
+  const reason = page.getByText('There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.');
   await reason.waitFor();
   await page.locator('#auto-sleep-chart[aria-busy=false]').waitFor();
   const snapshot = await page.locator('.auto-sleep-chart-snapshot').elementHandle();
@@ -1607,7 +1607,7 @@ for (const [what, status, history] of [
   ['its only sensor was unavailable', () => failed('no_credible_sources', 'insufficient_history')],
   ['finding its sensors failed', () => failed('discovery_failed', 'registry_projection')],
   ['Home Assistant refused the panel', () => failed('auth_failed')],
-  ['its history was refused', () => live('Area A'), () => json({ available: false, detail: 'history_auth' })],
+  ['its history was refused', () => live('Area A'), () => json({ available: false, detail: 'history_limit' })],
 ]) {
   browserTest(`Auto-sleep shows an Area’s activity at the next Area check after ${what}`, async (t) => {
     let recovered = false;
@@ -1779,7 +1779,7 @@ for (const engine of ['Chromium', 'WebKit']) {
       // A check that fails, or that the panel answers without having reached Home Assistant, says nothing about the Area.
       for (failedCheck of [() => json({}, 503), () => json({ eligible: false, phase: 'auth_failed', area_name: '' })]) {
         await checkArea();
-        await page.locator('#auto-sleep-prerequisite-status').getByText(failedCheck().status === 503 ? /^Could not check/ : /^Reconnect Home Assistant/).waitFor();
+        await page.locator('#auto-sleep-prerequisite-status').getByText(failedCheck().status === 503 ? /^This page could not get this panel’s Home Assistant Area/ : /^Home Assistant refused this panel’s sign-in/).waitFor();
         await painted(page);
         assert.doesNotMatch(await summary.textContent(), /Office/);
         assert.doesNotMatch(await page.locator('#auto-sleep-summary-announcement').textContent(), /Office/);
@@ -1815,7 +1815,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     const help = page.locator('#auto-sleep-prerequisite-status');
     await help.getByText(/^Auto-sleep is using/).waitFor();
     await page.locator('#auto-sleep-chosen select').selectOption(sensor.entity_id);
-    await help.getByText(/^Could not check/).waitFor();
+    await help.getByText(/^This page could not get this panel’s Home Assistant Area/).waitFor();
     // The panel reports no Area until the chosen sensors are live, and nothing here looks again on its own behalf.
     await page.getByText('Desk history').first().waitFor();
 
@@ -1846,7 +1846,7 @@ for (const engine of ['Chromium', 'WebKit']) {
 
     answer = () => json({}, 503);
     await checkArea();
-    await help.getByText(/^Could not check/).waitFor();
+    await help.getByText(/^This page could not get this panel’s Home Assistant Area/).waitFor();
     // Long enough for the status retry already waiting to run.
     await page.waitForTimeout(2_500);
     assert.doesNotMatch(await summary.textContent(), /Office/);

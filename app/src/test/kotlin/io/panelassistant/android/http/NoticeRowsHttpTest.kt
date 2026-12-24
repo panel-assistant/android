@@ -63,6 +63,7 @@ class NoticeRowsHttpTest {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableWarmDashboard()
+            fixture.setProximitySensor(true)
             fixture.config.setWakeOnWave(true)
             val owner = io.panelassistant.android.control.BuiltinDashboard.acquireActivityOwner()
             io.panelassistant.android.control.BuiltinDashboard.setActivityAuthLatched(owner, true)

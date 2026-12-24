@@ -219,7 +219,18 @@ internal class DirectConfigPost(
                     )
                     return
                 }
-                HaPanelAreaPrerequisitePhase.AUTH_FAILED, HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
+                HaPanelAreaPrerequisitePhase.AUTH_FAILED -> {
+                    call.respondText(
+                        autoSleepConfigErrorJson(
+                            "auto-sleep-sign-in-refused",
+                            "Home Assistant refused this panel's sign-in. Select Reconnect under Configure → Home Assistant connection.",
+                        ),
+                        ContentType.Application.Json,
+                        status = HttpStatusCode.ServiceUnavailable,
+                    )
+                    return
+                }
+                HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
                     call.respondText(
                         autoSleepConfigErrorJson(
                             "auto-sleep-prerequisite-unavailable",

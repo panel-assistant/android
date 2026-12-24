@@ -14,7 +14,7 @@ const root = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
 const SCRIPTS = ['configure-state.js', 'configure-view.js', 'configure-help.js', 'configure-controls.js', 'configure-brightness.js',
   'configure-auto-sleep.js', 'configure-cards.js', 'configure-render.js', 'configure.js'];
-const PENDING_TEXT = 'Saved desired value; hardware application is pending.';
+const PENDING_TEXT = 'Saved, but the panel has not applied this yet. It tries again each time it starts, so if this note stays, restart the panel.';
 
 function page() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -164,7 +164,7 @@ for (const engine of engines) {
     await row.locator(`text=${PENDING_TEXT}`).waitFor({ timeout: 5000 });
     assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
     assert.doesNotMatch(await row.innerText(), /Keep ADB off is on|Hardened mode|The panel reports ADB as on/);
-    assert.match(await row.innerText(), /hardware application is pending/);
+    assert.match(await row.innerText(), /has not applied this yet/);
     assert.doesNotMatch(await h.p.locator('#cfg-adb_keep_off').innerText(), /Hardened mode/);
   });
 }

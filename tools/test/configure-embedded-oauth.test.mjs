@@ -137,7 +137,7 @@ for (const engine of [
     const closed = popup.waitForEvent('close');
     f.state.releaseStart({ error: 'invalid-panel-origin' });
     await closed;
-    await f.row.getByText('Could not start sign-in.', { exact: true }).waitFor();
+    await f.row.getByText('Sign-in could not start. Try again, or sign in on the panel.', { exact: true }).waitFor();
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
     assert.equal(await f.row.getByRole('link', { name: 'Open sign-in' }).count(), 0);
   });
@@ -167,6 +167,25 @@ for (const engine of [
     await f.row.getByText('Connected as Different panel account', { exact: true }).waitFor();
     assert.equal(await f.content.locator('#cfg-ha_url input').inputValue(), haUrl);
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
+  });
+
+  browserTest(`${engine.name}: a panel that never signed in is not called configured while Home Assistant is away`, async t => {
+    const f = await open(t, engine);
+    await f.content.evaluate(() => { window.ConfigurePage.haAuth = { configured: false }; });
+    await f.page.evaluate(() => window.setPanelAccount({ phase: 'unavailable' }));
+    await f.row.getByText('Not configured', { exact: true }).waitFor();
+  });
+
+  browserTest(`${engine.name}: a join the panel refused is not reported as unanswered`, async t => {
+    const f = await open(t, engine, { embedded: false });
+    const shown = await f.page.evaluate(async () => {
+      const cfg = window.ConfigurePage;
+      cfg.radio = { present: true, router_enabled: true, attributes: {} };
+      window.confirm = () => true;
+      window.PaneldTransport.request = () => Promise.resolve({ outcome: 'refused', code: 'rest_api_off', result: { error: 'rest_api_off' } });
+      return new Promise(resolve => { window.alert = resolve; cfg.zigbeeJoinRow().querySelector('button').click(); });
+    });
+    assert.match(shown, /^The panel did not start joining\..*rest_api_off$/);
   });
 
   browserTest(`${engine.name}: opaque sidebar Configure retains its panel-owned sign-in fallback`, async t => {

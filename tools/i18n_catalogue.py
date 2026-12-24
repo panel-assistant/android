@@ -484,8 +484,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "settings.kiosk_lock.help"): ("root",),
     ("uk", "configure.oauth.enter_url"): ("URL",),
     ("uk", "configure.oauth.valid_url_first"): ("URL",),
-    ("uk", "configure.proximity.detail.local"): ("Touch-to-wake",),
-    ("uk", "configure.proximity.message.test_cancelled"): ("Wave",),
     ("uk", "configure.proximity.setup.local"): ("Touch-to-wake",),
     ("uk", "configure.proximity.setup.no_source"): ("Wake-to-wave", "Touch-to-wake"),
     ("uk", "configure.zigbee.join_confirm"): ("Repeater",),

@@ -68,8 +68,11 @@ internal fun wakeWordInstalled(
             changed()
             HttpStatusCode.OK to "{\"id\":${Json.str(result.config.id)},\"wake_word\":${Json.str(result.config.wakeWord)}}"
         }
-        is io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Refused ->
+        is io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Refused -> {
+            // The Configure page words these causes in the owner's language.
+            val code = if (result.incomplete) "incomplete" else result.cause?.name?.lowercase()
             (if (result.incomplete) HttpStatusCode.BadGateway else HttpStatusCode.UnprocessableEntity) to
-                "{\"error\":${Json.str(result.reason)}}"
+                "{\"error\":${Json.str(result.reason)}${code?.let { ",\"code\":${Json.str(it)}" }.orEmpty()}}"
+        }
     }
 }

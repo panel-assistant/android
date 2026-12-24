@@ -89,7 +89,8 @@ internal fun Route.voiceRoutes(
             ?: withContext(Dispatchers.IO) { voiceDiagnostics.diagnosticsAction(action, sessionId) }
         call.response.headers.append("Cache-Control", "no-store")
         if (refusal != null) {
-            call.respondText("{\"error\":${Json.str(refusal)}}", ContentType.Application.Json, HttpStatusCode.Conflict)
+            val code = io.panelassistant.android.assist.VoiceAssistantCoordinator.diagnosticsRefusalCode(refusal)
+            call.respondText("{\"error\":${Json.str(refusal)}${code?.let { ",\"code\":${Json.str(it)}" }.orEmpty()}}", ContentType.Application.Json, HttpStatusCode.Conflict)
             return@post
         }
         call.respondText(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone(), withLastCommand = false),
