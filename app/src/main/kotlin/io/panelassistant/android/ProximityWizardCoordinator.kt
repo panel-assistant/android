@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import org.json.JSONObject
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -51,7 +52,7 @@ internal class ProximityWizardCoordinator(
                     return false
                 }
                 if (!runCatching(launch).getOrDefault(false)) {
-                    cancel(null, io.panelassistant.android.sensors.ProximityCalibrationRuntime.NOT_SHOWN_MESSAGE)
+                    cancel(null, ProximityCalibrationRuntime.NOT_SHOWN_MESSAGE)
                     releaseDisplay(displayOwner)
                     return false
                 }

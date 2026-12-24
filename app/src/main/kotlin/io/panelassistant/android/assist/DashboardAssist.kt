@@ -87,8 +87,12 @@ internal object DashboardAssist {
     /** What the panel says about a press: nothing where a turn's overlay shows, else why nothing listens. */
     fun notice(result: VoiceTestTrigger.Result): Int? = when {
         alreadyVisible(result) -> null
-        result == VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) -> R.string.dashboard_assist_other_assistant
-        else -> R.string.dashboard_assist_unavailable
+        result == VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) -> R.string.dashboard_assist_cannot_choose_assistant
+        else -> when ((result as? VoiceTestTrigger.Result.Refused)?.reason ?: (result as? VoiceTestTrigger.Result.Unavailable)?.reason) {
+            VoiceAssistantCoordinator.MUTED_REASON -> R.string.dashboard_assist_muted
+            VoiceAssistantCoordinator.PAGE_REASON -> R.string.dashboard_assist_page_using_microphone
+            else -> R.string.dashboard_assist_not_started
+        }
     }
 
     /** What [offered] answers may have changed (a voice setting, the service starting or stopping). */

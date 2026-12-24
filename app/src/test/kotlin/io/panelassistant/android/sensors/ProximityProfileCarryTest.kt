@@ -168,7 +168,7 @@ class ProximityProfileCarryTest {
         lost.observe(Float.NaN, now + 1, true)
         val status = lost.status()
         assertEquals("failed", status.getString("stage"))
-        assertEquals("Invalid sensor reading. Your previous calibration is unchanged.", status.getString("endReason"))
+        assertEquals(ProximityCalibrationEngine.UNUSABLE_READING_MESSAGE, status.getString("endReason"))
         assertEquals("failed", status.getString("endCode"))
         // A source loss after the session ended changes the panel's own message, not why the session ended.
         lost.sourceUnavailable(now + 2)

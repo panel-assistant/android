@@ -226,7 +226,7 @@ internal class DashboardHome(
             // A transient failure neither erases the persisted cache nor tears down the page it
             // admitted: with the provisional dashboard rendering, retry quietly behind it.
             if (shownPath == null || page.surface == null) {
-                host.block(R.string.dashboard_list_unavailable, R.string.dashboard_list_unavailable_detail, AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
+                host.block(R.string.dashboard_list_unavailable, R.string.dashboard_list_not_read_detail, AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
             } else {
                 screens.retryQuietly(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE, R.string.dashboard_list_unavailable)
             }
@@ -250,7 +250,7 @@ internal class DashboardHome(
                 // would claim a convergence that did not happen; keep the retry armed instead so
                 // the invalidation is attempted again.
                 Log.e(TAG, "home dashboard cache invalidation did not commit — retrying before settling")
-                host.block(R.string.no_dashboard_title, R.string.no_dashboard_cache_clear_detail, AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
+                host.block(R.string.no_dashboard_title, R.string.no_dashboard_detail, AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
                 return
             }
             host.block(R.string.no_dashboard_title, R.string.no_dashboard_detail, AdmissionOutcome.NO_LEGAL_DASHBOARD)

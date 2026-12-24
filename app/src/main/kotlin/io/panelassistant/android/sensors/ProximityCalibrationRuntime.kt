@@ -899,6 +899,7 @@ internal class ProximityCalibrationRuntime(
         private const val ADOPT_FRACTION = .1f
         const val LEGACY_STORAGE_VERSION = 1001
         const val SESSION_TIMEOUT_MS = 300_000L
+        const val NOT_SHOWN_MESSAGE = "The setup screen did not open on the panel. Your previous settings are unchanged. Start setup again; if it still does not open, restart the panel."
         const val BROWSER_LEASE_MS = 30_000L
         const val LOCAL_VISIBILITY_MS = 5_000L
         const val LAUNCH_TIMEOUT_MS = 15_000L
@@ -908,9 +909,8 @@ internal class ProximityCalibrationRuntime(
             "such as tape, film or a case over the edge of the screen, then start setup again. " +
             "If it still shows no reading, restart the panel. Your previous calibration is unchanged."
 
-        const val BROWSER_LOST_MESSAGE = "The setup browser disconnected. Your previous calibration is unchanged."
-        const val NOT_SHOWN_MESSAGE = "Could not show setup on the panel. Your previous calibration is unchanged."
-        const val SCREEN_CLOSED_MESSAGE = "The panel setup screen closed. Your previous calibration is unchanged."
+        const val BROWSER_LOST_MESSAGE = "Setup stopped because the page that started it closed or lost its connection to the panel. Your previous settings are unchanged. Start setup again and keep that page open until it finishes."
+        const val SCREEN_CLOSED_MESSAGE = "The setup screen on the panel closed or stopped responding before setup finished. Your previous settings are unchanged. Start setup again and keep that screen open until it finishes."
 
         private const val TAG = "ha-paneld/proximity"
         const val STORAGE_UNREADABLE_MESSAGE = "The saved proximity calibration could not be read. It has not been changed."
