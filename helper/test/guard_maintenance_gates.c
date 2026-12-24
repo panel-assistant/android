@@ -4,6 +4,67 @@
 
 static int fail_guard_upload_write_active;
 static size_t fail_guard_upload_write_remaining;
+static int idle_io_probe_active;
+static int fail_next_fchmod;
+static unsigned idle_fchmod_calls;
+static unsigned idle_chmod_calls;
+static unsigned idle_fsync_calls;
+static unsigned idle_fdatasync_calls;
+static unsigned idle_mkdir_calls;
+static unsigned idle_mkdirat_calls;
+
+static void reset_idle_io_probe(int active) {
+    idle_io_probe_active = 0;
+    idle_fchmod_calls = 0;
+    idle_chmod_calls = 0;
+    idle_fsync_calls = 0;
+    idle_fdatasync_calls = 0;
+    idle_mkdir_calls = 0;
+    idle_mkdirat_calls = 0;
+    idle_io_probe_active = active;
+}
+
+int __real_fchmod(int fd, mode_t mode);
+int __wrap_fchmod(int fd, mode_t mode) {
+    if (idle_io_probe_active) idle_fchmod_calls++;
+    if (fail_next_fchmod) {
+        fail_next_fchmod = 0;
+        errno = EPERM;
+        return -1;
+    }
+    return __real_fchmod(fd, mode);
+}
+
+int __real_chmod(const char *path, mode_t mode);
+int __wrap_chmod(const char *path, mode_t mode) {
+    if (idle_io_probe_active) idle_chmod_calls++;
+    return __real_chmod(path, mode);
+}
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    if (idle_io_probe_active) idle_fsync_calls++;
+    return __real_fsync(fd);
+}
+
+int __real_fdatasync(int fd);
+int __wrap_fdatasync(int fd) {
+    if (idle_io_probe_active) idle_fdatasync_calls++;
+    return __real_fdatasync(fd);
+}
+
+int __real_mkdir(const char *path, mode_t mode);
+int __wrap_mkdir(const char *path, mode_t mode) {
+    if (idle_io_probe_active) idle_mkdir_calls++;
+    return __real_mkdir(path, mode);
+}
+
+int __real_mkdirat(int dirfd, const char *path, mode_t mode);
+int __wrap_mkdirat(int dirfd, const char *path, mode_t mode) {
+    if (idle_io_probe_active) idle_mkdirat_calls++;
+    return __real_mkdirat(dirfd, path, mode);
+}
+
 ssize_t __real_write(int fd, const void *buf, size_t count);
 ssize_t __wrap_write(int fd, const void *buf, size_t count) {
     if (!fail_guard_upload_write_active) return __real_write(fd, buf, count);
@@ -641,9 +702,118 @@ static void test_guardstream_terminal_and_drains_on_mid_upload_failure(void) {
           wrote_all, reply);
 }
 
+static void test_idle_supervisor_tick_performs_no_storage_writes(void) {
+    setup();
+    guard_maintenance_set_supervisor_owner();
+    struct stat st;
+    CHECK(stat(CUSTODY, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0700,
+          "initialized Guard custody directory starts at mode 0700\n");
+
+    // 1. Repeated idle supervisor ticks and GUARDSTATUS polls do no fchmod, fsync, or mkdir.
+    reset_idle_io_probe(1);
+    for (int i = 0; i < 3; i++) {
+        CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+              "idle supervisor tick %d returns GUARD_WORK_NONE\n", i);
+    }
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_chmod_calls == 0 &&
+          idle_fsync_calls == 0 && idle_fdatasync_calls == 0 &&
+          idle_mkdir_calls == 0 && idle_mkdirat_calls == 0,
+          "idle supervisor ticks make no storage mutations (fchmod=%u chmod=%u fsync=%u fdatasync=%u mkdir=%u mkdirat=%u)\n",
+          idle_fchmod_calls, idle_chmod_calls, idle_fsync_calls,
+          idle_fdatasync_calls, idle_mkdir_calls, idle_mkdirat_calls);
+
+    char reply[256];
+    reset_idle_io_probe(1);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    idle_io_probe_active = 0;
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0 &&
+          idle_fchmod_calls == 0 && idle_chmod_calls == 0 &&
+          idle_fsync_calls == 0 && idle_fdatasync_calls == 0 &&
+          idle_mkdir_calls == 0 && idle_mkdirat_calls == 0,
+          "idle GUARDSTATUS reports EMPTY with no storage mutations (got '%s', fchmod=%u fsync=%u mkdirat=%u)\n",
+          reply, idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 2. A drifted directory mode (ordinary or special bits) is still corrected and synced once,
+    // and the following idle tick is quiet again.
+    const mode_t bad_modes[] = { 0755, 02700 };
+    for (size_t i = 0; i < sizeof bad_modes / sizeof bad_modes[0]; i++) {
+        CHECK(chmod(CUSTODY, bad_modes[i]) == 0, "set wrong custody mode %04o\n",
+              (unsigned)bad_modes[i]);
+        reset_idle_io_probe(1);
+        CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+              "tick with drifted mode %04o still succeeds\n", (unsigned)bad_modes[i]);
+        idle_io_probe_active = 0;
+        CHECK(stat(CUSTODY, &st) == 0 && (st.st_mode & 07777) == 0700 &&
+              idle_fchmod_calls == 1 && idle_fsync_calls == 1 &&
+              idle_mkdir_calls == 0 && idle_mkdirat_calls == 0,
+              "drifted mode %04o is corrected to 0700 once (mode=%04o fchmod=%u fsync=%u mkdir=%u mkdirat=%u)\n",
+              (unsigned)bad_modes[i], (unsigned)(st.st_mode & 07777),
+              idle_fchmod_calls, idle_fsync_calls, idle_mkdir_calls, idle_mkdirat_calls);
+
+        reset_idle_io_probe(1);
+        CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+              "post-repair idle tick returns GUARD_WORK_NONE\n");
+        idle_io_probe_active = 0;
+        CHECK(idle_fchmod_calls == 0 && idle_chmod_calls == 0 &&
+              idle_fsync_calls == 0 && idle_fdatasync_calls == 0 &&
+              idle_mkdir_calls == 0 && idle_mkdirat_calls == 0,
+              "post-repair idle tick stays quiet (fchmod=%u fsync=%u mkdirat=%u)\n",
+              idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+    }
+
+    // 2b. If fchmod fails while repairing a drifted directory mode, fail closed.
+    CHECK(chmod(CUSTODY, 0755) == 0, "set drifted mode for fchmod-failure check\n");
+    fail_next_fchmod = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1,
+          "drifted mode refuses tick when fchmod fails\n");
+    fail_next_fchmod = 0;
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE &&
+          stat(CUSTODY, &st) == 0 && (st.st_mode & 07777) == 0700,
+          "subsequent tick repairs drifted mode once fchmod succeeds\n");
+
+    // 3. Missing custody directory is still created with 0700, while symlink and non-directory
+    // substitutions are still refused without calling mkdirat, fchmod, or fsync.
+    guard_test_reset();
+    CHECK(unlink(CUSTODY "/.owner.lock") == 0 && rmdir(CUSTODY) == 0,
+          "remove custody directory for missing-dir check\n");
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_init() == 0, "init creates missing custody directory\n");
+    idle_io_probe_active = 0;
+    CHECK(stat(CUSTODY, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0700 &&
+          idle_mkdirat_calls == 1 && idle_fsync_calls >= 1,
+          "missing custody dir created at 0700 and synced (mode=%04o mkdirat=%u fsync=%u)\n",
+          (unsigned)(st.st_mode & 07777), idle_mkdirat_calls, idle_fsync_calls);
+
+    guard_test_reset();
+    CHECK(unlink(CUSTODY "/.owner.lock") == 0 && rmdir(CUSTODY) == 0 &&
+          symlink(HAPANELD_TEST_TMP, CUSTODY) == 0,
+          "replace custody directory with symlink\n");
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_init() != 0, "symlink custody path is refused\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_mkdir_calls == 0 && idle_mkdirat_calls == 0 &&
+          idle_fchmod_calls == 0 && idle_fsync_calls == 0,
+          "symlink refusal makes no mutations (mkdirat=%u fchmod=%u fsync=%u)\n",
+          idle_mkdirat_calls, idle_fchmod_calls, idle_fsync_calls);
+    CHECK(unlink(CUSTODY) == 0, "remove symlink custody fixture\n");
+
+    write_file_mode(CUSTODY, "x", 1, 0600);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_init() != 0, "regular-file custody path is refused\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_mkdir_calls == 0 && idle_mkdirat_calls == 0 &&
+          idle_fchmod_calls == 0 && idle_fsync_calls == 0,
+          "non-directory refusal makes no mutations (mkdirat=%u fchmod=%u fsync=%u)\n",
+          idle_mkdirat_calls, idle_fchmod_calls, idle_fsync_calls);
+    CHECK(unlink(CUSTODY) == 0, "remove regular-file custody fixture\n");
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
+    test_idle_supervisor_tick_performs_no_storage_writes();
     test_health_rejects_stale_and_foreign_reports();
     test_b_health_claiming_another_schema_is_mismatch();
     test_refusal_before_wait_a_refusal_is_stale();
