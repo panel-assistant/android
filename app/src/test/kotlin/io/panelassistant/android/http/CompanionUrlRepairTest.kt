@@ -29,7 +29,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,7 +76,8 @@ class CompanionUrlRepairTest {
     }
 
     @After fun releaseProcessState() {
-        scope.cancel()
+        // Wait for a retained hold to end: it releases the gate as it does, and must not release the next case's.
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         // The gate is process-wide; a lease a failed case left behind must not leak into the next case.
         @Suppress("UNCHECKED_CAST")
         (CompanionDataOperationGate::class.java.getDeclaredField("active").apply { isAccessible = true }
