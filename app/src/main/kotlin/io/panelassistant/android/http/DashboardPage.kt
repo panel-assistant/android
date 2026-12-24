@@ -98,7 +98,7 @@ ${tcard("proftbl", strings.get("dashboard.card.profile"), rowHtml("proftbl"), po
 ${tcard("contexttbl", strings.get("dashboard.card.runtime_diagnostics"), rowHtml("contexttbl"))}
 ${tcard("captbl", strings.get("dashboard.card.capabilities"), rowHtml("captbl"), post = capNote)}
 <div class="card" data-layout-key="responsiveness"><h2>${esc(strings.get("dashboard.card.responsiveness"))} <small id="smhdr"></small></h2>
-<canvas id="respchart" width="600" height="150" style="height:150px"></canvas>
+<canvas id="respchart" role="img" aria-label="${esc(listOf("interaction_latency", "state_updates", "main_thread_blocking").joinToString(", ") { strings.get("dashboard.chart.$it") })} · ~4 min" width="600" height="150" style="height:150px"></canvas>
 <div class="leg"><span style="color:var(--chart-interaction)">▬</span> ${esc(strings.get("dashboard.chart.interaction_latency"))}&nbsp;&nbsp;<span style="color:var(--chart-updates)">▬</span> ${esc(strings.get("dashboard.chart.state_updates"))}&nbsp;&nbsp;<span style="color:var(--chart-blocked)">▬</span> ${esc(strings.get("dashboard.chart.main_thread_blocking"))} · ~4 min</div>
 <table id="smtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.measuring"))}</td></tr></table></div>
 <div class="card" data-layout-key="ha-state-stream"><h2>${esc(strings.get("dashboard.card.ha_state_stream"))} <small>· ${esc(strings.get("dashboard.card.builtin_renderer"))}</small></h2>
@@ -111,8 +111,8 @@ ${tcard("captbl", strings.get("dashboard.card.capabilities"), rowHtml("captbl"),
 $cameraCard
 <div class="card" data-layout-key="performance"><h2>${esc(strings.get("dashboard.card.performance"))} <small id="perfage"></small></h2>
 <div style="color:var(--dim);font-size:.78rem;margin-bottom:8px">${esc(strings.get("dashboard.performance.samples_note"))}</div>
-<canvas id="perfchart" width="600" height="96" style="height:96px"></canvas>
-<div class="leg"><span style="color:var(--chart-cpu)">■</span> CPU&nbsp;&nbsp;<span style="color:var(--chart-ram)">■</span> RAM&nbsp;&nbsp;<span style="color:var(--chart-gpu)">■</span> GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4&nbsp;min</div>
+<canvas id="perfchart" role="img" aria-label="CPU, RAM, GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4 min" width="600" height="96" style="height:96px"></canvas>
+<div class="leg"><span><i style="border-top:2px solid var(--chart-cpu)"></i></span> CPU&nbsp;&nbsp;<span><i style="border-top:2px dashed var(--chart-ram)"></i></span> RAM&nbsp;&nbsp;<span><i style="border-top:2px dotted var(--chart-gpu)"></i></span> GPU (${esc(strings.get("dashboard.chart.percent_used"))}) · ~4&nbsp;min</div>
 <table id="perf"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.sampling"))}</td></tr></table></div>
 <div class="card" data-layout-key="top-processes"><h2>${esc(strings.get("dashboard.card.top_processes"))} <span class="seg top-process-modes" role="group" aria-label="${esc(strings.get("dashboard.processes.rank_by"))}"><button type="button" class="top-process-mode" data-mode="cpu" aria-pressed="true" onclick="setTopMode('cpu')">CPU</button><button type="button" class="top-process-mode" data-mode="ram" aria-pressed="false" onclick="setTopMode('ram')">RAM</button></span></h2>
 <table class="dt" id="topproc"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.top_processes"))}</td></tr></table></div>

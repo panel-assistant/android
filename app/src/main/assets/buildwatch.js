@@ -33,6 +33,15 @@
   function clearNode(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
+  // The bars are redrawn on every health reading, some with running figures. A screen reader hears a bar's
+  // message from its hidden status line instead, once for each new [key].
+  var said = {};
+  function say(bar, text, key) {
+    var line = document.getElementById(bar + "-said");
+    if (!line || said[bar] === key) return;
+    said[bar] = key;
+    line.textContent = text;
+  }
   function banner(key, english) {
     var b = document.getElementById("verbar");
     if (!b) return;
@@ -43,8 +52,10 @@
       event.preventDefault();
       location.reload();
     });
-    window.HaNotice.fill(b, "update", i18nText(key, english), "", reload);
+    var message = i18nText(key, english);
+    window.HaNotice.fill(b, "update", message, "", reload);
     b.style.display = "";
+    say("verbar", message, message);
   }
   // Home Assistant lifecycle. /health carries `ha=<state>` only while the panel is watching, so an
   // absent token means "nothing to say" rather than "healthy". Rendered here rather than through the
@@ -80,6 +91,8 @@
       }
     }
     var b = document.getElementById("halifebar");
+    var spoken = text && supporting ? text + " — " + supporting : text;
+    say("halifebar", spoken, spoken);
     if (b) {
       if (!text) { b.style.display = "none"; } else {
         // The pill names the step Home Assistant is in; back online is the resolved row.
@@ -199,13 +212,14 @@
     if ((source !== "" && source !== "socket" && source !== "echo") ||
         (source === "echo" && !echo)) {
       if (b) b.style.display = "none";
+      say("hanetbar", "", "");
       if (row) row.textContent = "";
       return;
     }
     var evidence = source === "echo" ? haNetEchoEvidence(echo) : haNetEvidence(p95, n, miss, age);
     if (b) {
       var text = slow ? ownValue(HA_NET_TEXT_SLOW, state) : (knownLossCause ? ownValue(HA_NET_TEXT, state) : null);
-      if (!text) { b.style.display = "none"; } else {
+      if (!text) { b.style.display = "none"; say("hanetbar", "", ""); } else {
         if (slow) {
           var message = i18nText(text[0], text[1]);
           if (source === "echo") message = haNetWithEvidence(message, evidence);
@@ -216,7 +230,9 @@
           var bannerFallback = text + ": {evidence}. " + HA_NET_ADVICE;
           var message = i18nText(bannerKey, bannerFallback, { evidence: evidence });
         }
-        window.HaNotice.fill(b, state === "severe" ? "action_needed" : "warning", "", message.replace(/^\s*[⛔⚠ℹ⬆⟳🔒✓]\uFE0F?\s*/u, ""));
+        message = message.replace(/^\s*[⛔⚠ℹ⬆⟳🔒✓]\uFE0F?\s*/u, "");
+        window.HaNotice.fill(b, state === "severe" ? "action_needed" : "warning", "", message);
+        say("hanetbar", message, state + cause);
         b.style.display = "";
       }
     }

@@ -38,7 +38,7 @@ ${tcard('proftbl', 'dashboard.card.profile', profNote)}
 ${tcard('contexttbl', 'dashboard.card.runtime_diagnostics')}
 ${tcard('captbl', 'dashboard.card.capabilities', capNote)}
 <div class="card" data-layout-key="responsiveness"><h2>${s.t('dashboard.card.responsiveness')} <small id="smhdr"></small></h2>
-<canvas id="respchart" width="600" height="150" style="height:150px"></canvas>
+<canvas id="respchart" role="img" aria-label="${s.t('dashboard.chart.interaction_latency')}, ${s.t('dashboard.chart.state_updates')}, ${s.t('dashboard.chart.main_thread_blocking')} · ~4 min" width="600" height="150" style="height:150px"></canvas>
 <div class="leg"><span style="color:var(--chart-interaction)">▬</span> ${s.t('dashboard.chart.interaction_latency')}&nbsp;&nbsp;<span style="color:var(--chart-updates)">▬</span> ${s.t('dashboard.chart.state_updates')}&nbsp;&nbsp;<span style="color:var(--chart-blocked)">▬</span> ${s.t('dashboard.chart.main_thread_blocking')} · ~4 min</div>
 <table id="smtbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.measuring')}</td></tr></table></div>
 <div class="card" data-layout-key="ha-state-stream"><h2>${s.t('dashboard.card.ha_state_stream')} <small>· ${s.t('dashboard.card.builtin_renderer')}</small></h2>
@@ -51,8 +51,8 @@ ${tcard('captbl', 'dashboard.card.capabilities', capNote)}
 ${cameraCard}
 <div class="card" data-layout-key="performance"><h2>${s.t('dashboard.card.performance')} <small id="perfage"></small></h2>
 <div style="color:var(--dim);font-size:.78rem;margin-bottom:8px">${s.t('dashboard.performance.samples_note')}</div>
-<canvas id="perfchart" width="600" height="96" style="height:96px"></canvas>
-<div class="leg"><span style="color:var(--chart-cpu)">■</span> CPU&nbsp;&nbsp;<span style="color:var(--chart-ram)">■</span> RAM&nbsp;&nbsp;<span style="color:var(--chart-gpu)">■</span> GPU (${s.t('dashboard.chart.percent_used')}) · ~4&nbsp;min</div>
+<canvas id="perfchart" role="img" aria-label="CPU, RAM, GPU (${s.t('dashboard.chart.percent_used')}) · ~4 min" width="600" height="96" style="height:96px"></canvas>
+<div class="leg"><span><i style="border-top:2px solid var(--chart-cpu)"></i></span> CPU&nbsp;&nbsp;<span><i style="border-top:2px dashed var(--chart-ram)"></i></span> RAM&nbsp;&nbsp;<span><i style="border-top:2px dotted var(--chart-gpu)"></i></span> GPU (${s.t('dashboard.chart.percent_used')}) · ~4&nbsp;min</div>
 <table id="perf"><tr><td style="color:var(--dim)">${s.t('dashboard.status.sampling')}</td></tr></table></div>
 <div class="card" data-layout-key="top-processes"><h2>${s.t('dashboard.card.top_processes')} <span class="seg top-process-modes" role="group" aria-label="${s.t('dashboard.processes.rank_by')}"><button type="button" class="top-process-mode" data-mode="cpu" aria-pressed="true" onclick="setTopMode('cpu')">CPU</button><button type="button" class="top-process-mode" data-mode="ram" aria-pressed="false" onclick="setTopMode('ram')">RAM</button></span></h2>
 <table class="dt" id="topproc"><tr><td style="color:var(--dim)">${s.t('dashboard.status.top_processes')}</td></tr></table></div>
@@ -101,7 +101,7 @@ function infoRows(s) {
     row(fact(s, 'android'), '8.1.0 (API 27)'),
     row(fact(s, 'firmware'), 'rk3326-userdebug 8.1.0 OPM8.190605.005 eng.builder.20230101'),
     row(fact(s, 'device'), 'Example Devices EX-86 (ex86)'),
-    row(fact(s, 'device_id'), '<span class="secret">0123456789abcdef</span>'),
+    row(fact(s, 'device_id'), '<span class="secret" tabindex="0">0123456789abcdef</span>'),
     row(fact(s, 'cpu'), '4 × Cortex-A35 @ 1.51 GHz'),
     row(fact(s, 'ram'), '1.9 GB'),
     row(fact(s, 'storage'), '5.1 GB free of 7.3 GB'),
@@ -113,8 +113,8 @@ function infoRows(s) {
 
 function netRows(s) {
   return [
-    row(fact(s, 'local_ip'), '<span class="secret">192.0.2.10</span>'),
-    row(fact(s, 'local_ipv6'), '<span class="secret">2001:db8::10</span>'),
+    row(fact(s, 'local_ip'), '<span class="secret" tabindex="0">192.0.2.10</span>'),
+    row(fact(s, 'local_ipv6'), '<span class="secret" tabindex="0">2001:db8::10</span>'),
     row(fact(s, 'http_port'), '8888'),
     row(fact(s, 'mdns'), 'hallway-panel.local · _ha-paneld._tcp'),
     row(fact(s, 'network_adb'), `${s.t('dashboard.value.off')}${cfgIcon(s, 'cfg-network_adb')}`),
@@ -154,17 +154,18 @@ function contextRows(s) {
 }
 
 function capRows(s) {
-  const cap = (nameKey, colour, note) => `<tr><th>${s.t(nameKey)}</th><td><span style="color:${colour}">●</span> ${esc(note)}</td></tr>`;
+  const marks = { ok: ['var(--fg-ok)', '●', 'dashboard.capability.note.available'], degraded: ['var(--fg-warn)', '◐', 'entities.status.state.degraded'], none: ['var(--fg-bad)', '○', 'configure.state.unavailable_lower'] };
+  const cap = (nameKey, status, note) => { const [colour, mark, name] = marks[status]; return `<tr><th>${s.t(nameKey)}</th><td><span role="img" aria-label="${s.t(name)}" style="color:${colour}">${mark}</span> ${esc(note)}</td></tr>`; };
   const note = (key, values) => s.format(`dashboard.capability.note.${key}`, values);
   return [
-    cap('dashboard.capability.root_su', 'var(--fg-warn)', note('helper_routed')),
-    cap('dashboard.capability.helper_daemon', 'var(--fg-ok)', note('daemon_state', { state: note('daemon_running'), detail: note('daemon_sandbox_path') })),
-    cap('dashboard.capability.verified_operations', 'var(--fg-ok)', note('root_or_helper')),
-    cap('dashboard.capability.screen_brightness', 'var(--fg-ok)', note('brightness_helper')),
-    cap('dashboard.capability.screen_power', 'var(--fg-warn)', note('dim_only', { reason: note('dim_backlight_powered') })),
-    cap('dashboard.capability.rgb_led', 'var(--fg-ok)', note('rockchip_led_helper')),
-    cap('dashboard.capability.hardware_buttons', 'var(--fg-warn)', note('buttons_accessibility_not_verified', { count: 2, detail: 'no key events seen since boot' })),
-    cap('dashboard.capability.system_actions', 'var(--fg-bad)', note('needs_su_or_helper')),
+    cap('dashboard.capability.root_su', 'degraded', note('helper_routed')),
+    cap('dashboard.capability.helper_daemon', 'ok', note('daemon_state', { state: note('daemon_running'), detail: note('daemon_sandbox_path') })),
+    cap('dashboard.capability.verified_operations', 'ok', note('root_or_helper')),
+    cap('dashboard.capability.screen_brightness', 'ok', note('brightness_helper')),
+    cap('dashboard.capability.screen_power', 'degraded', note('dim_only', { reason: note('dim_backlight_powered') })),
+    cap('dashboard.capability.rgb_led', 'ok', note('rockchip_led_helper')),
+    cap('dashboard.capability.hardware_buttons', 'degraded', note('buttons_accessibility_not_verified', { count: 2, detail: 'no key events seen since boot' })),
+    cap('dashboard.capability.system_actions', 'none', note('needs_su_or_helper')),
   ].join('\n');
 }
 

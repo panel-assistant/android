@@ -13217,6 +13217,18 @@
       "softMaxChars": 48,
       "hardMaxChars": 96
     },
+    "dashboard.notification.image": {
+      "text": "Picture",
+      "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+      "surface": "dashboard",
+      "context": "Name a screen reader speaks for the picture on a notification card, such as a camera snapshot. The sender supplies no description of it.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 48,
+      "hardMaxChars": 96
+    },
     "dashboard.notification.reminder": {
       "text": "Notification",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
