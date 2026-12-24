@@ -146,7 +146,7 @@ internal class RestoreExecutor(
                 progress,
                 "Restore failed: could not save the recovery marker",
                 InstallProgress.OperationResult(InstallProgress.Outcome.FAILED),
-                InstallPresentation("restore-failed"),
+                InstallPresentation("restore-not-started"),
             )
             return
         }
@@ -260,10 +260,12 @@ internal class RestoreExecutor(
                     state = stateComponent(),
                 ),
                 presentation = when {
-                    configReceipt.pendingKeys.isNotEmpty() || admittedPlan.skipped.isNotEmpty() ||
-                        policySkipIsPartial || stateComponent()?.status == InstallProgress.Outcome.PARTIAL ||
+                    stateComponent()?.status == InstallProgress.Outcome.PARTIAL ||
                         restoreOverallStatus(wakeWordOutcome) != InstallProgress.Outcome.SUCCEEDED ->
                         InstallPresentation("restore-partial")
+                    configReceipt.pendingKeys.isNotEmpty() -> InstallPresentation("restore-settings-pending")
+                    admittedPlan.skipped.isNotEmpty() || policySkipIsPartial ->
+                        InstallPresentation("restore-completed-with-skips")
                     restoredStateRows > 0 -> InstallPresentation(
                         "restore-completed-with-state",
                         mapOf("count" to restoredStateRows.toString()),

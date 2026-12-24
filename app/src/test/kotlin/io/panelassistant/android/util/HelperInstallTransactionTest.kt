@@ -18,6 +18,11 @@ import java.io.File
 class HelperInstallTransactionTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private fun helperUnreachable(component: String = "apk") = InstallOutcome.Retryable(
+        "install failed: daemon unreachable",
+        InstallPresentation("install-helper-unreachable", mapOf("component" to component)),
+    )
+
     @Test fun selfUpdateNeverSubmitsADowngradeAndReleasesItsSource() {
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Unsupported)
         val source = apk("self.apk", byteArrayOf(1))
@@ -57,7 +62,7 @@ class HelperInstallTransactionTest {
                     "install-durable-rejection", mapOf("component" to "webview", "install_reason" to "signature_mismatch"),
                 ),
             ),
-            DaemonStreamResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonStreamResult.NotSubmitted to helperUnreachable("webview"),
             DaemonStreamResult.Indeterminate to InstallOutcome.Retryable(
                 "install outcome unknown: caller retains source",
                 InstallPresentation(
@@ -236,7 +241,7 @@ class HelperInstallTransactionTest {
         listOf<Pair<DaemonStreamResult, InstallOutcome>>(
             DaemonStreamResult.Reply("BUSY") to reportedFailure("daemon busy", "daemon_busy"),
             DaemonStreamResult.Reply("STREAMERR") to reportedFailure("daemon stream staging failed", "staging_failed"),
-            DaemonStreamResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonStreamResult.NotSubmitted to helperUnreachable(),
         ).forEachIndexed { index, (streamResult, expected) ->
             val source = apk("stream-failed-$index.apk", byteArrayOf(index.toByte(), 7))
             val directory = temporary.newFolder("stream-failed-staging-$index")
@@ -397,7 +402,7 @@ class HelperInstallTransactionTest {
     @Test fun terminalFailureAndDefiniteNonSubmissionReleaseStaging() {
         listOf<Pair<DaemonLongResult, InstallOutcome>>(
             DaemonLongResult.Reply("ERR") to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
-            DaemonLongResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonLongResult.NotSubmitted to helperUnreachable(),
         ).forEachIndexed { index, (daemonResult, expected) ->
             val source = apk("failed-$index.apk", byteArrayOf(index.toByte(), 7))
             val staging = temporary.newFolder("failed-staging-$index")
@@ -424,7 +429,7 @@ class HelperInstallTransactionTest {
 
         daemon.result = DaemonLongResult.NotSubmitted
         val secondSource = apk("second.apk", byteArrayOf(2, 2, 2))
-        assertEquals(InstallOutcome.Retryable("install failed: daemon unreachable"), transaction.install(secondSource, staging))
+        assertEquals(helperUnreachable(), transaction.install(secondSource, staging))
         val secondPath = daemon.calls.last().first.substringAfter("INSTALL ")
 
         assertNotEquals(retained.absolutePath, secondPath)

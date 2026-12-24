@@ -33,6 +33,9 @@ internal fun restorableSettingValue(key: String, value: String, configuredOrigin
         else -> value
     }
 
+/** One line about a setting, under the name its owner sees. */
+internal fun settingLine(key: String, text: String): String = "${SettingsRegistry.spec(key)?.label ?: key}: $text"
+
 /**
  * Live settings the panel cannot apply because it lacks the required capability. A renderer setting is
  * only stored for the renderer to read, so it travels with the archive even where this panel hides it
@@ -54,20 +57,20 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
     keepAdbOff: Boolean = false,
 ): RestoreConfigPlan {
     val skippedReasons = unavailableRestoreSettings(values, capabilities).associateWithTo(linkedMapOf()) {
-        "$it: unavailable on this panel"
+        settingLine(it, "not restored, because this panel does not have it")
     }
     // Omit conflicting backup choices before they reach the live setting journal.
     if (keepAdbOff) {
         if (values["network_adb"] == "true") {
-            skippedReasons["network_adb"] = "network_adb: skipped because Keep ADB off is enabled"
+            skippedReasons["network_adb"] = settingLine("network_adb", "not restored, because Keep ADB off is on")
         }
         if (values["adb_keep_off"] == "false") {
-            skippedReasons["adb_keep_off"] = "adb_keep_off: skipped to preserve Keep ADB off"
+            skippedReasons["adb_keep_off"] = settingLine("adb_keep_off", "stays on; the backup's value was not used")
         }
     }
     val restoringKeepOff = values["adb_keep_off"] == "true" && "adb_keep_off" !in skippedReasons
     if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
-        skippedReasons["usb_adb_persist"] = "usb_adb_persist: skipped because Keep ADB off is enabled"
+        skippedReasons["usb_adb_persist"] = settingLine("usb_adb_persist", "not restored, because Keep ADB off is on")
     }
     if (skippedReasons.isEmpty()) return this
     return copy(

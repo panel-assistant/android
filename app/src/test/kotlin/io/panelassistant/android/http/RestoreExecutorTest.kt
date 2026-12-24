@@ -268,7 +268,7 @@ class RestoreExecutorTest {
                 assertEquals("partial", result.getString("status"))
                 assertEquals("partial", result.getJSONObject("config").getString("status"))
                 assertTrue(result.getJSONObject("config").getString("detail").contains("network_adb"))
-                assertEquals("restore-partial", status.getJSONObject("presentation").getString("code"))
+                assertEquals("restore-completed-with-skips", status.getJSONObject("presentation").getString("code"))
             } finally {
                 InstallProgress.finish(ticket, "test cleanup")
             }

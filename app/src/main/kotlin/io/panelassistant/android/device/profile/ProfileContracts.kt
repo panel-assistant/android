@@ -225,6 +225,7 @@ data class ProfilePresentation(
             "backup-restored-selection-staged",
             "backup-selection-restore-failed",
             "backup-import-selection-stage-failed",
+            "backup-selection-profile-unusable",
             "backup-restore-rejected-before-mutation",
             "backup-schema-version-unsupported",
             "backup-revision-limit",

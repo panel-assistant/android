@@ -552,7 +552,12 @@ class RuntimeProfileRegistry internal constructor(
                     "Profile revisions were imported inertly, but selection could not be staged."
                 },
                 presentation = ProfilePresentation(
-                    if (imported.isEmpty()) "backup-selection-restore-failed" else "backup-import-selection-stage-failed",
+                    when {
+                        // Without an "activation" issue the revision itself was refused, so a retry cannot help.
+                        selected.issues.none { it.path == "activation" } -> "backup-selection-profile-unusable"
+                        imported.isEmpty() -> "backup-selection-restore-failed"
+                        else -> "backup-import-selection-stage-failed"
+                    },
                 ),
             )
         }

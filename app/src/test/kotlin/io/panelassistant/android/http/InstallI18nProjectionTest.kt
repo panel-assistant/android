@@ -20,7 +20,7 @@ class InstallI18nProjectionTest {
         val expected = mapOf(
             "install.radio_state.degraded_unjoined" to "aktiviert, aber keinem Netz beigetreten",
             "install.config_import_status.partial" to "teilweise angewendet",
-            "install.restore_outcome.rollback_failed" to "Rollback fehlgeschlagen",
+            "install.restore_outcome.partial" to "teilweise abgeschlossen",
         )
 
         assertEquals("de", payload.getString("locale"))
@@ -30,7 +30,7 @@ class InstallI18nProjectionTest {
             assertEquals("real catalogue text for $key", translation, strings.getString(key))
             assertEquals("real catalogue provenance for $key", "de", languages.getString(key))
         }
-        assertEquals("de", languages.getString("runtime.mdns.not_running"))
+        assertEquals("de", languages.getString("runtime.ha_time.title"))
     }
 
     @Test fun `Install projection preserves raw compatibility tokens for non-localized records`() {

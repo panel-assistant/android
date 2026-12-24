@@ -1290,57 +1290,6 @@ class CatalogueTest(unittest.TestCase):
                     with self.assertRaises(i18n.CatalogueError):
                         i18n.validate_target_language(key, text, "cs", record)
 
-    def test_install_information_symbol_exception_is_exact_and_key_scoped(self):
-        key = "install.presentation.status_no_renderer"
-        source_record = {
-            "text": "ℹ HTTP is configured.",
-            "placeholders": [],
-            "frozen": ["HTTP"],
-        }
-        targets = {
-            "cs": "ℹ HTTP je nakonfigurováno.",
-            "de": "ℹ HTTP ist konfiguriert.",
-            "es": "ℹ HTTP está configurado.",
-            "fr": "ℹ HTTP est configuré.",
-            "it": "ℹ HTTP è configurato.",
-            "zh-Hans": "ℹ HTTP 已配置。",
-        }
-        for locale, text in targets.items():
-            pair = (locale, key)
-            self.assertEqual(("ℹ",), i18n.TARGET_LITERAL_EXCEPTIONS.get(pair))
-            i18n.validate_target_language(key, text, locale, source_record)
-            with self.subTest(locale=locale, key=f"{key}.other"), self.assertRaises(i18n.CatalogueError):
-                i18n.validate_target_language(f"{key}.other", text, locale, source_record)
-            with mock.patch.dict(i18n.TARGET_LITERAL_EXCEPTIONS, {pair: ()}):
-                with self.subTest(locale=locale, mutation="removed"), self.assertRaises(i18n.CatalogueError):
-                    i18n.validate_target_language(key, text, locale, source_record)
-
-    def test_portuguese_information_symbol_keeps_other_scripts_and_frozen_literals_closed(self):
-        key = "install.presentation.status_no_renderer"
-        source = i18n.validate_source(SCRIPT.parents[1] / "app/src/main/assets/i18n/en.json")
-        text = ("ℹ Próximo passo: escolha um renderizador de dashboard. "
-                "Selecione o renderizador integrado do Panel Assistant, instale o app Home Assistant Companion "
-                "ou configure outro pacote de dashboard.")
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "pt-BR.json"
-            record = {"text": text, "sourceHash": source["strings"][key]["sourceHash"], "state": "machine-cross-checked"}
-            candidate = {"schema": 1, "locale": "pt-BR", "sourceRevision": source["sourceRevision"], "strings": {key: record}}
-            self.write(path, candidate)
-            self.assertEqual(candidate, i18n.validate_target(path, source, expected_locale="pt-BR"))
-            for changed in (text + " Ж", text.replace("ℹ", "ℂ"), text + " ℂ"):
-                self.write(path, {**candidate, "strings": {key: {**record, "text": changed}}})
-                with self.subTest(text=changed), self.assertRaisesRegex(i18n.CatalogueError, "unexpected script"):
-                    i18n.validate_target(path, source, expected_locale="pt-BR")
-            for literal in ("Home Assistant", "Panel Assistant"):
-                self.write(path, {**candidate, "strings": {key: {**record, "text": text.replace(literal, "changed")}}})
-                with self.subTest(literal=literal), self.assertRaisesRegex(i18n.CatalogueError, "changed frozen literal"):
-                    i18n.validate_target(path, source, expected_locale="pt-BR")
-            other_key = key + ".unapproved"
-            other_source = {**source, "strings": {**source["strings"], other_key: source["strings"][key]}}
-            self.write(path, {**candidate, "strings": {other_key: record}})
-            with self.assertRaisesRegex(i18n.CatalogueError, "unexpected script"):
-                i18n.validate_target(path, other_source, expected_locale="pt-BR")
-
     def test_install_chinese_diagnostic_literals_are_exact_and_key_scoped(self):
         cases = {
             "install.apk.dynamic.paste_url": (

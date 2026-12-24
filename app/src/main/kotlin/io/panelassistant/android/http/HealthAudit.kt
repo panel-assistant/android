@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.storage.StorageDatabaseFailureKind
 import io.panelassistant.android.storage.StorageHealthSeverity
 import io.panelassistant.android.storage.StorageHealthSnapshot
+import io.panelassistant.android.storage.StorageHealthThresholds
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.UpdateChecker
 import org.json.JSONObject
@@ -68,6 +69,8 @@ object HealthAudit {
         /** Pass [UpdateChecker.UpdateInfo.component] for an update finding after the producer resolves it. */
         updateComponent: String? = null,
         guideUrl: String? = null,
+        /** The Dashboard app setting names a separate app, so no renderer means that app is not installed. */
+        separateDashboardApp: Boolean = false,
     ): InstallPresentation? = when (finding.kind) {
         Kind.SCHEMA_ROLLED_BACK -> {
             if (fromSchema == null || toSchema == null) null else InstallPresentation.create(
@@ -85,7 +88,8 @@ object HealthAudit {
                 },
             )
         }
-        Kind.NO_RENDERER -> InstallPresentation("status-no-renderer")
+        Kind.NO_RENDERER ->
+            InstallPresentation(if (separateDashboardApp) "status-dashboard-app-missing" else "status-no-renderer")
         Kind.UPDATE -> finding.update?.let { update ->
             InstallPresentation.create(
                 "status-update-available",
@@ -322,7 +326,6 @@ object HealthAudit {
             warningPresentation = storageWarningPresentation(
                 severity = snapshot.severity,
                 failureKind = snapshot.databaseFailureKind,
-                failureOperation = failureOperation,
                 usableBytes = usableBytes,
                 totalBytes = totalBytes,
                 usedPercent = used,
@@ -335,7 +338,6 @@ object HealthAudit {
     private fun storageWarningPresentation(
         severity: StorageHealthSeverity,
         failureKind: StorageDatabaseFailureKind?,
-        failureOperation: String?,
         usableBytes: Long?,
         totalBytes: Long?,
         usedPercent: Double?,
@@ -349,24 +351,33 @@ object HealthAudit {
             databaseBytes?.let { put("database_bytes", it.toString()) }
             walBytes?.let { put("wal_bytes", it.toString()) }
         }
+        val limits = StorageHealthThresholds.DEFAULT
+        // Pressure holds until every measure is back inside its clear limit; with free space and percent used
+        // there already (or not measurable), only the database's own log is left.
+        fun databaseLogOnly(freeClear: Long, usedClear: Double) =
+            (usableBytes == null || usableBytes >= freeClear) && (usedPercent == null || usedPercent <= usedClear)
         return when (severity) {
-            StorageHealthSeverity.WARNING -> InstallPresentation.create("status-storage-warning", metrics)
-            StorageHealthSeverity.CRITICAL -> InstallPresentation.create("status-storage-critical", metrics)
-            StorageHealthSeverity.DATABASE_FAILURE -> {
-                val failure = when (failureKind) {
-                    StorageDatabaseFailureKind.STORAGE_FULL -> "storage-full"
-                    StorageDatabaseFailureKind.IO -> "io"
-                    StorageDatabaseFailureKind.CORRUPTION -> "corruption"
-                    StorageDatabaseFailureKind.BUSY -> "busy"
+            StorageHealthSeverity.WARNING -> InstallPresentation.create(
+                if (databaseLogOnly(limits.warningFreeBytesClear, limits.warningUsedPercentClear)) "status-storage-database-large"
+                else "status-storage-warning",
+                metrics,
+            )
+            StorageHealthSeverity.CRITICAL -> InstallPresentation.create(
+                if (databaseLogOnly(limits.criticalFreeBytesClear, limits.criticalUsedPercentClear)) "status-storage-database-large"
+                else "status-storage-critical",
+                metrics,
+            )
+            StorageHealthSeverity.DATABASE_FAILURE -> InstallPresentation.create(
+                when (failureKind) {
+                    StorageDatabaseFailureKind.STORAGE_FULL -> "status-storage-failure-full"
+                    StorageDatabaseFailureKind.CORRUPTION -> "status-storage-failure-corruption"
+                    StorageDatabaseFailureKind.BUSY -> "status-storage-failure-busy"
+                    StorageDatabaseFailureKind.IO,
                     StorageDatabaseFailureKind.UNKNOWN,
-                    null -> return null
-                }
-                val operation = failureOperation ?: return null
-                InstallPresentation.create(
-                    "status-storage-database-failure",
-                    metrics + mapOf("failure" to failure, "operation" to operation),
-                )
-            }
+                    null -> "status-storage-failure-access"
+                },
+                metrics,
+            )
             StorageHealthSeverity.UNCHECKED,
             StorageHealthSeverity.HEALTHY -> null
         }

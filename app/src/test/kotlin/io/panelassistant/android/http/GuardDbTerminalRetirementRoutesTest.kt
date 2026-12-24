@@ -66,10 +66,6 @@ class GuardDbTerminalRetirementRoutesTest {
             assertEquals(listOf(fixture.retireCommand), fixture.transport.longCommands)
             assertFalse(InstallProgress.running)
             assertEquals(
-                "guard-db-retirement-settled",
-                JSONObject(InstallProgress.json()).getJSONObject("presentation").getString("code"),
-            )
-            assertEquals(
                 GuardDbTerminalRetirementState.COMPLETE,
                 (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state,
             )

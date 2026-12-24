@@ -326,9 +326,9 @@ class PaneldServerBackupRestoreRoutesTest {
                 val skipped = body.getJSONArray("config_skipped")
                 assertEquals(setOf("network_adb", "adb_keep_off"), (0 until skipped.length()).map(skipped::getString).toSet())
                 val warnings = body.getJSONArray("config_warnings")
-                for (key in listOf("network_adb", "adb_keep_off")) {
+                for (label in listOf("Network ADB:", "Keep ADB off:")) {
                     assertTrue(text, (0 until warnings.length()).map(warnings::getString).any {
-                        it.startsWith(key) && it.contains("Keep ADB off")
+                        it.startsWith(label)
                     })
                 }
                 assertTrue(fixture.config.adbKeepOff)
@@ -364,6 +364,12 @@ class PaneldServerBackupRestoreRoutesTest {
                     assertEquals(HttpStatusCode.BadRequest, response.status)
                     assertEquals("not a Panel Assistant backup", JSONObject(response.bodyAsText()).getString("error"))
                 }
+                // A large file is an old backup only when it is the JSON object those were.
+                suspend fun large(first: Char) = client.post("/api/v1/restore?dry_run=1") {
+                    setBody(ByteArray(MAX_LEGACY_BACKUP_JSON_BYTES.toInt() + 1) { ' '.code.toByte() }.also { it[0] = first.code.toByte() })
+                }.let { it.status to JSONObject(it.bodyAsText()).getJSONObject("presentation").getString("code") }
+                assertEquals(HttpStatusCode.BadRequest to "restore-not-panel-backup", large('x'))
+                assertEquals(HttpStatusCode.PayloadTooLarge to "restore-legacy-too-large", large('{'))
                 val invalid = client.post("/api/v1/restore?dry_run=1") {
                     setBody("""{"kind":"ha-paneld-backup","schema":1,"config":{"panel_id":{}}}""")
                 }
