@@ -7,9 +7,12 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.WakeWordBackup
@@ -29,7 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 import sun.misc.Unsafe
 
-/** What a restore answers when the disk fills part-way. */
+/** A restore on a panel that is short of storage: what admits it, and what it answers when the disk fills part-way. */
 class RestoreStorageFullTest {
     @Test fun aFullDiskAtAnyStepBeforeTheRestoreAppliesIsAnsweredAsStorage() {
         val plain = archive()
@@ -68,14 +71,34 @@ class RestoreStorageFullTest {
         }
     }
 
+    @Test fun aSmallBackupIsAdmittedByItsDeclaredSizeWhenLittleIsFree() {
+        val bundle = archive()
+        val (status, body) = restore(bundle, freeBytes = 64L * 1024L * 1024L)
+        assertEquals(body, HttpStatusCode.OK, status)
+    }
+
+    @Test fun aDeclaredSizeIsAdmittedOnlyWithRoomForItsCopiesAndTheLargestExtraction() {
+        val bundle = archive()
+        val needed = 3L * bundle.size + CompanionRestore.MAX_AGGREGATE_BYTES
+        assertEquals(HttpStatusCode.OK, restore(bundle, freeBytes = needed).first)
+        assertEquals(HttpStatusCode.InsufficientStorage, restore(bundle, freeBytes = needed - 1L).first)
+    }
+
+    @Test fun aBodyWithoutADeclaredSizeKeepsTheFixedReserve() {
+        assertEquals(HttpStatusCode.InsufficientStorage, restore(archive(), freeBytes = 64L * 1024L * 1024L, declared = false).first)
+        assertEquals(HttpStatusCode.OK, restore(archive(), freeBytes = 80L * 1024L * 1024L, declared = false).first)
+    }
+
     /** Post [bundle] as a preview, which stages everything an apply does, and prove the panel is as it was. */
     private fun restore(
         bundle: ByteArray,
         passphrase: String = PASSPHRASE,
+        freeBytes: Long = Long.MAX_VALUE,
+        declared: Boolean = true,
         openStaging: (File) -> OutputStream = { it.outputStream() },
     ): Pair<HttpStatusCode, String> = PaneldServerHttpFixture().use { fixture ->
         fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-        val cache = object : File(fixture.directory.path) { override fun getUsableSpace() = Long.MAX_VALUE }
+        val cache = object : File(fixture.directory.path) { override fun getUsableSpace() = freeBytes }
         val before = cache.list().orEmpty().toSortedSet()
         val scope = CoroutineScope(SupervisorJob())
         val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").run {
@@ -100,7 +123,9 @@ class RestoreStorageFullTest {
                 application { routing { post("/api/v1/restore") { route.handle(call.op()) } } }
                 val response = client.post("/api/v1/restore?dry_run=1") {
                     header("X-Backup-Passphrase", passphrase)
-                    setBody(bundle)
+                    setBody(if (declared) bundle else object : OutgoingContent.WriteChannelContent() {
+                        override suspend fun writeTo(channel: ByteWriteChannel) { channel.writeFully(bundle) }
+                    })
                 }
                 answer = response.status to response.bodyAsText()
             }

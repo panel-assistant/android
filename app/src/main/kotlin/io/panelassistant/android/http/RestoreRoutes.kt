@@ -90,8 +90,8 @@ internal class RestoreRoutes(
         var retainedCompanionPlan: CompanionRestore.Plan? = null
         try {
             val receivedFile = File.createTempFile("panel-restore-", ".upload", cacheDir).also(restoreFiles::add)
-            val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace)
             val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
+            val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace, sizeDeclared = declaredBytes != null)
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
                 return refuseForStorage(call)
             }
