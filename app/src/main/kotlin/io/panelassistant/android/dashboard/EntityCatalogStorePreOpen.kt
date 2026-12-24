@@ -408,9 +408,9 @@ internal object EntityCatalogStorePreOpen {
     }
 
     /**
-     * Makes the rows of a damaged database the newest vault generation, which fills the new database. False when one of
-     * them cannot be used, or when they name no Home Assistant and the vault already holds something better. Throws
-     * when the storage refuses the copy, because a database created now would be filled with older settings.
+     * Makes the rows of a damaged database the newest vault generation, which fills the new database. A row whose value
+     * does not parse is left out, because it would stop the panel from reading its whole group. False when nothing is
+     * left, or when the rows name no Home Assistant and the vault already holds something better. Throws when the storage refuses the copy, because a database created now would be filled with older settings.
      */
     internal fun saveDamagedSettings(
         filesDir: File,
@@ -418,8 +418,10 @@ internal object EntityCatalogStorePreOpen {
         now: Long,
         files: DurableFiles = DeviceFiles,
     ): Boolean {
-        if (rows.any { runCatching { decodeStateValue(it.type, it.valueText) }.isFailure }) return false
-        val lasting = rows.filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
+        val lasting = rows.filter {
+            StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT &&
+                runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess
+        }
         val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
         val newest = ConfigVault.newestValid(vaultDir)
         val connected = lasting.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }

@@ -114,6 +114,29 @@ class DamagedDatabaseFilesTest {
         assertEquals(keptAs(1, ".saved") + NEW, contents(directory))
     }
 
+    @Test fun `on a full disk a set gives its space to the new database once its settings are copied`() {
+        lay(DAMAGED)
+        val emptied = mapOf("$NAME.damaged-1.saved" to "") + VAULTED
+        assertEquals(PrimaryDatabaseObservation.Missing, start(directory, freeSpace = { 0 }).primary)
+        assertEquals(emptied, contents(directory))
+        assertEquals(PrimaryDatabaseObservation.Missing, start(directory, freeSpace = { 0 }).primary)
+        assertEquals(emptied, contents(directory))
+
+        PowerCut(prepare = { lay(DAMAGED, it) }) { root, files -> start(root, files, freeSpace = { 0 }) }.afterEveryStep { next ->
+            val left = contents(next.root)
+            assertTrue(DAMAGED.values.all { it in left.values } || left[VAULT] == VAULTED.values.single())
+            start(next.root, freeSpace = { 0 })
+            assertEquals(emptied, contents(next.root))
+        }
+    }
+
+    @Test fun `a set whose settings were not copied keeps its bytes on a full disk`() {
+        val unusable = DAMAGED + (NAME to "corrupt unusable")
+        lay(unusable)
+        start(directory, freeSpace = { 0 })
+        assertEquals(unusable.values.sorted(), contents(directory).values.sorted())
+    }
+
     @Test fun `a power cut or a refused step while a set is deleted leaves the rest to the next start`() {
         val writer = PowerCut(prepare = { lay(keptAs(1, ".saved") + NEW, it) }) { root, files -> start(root, files) }
         val finishes = { root: File ->
@@ -166,6 +189,7 @@ class DamagedDatabaseFilesTest {
         root: File,
         files: DurableFiles = DeviceFiles,
         checkpoint: (File) -> Boolean = { true },
+        freeSpace: (File) -> Long = { Long.MAX_VALUE },
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
@@ -174,7 +198,7 @@ class DamagedDatabaseFilesTest {
             if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
             "unusable" !in content
         }
-        return DamagedDatabaseFiles(target, saveSettings, checkpoint, files, report).observeKeepingDamage {
+        return DamagedDatabaseFiles(target, saveSettings, checkpoint, files, freeSpace, report).observeKeepingDamage {
             observeDatabaseCompatibility(target) { file ->
                 val content = file.readText()
                 DatabaseFileInspection(14, content == "healthy", reportedCorrupt = content.startsWith("corrupt"))

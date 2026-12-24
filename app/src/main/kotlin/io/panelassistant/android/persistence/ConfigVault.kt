@@ -26,6 +26,7 @@ import java.security.MessageDigest
 object ConfigVault {
     const val VAULT_DIRECTORY = "config-vault"
     const val DEFAULT_GENERATIONS = 50
+    private const val GENERATIONS_WHEN_FULL = 3
 
     private const val FORMAT = "hapaneld-config-vault/1"
     private const val HASH_PREFIX = "sha256:"
@@ -58,7 +59,12 @@ object ConfigVault {
             // A restore takes the newest name, and a panel's clock can start years behind.
             val newest = generations(vaultDir).firstOrNull()?.let(::stamp) ?: 0L
             val file = File(vaultDir, "config-${maxOf(atMillis, newest + 1)}.vault")
-            files.replace(file, encode(export).toByteArray(Charsets.UTF_8))
+            val body = encode(export).toByteArray(Charsets.UTF_8)
+            runCatching { files.replace(file, body) }.getOrElse {
+                // The storage may be full, and these copies are the only space this file can give back.
+                prune(vaultDir, GENERATIONS_WHEN_FULL, files)
+                files.replace(file, body)
+            }
             prune(vaultDir, keep, files)
             file
         }.getOrNull()

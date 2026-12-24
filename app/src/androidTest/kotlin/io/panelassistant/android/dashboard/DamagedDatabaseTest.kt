@@ -262,6 +262,20 @@ class DamagedDatabaseTest {
         assertFalse(database.exists())
     }
 
+    /** Only damage that a start put aside explains a missing database, and never while Guard may be working on it. */
+    @Test fun aMissingDatabaseBesideASnapshotIsRefusedEvenWithASettingsVault() {
+        configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        snapshotFromTheLastUpgrade()
+        removeMainFiles()
+        assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+
+        File(database.path + ".damaged-1.saved").writeText("put aside")
+        val session = File(context.noBackupFilesDir, "guard-db-prepared-arm.v1").apply { writeText("a session in progress") }
+        assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+        assertTrue(session.delete())
+        assertEquals(Start("fresh", SETTINGS), startApp())
+    }
+
     @Test fun aMissingDatabaseBesideItsLogIsRefusedAtEveryStartAndTheLogIsKept() {
         configuredPanelWithThreeSavesInTheLog()
         assertTrue(database.delete())

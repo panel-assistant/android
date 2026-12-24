@@ -29,11 +29,10 @@ class DamagedSettingsTest {
     }
 
     /** One value that does not parse stops the panel from reading its whole group. */
-    @Test fun `a value that cannot be used refuses all of them`() {
+    @Test fun `a value that cannot be used costs only that setting`() {
         vault(older)
-        assertFalse(save(listOf(url, row("config", "volume", "7\u0000", "int"))))
-        assertFalse(save(listOf(url, row("config", "volume", "7", "inu"))))
-        assertEquals(listOf(older), vaulted())
+        assertTrue(save(listOf(url, row("config", "volume", "7\u0000", "int"), row("wifi-stability", "outages", "7", "inu"))))
+        assertEquals(listOf(url), vaulted())
     }
 
     /** A panel damaged again before it was set up must not hide the settings it had. */

@@ -28,6 +28,7 @@ internal class DamagedDatabaseFiles(
     /** Puts the whole of the new database on storage. */
     private val checkpoint: (File) -> Boolean,
     private val files: DurableFiles = DeviceFiles,
+    private val freeSpace: (File) -> Long = { it.usableSpace },
     private val report: (Throwable) -> Unit = {},
 ) {
     private val directory = checkNotNull(target.absoluteFile.parentFile)
@@ -52,6 +53,7 @@ internal class DamagedDatabaseFiles(
         if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt(::copySettings))) {
             return found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
         }
+        if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoom)
         if (found.primary is PrimaryDatabaseObservation.Readable) attempt(::retireSet)
         return found
     }
@@ -88,6 +90,18 @@ internal class DamagedDatabaseFiles(
         rename(set.file, File(set.file.path + SAVED))
         files.syncDirectory(directory)
         Log.w(TAG, "copied the settings out of ${set.file.name}")
+    }
+
+    /**
+     * On a full disk the set holds the space the new database needs, and its settings are on storage already. The main
+     * file stays, empty: it still says what a start without a database is missing.
+     */
+    private fun makeRoom() {
+        val saved = newestSet()?.takeIf { it.rest == SAVED } ?: return
+        if (freeSpace(directory) >= NEW_DATABASE_BYTES) return
+        files.writeAndSync(saved.file, ByteArray(0))
+        delete(kept().filter { it.number == saved.number && it.rest.startsWith("-") })
+        Log.w(TAG, "emptied ${saved.file.name} to make room for a new database")
     }
 
     /** Whatever an older set held was copied, or found unreadable, before the newer database was created. */
@@ -135,6 +149,9 @@ internal class DamagedDatabaseFiles(
         const val MOVING = ".moving"
         const val SAVED = ".saved"
         const val UNREAD = ".unread"
+
+        /** Ample for a new database with its log; both take well under 2 MiB. */
+        const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
         val LOG_SUFFIXES = listOf("-wal", "-shm", "-journal")
     }
 }

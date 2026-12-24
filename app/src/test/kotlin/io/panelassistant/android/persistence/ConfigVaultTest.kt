@@ -2,7 +2,10 @@ package io.panelassistant.android.persistence
 
 import io.panelassistant.android.testsupport.Interruption
 import io.panelassistant.android.testsupport.PowerCut
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -103,6 +106,19 @@ class ConfigVaultTest {
         ConfigVault.write(dir, export("ha_url" to "before the power cut"), 1_800_000_000_000)
         ConfigVault.write(dir, export("ha_url" to "after it"), 1_000)
         assertEquals("after it", ConfigVault.newestValid(dir)?.rows?.single()?.valueText)
+    }
+
+    /** The panel cannot start until its settings are copied, so old copies give way to the new one. */
+    @Test fun aFullDiskGivesUpOldGenerationsForTheNewOne() {
+        repeat(10) { ConfigVault.write(dir, export("ha_url" to "v$it"), it + 1L) }
+        val full = object : DurableFiles by DeviceFiles {
+            override fun writeAndSync(file: File, bytes: ByteArray) {
+                if (ConfigVault.generations(dir).size > 3) throw IOException("No space left on device")
+                DeviceFiles.writeAndSync(file, bytes)
+            }
+        }
+        assertNotNull(ConfigVault.write(dir, export("ha_url" to "new"), 100, files = full))
+        assertEquals(listOf("config-10.vault", "config-100.vault", "config-8.vault", "config-9.vault"), dir.list()!!.sorted())
     }
 
     @Test fun aPowerCutOrARefusedStepLeavesTheOldGenerationOrTheNewOne() {
