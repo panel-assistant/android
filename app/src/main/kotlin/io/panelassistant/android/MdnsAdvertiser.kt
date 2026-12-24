@@ -728,6 +728,11 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             "reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue,
         ),
     )
+    // A restart also stops the advertisement for a moment; the recovery is what the owner should read.
+    health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
+        "status-mdns-recovering",
+        mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
+    )
     !health.advertising -> InstallPresentation("status-mdns-not-running")
     health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
         InstallPresentation.create(
@@ -735,10 +740,6 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
         )
     }
-    health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
-        "status-mdns-recovering",
-        mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
-    )
     else -> null
 }
 
@@ -747,17 +748,21 @@ internal fun mdnsHealthWarning(health: MdnsHealth): String? = when {
     // Before DHCP there is nothing useful to advertise; the network cards already explain that state.
     health.lanIp == null -> null
     health.liveness.state == MdnsLivenessState.EXHAUSTED ->
-        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
-            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
-            "Reconnect the panel to the network or restart Panel Assistant."
-    !health.advertising ->
-        "⚠ <b>Panel discovery (mDNS) is not running</b> — this panel will not appear in other panels' " +
-            "switcher menus or Home Assistant discovery. Reconnect the panel to the network or restart Panel Assistant."
-    health.boundIp != health.lanIp ->
-        "⚠ <b>Panel discovery (mDNS) has a stale address</b> (${health.boundIp}, now ${health.lanIp}) — " +
-            "other panels cannot reach this one from their switcher until it rebinds."
+        "<b>Panel discovery stopped working</b> — ${health.liveness.recoveryAttempts} automatic " +
+            (if (health.liveness.recoveryAttempts == 1) "restart" else "restarts") + " did not help, so Home " +
+            "Assistant may not find this panel. The dashboard is not affected. Restart the panel. " +
+            "(${health.liveness.lastReason ?: "no response"})"
     health.liveness.state == MdnsLivenessState.RECOVERING ->
-        "⚠ <b>Panel discovery (mDNS) is recovering</b> — ${health.liveness.lastReason ?: "no response"}."
+        "<b>Panel discovery is restarting</b> — it stopped working, so Home Assistant may not find this panel for " +
+            "now. The dashboard is not affected. The panel keeps trying; run the health audit again in 20 minutes " +
+            "to check. (${health.liveness.lastReason ?: "no response"})"
+    !health.advertising ->
+        "<b>Panel discovery is off</b> — Home Assistant may not find this panel. The dashboard is not affected. " +
+            "Run the health audit again in a minute. If this message is still there, restart the panel."
+    health.boundIp != health.lanIp ->
+        "<b>Panel discovery may use an old address</b> — it announces ${health.boundIp}, but this panel now reports " +
+            "${health.lanIp}, so Home Assistant may not find it. Run the health audit again in a minute. If this " +
+            "message is still there, restart the panel."
     else -> null
 }
 
