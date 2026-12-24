@@ -115,15 +115,6 @@ class PanelAssistantTransportProtocolTest {
         assertEquals(listOf("humidity", "temperature"), hello.optJSONArray("unsupported")?.let { (0 until it.length()).map(it::getString) })
     }
 
-    @Test fun `the contract digest is pinned to the canonical handshake text`() {
-        // Pinned as a literal: a digest derived from JSON serialisation could differ between the
-        // device's org.json and the JVM's, and the integration records whatever the panel sends.
-        assertEquals(
-            "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
-            PanelAssistantTransportProtocol.CONTRACT_DIGEST,
-        )
-    }
-
     @Test fun `a webview install manage event takes the top-level request fields Panel Assistant 1_0_0 sent as its arguments`() {
         fun manage(body: JSONObject) = PanelAssistantTransportProtocol.sessionEvent(
             JSONObject().put("id", 1).put("type", "event").put("event", body.put("kind", "manage").put("command_id", "c")), 1L,

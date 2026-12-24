@@ -384,7 +384,7 @@ internal class PanelAssistantFilterReporter(
     }
 
     private fun reportFrame(id: Long, token: String, scope: Scope) =
-        JSONObject().put("id", id).put("type", "panel_assistant/filter_report")
+        JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_FILTER_REPORT)
             .put("session", token).put("dashboard", scope.dashboard).put("view", scope.view)
             .put("applied", scope.applied.json()).put("complete", false)
 

@@ -146,8 +146,10 @@ class ConnectionMessagesTest {
         for ((name, message) in sent) {
             assertEquals("$name; the app sends $message", plain(expected.getJSONObject(name)), plain(JSONObject(message)))
         }
-        // Every command this build can send has a sample, so a new one cannot be added to the app alone.
+        // Every command this build can send is in the list its contract digest covers and has a sample, so a new one
+        // cannot be added to the app alone.
         val commands = sourceCommands()
+        assertEquals("COMMANDS", commands.toList(), PanelAssistantTransportProtocol.COMMANDS.sorted())
         assertEquals(commands, sent.values.map { JSONObject(it).getString("type") }.filter { it in commands || it.startsWith("panel_assistant/") }.toSortedSet())
     }
 
@@ -661,7 +663,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "e426441f87ab5734aba4f4657cd9a36b09ed1f2002c1829b942a4369be0294ed"
+        const val SHA256 = "5b588d24b8d32287dde05721416e406b2c42a85446fa7d1c9370148fe2a0cd4f"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)
