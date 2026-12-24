@@ -316,7 +316,7 @@ internal class DashboardLoader(
                 return
             }
             bridge.disconnected(session)
-            pacer.onDisconnected(wasConnected, event.wireValue)
+            pacer.onDisconnected(wasConnected, event)
         }
     }
 
