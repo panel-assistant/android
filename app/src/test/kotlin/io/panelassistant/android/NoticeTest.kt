@@ -64,8 +64,14 @@ class NoticeTest {
                 assertTrue("$backdropDark $role: ${contrast(colour, c.surface)}", contrast(colour, c.surface) >= 4.5)
             }
             assertTrue("$backdropDark primary label: ${contrast(c.surface, c.accent)}", contrast(c.surface, c.accent) >= 4.5)
-            val caption = blend(c.muted, c.surface, Notice.CAPTION_ALPHA)
-            assertTrue("$backdropDark build caption: ${contrast(caption, c.surface)}", contrast(caption, c.surface) >= 4.5)
+            // The overlay card is see-through, so what the dashboard shows behind it counts too.
+            listOf(0xFFFFFFFF.toInt(), 0xFF000000.toInt()).forEach { behind ->
+                val card = blend(c.surface, behind, NOTICE_OVERLAY_ALPHA)
+                val caption = contrast(blend(c.muted, card, Notice.CAPTION_ALPHA), card)
+                assertTrue("$backdropDark build caption: $caption", caption >= 4.5)
+                val pressed = contrast(c.surface, blend(c.accent, card, Notice.PRESSED_ALPHA))
+                assertTrue("$backdropDark pressed primary label: $pressed", pressed >= 4.5)
+            }
         }
     }
 

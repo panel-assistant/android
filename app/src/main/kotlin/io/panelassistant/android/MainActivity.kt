@@ -140,6 +140,8 @@ class MainActivity : AppCompatActivity() {
         hintView?.visibility = if (stage == null || identity) View.GONE else View.VISIBLE
         signInRow?.visibility = if (!complete && next == "ha_credentials") View.VISIBLE else View.GONE
         configButton?.text = configButtonLabel(configButtonCompact, complete)
+        // The description was there from the start, so it is news only once a stage has been read out.
+        statusSurface?.notice?.let { if (stage != null || it.announced != null) it.announce() }
     }
     // --------------------------------------------------------------------------------------------------
 
@@ -480,8 +482,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Rebuild the standing screen in place: after a theme change, or when the QR's address or path moved. */
     private fun rebuildIntro() {
+        val said = statusSurface?.notice?.announced
         statusSurface = null
         val refreshed = buildUi()
+        statusSurface?.notice?.announced = said
         setContentView(refreshed)
         presentedIntro = refreshed
         // The rebuilt views are blank until the next poll, and the poll returns early while the

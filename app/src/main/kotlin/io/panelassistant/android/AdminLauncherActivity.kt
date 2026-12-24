@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import io.panelassistant.android.bluetooth.PanelBluetoothProxy
 import io.panelassistant.android.control.MetaPortalSupport
 import io.panelassistant.android.control.PortalSettingsIntents
@@ -147,7 +148,7 @@ class AdminLauncherActivity : AppCompatActivity() {
                 bottomMargin = dp(10)
             },
         )
-        root.addView(text(getString(R.string.panel_admin), 20f, body, bold = true, padBottom = 2))
+        root.addView(heading(getString(R.string.panel_admin), 20f, body, padBottom = 2))
         root.addView(text(
             getString(R.string.panel_admin_summary),
             12.5f, subtle, padBottom = 14,
@@ -156,7 +157,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         // Admin shortcuts — the things you open a drawer to reach but that aren't ordinary app icons.
         root.addView(grid(adminTiles(dashboardTarget, config, isPortal)))
 
-        root.addView(text(getString(R.string.apps), 14f, subtle, bold = true, padTop = 18, padBottom = 8))
+        root.addView(heading(getString(R.string.apps), 14f, subtle, padTop = 18, padBottom = 8))
         val apps = installedApps(dashboardTarget)
         if (apps.isEmpty()) {
             root.addView(text(getString(R.string.no_launchable_apps), 13f, subtle))
@@ -328,6 +329,10 @@ class AdminLauncherActivity : AppCompatActivity() {
             isLaunchable = { packageManager.getLaunchIntentForPackage(it) != null },
         )
     }
+
+    private fun heading(s: String, size: Float, color: String, padTop: Int = 0, padBottom: Int = 0): TextView =
+        text(s, size, color, bold = true, padTop = padTop, padBottom = padBottom)
+            .also { ViewCompat.setAccessibilityHeading(it, true) }
 
     private fun text(
         s: String, size: Float, color: String,
