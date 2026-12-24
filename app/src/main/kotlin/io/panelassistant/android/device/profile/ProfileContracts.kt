@@ -391,11 +391,10 @@ data class ProfileDriverDescriptor(
 data class ProfileFieldDescriptor(
     val path: String,
     val type: String,
+    /** The field's own block is refused without it; the block itself may be optional. */
     val required: Boolean = false,
     val enumValues: List<String> = emptyList(),
     val description: String,
-    /** Refused when its own block is present without it; [required] covers the whole document. */
-    val requiredInBlock: Boolean = required,
     val limits: ProfileFieldLimits = ProfileFieldLimits(),
 )
 

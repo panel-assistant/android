@@ -180,7 +180,7 @@ class ProfileBacklightTransferTest {
         for (light in listOf("backlight", "led", "button_backlight")) {
             for (key in listOf("gamma", "points", "floor")) assertFalse("$light.$key", fields.getValue("hardware.$light.$key").required)
         }
-        assertFalse(fields.getValue("hardware.backlight.transfer").required)
+        assertTrue(fields.getValue("hardware.backlight.transfer").required)
         assertFalse(fields.getValue("hardware.backlight.route").required)
     }
 }
