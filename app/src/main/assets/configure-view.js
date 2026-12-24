@@ -107,13 +107,38 @@
   function filterTerms() {
     return cfg.filterText.toLowerCase().split(/\s+/).filter(Boolean);
   }
-  // A deep link to a setting the current view hides reveals that setting's card first.
+  // Rows that are not settings of their own, by the setting whose row they are drawn under.
+  var HASH_ROW_FIELDS = { "ha-oauth": "ha_url", zigbee_join: "zigbee_router" };
+  // A deep link to a setting the current view or filter hides brings that setting back first. The stored view can
+  // arrive during the jump (the sidebar's relay), so this applies until the jump has settled.
   function revealHashTarget() {
-    if (cfg.hashJumpUntil !== 0 || !location.hash || location.hash.indexOf("#cfg-") !== 0) return;
+    if (!location.hash || location.hash.indexOf("#cfg-") !== 0 || (cfg.hashJumpUntil !== 0 && Date.now() > cfg.hashJumpUntil)) return;
     var key = location.hash.slice(5);
+    key = HASH_ROW_FIELDS[key] || key;
     var field = cfg.schema.find(function (f) { return f.key === key; });
-    if (field && advancedField(field) && !cfg.advanced) cfg.revealedGroups[cfg.presentationGroup(field)] = true;
+    if (!field || !field.available) return;
+    cfg.linkedKey = key;
+    if (!fieldMatchesFilter(field, filterTerms())) {
+      cfg.filterText = "";
+      var filter = document.getElementById("cfg-filter");
+      if (filter) filter.value = "";
+    }
+    if (advancedField(field) && !cfg.advanced) cfg.revealedGroups[cfg.presentationGroup(field)] = true;
   }
+
+  // A link followed on this page. The browser's own jump goes to the top of the window, or nowhere while the view
+  // hides the row, so jump as a fresh page would.
+  function jumpToHash() {
+    if (!cfg.schema.length || location.hash.indexOf("#cfg-") !== 0) return;
+    cfg.hashJumpUntil = 0;
+    cfg.render();
+  }
+  if (window.addEventListener) window.addEventListener("hashchange", jumpToHash);
+  // A link to the hash already in the address fires no hashchange.
+  if (document.addEventListener) document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[href]");
+    if (link && !event.defaultPrevented && link.hash && link.href === location.href) setTimeout(jumpToHash, 0);
+  });
 
   function focusHash() {
     if (cfg.hashJumpUntil < 0 || !location.hash) return;
@@ -121,7 +146,7 @@
     if (!target) return;
     var firstJump = !cfg.hashJumpUntil;
     if (firstJump) {
-      cfg.hashJumpUntil = Date.now() + 1400;
+      cfg.hashJumpUntil = Date.now() + 10000; // long enough for a slow panel's replies, each of which redraws
       target.classList.add("flash");
     } else if (Date.now() > cfg.hashJumpUntil) {
       cfg.hashJumpUntil = -1;
@@ -133,7 +158,9 @@
     // bounded release then keeps the target where the jump put it.
     var root = document.getElementById("cfg-groups");
     root.classList.add("config-viewport-anchored");
-    target.scrollIntoView({ block: "center" });
+    // Centred, unless it is too tall for that to keep its top below the header.
+    var margin = parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0;
+    target.scrollIntoView({ block: target.offsetHeight + margin > window.innerHeight ? "start" : "center" });
     // Start the visible highlight's lifetime after the cold layout above it has
     // been resolved. That synchronous work can otherwise consume most of it.
     if (firstJump) setTimeout(function () { target.classList.remove("flash"); }, 1800);
@@ -201,7 +228,8 @@
     // Keep exact layout until the bounded release, but never let its final scroll correction compete
     // with navigation the user has started since the render.
     if (configExactLayoutReleaseTimer) configExactLayoutCompensationCancelled = true;
-    if (cfg.hashJumpUntil > 0) cfg.hashJumpUntil = -1;
+    // A target that never appeared leaves its jump waiting; the user's own move ends that too.
+    if (cfg.hashJumpUntil >= 0 && cfg.schema.length) cfg.hashJumpUntil = -1;
   }
   if (document.addEventListener) {
     ["pointerdown", "touchstart", "wheel", "keydown"].forEach(function (type) {
@@ -251,6 +279,7 @@
   cfg.fieldMatchesFilter = fieldMatchesFilter;
   cfg.filterTerms = filterTerms;
   cfg.revealHashTarget = revealHashTarget;
+  cfg.jumpToHash = jumpToHash;
   cfg.focusHash = focusHash;
   cfg.configViewportAnchor = configViewportAnchor;
   cfg.restoreConfigViewportAnchor = restoreConfigViewportAnchor;

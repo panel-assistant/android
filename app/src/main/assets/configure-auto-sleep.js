@@ -246,7 +246,8 @@
     var link = cfg.el("a", { href: "#cfg-proximity-learning", class: "pbtn", text: cfg.i18nText("configure.auto_sleep.setup_proximity", "Set up proximity on panel") });
     link.addEventListener("click", function (ev) {
       ev.preventDefault();
-      location.hash = "cfg-proximity-learning";
+      if (location.hash === "#cfg-proximity-learning") cfg.jumpToHash();
+      else location.hash = "cfg-proximity-learning";
     });
     return link;
   }

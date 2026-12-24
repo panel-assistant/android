@@ -929,16 +929,6 @@
     });
   });
 
-  // Server-rendered Install cards support the same scroll-and-flash deep links as Configure fields.
-  if (typeof location !== 'undefined' && location.hash) {
-    var target = document.getElementById(location.hash.slice(1));
-    if (target) setTimeout(function () {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      target.classList.add('flash');
-      setTimeout(function () { target.classList.remove('flash'); }, 1800);
-    }, 0);
-  }
-
   var alignInstallColumns = window.CardColumnAlignment
     ? window.CardColumnAlignment.attach('install-cards')
     : function () {};
@@ -1001,10 +991,46 @@
   document.querySelectorAll('.comprow[data-name]').forEach(function (r) {
     initialVersionLoads.push(loadVersions(r.getAttribute('data-name')));
   });
-  Promise.all([initialPackagesLoad, initialRadioLoad].concat(initialVersionLoads)).then(function (outcomes) {
+  var initialLoads = Promise.all([initialPackagesLoad, initialRadioLoad].concat(initialVersionLoads)).then(function (outcomes) {
     if (!outcomes.every(function (ok) { return ok !== false; })) return;
     installInitialLoadsComplete = true;
     installCardMemoryReady = true;
     scheduleInstallColumnAlignment();
   });
+
+  // A link to a card, from another page or this one, shows that card's heading below the header. Cards above it
+  // are drawn only as the scroll nears them and grow as their reads finish, so keep the card in place until those
+  // are done and the page has settled, or the user moves.
+  var hashPin = null;
+  function releaseHashCard() {
+    if (hashPin) hashPin.disconnect();
+    hashPin = null;
+  }
+  function showHashCard() {
+    var target = location.hash && document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    function place() { target.scrollIntoView({ block: 'start' }); }
+    releaseHashCard();
+    place();
+    target.classList.add('flash');
+    setTimeout(function () { target.classList.remove('flash'); }, 1800);
+    if (typeof ResizeObserver !== 'function') return;
+    var pin = hashPin = new ResizeObserver(place);
+    pin.observe(document.body);
+    Array.prototype.forEach.call(target.parentNode.children, function (card) { pin.observe(card); });
+    initialLoads.then(function () {
+      setTimeout(function () {
+        if (hashPin !== pin) return;
+        place();
+        releaseHashCard();
+      }, 1200);
+    });
+  }
+  if (typeof location !== 'undefined' && window.addEventListener) {
+    showHashCard();
+    window.addEventListener('hashchange', showHashCard);
+    ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, releaseHashCard, { passive: true });
+    });
+  }
 })();
