@@ -269,6 +269,7 @@ enum guard_publish_result {
 
 extern int guard_initialized;
 extern pthread_mutex_t guard_lock;
+extern pthread_mutex_t package_gate;
 extern int guard_owner_fd;
 extern _Atomic int *guard_worker_retirement;
 #ifdef HAPANELD_TEST
@@ -391,9 +392,20 @@ int retirement_regular_exact_at(int dir, const char *name, uint64_t bytes,
 int reconcile_terminal_retirement_mode(int dir, int sync_empty);
 int reconcile_terminal_retirement_at(int dir);
 
-/* Shared Guard package helpers called across Guard translation units. */
+/* Shared Guard package custody, supervisor work, and helper identity helpers (guard_package.c). */
+const char *guard_caller_package(const conn_ctx *ctx);
+int guard_caller_owns_plan(const conn_ctx *ctx, const guard_plan *plan);
 int installed_apk_exact(const char *package, const guard_artifact *artifact);
 int installed_apk_stable_exact(const char *package, const guard_artifact *artifact);
 int force_stop_guard_app(const char *package);
+int complete_capture_locked(int dir, guard_plan *plan, guard_capture *capture);
+int start_capture_locked(int dir, const guard_plan *plan, guard_capture *capture);
+const char *rollback_outcome_for_error(const char *error);
+int guard_app_autonomous_profile(void);
+int finalized_retirement_preflight(int dir, const guard_plan *plan,
+                                   const guard_journal *journal, int uninstalled);
+int app_helper_self_identity(uint64_t *bytes, char sha[65]);
+int seal_app_helper_stage_at(int parent, uint64_t bytes, const char *sha,
+                             uint64_t dev, uint64_t ino);
 
 #endif
