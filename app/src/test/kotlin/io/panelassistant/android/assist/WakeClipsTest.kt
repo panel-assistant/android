@@ -3,6 +3,7 @@ package io.panelassistant.android.assist
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.testsupport.PowerCut
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -566,5 +567,35 @@ class WakeClipsTest {
         const val OWNER = "owner-a"
         const val OTHER = "owner-b"
         const val PATH = "/api/panel_assistant/blob/u4lbZp1y6wVKw3ZQx7_3iA"
+    }
+
+    /** The markers beside the queue as the next start reads them, for the account configured then. */
+    private fun restarted(root: File, account: String) =
+        WakeClips(File(root, "wake-clips"), until = { until }, versionCode = 2930, clock = { now }, configuredOwner = { account })
+
+    @Test fun `a power cut or a full disk while the opt-in changes account leaves one account's opt-in`() {
+        val change = PowerCut(prepare = { restarted(it, OWNER).consentChanged() }) { root, files ->
+            WakeClips(File(root, "wake-clips"), until = { until }, versionCode = 2930, files = files, configuredOwner = { OTHER })
+                .consentChanged()
+        }
+        fun optedIn(root: File) = listOf(OWNER, OTHER).filter { restarted(root, it).status().getLong("until") > 0L }
+        change.afterEveryStep { start ->
+            assertEquals(1, optedIn(start.root).size)
+            if (start.returned != null) assertEquals(listOf(OTHER), optedIn(start.root))
+        }
+        change.whenEveryStepIsRefused { assertEquals(1, optedIn(it.root).size) }
+    }
+
+    @Test fun `a grant Home Assistant withdrew does not come back after a power cut`() {
+        PowerCut(prepare = { restarted(it, OWNER).grant(true, OWNER) }) { root, files ->
+            WakeClips(File(root, "wake-clips"), until = { until }, versionCode = 2930, files = files).grant(false, OWNER)
+        }.afterEveryStep { if (it.returned != null) assertFalse(restarted(it.root, OWNER).isGranted) }
+    }
+
+    @Test fun `a hello that repeats the grant writes nothing`() {
+        val steps = PowerCut(prepare = { restarted(it, OWNER).grant(true, OWNER) }) { root, files ->
+            WakeClips(File(root, "wake-clips"), until = { until }, versionCode = 2930, files = files).grant(true, OWNER)
+        }.steps()
+        assertEquals(emptyList<String>(), steps)
     }
 }
