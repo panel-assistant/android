@@ -261,7 +261,7 @@ class DashboardActivity private constructor(
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
-        override fun onNavigateChosen(path: String) = home.linkFollowed()
+        override fun onNavigateChosen(path: String) = home.linkFollowed(path)
     }, observerFactory = createObserverFactory())
 
     private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
@@ -1768,7 +1768,6 @@ class DashboardActivity private constructor(
         covers.carryTo(container)
         setContentView(container)
         statusScreens.clearRerender()
-        home.pageChosen()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come
         // up looking calm.
