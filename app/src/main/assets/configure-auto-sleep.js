@@ -120,7 +120,7 @@
     var leftArea = autoSleepAreaUnassigned() && !autoSleepAreaMatches(cfg.autoSleepStatus);
     if (!cfg.autoSleepStatus || leftArea) return autoSleepLoadingSummaryModel();
     // With chosen sensors and no Area, status keeps the old Area's name until a sensor next reports.
-    var noArea = cfg.autoSleepPrerequisite.eligible === true && !cfg.autoSleepAssignedAreaName;
+    var noArea = autoSleepAreaAnswer().eligible === true && !cfg.autoSleepAssignedAreaName;
     return autoSleepSummaryModel(noArea ? Object.assign({}, cfg.autoSleepStatus, { area_name: "" }) : cfg.autoSleepStatus);
   }
   function autoSleepUsesHa() { return !autoSleepUsesPanel() && !autoSleepUsesTouch(); }
@@ -164,6 +164,15 @@
     toggle.setAttribute("tabindex", "0");
   }
 
+  // A check that fails says nothing about the Area, so the last answer still decides which Area is shown.
+  function autoSleepAreaAnswer() { return cfg.autoSleepPrerequisite.answer || cfg.autoSleepPrerequisite; }
+
+  function setAutoSleepPrerequisite(next) {
+    var phase = String(next.phase || "").toLowerCase();
+    if (phase !== "assigned" && phase !== "unassigned") next.answer = autoSleepAreaAnswer();
+    cfg.autoSleepPrerequisite = next;
+  }
+
   function loadAutoSleepPrerequisite() {
     if (!autoSleepUsesHa()) { updateAutoSleepPrerequisiteUi(); return; }
     if (!cfg.schema.some(function (field) { return field.key === "auto_sleep" && field.available; })) return;
@@ -183,7 +192,7 @@
       })
       .then(function (body) {
         if (request !== cfg.autoSleepPrerequisiteRequest) return;
-        cfg.autoSleepPrerequisite = body || { eligible: false, phase: "unavailable", area_name: "" };
+        setAutoSleepPrerequisite(body || { eligible: false, phase: "unavailable", area_name: "" });
         var phase = String(cfg.autoSleepPrerequisite.phase || "unavailable").toLowerCase();
         var nextAreaName = cfg.autoSleepPrerequisite.area_name != null ? cfg.autoSleepPrerequisite.area_name : cfg.autoSleepPrerequisite.areaName;
         nextAreaName = phase === "assigned" && cfg.autoSleepPrerequisite.eligible === true ? String(nextAreaName || "").trim() : "";
@@ -234,7 +243,7 @@
       })
       .catch(function () {
         if (request !== cfg.autoSleepPrerequisiteRequest) return;
-        cfg.autoSleepPrerequisite = { eligible: false, phase: "unavailable", area_name: "" };
+        setAutoSleepPrerequisite({ eligible: false, phase: "unavailable", area_name: "" });
       })
       .then(function () {
         if (request !== cfg.autoSleepPrerequisiteRequest) return;
@@ -364,6 +373,8 @@
       if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
       cfg.autoSleepPresenceSourcesSaving = false;
       cfg.autoSleepPresenceSources = null;
+      // Chosen sensors need no Area, so having none no longer rules out live activity.
+      if (ids.length && autoSleepAreaUnassigned()) cfg.autoSleepPrerequisite.answer = { eligible: true, phase: "assigned", area_name: "" };
       invalidateAutoSleepData();
       loadAutoSleepData();
       loadPresenceSources();
@@ -647,7 +658,7 @@
   }
 
   function autoSleepAreaUnassigned() {
-    return autoSleepUsesHa() && String(cfg.autoSleepPrerequisite.phase || "").toLowerCase() === "unassigned";
+    return autoSleepUsesHa() && String(autoSleepAreaAnswer().phase || "").toLowerCase() === "unassigned";
   }
 
   // The panel reports no Area until the sensors of a newly assigned Area, or newly chosen ones, are live.
