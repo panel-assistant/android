@@ -1,6 +1,6 @@
 # Profile editor toolchain
 
-This directory builds the vendored CodeMirror runtime used by the panel Profile editor. Android and Gradle builds consume the committed `app/src/main/assets/vendor/profile-editor/codemirror.js` bundle and do not run npm or download packages.
+This directory builds the CodeMirror runtime behind the profile editor in Panel Assistant's Home Assistant integration, which copies `app/src/main/assets/vendor/profile-editor/` from this repository with its `frontend/sync-widgets.mjs`. The panel app no longer has a profile editor: Gradle leaves the directory out of the APK and never runs npm.
 
 ## Rebuild and verify
 
@@ -11,7 +11,7 @@ cd tools/profile-editor
 npm ci --ignore-scripts --audit=false --fund=false
 npm run build
 npm run check
-npm run sbom
+npm test
 ```
 
-`npm run check` validates direct pins, every lockfile package integrity, the exact runtime package inventory in `NOTICE.txt`, the collected upstream MIT copyright notices in `LICENSE.txt`, a byte-for-byte rebuild of the committed browser bundle, and reproducible generation of its runtime dependency inventory. `npm run sbom` writes that inventory as CycloneDX 1.6 JSON to `build/profile-editor-runtime.cdx.json`; it describes the integrity-locked npm runtime graph used to build the embedded CodeMirror asset and deliberately excludes esbuild and other build-only packages. When dependencies change, review the new lockfile graph and upstream license files before rebuilding and committing `package.json`, `package-lock.json`, `LICENSE.txt`, `NOTICE.txt`, and `codemirror.js` together.
+`npm run check` validates direct pins, every lockfile package integrity, the exact runtime package inventory in `NOTICE.txt`, the collected upstream MIT copyright notices in `LICENSE.txt`, and a byte-for-byte rebuild of the committed browser bundle. When dependencies change, review the new lockfile graph and upstream license files before rebuilding and committing `package.json`, `package-lock.json`, `LICENSE.txt`, `NOTICE.txt`, and `codemirror.js` together.

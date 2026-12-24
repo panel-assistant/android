@@ -24,7 +24,7 @@ private const val NOTIFICATION_IMAGE_PENDING_TRANSLATION = "dashboard.notificati
  */
 internal fun releaseReady(locale: String, key: String, translated: TargetString): Boolean = when (translated.state) {
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
-    TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
+    TranslationState.MACHINE_DRAFT -> locale in EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
         key == NO_AREA_PENDING_TRANSLATION ||
         key == NOTIFICATION_IMAGE_PENDING_TRANSLATION ||
@@ -194,7 +194,7 @@ class ReleaseReadinessContractTest {
     )
 
     private fun failures(load: (String) -> String): List<String> = targets.flatMap { locale ->
-        val target = TargetCatalogue.parse(load(locale), source)
+        val target = TargetCatalogue.parse(load(locale))
         slices.flatMap { (slice, owns) ->
             source.strings.filterKeys(owns).mapNotNull { (key, english) ->
                 val translated = target.strings[key]
@@ -232,7 +232,7 @@ class ReleaseReadinessContractTest {
     }
 
     @Test fun `a Setup key set back to machine draft outside early access fails the rule`() {
-        val locale = targets.first { it !in AppLocale.EARLY_ACCESS_LOCALES }
+        val locale = targets.first { it !in EARLY_ACCESS_LOCALES }
         val json = JSONObject(shipped(locale))
         val records = json.getJSONObject("strings")
         val key = source.strings.keys.first { it.startsWith("setup.") && records.getJSONObject(it).getString("state") != "english-fallback" }

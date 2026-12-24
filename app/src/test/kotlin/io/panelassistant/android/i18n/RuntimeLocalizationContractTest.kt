@@ -55,7 +55,7 @@ class RuntimeLocalizationContractTest {
     }
 
     @Test fun `Italian and French power safety use the established risk terminology`() {
-        val italian = TargetCatalogue.parse(File(assets, "i18n/it.json").readText(), source)
+        val italian = TargetCatalogue.parse(File(assets, "i18n/it.json").readText())
         val italianKeys = setOf(
             "runtime.power_safety.level.at_risk",
             "runtime.power_safety.level.caution",
@@ -77,7 +77,7 @@ class RuntimeLocalizationContractTest {
             assertTrue("$key must not revert to energy terminology", !Regex("energi", RegexOption.IGNORE_CASE).containsMatchIn(text))
         }
 
-        val french = TargetCatalogue.parse(File(assets, "i18n/fr.json").readText(), source)
+        val french = TargetCatalogue.parse(File(assets, "i18n/fr.json").readText())
         assertEquals(
             "Gestion de l’alimentation du panneau : à risque",
             checkNotNull(french.strings["runtime.power_safety.level.at_risk"]).text,

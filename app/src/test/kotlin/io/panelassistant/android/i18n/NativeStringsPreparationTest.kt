@@ -19,38 +19,8 @@ import org.junit.Test
  * 2026-10-06).
  */
 class NativeStringsPreparationTest {
-    private val english = """{
-      "schema":1,
-      "locale":"en",
-      "sourceRevision":"e7c01506e9519d51b57fcf0e2b0b969a1ce44a6e",
-      "strings":{
-        "shell.microphone_muted":{
-          "text":"Microphone muted",
-          "sourceHash":"${sourceHash("Microphone muted")}",
-          "surface":"shell",
-          "context":"Chip shown while the hardware mute is on",
-          "risk":"ordinary",
-          "siblings":[],
-          "placeholders":[],
-          "frozen":[],
-          "softMaxChars":30,
-          "hardMaxChars":40
-        }
-      }
-    }""".trimIndent()
-
-    private val german = """{
-      "schema":1,
-      "locale":"de",
-      "sourceRevision":"e7c01506e9519d51b57fcf0e2b0b969a1ce44a6e",
-      "strings":{
-        "shell.microphone_muted":{
-          "text":"Mikrofon stumm",
-          "sourceHash":"${sourceHash("Microphone muted")}",
-          "state":"machine-cross-checked"
-        }
-      }
-    }""".trimIndent()
+    private val english = """{"shell.microphone_muted":"Microphone muted"}"""
+    private val german = """{"shell.microphone_muted":"Mikrofon stumm"}"""
 
     @Test fun `the catalogue parse runs off the launching thread, which stays free while it reads`() {
         runBlocking {

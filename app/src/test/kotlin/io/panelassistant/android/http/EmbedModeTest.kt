@@ -1,7 +1,6 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.i18n.CatalogueLoader
-import io.panelassistant.android.i18n.sourceHash
 import io.ktor.http.HttpHeaders
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,19 +77,7 @@ class EmbedModeTest {
 
     private fun strings(array: JSONArray): List<String> = (0 until array.length()).map(array::getString)
 
-    private fun catalogueLoader(): CatalogueLoader {
-        val revision = "a".repeat(40)
-        val english = "Label"
-        return CatalogueLoader { path ->
-            val locale = path.removePrefix("i18n/").removeSuffix(".json")
-            if (locale == "en") {
-                """{"schema":1,"locale":"en","sourceRevision":"$revision","strings":{"settings.example.label":{
-                  "text":"$english","sourceHash":"${sourceHash(english)}","surface":"settings","context":"Label",
-                  "risk":"ordinary","siblings":[],"placeholders":[],"frozen":[],"softMaxChars":40,"hardMaxChars":80}}}"""
-            } else {
-                """{"schema":1,"locale":"$locale","sourceRevision":"$revision","strings":{"settings.example.label":{
-                  "text":"$locale","sourceHash":"${sourceHash(english)}","state":"machine-cross-checked"}}}"""
-            }
-        }
+    private fun catalogueLoader() = CatalogueLoader { path ->
+        """{"settings.example.label":"${path.removePrefix("i18n/").removeSuffix(".json")}"}"""
     }
 }

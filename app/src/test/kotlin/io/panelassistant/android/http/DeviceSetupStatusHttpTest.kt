@@ -15,13 +15,12 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.sensors.HaApiSessionProvider
-import io.panelassistant.android.testsupport.TestSources
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -74,8 +73,7 @@ class DeviceSetupStatusHttpTest {
     }
 
     @Test fun `diagnostics env line and vendor check reflect device admin state and profile need`() {
-        // Source-text reason: diagnostics consumes the shipped catalogue as mounted status does.
-        val catalogue = CatalogueLoader { TestSources.asset(it).readText() }
+        val catalogue = packagedCatalogues()
         val english = catalogue.strings(AppLocale.ENGLISH)
         PaneldServerHttpFixture().use { fixture ->
             fixture.platformPackages = packages(stargateInstalled = false)

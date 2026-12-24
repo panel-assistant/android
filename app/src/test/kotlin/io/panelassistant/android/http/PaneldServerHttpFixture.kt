@@ -17,6 +17,7 @@ import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.guardDbAppStaging
 import io.ktor.server.application.Application
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
@@ -198,7 +199,7 @@ internal class PaneldServerHttpFixture(
         field("onInstallComponent", installComponent)
         field("haOAuth", HaOAuthRuntime(
             config,
-            { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
+            { packagedCatalogues() },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
             { _, _, _, _ -> error("Unexpected OAuth commit") },
@@ -592,8 +593,4 @@ internal class PaneldServerHttpFixture(
  * Make the process-wide catalogue loader, which the server's routes and the dashboard share, read the shipped
  * catalogues from disk instead of Android's AssetManager. A test that installed its own loader first keeps it.
  */
-internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = {
-    // Source-text reason: load runtime catalogues as the app does, so full-mount requests
-    // exercise locale negotiation and translated responses without Android's AssetManager.
-    CatalogueLoader { File("src/main/assets", it).readText() }
-})
+internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = ::packagedCatalogues)

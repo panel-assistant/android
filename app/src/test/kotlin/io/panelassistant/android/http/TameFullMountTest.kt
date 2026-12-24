@@ -3,7 +3,6 @@ package io.panelassistant.android.http
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import io.panelassistant.android.control.TameController
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
@@ -21,7 +20,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.testApplication
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,8 +48,7 @@ class TameFullMountTest {
                     assertEquals(HttpStatusCode.Forbidden, rejected.status)
                     assertEquals(0, observations)
                 }
-                // Source-text reason: bundled locale data is runtime input, not a source-shape assertion.
-                val catalogue = CatalogueLoader { File("src/main/assets", it).readText() }
+                val catalogue = packagedCatalogues()
                 for (locale in listOf("en", "de")) {
                     val before = observations
                     val response = client.get("/api/v1/tame/suggest?lang=$locale")

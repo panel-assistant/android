@@ -63,6 +63,7 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
@@ -532,7 +533,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals("de", friendly.getString("labelLanguage"))
                 val byKey = (0 until entries.length()).map(entries::getJSONObject)
                     .associateBy { it.getString("key") }
-                val german = io.panelassistant.android.i18n.CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("de")
+                val german = packagedCatalogues().strings("de")
                 fun list(field: JSONObject, name: String) = field.getJSONArray(name).let { a -> (0 until a.length()).map(a::getString) }
                 for (key in listOf("navbar_mode", "camera_resolution", "ui_language")) {
                     val spec = io.panelassistant.android.config.SettingsRegistry.SPECS.single { it.key == key }

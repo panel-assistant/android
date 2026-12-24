@@ -1,9 +1,8 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.RendererAdmissionPresentation
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,8 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DashboardRuntimeValueLocalizationTest {
-    // Source-text reason: loads the shipped i18n catalogues as input data.
-    private val loader = CatalogueLoader { path -> File("src/main/assets", path).readText() }
+    private val loader = packagedCatalogues()
     private val zh = loader.strings("zh-Hans")
     private val en = loader.strings("en")
     @Test fun usbDebuggingFactsRenderObservedStatesWithoutASettingsControl() {
