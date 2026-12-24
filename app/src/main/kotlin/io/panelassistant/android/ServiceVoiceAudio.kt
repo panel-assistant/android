@@ -379,6 +379,10 @@ internal class ServiceVoiceAudio(
         if (::voice.isInitialized) voice.microphoneMuteChanged()
     }
 
+    /** No voice turn is running and none of the panel's own sounds played in the last minute. */
+    fun isQuiet(): Boolean = !voiceStateAuthority.current().inTurn &&
+        !playbackActivity.playedSince(System.nanoTime() - 60_000_000_000L)
+
     fun restartVoice() {
         voice.start()
         panelAssistantVoice.configurationChanged()

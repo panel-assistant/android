@@ -623,10 +623,10 @@ static void test_perfdump_bridge_protocol(void) {
 
 static void test_dispatch_exact_match(void) {
     char out[64];
-    CHECK(strcmp(helper_identity(), "HELPER version=1.23.0 proto=1.23") == 0,
+    CHECK(strcmp(helper_identity(), "HELPER version=1.24.0 proto=1.24") == 0,
           "helper identity is stable (got '%s')\n", helper_identity());
     dispatch_reply("VERSION", out, sizeof out);
-    CHECK(strcmp(out, "HELPER version=1.23.0 proto=1.23\n") == 0,
+    CHECK(strcmp(out, "HELPER version=1.24.0 proto=1.24\n") == 0,
           "VERSION -> machine-readable identity (got '%s')\n", out);
     dispatch_reply("VERSION extra", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "VERSION rejects arguments (got '%s')\n", out);
@@ -684,6 +684,26 @@ static void test_dispatch_exact_match(void) {
     CHECK(strcmp(out, "ERR\n") == 0, "SETHOME metachar arg -> ERR (got '%s')\n", out);
     dispatch_reply("SETHOME", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "SETHOME no arg -> ERR (got '%s')\n", out);
+
+    // COMPILE compiles only the authenticated app's own package, through one fixed command.
+    static const char *const compile_argv[] = {
+        "cmd", "package", "compile", "-m", "speed-profile", "io.panelassistant.android", NULL };
+    static const struct { const char *request; enum helper_caller caller; int status; const char *reply; int runs; } compiles[] = {
+        { "COMPILE SELF", HELPER_CALLER_SUCCESSOR, 0, "OK\n", 1 },
+        { "COMPILE SELF", HELPER_CALLER_SUCCESSOR, 1 << 8, "ERR\n", 1 },
+        { "COMPILE SELF", HELPER_CALLER_ROOT, 0, "ERR\n", 0 },
+        { "COMPILE", HELPER_CALLER_SUCCESSOR, 0, "ERR\n", 0 },
+        { "COMPILE SELF -f", HELPER_CALLER_SUCCESSOR, 0, "ERR\n", 0 },
+        { "COMPILE com.android.webview", HELPER_CALLER_SUCCESSOR, 0, "ERR\n", 0 },
+    };
+    for (size_t i = 0; i < sizeof compiles / sizeof compiles[0]; i++) {
+        sysexec_stub_reset();
+        if (compiles[i].status) sysexec_stub_fail_run("package compile", compiles[i].status);
+        dispatch_reply_as(compiles[i].caller, compiles[i].request, out, sizeof out);
+        CHECK(strcmp(out, compiles[i].reply) == 0 &&
+              sysexec_stub_count_argv("/system/bin/cmd", compile_argv, 1) == compiles[i].runs,
+              "%s as caller %d -> %s (got '%s')\n", compiles[i].request, compiles[i].caller, compiles[i].reply, out);
+    }
 
     // OVERLAY without a mode reads the exact app-op for durable tame/untame restoration.
     sysexec_stub_reset();
