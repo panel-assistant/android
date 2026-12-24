@@ -267,7 +267,7 @@ class VoiceProductionHttpTest {
         val failed = client.post("/api/v1/voice/wake-words") { setBody("""{"download":"hey_donut"}""") }
 
         assertEquals(HttpStatusCode.BadGateway, failed.status)
-        assertEquals("""{"error":"the download did not complete"}""", failed.bodyAsText())
+        assertEquals("""{"error":"the download did not complete","code":"incomplete"}""", failed.bodyAsText())
         assertEquals(0, changed)
     }
 

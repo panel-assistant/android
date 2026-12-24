@@ -362,6 +362,14 @@ for (const engine of engines) {
     assert.equal(await token.inputValue(), '', 'a later render does not bring it back');
   });
 
+  engineTest(`${engine.name}: a change that was stored is not called unsaved when only the dashboard step failed`, async (t) => {
+    const h = await open(engine, t, { onPost: async (form) => ({ status: 500, body: { ok: false, status: 'saved-partial', applied: [], pending: [...form.keys()], rejected: ['renderer'], message: 'Settings were saved, but these post-commit effects failed: renderer.' } }) });
+    await toggle(h.p, 'dashboard_fullscreen').click();
+    await until('the note on the row', async () => (await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').count()) === 1);
+    assert.match(await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').textContent(), /^Saved, but /);
+    assert.equal(await checked(h.p, 'dashboard_fullscreen'), 'true', 'the stored value stays');
+  });
+
   engineTest(`${engine.name}: a refused change puts the panel's value back and says why`, async (t) => {
     const h = await open(engine, t, { onPost: async () => ({ status: 400, body: { ok: false, message: 'Fullscreen is not available on this panel' } }) });
     await toggle(h.p, 'dashboard_fullscreen').click();

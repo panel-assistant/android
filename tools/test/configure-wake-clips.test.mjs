@@ -192,6 +192,14 @@ for (const engine of engines) {
     assert.deepEqual(await page.evaluate(() => window.played), ['/api/panel_assistant/wake_clips/e/00000000000000000000000000000006?authSig=x'], 'plays the signed link Panel Assistant returned');
     await voice(page).getByRole('button', { name: 'Download all' }).click();
     await page.waitForFunction(() => window.wakeClipOps.some(([op]) => op === 'voice.wake_clips.download'));
+    await page.evaluate(() => {
+      const real = window.PaneldTransport.request;
+      window.PaneldTransport.request = function (op) {
+        return op === 'voice.wake_clips.delete' ? Promise.resolve({ outcome: 'failed', code: 'failed' }) : real.apply(this, arguments);
+      };
+    });
+    await voice(page).getByRole('button', { name: 'Delete', exact: true }).first().click();
+    await voice(page).getByText('Home Assistant did not confirm the deletion', { exact: false }).waitFor();
     assert.deepEqual(relayed, [], 'no clip op reaches the panel');
   });
 

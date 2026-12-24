@@ -137,7 +137,7 @@ for (const engine of [
     const closed = popup.waitForEvent('close');
     f.state.releaseStart({ error: 'invalid-panel-origin' });
     await closed;
-    await f.row.getByText('Could not start sign-in.', { exact: true }).waitFor();
+    await f.row.getByText('Sign-in could not start. Try again, or sign in on the panel.', { exact: true }).waitFor();
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
     assert.equal(await f.row.getByRole('link', { name: 'Open sign-in' }).count(), 0);
   });

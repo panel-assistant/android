@@ -437,20 +437,24 @@ internal class PaneldServerHttpFixture(
     }
 
 
-    /** Cached management observations keep Configure on the real banner path without Android probes. */
-    fun enableConfigurePage(proximity: Boolean = false, root: Boolean = false) {
-        config.markPanelAssistantConnected()
-        config.setDashboardPackage(io.panelassistant.android.control.SystemController.BUILTIN_DASHBOARD)
-        server.field("pendingLiveSettings", { emptyMap<String, String>() })
-        server.field("stalledLiveSettings", { emptySet<String>() })
+    fun setProximitySensor(present: Boolean) {
         val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
             isAccessible = true
             get(server)
         }
         SensorReporter::class.java.getDeclaredField("proximityAcquisition").apply {
             isAccessible = true
-        }.set(sensor, if (proximity) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
+        }.set(sensor, if (present) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
             else io.panelassistant.android.sensors.ProximityAcquisition.ABSENT)
+    }
+
+    /** Cached management observations keep Configure on the real banner path without Android probes. */
+    fun enableConfigurePage(proximity: Boolean = false, root: Boolean = false) {
+        config.markPanelAssistantConnected()
+        config.setDashboardPackage(io.panelassistant.android.control.SystemController.BUILTIN_DASHBOARD)
+        server.field("pendingLiveSettings", { emptyMap<String, String>() })
+        server.field("stalledLiveSettings", { emptySet<String>() })
+        setProximitySensor(proximity)
         val privilege = io.panelassistant.android.control.PrivilegedRouteObservation(
             directSuReady = root,
             helperRootReady = false,

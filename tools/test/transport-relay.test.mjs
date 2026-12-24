@@ -184,7 +184,7 @@ test('leaving the page unsubscribes every live relayed subscription', async () =
 
 test('a relayed request that moves a whole file may take two minutes; other requests keep ten seconds', async () => {
   const { transport, posted } = load();
-  const files = ['backup', 'restore', 'config.import', 'install.apk', 'screenshot', 'config.export', 'dashboard.entities.export'];
+  const files = ['backup', 'restore', 'config.import', 'install.apk', 'screenshot', 'config.export', 'dashboard.entities.export', 'voice.wake_words.set'];
   for (const op of [...files, 'config']) transport.request(op, {}).catch(() => {});
   transport.request('input', { x: 1, y: 1 }, { deadline_ms: 60000 }).catch(() => {});
   await settle();

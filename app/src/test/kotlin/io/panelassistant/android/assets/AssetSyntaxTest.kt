@@ -82,7 +82,7 @@ class AssetSyntaxTest {
             cfg.autoSleepStatus=null;cfg.autoSleepLoading=false;cfg.autoSleepRequest=0;
             cfg.autoSleepHistory=null;cfg.autoSleepHistoryLoading=false;cfg.autoSleepHistoryError='';
             cfg.autoSleepHistoryRequest=0;cfg.autoSleepHistoryHours=6;cfg.autoSleepHistoryWaiting=false;
-            cfg.autoSleepHistoryWaitingMessage='';cfg.autoSleepHistoryReadyTimer=null;
+            cfg.autoSleepHistoryReadyTimer=null;
             cfg.autoSleepAssignedAreaName='';cfg.autoSleepPrerequisite={eligible:false,phase:'checking',area_name:''};
             cfg.autoSleepReadinessDelayMs=1000;cfg.autoSleepHistoryRetryDelayMs=5000;
             const lines=Array.from({length:5},()=>({textContent:''}));
@@ -149,27 +149,31 @@ class AssetSyntaxTest {
               if(!cfg.autoSleepHistoryError.includes('forbidden')||timers.some(timer=>!timer.cancelled))process.exit(12);
               // A stable status client error is also terminal.
               timers.splice(0);statuses=[{httpStatus:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('HTTP 403')||timers.some(timer=>!timer.cancelled))process.exit(13);
+              if(!cfg.autoSleepHistoryError.includes('403')||timers.some(timer=>!timer.cancelled))process.exit(13);
               // A stable failure must be truthful and terminal, not silently polled forever.
               timers.splice(0);statuses=[{available:false,enabled:true,phase:'no_credible_sources',reason:'no_credible_sources',source_count:0}];
               cfg.invalidateAutoSleepData();
               cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('No credible device-backed')||timers.some(timer=>!timer.cancelled))process.exit(14);
-              // Typed parser failure copy must not falsely blame the HA connection.
+              if(!cfg.autoSleepHistoryError.includes('found no activity sensor')||timers.some(timer=>!timer.cancelled))process.exit(14);
+              // A failure the page has no words of its own for must not falsely blame the HA connection.
               timers.splice(0);statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_parse',source_count:0}];
               cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('activity timestamps')||cfg.autoSleepHistoryError.includes('connection')||timers.some(timer=>!timer.cancelled))process.exit(15);
+              if(!cfg.autoSleepHistoryError.includes('could not work out which activity sensors')||cfg.autoSleepHistoryError.includes('connection')||timers.some(timer=>!timer.cancelled))process.exit(15);
               // A known prerequisite Area plus a blank-Area terminal failure is not an Area transition.
               timers.splice(0);cfg.autoSleepAssignedAreaName='Office';statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'registry_projection',area_name:'',source_count:0}];
               cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('source discovery failed')||timers.some(timer=>!timer.cancelled))process.exit(16);
+              if(!cfg.autoSleepHistoryError.includes('could not work out which activity sensors')||timers.some(timer=>!timer.cancelled))process.exit(16);
               // A transport failure remains observable on the slow retry path and converges when live.
               timers.splice(0);const beforeTransportRecovery=historyCalls;
-              statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'registry_transport',area_name:'',source_count:0},{...live,area_name:'Office'}];
+              statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_transport',area_name:'',source_count:0},{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_transport',area_name:'',source_count:0},{...live,area_name:'Office'}];
               historyResults=[{available:true,area_name:'Office',segments:[{start_epoch_ms:1,end_epoch_ms:2,output:'hold_awake'}],source_lanes:[]}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
               const transportTimer=timers.find(candidate=>!candidate.cancelled);
               if(!transportTimer||transportTimer.ms!==5000||cfg.autoSleepHistoryError)process.exit(17);
+              // From the second failure in a row the owner is told, while the page keeps trying.
               transportTimer.cancelled=true;transportTimer.fn();await flush();await flush();
+              const slowerTimer=timers.find(candidate=>!candidate.cancelled);
+              if(!slowerTimer||slowerTimer.ms!==10000||!cfg.autoSleepHistoryError.includes('tries again by itself'))process.exit(25);
+              slowerTimer.cancelled=true;slowerTimer.fn();await flush();await flush();
               if(historyCalls!==beforeTransportRecovery+1)process.exit(18);
               if(!cfg.autoSleepHistory)process.exit(19);
               if(timers.some(timer=>!timer.cancelled))process.exit(20);

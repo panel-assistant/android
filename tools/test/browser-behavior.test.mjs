@@ -1033,7 +1033,7 @@ browserTest('Configure localizes unavailable adaptive brightness without display
     if (path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-brightness') return json({ available: false, localSourcePresent: true, sourceRevision: 1, detail: rawDetail });
     if (path === '/api/v1/auto-brightness/history') return json({ points: [], sourceRevision: 1 });
-  }, () => fixture({ 'configure.brightness.runtime_unavailable': '自适应亮度运行时不可用。' }, 'zh-Hans'));
+  }, () => fixture({ 'configure.brightness.load_failed': '自适应亮度运行时不可用。' }, 'zh-Hans'));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -2002,8 +2002,8 @@ browserTest('An empty custom dashboard path never reaches the server as Auto', a
   await input.fill('');
   await input.press('Tab');
 
-  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText('Home dashboard has an invalid value.', { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, 'Home dashboard has an invalid value.');
+  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText('Enter a dashboard path such as /dashboard-name/tab-name.', { exact: true }).waitFor();
+  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, 'Enter a dashboard path such as /dashboard-name/tab-name.');
   await noSend(page);
   assert.deepEqual(state.posts, []);
   assert.equal(await page.locator('#cfg-home_dashboard select').inputValue(), '/alpha', 'the panel value comes back');
@@ -2371,15 +2371,15 @@ browserTest('Configure stops promising a value is about to apply once the panel 
   const chime = page.locator('#cfg-silence_boot_chime .apply-pending-status');
   const touch = page.locator('#cfg-touch_sound .apply-pending-status');
   await chime.waitFor();
-  assert.match(await chime.textContent(), /hardware application is pending/,
+  assert.match(await chime.textContent(), /has not applied this yet/,
     'while the panel may still apply it, waiting is the truthful thing to say');
-  assert.match(await touch.textContent(), /hardware application is pending/);
+  assert.match(await touch.textContent(), /has not applied this yet/);
 
   // Two independent boots have now found no apply path for the boot chime. Touch sound has not stalled.
   stalled = ['silence_boot_chime'];
   await chime.getByText(/no way to apply it yet/).waitFor();
-  assert.doesNotMatch(await chime.textContent(), /pending/, 'the stalled key must not still be promised');
-  assert.match(await touch.textContent(), /hardware application is pending/,
+  assert.doesNotMatch(await chime.textContent(), /tries again/, 'the stalled key must not still be promised');
+  assert.match(await touch.textContent(), /has not applied this yet/,
     'a key that has not stalled keeps the ordinary note');
   assert.equal(documents, 1, 'the open page follows the panel without reloading');
 

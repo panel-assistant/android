@@ -186,7 +186,7 @@ for (const engine of engines) {
     assert.equal(await text(p, 'voice-last-reply'), 'Replied: Sorry, I could not find that device');
     assert.equal(await text(p, 'voice-last-result'), 'Result: not understood.');
     h.voice.last = { ...h.voice.last, code: 'stt-no-text-recognized', heard: null, reply: null };
-    await eventually('a failure says its code', async () => (await text(p, 'voice-last-result')) === 'Result: failed (stt-no-text-recognized).' || await text(p, 'voice-last-result'));
+    await eventually('a known failure says what to do', async () => (await text(p, 'voice-last-result')) === 'Result: no words were recognised. Speak closer to the panel, or select Tune the microphone.' || await text(p, 'voice-last-result'));
     assert.equal(await text(p, 'voice-last-heard'), 'Assist heard nothing it could transcribe. Woke at 0.98.');
 
     await p.click('#voice-level-toggle');

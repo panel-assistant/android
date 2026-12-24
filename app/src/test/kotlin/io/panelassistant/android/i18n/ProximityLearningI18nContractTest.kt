@@ -20,7 +20,7 @@ class ProximityLearningI18nContractTest {
                 keys,
                 target.strings.keys.filterTo(sortedSetOf()) { it.startsWith(PREFIX) && !it.startsWith("$PREFIX.setup.") },
             )
-            val permittedSourceIdentical = setOf("$PREFIX.detail.with_health")
+            val permittedSourceIdentical = emptySet<String>()
             assertEquals(
                 "$locale has an unreviewed source-identical proximity target",
                 permittedSourceIdentical,

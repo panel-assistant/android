@@ -51,6 +51,19 @@ class HaCurrentUserClientTest {
         assertEquals(2, calls)
     }
 
+    @Test fun `a sign-in that cannot be used while Home Assistant is away is unavailable, not rejected or missing`() = kotlinx.coroutines.test.runTest {
+        val away = HaApiSession("https://ha.example", null, transientDetail = "no route")
+        fun client(session: (Boolean) -> HaApiSession) = HaCurrentUserClient(
+            auth = HaApiSessionProvider { force -> session(force) },
+            transport = HaCurrentUserTransport { _, _ -> throw HaAuthenticationException("rejected") },
+        )
+        assertEquals(HaCurrentUserStatus.Unavailable, client { away }.status())
+        assertEquals(
+            HaCurrentUserStatus.Unavailable,
+            client { force -> if (force) away else HaApiSession("https://ha.example", "secret") }.status(),
+        )
+    }
+
     @Test fun `missing credentials avoid network and blank names remain anonymous`() = kotlinx.coroutines.test.runTest {
         var calls = 0
         val missing = HaCurrentUserClient(
