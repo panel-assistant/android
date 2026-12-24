@@ -324,4 +324,35 @@ int guard_reconcile_prior_boot_stale_at(int parent, int dir, guard_replacement *
     const struct stat *journal, const char *boot);
 int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir);
 
+/* Database backup, semantic verification, premigrate custody, and rollback recovery (guard_db.c). */
+int validate_settings_authority_at(int dir, const guard_plan *plan);
+int live_db_semantic_exact(int custody, const guard_plan *plan,
+                           uint32_t expected_schema, int expected_probe);
+int capture_baseline(int custody, guard_plan *plan);
+int seal_recovery_custody(int custody, const guard_plan *plan,
+                          guard_journal *journal);
+int prepare_recovery_custody_intent(int custody, const guard_plan *plan,
+                                    guard_journal *journal);
+int live_premigrate_state(const guard_plan *plan);
+int remove_live_premigrate(const guard_plan *plan);
+int resume_restore_intent_locked(int dir, const guard_plan *plan,
+                                 guard_journal *journal);
+int restore_baseline_primary(int custody, const guard_plan *plan,
+                             const guard_journal *journal);
+int final_restore_receipt_exact(const guard_plan *plan,
+                                const guard_journal *journal);
+int final_recovery_artifacts_exact(const guard_plan *plan,
+                                   const guard_journal *journal);
+int rollback_inventory_exact(const guard_plan *plan);
+
+/* Shared Guard custody and package helpers called across Guard translation units. */
+int check_space(uint64_t wanted);
+int hash_regular_at(int dir, const char *name, uint64_t bytes, const char *sha);
+int store_journal_at(int dir, const guard_journal *journal);
+void journal_set_role(guard_journal *journal, const char *role,
+                      const guard_artifact *artifact);
+int installed_apk_exact(const char *package, const guard_artifact *artifact);
+int installed_apk_stable_exact(const char *package, const guard_artifact *artifact);
+int force_stop_guard_app(const char *package);
+
 #endif
