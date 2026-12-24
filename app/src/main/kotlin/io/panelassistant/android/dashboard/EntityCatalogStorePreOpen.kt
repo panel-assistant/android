@@ -7,15 +7,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.LinkOption
-import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
 import io.panelassistant.android.device.profile.PROFILE_PLACEMENT
-import io.panelassistant.android.device.profile.ProfileRevisionPersistence
-import io.panelassistant.android.device.profile.createDirectoriesDurably
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.createDirectoriesDurably
 
 internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED, PRESERVED_FRESH }
 
@@ -397,7 +397,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun restoreVaultedProfiles(
         filesDir: File,
         profiles: Map<String, String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ): List<String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
         return profiles.mapNotNull { (name, content) ->
@@ -409,7 +409,7 @@ internal object EntityCatalogStorePreOpen {
         importedDir: File,
         name: String,
         content: String,
-        persistence: ProfileRevisionPersistence,
+        persistence: DurableFiles,
     ): Boolean {
         if (!vaultedName(name)) return false
         val destination = File(importedDir, name)
@@ -507,7 +507,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun restoreProfilesAroundRows(
         filesDir: File,
         profiles: Map<String, String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
         commitRows: () -> Unit,
     ): List<String> {
         var restoredFirst: List<String>? = null
@@ -550,7 +550,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun markProfileRestorePending(
         filesDir: File,
         names: Collection<String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ): Boolean = runCatching {
         val marker = pendingProfileRestore(filesDir)
         val parent = marker.parentFile ?: return false
@@ -571,7 +571,7 @@ internal object EntityCatalogStorePreOpen {
     private fun settleProfileRestorePending(
         filesDir: File,
         unrestored: List<String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ) {
         val marker = pendingProfileRestore(filesDir)
         if (unrestored.isNotEmpty()) {
@@ -590,7 +590,7 @@ internal object EntityCatalogStorePreOpen {
      */
     internal fun retryPendingProfileRestore(
         filesDir: File,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ) {
         runCatching {
             val marker = pendingProfileRestore(filesDir)

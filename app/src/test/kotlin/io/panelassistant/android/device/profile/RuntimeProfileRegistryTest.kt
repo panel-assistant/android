@@ -8,6 +8,8 @@ import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.nio.file.Files
 import org.junit.After
@@ -219,7 +221,7 @@ class RuntimeProfileRegistryTest {
     }
 
     @Test fun `immutable publish syncs content before rename and parent directory after rename`() {
-        val persistence = RecordingProfileRevisionPersistence()
+        val persistence = RecordingFiles()
         val registry = registry(mapOf("generic.yaml" to genericYaml()), revisionPersistence = persistence)
         val raw = ProfileYaml.serialize(testProfileDocument(facts = facts))
 
@@ -235,7 +237,7 @@ class RuntimeProfileRegistryTest {
     }
 
     @Test fun `publish rejects a revision when parent directory sync fails after rename`() {
-        val persistence = RecordingProfileRevisionPersistence(failDirectorySync = { it.name == "community.example.test-panel" })
+        val persistence = RecordingFiles(failDirectorySync = { it.name == "community.example.test-panel" })
         val registry = registry(mapOf("generic.yaml" to genericYaml()), revisionPersistence = persistence)
         val raw = ProfileYaml.serialize(testProfileDocument(facts = facts))
         val preview = registry.preview(raw)
@@ -375,7 +377,7 @@ class RuntimeProfileRegistryTest {
     }
 
     @Test fun `rollback revision pruning durably unlinks superseded immutable snapshot`() {
-        val persistence = RecordingProfileRevisionPersistence()
+        val persistence = RecordingFiles()
         val raws = (0..2).map { patch ->
             ProfileYaml.serialize(testProfileDocument(id = "vendor.test-panel", version = "1.0.$patch", facts = facts))
         }
@@ -923,7 +925,7 @@ class RuntimeProfileRegistryTest {
     }
 
     @Test fun `immutable delete syncs each directory after its entry is removed`() {
-        val persistence = RecordingProfileRevisionPersistence()
+        val persistence = RecordingFiles()
         val registry = registry(mapOf("generic.yaml" to genericYaml()), revisionPersistence = persistence)
         val ref = import(registry, ProfileYaml.serialize(testProfileDocument(facts = facts)))
         persistence.events.clear()
@@ -943,7 +945,7 @@ class RuntimeProfileRegistryTest {
     }
 
     @Test fun `delete failure after unlink reloads the catalog and stops before directory cleanup`() {
-        val persistence = RecordingProfileRevisionPersistence()
+        val persistence = RecordingFiles()
         val registry = registry(mapOf("generic.yaml" to genericYaml()), revisionPersistence = persistence)
         val ref = import(registry, ProfileYaml.serialize(testProfileDocument(facts = facts)))
         persistence.events.clear()
@@ -1229,7 +1231,7 @@ class RuntimeProfileRegistryTest {
 
     private fun registry(
         bundled: Map<String, String>,
-        revisionPersistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        revisionPersistence: DurableFiles = DeviceFiles,
         evdevInspector: EvdevDeviceInspector = EvdevDeviceInspector { null },
         catalogFileReader: ((File) -> String)? = null,
     ) = RuntimeProfileRegistry(
@@ -1379,33 +1381,33 @@ class RuntimeProfileRegistryTest {
     }
 }
 
-private class RecordingProfileRevisionPersistence(
+private class RecordingFiles(
     var failDirectorySync: (File) -> Boolean = { false },
-) : ProfileRevisionPersistence {
+) : DurableFiles by DeviceFiles {
     val events = mutableListOf<String>()
 
     override fun createDirectory(directory: File): Boolean =
-        FileProfileRevisionPersistence.createDirectory(directory)
+        DeviceFiles.createDirectory(directory)
 
     override fun writeAndSync(file: File, bytes: ByteArray) {
         events += "write-sync:${if (file.name.endsWith(".tmp")) "tmp" else file.extension}"
-        FileProfileRevisionPersistence.writeAndSync(file, bytes)
+        DeviceFiles.writeAndSync(file, bytes)
     }
 
     override fun atomicRename(source: File, target: File): Boolean {
         events += "rename:${if (source.name.endsWith(".tmp")) "tmp" else source.extension}->${target.extension}"
-        return FileProfileRevisionPersistence.atomicRename(source, target)
+        return DeviceFiles.atomicRename(source, target)
     }
 
     override fun delete(file: File): Boolean {
         events += "delete:${if (file.isDirectory) file.name else file.extension}"
-        return FileProfileRevisionPersistence.delete(file)
+        return DeviceFiles.delete(file)
     }
 
     override fun syncDirectory(directory: File) {
         events += "sync-dir:${directory.name}"
         if (failDirectorySync(directory)) error("injected directory sync failure")
-        FileProfileRevisionPersistence.syncDirectory(directory)
+        DeviceFiles.syncDirectory(directory)
     }
 }
 
