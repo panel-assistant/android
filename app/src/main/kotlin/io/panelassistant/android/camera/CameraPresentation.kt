@@ -338,7 +338,7 @@ data class CameraPresentation(
             state = CameraState.DISABLED, outcome = CameraRefusal.DISABLED.token, fault = CameraFault.NONE,
             faultDetail = null, recovery = "none", clients = 0, lastFrameAgeMs = null,
             consecutiveFailures = 0, indication = CameraIndication.NONE,
-            summary = "camera off", action = "turn on the camera setting to serve snapshots and a stream",
+            summary = "camera off", action = "turn on the camera setting to serve a stream",
         )
 
         private const val REENABLE_ACTION = "turn the camera setting off and on again, then grant the permission when Android asks"

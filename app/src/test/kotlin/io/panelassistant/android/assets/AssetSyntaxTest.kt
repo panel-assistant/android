@@ -227,7 +227,7 @@ class AssetSyntaxTest {
               return nodes.smtbl.textContent;
             }
             let visible=update('builtin_unavailable',{status:'ok',pkg:'builtin',mainPct:99});
-            assert.equal(nodes.smhdr.textContent,'· built-in observer unavailable');
+            assert.equal(nodes.smhdr.textContent,'· no live measurements');
             assert.ok(visible.includes('reload the built-in dashboard to retry'));
             assert.ok(!visible.includes('Companion proxy'));
             visible=update('foreign_proxy',{status:'ok',pkg:'com.example.wallpanel',mainPct:17});
@@ -241,7 +241,7 @@ class AssetSyntaxTest {
             visible=update('foreign_proxy',{pkg:'builtin',mainPct:40,jankPct:20,p99:17});
             assert.ok(visible.includes('worst frame 17 ms'));
             visible=update('foreign_proxy',{status:'no-renderer'});
-            assert.ok(visible.includes('External renderer proxy needs root/helper access'));
+            assert.ok(visible.includes('no running dashboard app seen yet'));
         """.trimIndent()
         val (code, out) = Node.run("-e", script, File(dir, "info.js").absolutePath)
         assertEquals("renderer measurement presentation contract failed:\n$out", 0, code)

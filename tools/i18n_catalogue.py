@@ -377,7 +377,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "dashboard.live.volume"): "Volume",
     ("nl", "dashboard.noisy.payload"): "Payload",
     ("nl", "dashboard.performance.clock_max"): "/ {gigahertz} GHz max",
-    ("nl", "dashboard.responsiveness.heap_churn"): "· heap/OOM churn",
     ("nl", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
     ("nl", "dashboard.runtime.database.schema"): "schema {version}",
     ("nl", "dashboard.sensors.volume"): "Volume",
@@ -507,7 +506,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "dashboard.inspect.instructions"): ("Companion",),
     # Chrome DevTools exposes these controls in English on chrome://inspect.
     ("uk", "dashboard.inspect.running"): ("Remote Target", "inspect"),
-    ("uk", "dashboard.responsiveness.heap_churn"): ("heap",),
     ("uk", "dashboard.responsiveness.tap_breakdown"): ("ms",),
     ("uk", "dashboard.state_stream.main_thread_detail"): ("ms",),
     ("uk", "entities.issue.button-card-limited-support.reason"): ("config-template",),

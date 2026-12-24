@@ -174,7 +174,12 @@ internal fun webviewOldNotice(
     action = """<a href="${webViewUpdateSteps(profileId, webViewPolicy)}" target="_blank" rel="noopener">${esc(strings.get("dashboard.banner.webview_old.update_action"))}</a>""",
 )
 
-internal fun noRendererNotice(strings: AppStrings, action: String = ""): String = notice(
+/** Nothing will draw a dashboard: the chosen app is not installed, or the built-in one has no address to open. */
+internal fun noRendererNotice(finding: HealthAudit.Finding, strings: AppStrings, action: String = ""): String = if (finding.addressMissing) notice(
+    NoticeSeverity.NOTE, strings,
+    title = esc(strings.get("dashboard.banner.no_address.title")),
+    detail = """${esc(strings.get("dashboard.banner.no_address.explanation"))} <a href="${localizedHref("configure#cfg-ha_url", strings)}">${esc(strings.get("dashboard.banner.auth_rejected.action"))}</a>.""",
+) else notice(
     NoticeSeverity.NOTE, strings,
     title = esc(strings.get("dashboard.banner.no_renderer.title")),
     detail = """${esc(strings.get("dashboard.banner.no_renderer.configure_prefix"))} <a href="${localizedHref("configure", strings)}">${esc(strings.get("shell.nav.configure"))}</a> """ +
@@ -202,7 +207,7 @@ internal fun bannerFor(
     HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(
         f.detail, strings, manageInstall = true, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
-    HealthAudit.Kind.NO_RENDERER -> noRendererNotice(strings)
+    HealthAudit.Kind.NO_RENDERER -> noRendererNotice(f, strings)
     HealthAudit.Kind.UPDATE -> {
         val u = f.update!!
         notice(

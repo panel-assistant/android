@@ -8,6 +8,7 @@ import io.panelassistant.android.control.PowerSafetyAdvisory
 import io.panelassistant.android.control.PowerSafetyAdvisoryPolicy
 import io.panelassistant.android.control.PowerSafetyAssessment
 import io.panelassistant.android.control.PrivilegedRouteObservation
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.Config
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.SchemaReconcileAction
@@ -56,6 +57,8 @@ internal class PageHealth(
         val webView: PanelInfo.WebViewStatus,
         val hasRenderer: Boolean,
         val homeAssistantConfigured: Boolean,
+        /** The built-in dashboard is in use (chosen or Auto) and has no Home Assistant address to open. */
+        val addressMissing: Boolean = false,
     )
 
     /**
@@ -75,6 +78,7 @@ internal class PageHealth(
         PanelInfo.dashboardRenderers(appContext, config.dashboardPackage, config.haUrl).isNotEmpty(),
         // Set up for Home Assistant: Panel Assistant has reached this panel.
         config.panelAssistantConnectionSeen,
+        config.haUrl.isBlank() && (config.dashboardPackage.isBlank() || config.dashboardPackage == SystemController.BUILTIN_DASHBOARD),
     )
 
     /** The schema-version detail to warn about when a downgrade reset config to defaults (the last
@@ -110,5 +114,6 @@ internal class PageHealth(
         updates = updates,
         schemaRolledBack = schemaRollbackDetail() != null,
         schemaRollbackDetail = schemaRollbackDetail() ?: "",
+        addressMissing = h.addressMissing,
     )
 }

@@ -15,6 +15,7 @@ internal object ProximityStatusBanner {
         !present || health == "source_unavailable" || phase == "source_unavailable" || phase == "unavailable" ->
             "configure.proximity.setup.unavailable"
         wakeReady -> null
+        phase == "learning" -> "configure.proximity.setup.learning"
         phase == "calibration_required" -> "configure.proximity.setup.required"
         else -> "dashboard.banner.proximity_learning.title"
     }

@@ -33,7 +33,7 @@ internal fun installWarning(
         f.detail, strings, manageInstall = false, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(
-        strings,
+        f, strings,
         action = if (canInstallCompanion) """<button class="pbtn" onclick="installComp('companion','update',this)">${esc(strings.get("install.warning.no_renderer.install_companion"))}</button> <span class="muted">${esc(strings.get("install.warning.no_renderer.progress"))}</span>""" else "",
     )
     HealthAudit.Kind.UPDATE -> "" // shown in the Managed-components card, not as a top warning
