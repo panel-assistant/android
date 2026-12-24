@@ -108,8 +108,8 @@ class HtmlUiCatalogueContractTest {
             "dashboard.controls.admin_launcher" to setOf(
                 "dashboard.controls.no_separate_launcher",
             ),
-            "configure.group.dashboard" to setOf(
-                "setup.renderer.failure.explanation",
+            "setup.dashboard.action.follow_default" to setOf(
+                "setup.dashboard.fetch_failed.continue",
             ),
             "shell.nav.dashboard" to setOf(
                 "setup.proof.dashboard_help",

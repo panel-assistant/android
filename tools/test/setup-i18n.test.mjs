@@ -528,25 +528,22 @@ browserTest('Setup localizes representative cards and stable state tokens with a
   assert.equal(await fallback.page.locator('button.wiz-primary').textContent(), 'Save and continue');
 });
 
-browserTest('Setup renders translated markup as text and keeps package, dashboard, area and path evidence byte-exact', async (t) => {
-  const packageId = 'com.vendor.<panel>&"raw"';
+browserTest('Setup renders translated markup as text and keeps address, dashboard, area and path evidence byte-exact', async (t) => {
+  const triedUrl = 'http://<panel>&"raw":8123';
   const dashboardTitle = '厨房 <主屏>& "早晨"';
   const dashboardPath = '/wall-tablet/example?mode=a&b=2#lights';
   const areaName = '厨房 <东>&西';
   const injection = '<img src=x onerror="window.__injected=1">\u2028\u2029';
   const translations = {
-    'setup.renderer.title': injection,
-    'setup.renderer.failure.package_missing': '缺少软件包：{package}',
-    'setup.renderer.action.open_dashboard_setting': '打开仪表盘设置',
+    'setup.ha_url.title': injection,
+    'setup.ha_url.handover.attempted': '尝试的地址：{url}',
     'setup.dashboard.title': '为此面板选择仪表盘',
     'setup.area.label': '选择 HA 区域',
     'setup.dashboard.group.ha': 'Home Assistant 仪表盘',
     'setup.dashboard.action.use': '使用此仪表盘',
   };
   const rig = await openRig(t, {
-    initialJourney: journey('renderer', {
-      statuses: { renderer: { status: 'blocked', detail: packageId } },
-    }),
+    initialJourney: journey('ha_url', { handover: { url: triedUrl, reason: 'timeout' } }),
     translations,
     dashboards: {
       queried: true,
@@ -565,8 +562,7 @@ browserTest('Setup renders translated markup as text and keeps package, dashboar
   assert.equal(await rig.page.evaluate(() => window.__injected), undefined);
   const failure = rig.page.locator('#wiz-step .notice');
   assert.equal(await failure.getAttribute('data-severity'), 'warning');
-  assert.ok((await failure.locator('.notice-detail').textContent()).startsWith(`缺少软件包：${packageId} `), 'package id stays inert text');
-  assert.equal(await rig.page.locator('a.pbtn').getAttribute('href'), 'configure?lang=zh-Hans#cfg-dashboard_package');
+  assert.ok((await failure.locator('.notice-detail').textContent()).startsWith(`尝试的地址：${triedUrl} `), 'the address stays inert text');
 
   await reloadJourney(rig, journey('home_dashboard', {
     home_dashboard: { value: dashboardPath },
@@ -906,10 +902,55 @@ browserTest('Setup distinguishes a saved apply-pending 202 from a refused save',
   assert.equal(await eventually(
     () => refused.page.locator('#wiz-err').textContent(),
     (value) => value.length > 0,
-  ), 'rest_api_off');
+  ), "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.");
   assert.doesNotMatch(await refused.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
   assert.equal(await refused.page.locator('.card h2').textContent(), 'HA 地址');
 
+});
+
+browserTest('Setup names what a refused step or a failed first read means', async (t) => {
+  const answers = [
+    [json({ status: 'operation-busy', message: 'raw' }, 409), 'busy with another job'],
+    [json({ status: 'configuration-stale', message: 'raw' }, 409), 'settings changed while'],
+    [{ status: 400, headers: { 'content-type': 'text/plain' }, body: 'ha_url: bad address\n' }, 'Correct it and try again. Details: ha_url: bad address'],
+    [{ status: 500, headers: { 'content-type': 'text/plain' }, body: 'configuration commit failed\n' }, 'could not finish this step'],
+  ];
+  const rig = await openRig(t, {
+    initialJourney: journey('ha_url'),
+    route(url, request) {
+      if (url.pathname === '/api/v1/config' && request.method === 'POST') return answers[0][0];
+    },
+  });
+  await rig.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
+  while (answers.length) {
+    await rig.page.locator('button.wiz-primary').click();
+    await rig.page.locator('#wiz-err').getByText(answers[0][1]).waitFor();
+    answers.shift();
+  }
+
+  for (const [body, text] of [[{ error: 'rest_api_off' }, 'Panel Assistant manages this panel'], [{ error: 'other' }, 'can’t load setup']]) {
+    const unread = await openRig(t, {
+      initialJourney: journey('ha_url'),
+      route(url) { if (url.pathname === '/api/v1/setup') return json(body, 403); },
+    });
+    await unread.page.locator('#wiz-step').getByText(text).waitFor();
+  }
+});
+
+browserTest('The finished Server step opens the saved Home Assistant address and saving it returns to the journey', async (t) => {
+  const saved = 'http://ha.example:8123';
+  const rig = await openRig(t, {
+    initialJourney: journey('home_dashboard', { statuses: { ha_url: { status: 'satisfied', detail: saved } } }),
+    discovery: { ha_url: 'http://other.example:8123' },
+    route(url, request) {
+      if (url.pathname === '/api/v1/config' && request.method === 'POST') return json({ ok: true });
+    },
+  }, '/#server');
+  assert.equal(await rig.page.locator('#wiz-ha_url').inputValue(), saved);
+  assert.doesNotMatch(await rig.page.locator('#wiz-step').textContent(), /other\.example/);
+  await rig.page.locator('button.wiz-primary').click();
+  await rig.page.locator('#hd-host').waitFor();
+  assert.equal(await rig.page.evaluate(() => location.hash), '');
 });
 
 browserTest('Setup maps discovery codes to translated messages without translating the discovered value', async (t) => {
@@ -917,7 +958,7 @@ browserTest('Setup maps discovery codes to translated messages without translati
   const translations = {
     'setup.ha_url.title': 'HA 地址',
     'setup.discovery.found': '网络中找到：{value}',
-    'setup.discovery.unavailable.no_responses_at_all': '未收到任何发现响应。',
+    'setup.discovery.unavailable.generic': '未收到任何发现响应。',
   };
   const rig = await openRig(t, {
     initialJourney: journey('ha_url', {
@@ -1105,14 +1146,14 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.equal(await eventually(() => Promise.resolve(attempts), (count) => count === 2), 2);
     assert.equal(await save.isDisabled(), true);
     releaseSettings();
-    await rig.page.getByText('Settings refused', { exact: true }).waitFor();
+    await rig.page.getByText('The panel did not accept this step. Reload this page and try again. Details: Settings refused', { exact: true }).waitFor();
     assert.equal(await rig.page.evaluate(() => location.hash), '#dash');
     assert.equal(await save.isDisabled(), false);
     assert.equal(answers, 0, 'a refused setting must not record an answer');
     assert.equal(await rig.page.locator('#wiz-home_dashboard').inputValue(), '/wall');
     assert.equal(await rig.page.locator('#wiz-ha_area').inputValue(), 'Office');
     await save.click();
-    await rig.page.getByText('Choose again', { exact: true }).waitFor();
+    await rig.page.getByText('The panel did not accept this step. Reload this page and try again. Details: Choose again', { exact: true }).waitFor();
     assert.equal(await rig.page.evaluate(() => location.hash), '#dash');
     assert.equal(await save.isDisabled(), false);
     assert.equal(await rig.page.locator('#wiz-home_dashboard').inputValue(), '/wall');
