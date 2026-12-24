@@ -282,7 +282,7 @@ internal class DirectConfigPost(
             !DashboardIdleReturnPolicy.appliesTo(dashboardPackage ?: config.dashboardPackage)
         ) {
             call.respondText(
-                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return is available only for the built-in renderer."}""",
+                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return works only with the built-in renderer. Choose it under Dashboard app first."}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )

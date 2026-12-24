@@ -53,7 +53,7 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         if (GuardDbProcessAdmission.maintenanceRequired()) {
-            call.respondText("guard database maintenance owns this process\n", status = HttpStatusCode.Locked)
+            call.respondText("The panel is testing a database update and cannot take changes yet. Nothing was changed. Try again when it has finished.\n", status = HttpStatusCode.Locked)
             return@intercept finish()
         }
         // A gone page (protocol section 20.8) answers 410 below, after the guards, not the Setup redirect.

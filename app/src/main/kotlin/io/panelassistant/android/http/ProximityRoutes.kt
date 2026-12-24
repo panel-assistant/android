@@ -33,7 +33,7 @@ internal fun Route.proximityRoutes(
                 call.request.headers["Host"], call.request.headers["Sec-Fetch-Site"],
                 call.request.headers["X-Proximity-UI"],
             )) {
-            call.respondText(proximityError("Start proximity setup from this panel's HTML UI."),
+            call.respondText(proximityError("Start proximity setup from this panel's Configure page."),
                 ContentType.Application.Json, HttpStatusCode.Forbidden)
             return@post
         }

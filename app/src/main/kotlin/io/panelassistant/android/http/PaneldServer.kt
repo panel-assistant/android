@@ -1105,7 +1105,7 @@ class PaneldServer internal constructor(
                 // only while this reconcile owns configuration admission and the value is still due. Either refused,
                 // nothing happens here and the retry tries again.
                 val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
-                    ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+                    ?: return ApplyAcceptedResult.CompatibilityRefused("Another panel operation is running. Try again when it finishes.")
                 val opened = try {
                     withContext(Dispatchers.IO) {
                         if (!config.synchronizedTransaction { group.stillDue(config, key, normalized) }) {
@@ -1122,7 +1122,7 @@ class PaneldServer internal constructor(
         }
         val spec = requireNotNull(SettingsRegistry.spec(key))
         val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
-            ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+            ?: return ApplyAcceptedResult.CompatibilityRefused("Another panel operation is running. Try again when it finishes.")
         val result = try {
             withContext(Dispatchers.IO) {
                 config.synchronizedTransaction {
