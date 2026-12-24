@@ -120,7 +120,8 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         if (met != null) return null
         val sure = m.calm && calmFor >= CHECK_S
         // Android may sleep in the middle of a step, by itself or after its own timeout.
-        val androidSlept = !before.androidAwake || !after.androidAwake || Happening.AndroidSleeps in m.others || !traits.dashboardKeepsScreenOn
+        val mayIdle = !traits.dashboardKeepsScreenOn && before.screenTimeoutMs < CHECK_S * 1000
+        val androidSlept = !before.androidAwake || !after.androidAwake || Happening.AndroidSleeps in m.others || mayIdle
         if (vendorRoute() && androidSlept) touchKept = true
         alwaysTrue(m)?.let { return it }
         if (sure) undoneByTouch(m)?.let { return it }
@@ -198,8 +199,8 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val darkened = m.turnsOff && (before.lit || (m.result.accepted == true && before.conditions.wakeWindowAllowed))
         val kept = !before.lit && before.androidAwake && before.touch == TouchDoes.WAKES_THROUGH_APP &&
             before.conditions.wakeWindowAllowed && after.conditions.wakeWindowAllowed && !m.kills()
-        // Android still moves the backlight to a level that shows.
-        val stillMoving = traits.rampMs > 0 && after.setting > 0
+        // Off by brightness alone, and Android still moves the backlight to a level that shows.
+        val stillMoving = offLightsUntilPass() && traits.rampMs > 0 && after.setting > 0
         if ((darkened || kept) && dead(after) && !stillMoving) {
             return Broken("dark-keeps-touch", "expected a touch that wakes after ${m.step}, saw ${brief(after)}")
         }
