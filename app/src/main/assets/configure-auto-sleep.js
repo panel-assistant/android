@@ -373,9 +373,14 @@
       if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
       cfg.autoSleepPresenceSourcesSaving = false;
       cfg.autoSleepPresenceSources = null;
-      // Chosen sensors need no Area, so having none no longer rules out live activity.
-      if (ids.length && autoSleepAreaUnassigned()) cfg.autoSleepPrerequisite.answer = { eligible: true, phase: "assigned", area_name: "" };
-      invalidateAutoSleepData();
+      // Without an Area, whether any sensor is chosen is itself the answer, even if the check below fails.
+      if (autoSleepAreaUnassigned() || autoSleepAreaAnswer().eligible === true && !cfg.autoSleepAssignedAreaName) {
+        cfg.autoSleepPrerequisite.answer = { eligible: ids.length > 0, phase: ids.length ? "assigned" : "unassigned", area_name: "" };
+      }
+      // With neither an Area nor a sensor left, the old activity is nobody's.
+      var nothingLeft = autoSleepAreaUnassigned();
+      invalidateAutoSleepData(nothingLeft);
+      if (nothingLeft) updateAutoSleepHistory(true);
       loadAutoSleepData();
       loadPresenceSources();
       // Chosen sensors need no Area, so the choice can change what the Area check answers.
@@ -663,7 +668,7 @@
 
   // The panel reports no Area until the sensors of a newly assigned Area, or newly chosen ones, are live.
   function autoSleepAwaitsSensors(status) {
-    return cfg.autoSleepPrerequisite.eligible === true && String(status && status.phase || "").toLowerCase() === "no_area";
+    return autoSleepAreaAnswer().eligible === true && String(status && status.phase || "").toLowerCase() === "no_area";
   }
 
   function autoSleepLive(status) { return String(status && status.phase || "").toLowerCase() === "live"; }

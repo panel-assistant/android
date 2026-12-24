@@ -1793,14 +1793,17 @@ for (const engine of ['Chromium', 'WebKit']) {
   browserTest(`Auto-sleep shows sensors chosen without an Area even when the next Area check fails, in ${engine}`, async (t) => {
     const sensor = { entity_id: 'binary_sensor.desk', name: 'Desk motion', area_name: '' };
     let chosen = [];
+    let changed = false;
+    let starting = 2;
     const { page } = await openAreaPage(t, {
-      prerequisite: () => chosen.length ? json({}, 503) : unassigned(),
-      status: () => chosen.length ? live('') : json(touchFallbackStatus()),
+      prerequisite: () => changed ? json({}, 503) : unassigned(),
+      status: () => chosen.length && --starting < 0 ? live('') : json(touchFallbackStatus()),
       history: () => json(autoSleepHistory({ label: 'Desk history', areaName: '' })),
-      other: async (path) => {
+      other: async (path, request) => {
         if (path === '/api/v1/auto-sleep/presence-sources') return json({ chosen, candidates: [sensor] });
         if (path !== '/api/v1/auto-sleep/presence-sources/choose') return undefined;
-        chosen = [sensor];
+        chosen = JSON.parse(await requestBody(request)).entity_ids.map(() => sensor);
+        changed = true;
         return json({ ok: true });
       },
     }, engine);
@@ -1808,7 +1811,13 @@ for (const engine of ['Chromium', 'WebKit']) {
     await help.getByText(/^Auto-sleep is using/).waitFor();
     await page.locator('#auto-sleep-chosen select').selectOption(sensor.entity_id);
     await help.getByText(/^Could not check/).waitFor();
+    // The panel reports no Area until the chosen sensors are live, and nothing here looks again on its own behalf.
     await page.getByText('Desk history').first().waitFor();
+
+    // Without them the panel has neither, so there is nothing to wait for.
+    await page.getByRole('button', { name: 'Back to automatic' }).click();
+    await page.getByText(NEEDS_AREA).first().waitFor();
+    assert.equal(await page.getByText('Desk history').count(), 0, 'the dropped sensor’s activity is not shown as current');
   });
 
   browserTest(`Auto-sleep without an Area keeps the removed one hidden when a later check fails, in ${engine}`, async (t) => {
