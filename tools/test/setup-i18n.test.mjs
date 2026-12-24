@@ -929,11 +929,10 @@ browserTest('Setup names what a refused step or a failed first read means', asyn
   }
 
   for (const [body, text] of [[{ error: 'rest_api_off' }, 'Panel Assistant manages this panel'], [{ error: 'other' }, 'can’t load setup']]) {
-    const unread = await openRig(t, {
-      initialJourney: journey('ha_url'),
-      route(url) { if (url.pathname === '/api/v1/setup') return json(body, 403); },
-    });
-    await unread.page.locator('#wiz-step').getByText(text).waitFor();
+    await rig.page.route('**/api/v1/setup', (route) => route.fulfill(json(body, 403)));
+    await rig.page.reload({ waitUntil: 'domcontentloaded' });
+    await rig.page.locator('#wiz-step').getByText(text).waitFor();
+    await rig.page.unroute('**/api/v1/setup');
   }
 });
 
