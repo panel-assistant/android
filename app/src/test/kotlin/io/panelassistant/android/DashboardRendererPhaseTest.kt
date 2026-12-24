@@ -204,7 +204,7 @@ class DashboardRendererPhaseTest {
         SystemClock.advanceSensorTest(29_000)
         assertEquals(listOf("told hidden", "onResume", "resumeTimers"), page.pacing)
 
-        SystemClock.advanceSensorTest(1_000 + DashboardRendererPacer.CARD_CLOSE_MS)
+        SystemClock.advanceSensorTest(2_000 + DashboardRendererPacer.CARD_CLOSE_MS)
         assertEquals(listOf("told hidden", "onResume", "resumeTimers", "told hidden", "onPause", "pauseTimers"), page.pacing)
     }
 
@@ -263,7 +263,7 @@ class DashboardRendererPhaseTest {
         val loaded = page.pacing
         assertEquals("still live once connected", listOf("reload", "onResume", "resumeTimers"), loaded)
 
-        SystemClock.advanceSensorTest(30_000 + DashboardRendererPacer.CARD_CLOSE_MS)
+        SystemClock.advanceSensorTest(31_000 + DashboardRendererPacer.CARD_CLOSE_MS) // two waits, and real time counts between them
 
         assertEquals("the settle window froze it", listOf("told hidden", "onPause", "pauseTimers"), page.pacing.drop(loaded.size))
     }

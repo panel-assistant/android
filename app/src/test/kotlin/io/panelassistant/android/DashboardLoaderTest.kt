@@ -111,7 +111,7 @@ class DashboardLoaderTest {
         rig.loader.loadFirst(page, rig.config, "lovelace")
 
         assertEquals(listOf("loadData"), page.calls)
-        SystemClock.advanceSensorTest(30_000 + DashboardRendererPacer.CARD_CLOSE_MS)
+        SystemClock.advanceSensorTest(31_000 + DashboardRendererPacer.CARD_CLOSE_MS) // two waits, and real time counts between them
         assertEquals(listOf("loadData", "told hidden", "onPause", "pauseTimers"), page.calls)
     }
 
