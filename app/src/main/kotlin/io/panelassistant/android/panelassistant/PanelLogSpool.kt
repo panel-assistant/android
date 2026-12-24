@@ -175,28 +175,22 @@ internal class PanelLogSpool(
         return true
     }
 
-    /** Whether the file holds only records and losses that Panel Assistant has, and no loss is still to be reported. */
-    val savedDelivered: Boolean get() = (savedIds.isNotEmpty() || savedLosses > 0) && losses() == 0L && entries.none { it.id in savedIds }
-
-    /** Take what has been delivered out of the file. */
-    fun clearDelivered() { write(emptyList()) }
-
     /**
-     * The regular save. While [connected], only records that were already waiting at the previous one count: a panel
-     * whose records are delivered as they come writes nothing.
+     * The regular save, which also takes what has been delivered out of the file. While [connected], only records that
+     * were already waiting at the previous one count: a panel whose records are delivered as they come writes nothing.
      */
     fun save(connected: Boolean) {
         val added = entries.filter { it.id !in savedIds }
         val waiting = added.any { !connected || it.id < savePoint }
         savePoint = nextId
-        if (waiting) write(added) else if (entries.count { it.id in savedIds } < savedIds.size) clearDelivered() else savePolicy()
+        if (waiting) write(added) else if (outdated()) write(emptyList())
     }
 
     /**
      * Save the owner and the grant if the file does not hold them; true when it does. What has been delivered since
      * the last save is left to the regular one, so a link that comes and goes writes nothing.
      */
-    fun savePolicy(): Boolean = (!damaged && savedPolicy == policy()) || write(emptyList())
+    fun savePolicy(): Boolean = policySaved() || write(emptyList())
 
     fun nextDeadline(now: Long): Long? = if (entries.isNotEmpty() && entries.none { it.live } && backfillAt > now) backfillAt else null
     private fun pendingIds(): List<Long> = metadata.optJSONObject("pending")?.getJSONArray("ids")?.let { ids -> (0 until ids.length()).map { ids.getLong(it) } }.orEmpty()
@@ -208,6 +202,9 @@ internal class PanelLogSpool(
 
     private fun ids(): Set<Long> = entries.mapTo(HashSet()) { it.id }
     private fun policy() = metadata.getString("authority") to grant
+    private fun policySaved() = !damaged && savedPolicy == policy()
+    /** Whether the file holds a record that is gone, more losses than are left to report, or another owner or grant. */
+    private fun outdated() = !policySaved() || losses() < savedLosses || entries.count { it.id in savedIds } < savedIds.size
     private fun losses() = metadata.getLong("dropped") + metadata.getLong("overflow")
     /** The queue's state for a process that cannot know which sequences this one used. */
     private fun renewed() = fresh(metadata.optString("authority")).put("grant", metadata.optJSONObject("grant") ?: JSONObject())

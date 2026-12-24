@@ -685,6 +685,7 @@ class PanelAssistantLogsTest {
                 advanceTimeBy(1_000); runCurrent()
             }
             assertEquals((1..12).map { "minute $it" }, second.reports.flatMap { it.messages() })
+            repeat(2) { advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent() }
             assertEquals("the delivered records are cleared with one write", saved + 1, syncs.get())
             assertEquals(emptyList<String>(), afterPowerCut(directory).drain())
         } finally { fixture.close(); directory.deleteRecursively() }
@@ -1018,6 +1019,7 @@ class PanelAssistantLogsTest {
             advanceTimeBy(1_000); runCurrent()
             third.ack(third.reports.single()); runCurrent()
             assertEquals(lines, (second.reports + third.reports).flatMap { it.messages() })
+            repeat(2) { advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent() }
             assertEquals("the delivered records are cleared with one write", saved + 1, syncs.get())
         } finally { fixture.close(); directory.deleteRecursively() }
     }
@@ -1051,6 +1053,7 @@ class PanelAssistantLogsTest {
             fixture.emit(line("W", "carries the loss"))
             assertEquals(listOf(0, 1), second.reports.map { it.getInt("dropped") })
             second.ack(second.reports.last()); runCurrent()
+            repeat(2) { advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent() }
             assertEquals(saved + 1, syncs.get())
         } finally { fixture.close() }
         val restarted = Fixture(this, third, spoolDirectory = directory)
@@ -1058,6 +1061,23 @@ class PanelAssistantLogsTest {
             restarted.start()
             assertEquals(emptyList<Int>(), third.reports.map { it.getInt("dropped") })
         } finally { restarted.close(); directory.deleteRecursively() }
+    }
+
+    /** A live record goes ahead of a saved one and takes the loss count with it. */
+    @Test fun aLossReportedWhileASavedRecordStillWaitsIsNotReportedAgain() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-loss-first").toFile()
+        try {
+            PanelLogSpool(directory).apply {
+                authority("owner"); append(listOf(record("saved")), invalid = 1); save(connected = false)
+                append(listOf(PanelLogSpool.Admission(record("live").record, live = true)))
+                val sent = select(0)!!
+                assertEquals(listOf("live") to 1, sent.messages() to sent.getInt("dropped"))
+                assertTrue(acknowledge(sent.getString("stream"), sent.getLong("sequence")))
+                save(connected = true)
+            }
+            val again = afterPowerCut(directory).select(0)!!
+            assertEquals(listOf("saved") to 0, again.messages() to again.getInt("dropped"))
+        } finally { directory.deleteRecursively() }
     }
 
     /** The app before this one saved every loss as it happened, with or without a record. */
@@ -1077,6 +1097,7 @@ class PanelAssistantLogsTest {
             second.ack(second.reports.last()); runCurrent()
             updated.emit(line("W", "later"))
             second.ack(second.reports.last()); runCurrent()
+            repeat(2) { advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent() }
             assertEquals("cleared once, then nothing to write", 1, syncs.get())
         } finally { updated.close() }
         val restarted = Fixture(this, third, spoolDirectory = directory)
