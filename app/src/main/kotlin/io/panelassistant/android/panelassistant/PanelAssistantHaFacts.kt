@@ -293,7 +293,9 @@ internal object PanelAssistantHaFactsStore {
             }
             val merged = PanelAssistantHaFactsProtocol.sections(previous).toMutableMap().apply { putAll(update) }
             val record = record(config, merged)
-            config.commitPanelAssistantHaFacts(record).also { stored -> if (stored) statedRecord = record }
+            config.commitPanelAssistantHaFacts(record).also { stored ->
+                if (stored) { statedRecord = record; pushedPanels = null }
+            }
         }
         if (!committed) return emptySet()
         notify(update.keys)

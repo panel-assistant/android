@@ -95,6 +95,21 @@ class PanelAssistantHaFactsStoreTest {
         assertTrue(config.panelAssistantHaFactsRecord().contains("192.168.1.32"))
     }
 
+    @Test fun `a change that states the panel list replaces one pushed before it`() {
+        val (config, route) = bound()
+        fun stated(address: String, zone: String) = panels(address).put("site", JSONObject(site.toString()).put("time_zone", zone))
+        PanelAssistantHaFactsStore.replace(config, route, stated("192.168.1.31", "Europe/London"), "s1")
+        val first = config.panelAssistantHaFactsRecord()
+        PanelAssistantHaFactsStore.merge(config, panels("192.168.1.32"), "s1") { true }
+        PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", JSONObject(site.toString()).put("time_zone", "Europe/Paris")), "s1") { true }
+
+        // Back to what the hello stated, so the record is once more the one the list was pushed onto.
+        PanelAssistantHaFactsStore.merge(config, stated("192.168.1.31", "Europe/London"), "s1") { true }
+
+        assertEquals(first, config.panelAssistantHaFactsRecord())
+        assertEquals("192.168.1.31", address(config))
+    }
+
     @Test fun `a hello's panel list replaces one pushed before it`() {
         val (config, route) = bound()
         PanelAssistantHaFactsStore.replace(config, route, panels("192.168.1.31"), "s1")
