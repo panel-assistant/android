@@ -284,6 +284,10 @@ int deserialize_replacement(char *record, size_t length, guard_replacement *repl
 int empty_inventory_safe(int dir);
 int known_file_present(int dir, const char *name);
 int load_replacement_reconciled(int dir, guard_replacement *replacement);
+int guard_empty_sync_ensure_shared(void);
+int guard_empty_sync_is_pending(void);
+void guard_empty_sync_mark_pending(void);
+void guard_empty_sync_clear_durable(void);
 int open_app_helper_parent(void);
 int open_guard_dir(void);
 int previous_helper_bytes_exact(int parent, const guard_replacement *replacement);
