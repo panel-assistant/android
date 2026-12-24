@@ -1746,9 +1746,10 @@ for (const engine of ['Chromium', 'WebKit']) {
   for (const statusFollows of [true, false]) {
     browserTest(`Auto-sleep stops naming a removed Area while chosen sensors carry on, ${statusFollows ? 'with' : 'before'} the panel’s status, in ${engine}`, async (t) => {
       let area = 'Office';
+      let failedCheck = null;
       const { page, calls, toggle, checkArea } = await openAreaPage(t, {
-        prerequisite: () => assigned(area),
-        status: () => live(statusFollows ? area : 'Office'),
+        prerequisite: () => failedCheck ? failedCheck() : assigned(area),
+        status: () => live(statusFollows ? area : area || 'Office'),
         history: () => json(autoSleepHistory({ label: `Desk history ${area || 'without an Area'}`, areaName: area })),
       }, engine);
       const summary = page.locator('#auto-sleep-summary');
@@ -1769,8 +1770,74 @@ for (const engine of ['Chromium', 'WebKit']) {
       await page.waitForTimeout(1_500);
       assert.deepEqual([calls.status, calls.history], [settledCalls.status, settledCalls.history], 'one read, then none');
       assert.doesNotMatch(await summary.textContent(), /Office/);
+
+      // A check that fails, or that the panel answers without having reached Home Assistant, says nothing about the Area.
+      for (failedCheck of [() => json({}, 503), () => json({ eligible: false, phase: 'auth_failed', area_name: '' })]) {
+        await checkArea();
+        await page.locator('#auto-sleep-prerequisite-status').getByText(failedCheck().status === 503 ? /^Could not check/ : /^Reconnect Home Assistant/).waitFor();
+        await painted(page);
+        assert.doesNotMatch(await summary.textContent(), /Office/);
+        assert.doesNotMatch(await page.locator('#auto-sleep-summary-announcement').textContent(), /Office/);
+      }
+      assert.equal(await page.getByText('Desk history without an Area').first().isVisible(), true);
+      assert.deepEqual([calls.status, calls.history], [settledCalls.status, settledCalls.history], 'a failed check reads nothing');
+
+      failedCheck = null;
+      area = 'Kitchen';
+      await checkArea();
+      await page.getByText('Desk history Kitchen').first().waitFor();
+      assert.match(await summary.textContent(), /Kitchen/);
     });
   }
+
+  browserTest(`Auto-sleep shows sensors chosen without an Area even when the next Area check fails, in ${engine}`, async (t) => {
+    const sensor = { entity_id: 'binary_sensor.desk', name: 'Desk motion', area_name: '' };
+    let chosen = [];
+    const { page } = await openAreaPage(t, {
+      prerequisite: () => chosen.length ? json({}, 503) : unassigned(),
+      status: () => chosen.length ? live('') : json(touchFallbackStatus()),
+      history: () => json(autoSleepHistory({ label: 'Desk history', areaName: '' })),
+      other: async (path) => {
+        if (path === '/api/v1/auto-sleep/presence-sources') return json({ chosen, candidates: [sensor] });
+        if (path !== '/api/v1/auto-sleep/presence-sources/choose') return undefined;
+        chosen = [sensor];
+        return json({ ok: true });
+      },
+    }, engine);
+    const help = page.locator('#auto-sleep-prerequisite-status');
+    await help.getByText(/^Auto-sleep is using/).waitFor();
+    await page.locator('#auto-sleep-chosen select').selectOption(sensor.entity_id);
+    await help.getByText(/^Could not check/).waitFor();
+    await page.getByText('Desk history').first().waitFor();
+  });
+
+  browserTest(`Auto-sleep without an Area keeps the removed one hidden when a later check fails, in ${engine}`, async (t) => {
+    let answer = () => assigned('Office');
+    const { page, checkArea } = await openAreaPage(t, {
+      prerequisite: () => answer(),
+      status: () => live('Office'),
+      history: () => json(autoSleepHistory({ label: 'Office motion', areaName: 'Office' })),
+    }, engine);
+    const summary = page.locator('#auto-sleep-summary');
+    const help = page.locator('#auto-sleep-prerequisite-status');
+    await page.getByText('Office motion').first().waitFor();
+    await help.getByText('Home Assistant Area: Office', { exact: true }).waitFor();
+
+    answer = unassigned;
+    const reread = page.waitForResponse((response) => response.url().endsWith('/api/v1/auto-sleep'));
+    await checkArea();
+    await reread;
+    await painted(page);
+    assert.doesNotMatch(await summary.textContent(), /Office/);
+
+    answer = () => json({}, 503);
+    await checkArea();
+    await help.getByText(/^Could not check/).waitFor();
+    // Long enough for the status retry already waiting to run.
+    await page.waitForTimeout(2_500);
+    assert.doesNotMatch(await summary.textContent(), /Office/);
+    assert.equal(await page.getByText('Office motion').count(), 0);
+  });
 }
 
 browserTest('Auto-sleep refuses a late live result for an Area the panel has left, and recovers when it is assigned again', async (t) => {
