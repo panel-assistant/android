@@ -168,7 +168,6 @@ class PanelAssistantBluetoothTest {
         assertTrue(session(JSONObject().put("version", 1).put("source", "AA:BB:CC:DD:EE:FF")))
         assertFalse(session(JSONObject().put("version", 2)))
         assertFalse(session("yes"))
-        assertTrue(PanelAssistantTransportProtocol.CANONICAL_CONTRACT.contains("\"panel_assistant/report_ble\""))
         assertTrue(PanelAssistantTransportProtocol.CAPABILITIES.size <= 16)
     }
 

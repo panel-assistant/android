@@ -207,6 +207,9 @@ internal object PanelAssistantTransportProtocol {
     const val COMMAND_HA_READ = "panel_assistant/ha_read"
     /** Hand a rendered support report to Panel Assistant, which uploads it and answers the reference. */
     const val COMMAND_SEND_SUPPORT_REPORT = "panel_assistant/send_support_report"
+    /** Entity filter evidence: the source one dashboard load starts from, then what that load read. */
+    const val COMMAND_FILTER_CONTEXT = "panel_assistant/filter_context"
+    const val COMMAND_FILTER_REPORT = "panel_assistant/filter_report"
 
     const val CAPABILITY_STATE = "state"
     const val CAPABILITY_LOGS = "logs"
@@ -377,15 +380,49 @@ internal object PanelAssistantTransportProtocol {
     val FEATURES: List<String> = listOf(FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES)
 
     /**
-     * The handshake contract this build implements, in canonical form. The specification's shared
-     * contract file does not exist yet; until it does, the digest the panel sends covers exactly this
-     * text, so a change to the handshake vocabulary changes the digest the integration records.
+     * Every command this app can send, wherever its sender lives. A command missing here fails
+     * `ConnectionMessagesTest`, so [CONTRACT_DIGEST] cannot fall behind the messages.
      */
-    internal const val CANONICAL_CONTRACT: String =
-        """{"protocol":{"min":5,"max":5},"commands":["panel_assistant/hello","panel_assistant/report_state","panel_assistant/command_result","panel_assistant/restart_notice","panel_assistant/voice_configuration","panel_assistant/voice_run","panel_assistant/voice_played","panel_assistant/voice_stream_frame","panel_assistant/voice_stream_stop","panel_assistant/voice_stream_ready","panel_assistant/ui_update","panel_assistant/report_log","panel_assistant/notification_callback","panel_assistant/report_ble","panel_assistant/send_support_report"],"capabilities":["state","commands","approval","voice","media","voice_stream_session","management","local_adb","local_adb_commands_v1","ui_subscribe","ui_bundle","rest_api_optional","unknown_state","logs","notifications_v2","notification_rich_v1"],"rest_api_fallback":1}"""
+    internal val COMMANDS: List<String> = listOf(
+        COMMAND_HELLO,
+        COMMAND_REPORT_STATE,
+        COMMAND_REPORT_EVENT,
+        COMMAND_COMMAND_RESULT,
+        COMMAND_RESTART_NOTICE,
+        COMMAND_NOTIFICATION_CALLBACK,
+        COMMAND_PRESENCE,
+        COMMAND_LIGHTS,
+        COMMAND_HA_READ,
+        COMMAND_REPORT_LOG,
+        COMMAND_REPORT_WAKE_CLIP,
+        COMMAND_SEND_SUPPORT_REPORT,
+        COMMAND_UI_UPDATE,
+        COMMAND_FILTER_CONTEXT,
+        COMMAND_FILTER_REPORT,
+        PanelBleWire.COMMAND,
+        PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION,
+        PanelAssistantVoice.COMMAND_VOICE_RUN,
+        PanelAssistantVoice.COMMAND_VOICE_PLAYED,
+        PanelAssistantVoiceStream.COMMAND_FRAME,
+        PanelAssistantVoiceStream.COMMAND_READY,
+        PanelAssistantVoiceStream.COMMAND_STOP,
+        PanelAssistantVoiceStream.COMMAND_RESET,
+    )
 
+    /**
+     * Names what this build can say: its protocol range, commands, capabilities and features. Panel Assistant only
+     * records it, for diagnostics. It covers the whole build, never the offer of one hello, so every fallback hello
+     * carries the same value. Plain joined text, because JSON could be written differently on a panel and in a test.
+     */
     val CONTRACT_DIGEST: String = MessageDigest.getInstance("SHA-256")
-        .digest(CANONICAL_CONTRACT.toByteArray(Charsets.UTF_8))
+        .digest(
+            listOf(
+                "protocol $PROTOCOL_MIN-$PROTOCOL_MAX",
+                "commands ${COMMANDS.joinToString(",")}",
+                "capabilities ${(CAPABILITIES + PanelAssistantEntityFilterManagement.CAPABILITY).joinToString(",")}",
+                "features ${FEATURES.joinToString(",")}",
+            ).joinToString("\n").toByteArray(Charsets.UTF_8),
+        )
         .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
 
     private val CODE = Regex("^[a-z][a-z0-9_]{0,63}$")

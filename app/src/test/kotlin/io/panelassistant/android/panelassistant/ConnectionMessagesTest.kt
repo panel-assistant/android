@@ -3,8 +3,12 @@ package io.panelassistant.android.panelassistant
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.ManageDoor
+import io.panelassistant.android.ManageSink
+import io.panelassistant.android.ManageSubscription
 import io.panelassistant.android.ManageTable
 import io.panelassistant.android.assist.WakeClips
 import io.panelassistant.android.assist.WakeWordActivation
@@ -18,6 +22,7 @@ import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.http.MAX_RESTORE_BYTES
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.http.ProfileRouteDependencies
+import io.panelassistant.android.http.UiFrames
 import io.panelassistant.android.http.profileRoutes
 import io.panelassistant.android.http.serveOperations
 import io.panelassistant.android.http.withFullReadServer
@@ -90,6 +95,9 @@ class ConnectionMessagesTest {
                 protocol.OUTCOME_REFUSED, protocol.OUTCOME_FAILED,
             ),
         )
+        // `refused_hardened` is the one code only an older app answers.
+        val codes = PanelAssistantCommandProcessor::class.java.fields.filter { it.name.startsWith("CODE_") }.map { it.get(null) as String }
+        assertEquals("outcome codes", strings("outcome_codes"), (codes + "refused_hardened").sorted())
         assertEquals(
             CONTRACT.getJSONObject("limits").let { limits -> limits.fields().associateWith(limits::getLong) },
             mapOf(
@@ -109,6 +117,8 @@ class ConnectionMessagesTest {
                 "log_tag_characters" to PanelAssistantLogs.TAG_CHARS.toLong(),
                 "filter_report_bytes" to PanelAssistantFilterReporter.MAX_FRAME_BYTES.toLong(),
                 "filter_report_ids" to PanelAssistantFilterReporter.MAX_IDS_PER_ARRAY.toLong(),
+                "presence_history_ids" to HaPresenceSourceManager.MAX_HISTORY_SOURCES_PER_READ.toLong(),
+                "light_ids" to PanelAssistantLightsResult.MAX_LIGHTS.toLong(),
                 "voice_stream_frame_bytes" to PanelAssistantVoiceStream.MAX_FRAME_BYTES.toLong(),
                 "upload_bytes" to PaneldServer.MAX_APK_UPLOAD_BYTES,
                 "backup_bytes" to MAX_RESTORE_BYTES,
@@ -146,8 +156,10 @@ class ConnectionMessagesTest {
         for ((name, message) in sent) {
             assertEquals("$name; the app sends $message", plain(expected.getJSONObject(name)), plain(JSONObject(message)))
         }
-        // Every command this build can send has a sample, so a new one cannot be added to the app alone.
+        // Every command this build can send is in the list its contract digest covers and has a sample, so a new one
+        // cannot be added to the app alone.
         val commands = sourceCommands()
+        assertEquals("COMMANDS", commands.toList(), PanelAssistantTransportProtocol.COMMANDS.sorted())
         assertEquals(commands, sent.values.map { JSONObject(it).getString("type") }.filter { it in commands || it.startsWith("panel_assistant/") }.toSortedSet())
     }
 
@@ -443,12 +455,31 @@ class ConnectionMessagesTest {
         add("restart_notice", protocol.restartNotice(10, SESSION, "app", "settings", 30_000))
         add("notification_callback, action", protocol.notificationCallback(11, SESSION, PanelNotificationCallback("item", "tap", "OPEN")))
         add("notification_callback, cleared", protocol.notificationCallback(12, SESSION, PanelNotificationCallback("item", "tap", null)))
-        fun update(state: String, value: Any) = JSONObject().put("subscription", "command").put(
-            "observations", JSONArray().put(JSONObject().put("channel", "health").put("state", state).put("value", value)),
-        )
-        add("ui_update", protocol.uiUpdate(13, SESSION, update("known", JSONObject().put("ok", true))))
-        add("ui_update, unavailable", protocol.uiUpdate(14, SESSION, update("unavailable", JSONObject.NULL)))
+        val updates = mutableListOf<JSONObject>()
+        val health = subscribed("health", updates::add)
+        health.update(JSONObject().put("ok", true), true) {}
+        health.update(null, false) {}
+        add("ui_update", protocol.uiUpdate(13, SESSION, updates[0]))
+        add("ui_update, unavailable", protocol.uiUpdate(14, SESSION, updates[1]))
         add("send_support_report", protocol.sendSupportReport(15, SESSION, "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\n```"))
+    }
+
+    /** Where a panel owner of [family] puts its updates, once a relayed page follows it; each frame that makes goes to [sent]. */
+    private fun subscribed(family: String, sent: (JSONObject) -> Unit): ManageSink {
+        lateinit var sink: ManageSink
+        val subscription = object : ManageSubscription {
+            override val family = family
+            override val live = true
+            override fun close() = Unit
+        }
+        val door = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ManageDoor::class.java)) { _, method, args ->
+            check(method.name == "subscribe") { method.name }
+            sink = args.last() as ManageSink
+            subscription
+        } as ManageDoor
+        UiFrames(door, CommandOrigin.user("user"), scope, sendObservation = { frame, _, _ -> sent(frame) }) { _, after -> after() }
+            .handle(JSONObject("""{"kind":"manage","command_id":"command","op":"subscribe"}""").put("args", JSONObject().put("family", family)), null)
+        return sink
     }
 
     private fun voice(add: (String, String?) -> Unit) {
@@ -661,7 +692,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "e426441f87ab5734aba4f4657cd9a36b09ed1f2002c1829b942a4369be0294ed"
+        const val SHA256 = "271fc48f10e23ef03db490229d060ae3a87c669eb83b57c01a7a3499dca70d24"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)
