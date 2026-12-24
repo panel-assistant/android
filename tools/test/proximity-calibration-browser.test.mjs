@@ -204,7 +204,7 @@ for (const [kind, refusal] of [
     await page.getByRole('button', { name: 'Set up proximity on panel', exact: true }).click();
     const expected = refusal.json ? refusal.json.error : 'cross-origin refused';
     await page.getByText(expected, { exact: true }).waitFor({ timeout: 3000 });
-    assert.match(await page.locator('.prox-learning > [role=status]').textContent(), /^The panel did not confirm this action/);
+    assert.match(await page.locator('.prox-learning > .note[role=status]').textContent(), /^The panel did not confirm this action/);
     assert.equal(await page.getByText(expected, { exact: true }).getAttribute('lang'), 'en');
   });
 }
