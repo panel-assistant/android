@@ -242,7 +242,7 @@ internal class PanelStateCore(
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
         channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
-            if (!config.haExposed("auto_sleep_activity", true)) return@channel noReading(NoReadingReason.NOT_SHARED)
+            if (!config.haExposed("auto_sleep_activity", false)) return@channel noReading(NoReadingReason.NOT_SHARED)
             val snapshot = autoSleepActivity()
             if (!config.autoSleep) noReading(NoReadingReason.TURNED_OFF)
             else if (!snapshot.policyHealthy) noReading(NoReadingReason.NOT_READY)
