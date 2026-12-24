@@ -208,7 +208,7 @@ class ProfileYamlSecurityTest {
     @Test fun `schema descriptors preserve container and item optionality`() {
         val fields = ProfileMetadata.schema.fields.associateBy { it.path }
 
-        assertFalse(requireNotNull(fields["soc.model"]).required)
+        assertTrue(requireNotNull(fields["soc.model"]).required)
         assertFalse(requireNotNull(fields["soc.introduced_year"]).required)
         assertTrue(requireNotNull(fields["soc.cpu_cores[].architecture"]).required)
         assertTrue(requireNotNull(fields["soc.cpu_cores[].count"]).required)

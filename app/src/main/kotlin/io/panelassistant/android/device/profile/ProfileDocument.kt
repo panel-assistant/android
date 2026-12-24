@@ -112,7 +112,7 @@ data class ProfileProvenance(
             value("license", TEXT, ProfileProvenance::license, { copy(license = it) }, "SPDX-style license expression.", required = true, type = "spdx-expression",
                 rule = matching(LICENSE, "Expected a bounded SPDX-style license expression.", "license-expression-invalid"))
             value("maturity", oneOfEntries(ProfileMaturity.entries) { it.name.lowercase() }, ProfileProvenance::maturity, { copy(maturity = it) },
-                "Author-declared evidence maturity; not a provenance or trust signal.", documentedRequired = true, refuseNull = true)
+                "Author-declared evidence maturity; not a provenance or trust signal.", refuseNull = true)
             value("tested_firmware", TEXTS, ProfileProvenance::testedFirmware, { copy(testedFirmware = it) },
                 "Firmware builds against which this revision was tested.", rule = entries(120, "tested-firmware-bounds"))
             value("limitations", TEXTS, ProfileProvenance::limitations, { copy(limitations = it) },
@@ -140,7 +140,7 @@ data class ProfileSoc(
     internal companion object : ProfileObject<ProfileSoc>(ProfileSoc("")) {
         init {
             value("model", TEXT, ProfileSoc::model, { copy(model = it) }, "Profile-evidenced SoC model; never runtime-fetched.",
-                required = true, documentedRequired = false, rule = text())
+                required = true, rule = text())
             value("introduced_year", INTEGER, ProfileSoc::introducedYear, { copy(introducedYear = it) }, "Public introduction year when evidenced.",
                 rule = within(1970..2100, "Must be between 1970 and 2100.", "introduced-year-range"))
             objects("cpu_cores", ProfileCpuCoreCluster, ProfileSoc::cpuCores, { copy(cpuCores = it) }, omitDefault = true,
@@ -265,9 +265,9 @@ data class ProfilePredicate(
     internal companion object : ProfileObject<ProfilePredicate>(ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, emptyList())) {
         init {
             value("field", oneOfEntries(ProfileFact.entries, ProfileFact::yamlName), ProfilePredicate::field, { copy(field = it) },
-                "Immutable build fact.", documentedRequired = true, refuseNull = true)
+                "Immutable build fact.", refuseNull = true)
             value("op", oneOfEntries(ProfileMatchOp.entries, ProfileMatchOp::yamlName), ProfilePredicate::op, { copy(op = it) },
-                "Bounded string comparison.", documentedRequired = true, refuseNull = true)
+                "Bounded string comparison.", refuseNull = true)
             value("values", TEXTS, ProfilePredicate::values, { copy(values = it) }, "Lowercase comparison values.", required = true,
                 rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 32)) { list ->
                     if (list.size !in 1..32) reject("Provide 1-32 values.", "match-values-count-range")
@@ -432,7 +432,6 @@ data class ProfileProximityCalibration(
     /** False only for a verified wave-only source; no ordinary-presence publication. */
     val presenceSupported: Boolean = true,
 ) {
-    // The block is optional, so the schema documents its keys as optional; once present, five are required.
     internal companion object : ProfileObject<ProfileProximityCalibration>(ProfileProximityCalibration(0, "", 0f, 0f, "")) {
         init {
             value("format_version", INTEGER, ProfileProximityCalibration::formatVersion, { copy(formatVersion = it) },
@@ -443,17 +442,17 @@ data class ProfileProximityCalibration(
             optional("wave", ProfileWaveCalibration, ProfileProximityCalibration::wave, { copy(wave = it) },
                 "Optional independently validated wave capability, format 2 only.")
             value("revision", INTEGER, ProfileProximityCalibration::revision, { copy(revision = it) },
-                "Positive revision of measured defaults.", required = true, documentedRequired = false,
+                "Positive revision of measured defaults.", required = true,
                 rule = within(1..Int.MAX_VALUE, "Calibration revision must be positive."))
             value("mode", TEXT, ProfileProximityCalibration::mode, { copy(mode = it) },
-                "Observed representation; runtime samples must corroborate it.", required = true, documentedRequired = false,
+                "Observed representation; runtime samples must corroborate it.", required = true,
                 rule = oneOf(listOf("binary", "ranged")) { "Expected binary or ranged." })
             value("clear_raw", NUMBER, ProfileProximityCalibration::clearRaw, { copy(clearRaw = it) },
-                "Finite clear observation.", required = true, documentedRequired = false, rule = finite("Clear observation must be finite."))
+                "Finite clear observation.", required = true, rule = finite("Clear observation must be finite."))
             value("near_raw", NUMBER, ProfileProximityCalibration::nearRaw, { copy(nearRaw = it) },
-                "Distinct finite near observation.", required = true, documentedRequired = false, rule = finite("Near observation must be finite."))
+                "Distinct finite near observation.", required = true, rule = finite("Near observation must be finite."))
             value("verification", TEXT, ProfileProximityCalibration::verification, { copy(verification = it) },
-                "Required public evidence description or reference; never fetched.", required = true, documentedRequired = false, rule = text(500))
+                "Required public evidence description or reference; never fetched.", required = true, rule = text(500))
             value("near_enter", NUMBER, ProfileProximityCalibration::nearEnter, { copy(nearEnter = it) },
                 "Normalized near threshold; default 0.65.")
             value("clear_exit", NUMBER, ProfileProximityCalibration::clearExit, { copy(clearExit = it) },
@@ -489,12 +488,12 @@ data class ProfileWaveCalibration(
     internal companion object : ProfileObject<ProfileWaveCalibration>(ProfileWaveCalibration("", 0f, 0f)) {
         init {
             value("pattern", TEXT, ProfileWaveCalibration::pattern, { copy(pattern = it) },
-                "Single or double wave sequence.", required = true, documentedRequired = false,
+                "Single or double wave sequence.", required = true,
                 rule = oneOf(listOf("single", "double")) { "Expected single or double." })
             value("clear_raw", NUMBER, ProfileWaveCalibration::clearRaw, { copy(clearRaw = it) },
-                "Finite independently measured wave clear observation.", required = true, documentedRequired = false, rule = finite("Clear observation must be finite."))
+                "Finite independently measured wave clear observation.", required = true, rule = finite("Clear observation must be finite."))
             value("near_raw", NUMBER, ProfileWaveCalibration::nearRaw, { copy(nearRaw = it) },
-                "Finite distinct wave near observation.", required = true, documentedRequired = false, rule = finite("Near observation must be finite."))
+                "Finite distinct wave near observation.", required = true, rule = finite("Near observation must be finite."))
             value("near_enter", NUMBER, ProfileWaveCalibration::nearEnter, { copy(nearEnter = it) },
                 "Wave near threshold; default 0.65.")
             value("clear_exit", NUMBER, ProfileWaveCalibration::clearExit, { copy(clearExit = it) },
@@ -558,11 +557,11 @@ data class ProfileProximityKeys(val deviceName: String, val nearCode: Int, val f
     internal companion object : ProfileObject<ProfileProximityKeys>(ProfileProximityKeys("", 0, 0)) {
         init {
             value("device_name", TEXT, ProfileProximityKeys::deviceName, { copy(deviceName = it) },
-                "Exact Android input device name.", required = true, documentedRequired = false)
+                "Exact Android input device name.", required = true)
             value("near_code", INTEGER, ProfileProximityKeys::nearCode, { copy(nearCode = it) },
-                "Linux scan code for the near pulse.", required = true, documentedRequired = false)
+                "Linux scan code for the near pulse.", required = true)
             value("far_code", INTEGER, ProfileProximityKeys::farCode, { copy(farCode = it) },
-                "Linux scan code for the far pulse.", required = true, documentedRequired = false)
+                "Linux scan code for the far pulse.", required = true)
         }
     }
 }
@@ -780,7 +779,7 @@ data class ProfileCompanionProvisioning(
     internal companion object : ProfileObject<ProfileCompanionProvisioning>(ProfileCompanionProvisioning("")) {
         init {
             value("max_version", TEXT, ProfileCompanionProvisioning::maxVersion, { copy(maxVersion = it) }, "Newest known-good Companion version.",
-                required = true, documentedRequired = false, type = "version", rule = RELEASE_VERSION)
+                required = true, type = "version", rule = RELEASE_VERSION)
         }
     }
 }
@@ -830,9 +829,9 @@ data class ProfilePackageIntent(
             value("package", TEXT, ProfilePackageIntent::packageName, { copy(packageName = it) }, "Android package whose desired state is declared.",
                 required = true, type = "package-name", rule = PACKAGE_NAME)
             value("desired_state", oneOfEntries(ProfilePackageDesiredState.entries, ProfilePackageDesiredState::yamlName), ProfilePackageIntent::desiredState,
-                { copy(desiredState = it) }, "Desired package state; never implicit consent.", documentedRequired = true, refuseNull = true)
+                { copy(desiredState = it) }, "Desired package state; never implicit consent.", refuseNull = true)
             value("importance", oneOfEntries(ProfileProvisioningImportance.entries, ProfileProvisioningImportance::yamlName), ProfilePackageIntent::importance,
-                { copy(importance = it) }, "Presentation priority only.", documentedRequired = true, refuseNull = true)
+                { copy(importance = it) }, "Presentation priority only.", refuseNull = true)
             value("tags", TEXTS, ProfilePackageIntent::tags, { copy(tags = it) }, "Bounded classifier labels.",
                 rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 8)) {
                     if (it.size > 8 || !it.all(TAG::matches)) reject("Use at most 8 lowercase tags of at most 24 characters.", "package-tag-bounds")

@@ -26,7 +26,7 @@ class ProfileSchemaFileTest {
             listOfNotNull(
                 "path" to JSONObject.quote(field.path),
                 "type" to JSONObject.quote(field.type),
-                "required" to "${field.requiredInBlock}",
+                "required" to "${field.required}",
                 field.enumValues.takeIf { it.isNotEmpty() }?.let { "values" to JSONArray(it).toString() },
                 field.limits.minimum?.let { "minimum" to "$it" },
                 field.limits.maximum?.let { "maximum" to "$it" },

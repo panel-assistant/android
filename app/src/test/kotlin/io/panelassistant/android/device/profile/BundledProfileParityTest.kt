@@ -297,7 +297,7 @@ class BundledProfileParityTest {
 
     @Test fun aProfileThatOmitsEveryOptionalListReadsBackAsItWasWritten() {
         val optional = ProfileMetadata.schema.fields
-            .filter { !it.requiredInBlock && it.type.endsWith("[]") }.map { it.path.removeSuffix("[]") }.toSet()
+            .filter { !it.required && it.type.endsWith("[]") }.map { it.path.removeSuffix("[]") }.toSet()
         fun strip(value: Any?, path: String): Any? = when (value) {
             is Map<*, *> -> value.mapKeys { (key, _) -> if (path.isEmpty()) "$key" else "$path.$key" }
                 .filterKeys { it !in optional }.entries.associate { (at, child) -> at.substringAfterLast('.') to strip(child, at) }

@@ -210,7 +210,7 @@ internal abstract class LightCurveObject<O : Any>(blank: O) : ProfileObject<O>(b
         names: FieldRule<String> = FieldRule(CURVE_NAMES) {},
     ) {
         value("transfer", TEXT, { get(it).transfer }, { set(get(this).copy(transfer = it)) }, description,
-            required = required, documentedRequired = false, rule = names)
+            required = required, rule = names)
         value("gamma", PRECISE_NUMBER, { get(it).gamma }, { set(get(this).copy(gamma = it)) },
             "Power-law exponent for transfer gamma, 0.2 through 5.0.")
         value("points", CONTROL_POINTS, { get(it).points }, { set(get(this).copy(points = it)) },

@@ -762,6 +762,10 @@ class ProfileRoutesTest {
             .single { it.getString("path") == "hardware.led.count" }
         assertEquals("integer", countField.getString("type"))
         assertFalse(countField.getBoolean("required"))
+        // The served flag is the decoder's: required inside an optional block, optional where a default is taken.
+        val served = (0 until fields.length()).map(fields::getJSONObject).associate { it.getString("path") to it.getBoolean("required") }
+        assertEquals(true, served["soc.model"])
+        assertEquals(false, served["metadata.maturity"])
 
         val drivers = JSONObject(client.get("/api/v1/profiles/drivers").bodyAsText()).getJSONArray("drivers")
         val strip = (0 until drivers.length()).map(drivers::getJSONObject)

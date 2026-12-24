@@ -45,9 +45,8 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
     fun describe(path: String): List<ProfileFieldDescriptor> = fields.flatMap { it.describe(child(path, it.key)) }
 
     /**
-     * A single value. [required] is what the decoder enforces; [documentedRequired] is what the schema says,
-     * which differs where the block holding the key is itself optional. [whenNull] is what a key written
-     * with no value means, where that is not the same as leaving the key out.
+     * A single value. [required] refuses the key's block without it. [whenNull] is what a key written with
+     * no value means, where that is not the same as leaving the key out.
      */
     protected fun <V : Any> value(
         key: String,
@@ -56,7 +55,6 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
         set: O.(V) -> O,
         description: String,
         required: Boolean = false,
-        documentedRequired: Boolean = required,
         type: String? = null,
         omitDefault: Boolean = false,
         refuseNull: Boolean = false,
@@ -78,7 +76,7 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
             },
             describe = { path ->
                 val values = rule?.values ?: kind.values
-                listOf(ProfileFieldDescriptor(path, type ?: if (values.isNotEmpty() && kind.type == "string") "enum" else kind.type, documentedRequired, values, description, required, rule?.limits ?: ProfileFieldLimits()))
+                listOf(ProfileFieldDescriptor(path, type ?: if (values.isNotEmpty() && kind.type == "string") "enum" else kind.type, required, values, description, rule?.limits ?: ProfileFieldLimits()))
             },
         )
     }
