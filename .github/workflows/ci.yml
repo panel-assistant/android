@@ -403,6 +403,8 @@ jobs:
             echo 'Release APK unexpectedly contains the profile editor, which only Panel Assistant uses.' >&2
             exit 1
           fi
+          # The app reads flat {key: text} files; the catalogues they are made from are several times larger.
+          unzip -p "$release_apk" assets/i18n/de.json | jq -e 'length > 0 and all(.[]; type == "string")' >/dev/null
           if grep -Fq 'lib/x86_64/' <<<"$release_files"; then
             echo 'Release APK unexpectedly contains emulator-only x86_64 native code.' >&2
             exit 1

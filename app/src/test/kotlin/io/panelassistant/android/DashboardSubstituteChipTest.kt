@@ -9,11 +9,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardResolution
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardSource
-import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.util.DashboardPath
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.io.File
 
 class DashboardSubstituteChipTest {
     @Test fun `substitute notice keeps configured path literal and clears when no substitute is shown`() {
@@ -31,8 +30,7 @@ class DashboardSubstituteChipTest {
         fill("detail", DashboardRendererRig.allocate(TextView::class.java))
         fill("mark", mark)
         fill("scale", 1f)
-        // Source-text reason: shipped catalogue assets are runtime input data, not source assertions.
-        val strings = CatalogueLoader { File("src/main/assets", it).readText() }.strings("en")
+        val strings = packagedCatalogues().strings("en")
         val chip = DashboardSubstituteChip::class.java.getDeclaredConstructor(
             CompactNotice::class.java, String::class.java, String::class.java,
         ).apply { isAccessible = true }.newInstance(

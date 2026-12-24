@@ -573,10 +573,30 @@ val verifyOpenApiVersion = tasks.register("verifyOpenApiVersion") {
 }
 tasks.named("preBuild") { dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion) }
 
+// Check the translation catalogues and write what a panel reads: one {key: text} file per language. The
+// catalogues themselves hold hashes, review states and translators' notes no panel needs, and checking them
+// at every start cost a slow panel about two seconds.
+val compactCataloguesDirectory = layout.buildDirectory.dir("generated/catalogues")
+val compactCatalogues = tasks.register<Exec>("compactCatalogues") {
+    val tool = "tools/i18n_catalogue.py"
+    val catalogues = "app/src/main/assets/i18n"
+    inputs.file(rootProject.file(tool)).withPropertyName("tool").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree(catalogues) { include("*.json") })
+        .withPropertyName("catalogues").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(compactCataloguesDirectory)
+    outputs.cacheIf { true }
+    workingDir(rootDir)
+    commandLine(
+        "python3", tool, "compact", "--source", "$catalogues/en.json", "--target-dir", catalogues,
+        "--output-dir", compactCataloguesDirectory.get().dir("i18n").asFile.relativeTo(rootDir).invariantSeparatorsPath,
+    )
+}
+
 /** The assets an APK carries. The profile editor under vendor/ is here only for Panel Assistant to copy. */
 fun Sync.fromPackagedAssets() {
     dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion)
-    from("src/main/assets") { exclude("vendor/**") }
+    from("src/main/assets") { exclude("vendor/**", "i18n/**") }
+    from(compactCatalogues)
 }
 val prepareReleaseAssets = tasks.register<Sync>("prepareReleaseAssets") {
     fromPackagedAssets()
@@ -765,6 +785,8 @@ tasks.withType<Test>().configureEach {
     unitTestRuntimeReadFiles.forEach { relative ->
         inputs.file(relative).withPropertyName("runtimeRead:$relative").withPathSensitivity(PathSensitivity.RELATIVE)
     }
+    inputs.files(compactCatalogues).withPropertyName("compactCatalogues").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("hapaneld.test.catalogues", compactCataloguesDirectory.get().asFile.relativeTo(projectDir).invariantSeparatorsPath)
     systemProperty("hapaneld.test.runtimeReadDirectories", unitTestRuntimeReadDirectories.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadFiles", unitTestRuntimeReadFiles.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadAssetExcludes", unitTestGeneratedAssetExcludes.joinToString(File.pathSeparator))

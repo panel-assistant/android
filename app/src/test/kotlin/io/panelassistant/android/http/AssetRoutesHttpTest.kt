@@ -42,7 +42,7 @@ class AssetRoutesHttpTest {
                     "info.js" to "application/javascript",
                     "info.css" to "text/css",
                     "icon.svg" to "image/svg+xml",
-                    "i18n/en.json" to "application/json",
+                    "openapi.json" to "application/json",
                     "device-profiles/generic.yaml" to "text/plain",
                 )) {
                     val response = client.get("/assets/$name")
