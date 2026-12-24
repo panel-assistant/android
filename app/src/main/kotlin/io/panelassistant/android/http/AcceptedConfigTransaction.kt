@@ -26,6 +26,7 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.dashboard.EntityLearningManager
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.ktor.server.application.ApplicationCall
@@ -288,7 +289,11 @@ internal class AcceptedConfigTransaction(
                     if (!applied.legacyAcknowledged) throw ConfigLiveApplyRefused("home_dashboard", appliedKeys.toList(), pendingKeys.toList())
                 }
                 for ((k, v) in phase.live) if (k != "home_dashboard") {
-                    val applied = applySetting(k, v)
+                    // The wave switch only shows whether the panel's wave does something, and writing it replaces the
+                    // wave's action. The gesture choices just stored, or a switch already so, need no such write.
+                    val applied = if (k == "wake_on_wave" &&
+                        (PanelGestures.OVERRIDES_KEY in accepted || v == config.wakeOnWave.toString())
+                    ) LiveSettingRequestOutcome.APPLIED else applySetting(k, v)
                     if (applied == LiveSettingRequestOutcome.APPLIED) appliedKeys += k
                     else if (applied.legacyAcknowledged) pendingKeys += k
                     publishDurableRevision()

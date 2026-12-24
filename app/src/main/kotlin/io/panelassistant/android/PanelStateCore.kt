@@ -614,7 +614,12 @@ internal class PanelStateCore(
     /** Zoom and exposure changes arrive outside live dispatch, including on a bundle restore. */
     fun publishConfigurationChanges(changedKeys: Set<String>) {
         val channels = changedKeys.mapNotNull {
-            if (it == "dashboard_zoom") it else SettingsRegistry.parseExposure(it)?.ha?.channel
+            when (it) {
+                "dashboard_zoom" -> it
+                // The wave switch shows this panel's own wave choice.
+                io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> "wake_on_wave"
+                else -> SettingsRegistry.parseExposure(it)?.ha?.channel
+            }
         }.distinct()
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
     }
