@@ -3,6 +3,7 @@
 #include "adb_recovery.h"
 #include <stdatomic.h>
 #include <stddef.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #ifndef SOCK_NAME
@@ -17,7 +18,8 @@ static int guard_supervised;
 static int guard_supervisor_owner;
 static pid_t guard_supervisor_pid = -1;
 static _Atomic int *guard_worker_retirement;
-static int guard_empty_sync_pending;
+static _Atomic int guard_empty_sync_local;
+static _Atomic int *guard_empty_sync_shared;
 /* The socket worker owns one unsubmitted permit. The supervisor never inherits it. */
 static char replacement_ticket_nonce[65];
 static char replacement_ticket[65];
@@ -120,6 +122,20 @@ const char *guard_phase_name(enum guard_phase phase) {
     };
     return phase >= GUARD_PHASE_EMPTY && phase <= GUARD_PHASE_AMBIGUOUS
         ? names[(unsigned)phase] : "AMBIGUOUS";
+}
+
+static _Atomic int *guard_empty_sync_slot(void) {
+    return guard_empty_sync_shared ? guard_empty_sync_shared : &guard_empty_sync_local;
+}
+
+static int ensure_shared_empty_sync_slot(void) {
+    if (guard_empty_sync_shared) return 0;
+    void *slot = mmap(NULL, sizeof *guard_empty_sync_shared,
+                      PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (slot == MAP_FAILED) return -1;
+    atomic_init((_Atomic int *)slot, atomic_load(&guard_empty_sync_local));
+    guard_empty_sync_shared = slot;
+    return 0;
 }
 
 int open_guard_dir(void) {
@@ -3513,8 +3529,10 @@ static int reconcile_orphaned_cancel_at(int dir) {
     if (state == 0) return 0;
     if (state != 1 || capture.state != GUARD_CAPTURE_CANCEL_INTENT ||
         !cancel_marker_only(dir)) return -1;
-    if (remove_fixed_nondir(dir, GUARD_CAPTURE_TMP) != 0 ||
-        unlinkat(dir, GUARD_CAPTURE, 0) != 0 || fsync(dir) != 0) return -1;
+    if (remove_fixed_nondir(dir, GUARD_CAPTURE_TMP) != 0) return -1;
+    atomic_store(guard_empty_sync_slot(), 1);
+    if (unlinkat(dir, GUARD_CAPTURE, 0) != 0 || fsync(dir) != 0) return -1;
+    atomic_store(guard_empty_sync_slot(), 0);
     return 1;
 }
 
@@ -3555,8 +3573,10 @@ static int finish_cancel_locked(int dir, const guard_plan *plan,
         return GUARD_PUBLISH_INDETERMINATE;
     if (TEST_FAULT(GUARD_TEST_FAULT_CANCEL_AFTER_DRAFT))
         return GUARD_PUBLISH_INDETERMINATE;
+    atomic_store(guard_empty_sync_slot(), 1);
     if (unlinkat(dir, GUARD_CAPTURE, 0) != 0 || fsync(dir) != 0)
         return GUARD_PUBLISH_INDETERMINATE;
+    atomic_store(guard_empty_sync_slot(), 0);
     return GUARD_PUBLISH_COMMITTED;
 }
 
@@ -4839,22 +4859,22 @@ static int reconcile_terminal_retirement_mode(int dir, int sync_empty) {
             int owner_exact = retirement_owner_lock_exact(dir);
             int inventory_empty = empty_inventory_safe(dir);
             if (!owner_exact || !inventory_empty) return 0;
-            if (sync_empty || guard_empty_sync_pending) {
+            if (sync_empty || atomic_load(guard_empty_sync_slot())) {
                 if (fsync(dir) != 0) return -1;
                 if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_AFTER_JOURNAL)) return 2;
-                guard_empty_sync_pending = 0;
+                atomic_store(guard_empty_sync_slot(), 0);
             }
             return 1;
         }
         if (!retiring_journal_orphan_exact(&journal) ||
             !retirement_owner_lock_exact(dir) ||
             !retirement_namespace_exact(dir, 0)) return -1;
+        atomic_store(guard_empty_sync_slot(), 1);
         if (unlinkat(dir, GUARD_JOURNAL, 0) != 0) return -1;
-        guard_empty_sync_pending = 1;
         if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_JOURNAL_UNLINKED)) return 2;
         if (fsync(dir) != 0) return -1;
         if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_AFTER_JOURNAL)) return 2;
-        guard_empty_sync_pending = 0;
+        atomic_store(guard_empty_sync_slot(), 0);
         return 1;
     }
     if (journal_state != 1 || journal.phase != GUARD_PHASE_RETIRING) return 0;
@@ -4895,13 +4915,14 @@ static int reconcile_terminal_retirement_mode(int dir, int sync_empty) {
     if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_AFTER_MANIFEST)) return 2;
     if (!retiring_journal_orphan_exact(&journal) ||
         !retirement_owner_lock_exact(dir) ||
-        !retirement_namespace_exact(dir, 0) || unlinkat(dir, GUARD_JOURNAL, 0) != 0)
+        !retirement_namespace_exact(dir, 0))
         return -1;
-    guard_empty_sync_pending = 1;
+    atomic_store(guard_empty_sync_slot(), 1);
+    if (unlinkat(dir, GUARD_JOURNAL, 0) != 0) return -1;
     if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_JOURNAL_UNLINKED)) return 2;
     if (fsync(dir) != 0) return -1;
     if (TEST_FAULT(GUARD_TEST_FAULT_RETIRE_AFTER_JOURNAL)) return 2;
-    guard_empty_sync_pending = 0;
+    atomic_store(guard_empty_sync_slot(), 0);
     return 1;
 }
 
@@ -5424,6 +5445,10 @@ reconcile_done:
 
 int guard_maintenance_init(void) {
     pthread_mutex_lock(&guard_lock);
+    if (ensure_shared_empty_sync_slot() != 0) {
+        pthread_mutex_unlock(&guard_lock);
+        return -1;
+    }
     int dir = open_guard_dir();
     if (dir < 0 || acquire_owner_lock(dir) != 0) {
         if (dir >= 0) close(dir);
@@ -5432,7 +5457,7 @@ int guard_maintenance_init(void) {
     }
     guard_plan plan;
     guard_journal journal;
-    int retirement = reconcile_terminal_retirement_mode(dir, !guard_initialized);
+    int retirement = reconcile_terminal_retirement_at(dir);
     int manifest = retirement == 0
         ? load_manifest_reconciled(dir, &plan, &journal, 1)
         : (retirement == 1 ? 0 : -1);
@@ -5772,6 +5797,9 @@ void guard_maintenance_set_worker_retirement(_Atomic int *retirement) {
 }
 
 void guard_maintenance_set_supervisor_owner(void) {
+    pthread_mutex_lock(&guard_lock);
+    (void)ensure_shared_empty_sync_slot();
+    pthread_mutex_unlock(&guard_lock);
     guard_supervised = 0;
     guard_supervisor_owner = 1;
     guard_supervisor_pid = getpid();
@@ -5905,7 +5933,7 @@ void guard_test_reset(void) {
     test_pm_process_state = 0;
     test_app_autonomous_profile = 0;
     guard_initialized = 0;
-    guard_empty_sync_pending = 0;
+    atomic_store(guard_empty_sync_slot(), 0);
     guard_supervised = 0;
     guard_supervisor_owner = 0;
     guard_supervisor_pid = -1;
@@ -5940,7 +5968,7 @@ void guard_test_drop_runtime(void) {
     if (guard_owner_fd >= 0) close(guard_owner_fd);
     guard_owner_fd = -1;
     guard_initialized = 0;
-    guard_empty_sync_pending = 0;
+    atomic_store(guard_empty_sync_slot(), 0);
     pthread_mutex_unlock(&guard_lock);
 }
 #endif

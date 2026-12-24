@@ -6,6 +6,8 @@ static int fail_guard_upload_write_active;
 static size_t fail_guard_upload_write_remaining;
 static int idle_io_probe_active;
 static int fail_next_fchmod;
+static int fail_custody_dir_fsync;
+static const char *fail_custody_dir_fsync_when_absent;
 static unsigned idle_fchmod_calls;
 static unsigned idle_chmod_calls;
 static unsigned idle_fsync_calls;
@@ -44,6 +46,16 @@ int __wrap_chmod(const char *path, mode_t mode) {
 int __real_fsync(int fd);
 int __wrap_fsync(int fd) {
     if (idle_io_probe_active) idle_fsync_calls++;
+    if (fail_custody_dir_fsync || fail_custody_dir_fsync_when_absent) {
+        struct stat fd_st, dir_st;
+        if (fstat(fd, &fd_st) == 0 && stat(CUSTODY, &dir_st) == 0 &&
+            fd_st.st_dev == dir_st.st_dev && fd_st.st_ino == dir_st.st_ino &&
+            (fail_custody_dir_fsync ||
+             access(fail_custody_dir_fsync_when_absent, F_OK) != 0)) {
+            errno = EIO;
+            return -1;
+        }
+    }
     return __real_fsync(fd);
 }
 
@@ -810,10 +822,206 @@ static void test_idle_supervisor_tick_performs_no_storage_writes(void) {
     CHECK(unlink(CUSTODY) == 0, "remove regular-file custody fixture\n");
 }
 
+static void reach_retiring_orphan_journal(void) {
+    char a_sha[65], b_sha[65], command[1024], reply[4096], evidence_sha[65];
+    reach_wait_a_health(a_sha, b_sha);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 16 %s A %s 568 14 OK 2 %s %s ABSENT RESTORED",
+        SESSION, boot_nonce, a_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 17 A_HEALTHY\n") == 0,
+        "retire fixture proves A healthy (got %s)\n", reply);
+    snprintf(command, sizeof command, "GUARDACTION %s 17 FINALIZE", SESSION);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK GUARDACTION 18 FINALIZED\n") == 0,
+        "retire fixture finalizes (got %s)\n", reply);
+    snprintf(command, sizeof command, "GUARDEVIDENCE %s", SESSION);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strncmp(reply, "OK GUARDEVIDENCE 1\n", 19) == 0,
+        "retire fixture reads evidence (got %s)\n", reply);
+    hash_bytes(reply, strlen(reply), evidence_sha);
+    guard_test_set_fault(GUARD_TEST_FAULT_RETIRE_AFTER_MANIFEST);
+    snprintf(command, sizeof command, "GUARDRETIRE TERMINAL %s 18 %s", SESSION, evidence_sha);
+    dispatch_once(command, reply, sizeof reply);
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    CHECK(strcmp(reply, "ERR INDETERMINATE retirement\n") == 0 &&
+          access(CUSTODY "/manifest.v1", F_OK) != 0 &&
+          access(CUSTODY "/journal.v1", F_OK) == 0,
+        "retire fixture leaves retiring orphan journal (got %s)\n", reply);
+}
+
+static void run_forked_worker_status(int fail_sync, char *reply_out, size_t capacity) {
+    int pipe_fd[2];
+    CHECK(pipe(pipe_fd) == 0, "create worker status pipe\n");
+    pid_t child = fork();
+    CHECK(child >= 0, "fork worker for GUARDSTATUS\n");
+    if (child == 0) {
+        close(pipe_fd[0]);
+        fail_custody_dir_fsync = fail_sync;
+        fail_custody_dir_fsync_when_absent = NULL;
+        char local_reply[256];
+        dispatch_once("GUARDSTATUS", local_reply, sizeof local_reply);
+        (void)write_all(pipe_fd[1], local_reply, strlen(local_reply));
+        close(pipe_fd[1]);
+        _exit(0);
+    }
+    close(pipe_fd[1]);
+    guard_read_all_to_eof(pipe_fd[0], reply_out, capacity);
+    close(pipe_fd[0]);
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "forked worker GUARDSTATUS exited cleanly\n");
+}
+
+static void test_cross_process_empty_sync_durability(void) {
+    // 1. Supervisor unlinks orphan journal.v1 and fails fsync(dir); an already-forked socket
+    // worker must still refuse EMPTY until fsync(dir) succeeds, after which idle ticks stay quiet.
+    reach_retiring_orphan_journal();
+    guard_maintenance_set_supervisor_owner();
+    int p2c[2], c2p[2];
+    CHECK(pipe(p2c) == 0 && pipe(c2p) == 0, "create supervisor/worker sync pipes\n");
+    pid_t worker = fork();
+    CHECK(worker >= 0, "fork persistent worker before supervisor journal unlink\n");
+    if (worker == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        char go = 0;
+        if (read(p2c[0], &go, 1) != 1) _exit(2);
+        char first[256], second[256];
+        fail_custody_dir_fsync = 1;
+        dispatch_once("GUARDSTATUS", first, sizeof first);
+        fail_custody_dir_fsync = 0;
+        dispatch_once("GUARDSTATUS", second, sizeof second);
+        (void)write_all(c2p[1], first, strlen(first));
+        (void)write_all(c2p[1], "\x1e", 1);
+        (void)write_all(c2p[1], second, strlen(second));
+        close(p2c[0]);
+        close(c2p[1]);
+        _exit(0);
+    }
+    close(p2c[0]);
+    close(c2p[1]);
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1 &&
+          access(CUSTODY "/journal.v1", F_OK) != 0,
+        "supervisor tick fails closed when fsync fails after unlinking orphan journal\n");
+    fail_custody_dir_fsync = 0;
+    CHECK(write_all(p2c[1], "G", 1) == 0, "signal forked worker to check GUARDSTATUS\n");
+    close(p2c[1]);
+    char combined[512];
+    guard_read_all_to_eof(c2p[0], combined, sizeof combined);
+    close(c2p[0]);
+    int status = 0;
+    CHECK(waitpid(worker, &status, 0) == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "persistent worker completed cross-process GUARDSTATUS checks\n");
+    char *sep = strchr(combined, '\x1e');
+    CHECK(sep != NULL, "worker returned both GUARDSTATUS replies\n");
+    if (sep) {
+        *sep = '\0';
+        CHECK(strcmp(combined, "ERR HOLD retirement\n") == 0,
+            "forked worker refuses false EMPTY while supervisor unlink fsync fails (got '%s')\n",
+            combined);
+        CHECK(strcmp(sep + 1,
+              "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+            "forked worker reports EMPTY once fsync recovers (got '%s')\n", sep + 1);
+    }
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle supervisor tick after cross-process recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle supervisor tick stays quiet after cross-process sync recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 2. Worker dies right after unlinking journal.v1 before fsync(dir); respawned worker
+    // inheriting guard_initialized=1 via fork must still fsync(dir) in guard_maintenance_init().
+    reach_retiring_orphan_journal();
+    guard_maintenance_set_supervisor_owner();
+    pid_t doomed = fork();
+    CHECK(doomed >= 0, "fork doomed worker for unlink crash\n");
+    if (doomed == 0) {
+        guard_test_set_fault(GUARD_TEST_FAULT_RETIRE_JOURNAL_UNLINKED);
+        char ignored[256];
+        dispatch_once("GUARDSTATUS", ignored, sizeof ignored);
+        _exit(0);
+    }
+    CHECK(waitpid(doomed, &status, 0) == doomed && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+          access(CUSTODY "/journal.v1", F_OK) != 0,
+        "doomed worker exited after unlinking journal.v1 without fsync\n");
+    pid_t respawn = fork();
+    CHECK(respawn >= 0, "fork respawned worker inheriting initialized state\n");
+    if (respawn == 0) {
+        fail_custody_dir_fsync = 1;
+        int failed_init = guard_maintenance_init();
+        fail_custody_dir_fsync = 0;
+        int ok_init = guard_maintenance_init();
+        _exit(failed_init != 0 && ok_init == 0 ? 0 : 1);
+    }
+    CHECK(waitpid(respawn, &status, 0) == respawn && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "respawned worker refuses init while dir fsync fails and succeeds once durable\n");
+
+    // 3a. Final cancel marker unlink in finish_cancel_locked: if fsync(dir) fails after
+    // unlinking capture.v1, a forked worker must refuse EMPTY until fsync(dir) succeeds.
+    setup();
+    prepare();
+    guard_maintenance_set_supervisor_owner();
+    char cmd[256], reply[256];
+    snprintf(cmd, sizeof cmd, "GUARDCANCEL %s 1", SESSION);
+    fail_custody_dir_fsync_when_absent = CUSTODY "/capture.v1";
+    dispatch_once(cmd, reply, sizeof reply);
+    fail_custody_dir_fsync_when_absent = NULL;
+    CHECK(strcmp(reply, "ERR INDETERMINATE cancel\n") == 0 &&
+          access(CUSTODY "/capture.v1", F_OK) != 0,
+        "GUARDCANCEL reports INDETERMINATE when final capture.v1 fsync fails (got '%s')\n", reply);
+    run_forked_worker_status(1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "forked worker refuses false EMPTY after unsynced finish_cancel_locked unlink (got '%s')\n",
+        reply);
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "forked worker reports EMPTY once cancel fsync recovers (got '%s')\n", reply);
+
+    // 3b. Final cancel marker unlink in reconcile_orphaned_cancel_at: if fsync(dir) fails after
+    // unlinking an orphaned capture.v1, a forked worker must refuse EMPTY until fsync succeeds.
+    setup();
+    prepare();
+    guard_maintenance_set_supervisor_owner();
+    guard_test_set_fault(GUARD_TEST_FAULT_CANCEL_AFTER_DRAFT);
+    snprintf(cmd, sizeof cmd, "GUARDCANCEL %s 1", SESSION);
+    dispatch_once(cmd, reply, sizeof reply);
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    CHECK(strcmp(reply, "ERR INDETERMINATE cancel\n") == 0 &&
+          access(CUSTODY "/draft.v1", F_OK) != 0 &&
+          access(CUSTODY "/capture.v1", F_OK) == 0,
+        "cancel after draft cut leaves orphaned capture.v1 (got '%s')\n", reply);
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1 &&
+          access(CUSTODY "/capture.v1", F_OK) != 0,
+        "reconcile_orphaned_cancel_at fails closed when fsync fails after capture.v1 unlink\n");
+    fail_custody_dir_fsync = 0;
+    run_forked_worker_status(1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "forked worker refuses false EMPTY after unsynced orphaned cancel unlink (got '%s')\n",
+        reply);
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "forked worker reports EMPTY once orphaned cancel fsync recovers (got '%s')\n", reply);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle supervisor tick after cancel recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle supervisor tick stays quiet after cancel recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
     test_idle_supervisor_tick_performs_no_storage_writes();
+    test_cross_process_empty_sync_durability();
     test_health_rejects_stale_and_foreign_reports();
     test_b_health_claiming_another_schema_is_mismatch();
     test_refusal_before_wait_a_refusal_is_stale();
