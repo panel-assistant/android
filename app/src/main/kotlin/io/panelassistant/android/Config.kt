@@ -177,7 +177,6 @@ class Config private constructor(
     var httpPort: Int
         get() = prefs.getInt("http_port", DEFAULT_PORT)
         internal set(value) {
-            require(value in 1024..65535)
             check(prefs.edit().putInt("http_port", value).commit()) { "HTTP port did not persist" }
         }
 
