@@ -199,7 +199,7 @@
       var text = slow ? ownValue(HA_NET_TEXT_SLOW, state) : (knownLossCause ? ownValue(HA_NET_TEXT, state) : null);
       if (!text) { b.style.display = "none"; } else {
         var message = i18nText(text[0], text[1], { evidence: evidence });
-        if (slow && source === "echo") message += " " + evidence + ".";
+        if (slow && source === "echo") message += " " + evidence;
         window.HaNotice.fill(b, state === "severe" ? "action_needed" : "warning", "", message.replace(/^\s*[⛔⚠ℹ⬆⟳🔒✓]\uFE0F?\s*/u, ""));
         b.style.display = "";
       }

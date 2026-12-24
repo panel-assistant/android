@@ -280,7 +280,7 @@ test('echo evidence uses localized source-specific numbers and preserves transla
   const socket = ' ha_resp=healthy ha_net_p95=9 ha_net_n=30 ha_net_miss=0';
   await rig.poll('ha_net=severe ha_net_cause=latency' + socket
     + ' ha_net_echo=2000,0,4200,6');
-  assert.equal(noticeText(rig.ids.hanetbar), '路径非常慢 — 回声 4.200 毫秒；丢失 0/2.000；6 轮');
+  assert.equal(noticeText(rig.ids.hanetbar), '路径非常慢 回声 4.200 毫秒；丢失 0/2.000；6 轮');
   assert.equal(rig.ids.hanetcell.textContent, '非常慢 — 回声 4.200 毫秒；丢失 0/2.000；6 轮');
   await rig.poll('ha_net=severe ha_net_cause=loss' + socket
     + ' ha_net_echo=5,5,-1,1');
