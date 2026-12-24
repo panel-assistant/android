@@ -65,6 +65,7 @@ class SelfCompileTest {
         val su: CompileRoute = {}
         fun route(minor: Int?, suUsable: Boolean) = compileRoute(minor, { suUsable }, helper, su)
         assertSame(helper, route(24, true))
+        assertSame(helper, route(25, true))
         assertSame(su, route(23, true))
         assertSame(su, route(null, true))
         assertNull(route(23, false))

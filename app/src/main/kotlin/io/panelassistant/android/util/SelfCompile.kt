@@ -82,17 +82,17 @@ internal class SelfCompile(
             Su::observedUsable,
             viaHelper = { mayStart ->
                 thread(name = "self-compile", isDaemon = true) {
-                    val reply = HelperClient.sendLong("COMPILE SELF", HELPER_TIMEOUT_MS, mayStart)
+                    val reply = runCatching { HelperClient.sendLong("COMPILE SELF", HELPER_TIMEOUT_MS, mayStart) }.getOrElse { it }
                     val done = (reply as? DaemonLongResult.Reply)?.value == "OK"
                     Log.i(TAG, if (done) "app code compiled for this update" else "app code compile did not finish: $reply")
                 }
             },
             viaSu = { mayStart ->
-                if (mayStart()) {
-                    // A one-shot: the shared root shell cannot take a command that ends in `&`.
-                    val started = Su.runSingleAttempt("nohup cmd package compile -m speed-profile $packageName >/dev/null 2>&1 &")
-                    Log.i(TAG, "app code compile through su ${if (started) "started" else "refused"} for this update")
+                // A one-shot: the shared root shell cannot take a command that ends in `&`. It asks once su is free.
+                val started = Su.runObservedSingleAttempt {
+                    if (mayStart()) "nohup cmd package compile -m speed-profile $packageName >/dev/null 2>&1 &" else null
                 }
+                Log.i(TAG, "app code compile through su ${if (started) "started" else "did not start"} for this update")
             },
         )
     }
