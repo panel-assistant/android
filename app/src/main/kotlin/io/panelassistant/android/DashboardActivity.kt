@@ -1103,8 +1103,8 @@ class DashboardActivity private constructor(
             Log.i(TAG, "network regained — keeping dashboard for frontend reconnect")
             return
         }
-        // A failed main-frame load left a local reconnecting document, not a live HA page.
-        statusScreens.announceDeliberateRestart(RECONNECT_RELOAD_REASON)
+        // A failed main-frame load left a local reconnecting document, not a live HA page. Its cover has said so.
+        statusScreens.announceDeliberateRestart(RECONNECT_RELOAD_REASON, spoken = false)
         pacer.reload("network regained over broken page")
     }
 

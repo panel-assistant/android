@@ -46,6 +46,7 @@ export const SECONDS = {
   'configure-worthwhile-help.test.mjs': 30,
   'notification-images-browser.test.mjs': 28,
   'configure-connection.test.mjs': 27,
+  'accessibility.test.mjs': 27,
   'page-errors-over-socket.test.mjs': 25,
 };
 const DEFAULT_SECONDS = 5;

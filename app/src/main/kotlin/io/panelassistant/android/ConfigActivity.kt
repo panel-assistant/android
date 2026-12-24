@@ -112,10 +112,13 @@ class ConfigActivity : AppCompatActivity() {
         }
         readinessMessage = TextView(this).apply {
             setText(R.string.config_service_starting)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             typeface = PanelFont.regular(this@ConfigActivity)
             gravity = Gravity.CENTER
         }
-        readinessProgress = ProgressBar(this)
+        readinessProgress = ProgressBar(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the message beneath it says what is under way
+        }
         retryButton = Button(this).apply {
             setText(R.string.retry)
             typeface = PanelFont.medium(this@ConfigActivity)
@@ -221,7 +224,9 @@ class ConfigActivity : AppCompatActivity() {
         web.visibility = View.GONE
         readinessPanel.visibility = View.VISIBLE
         readinessProgress.visibility = View.VISIBLE
-        readinessMessage.setText(R.string.config_service_starting)
+        // Setting the same text again would have a screen reader say it again.
+        val starting = getString(R.string.config_service_starting)
+        if (readinessMessage.text.toString() != starting) readinessMessage.text = starting
         retryButton.isEnabled = false
         retryButton.visibility = View.GONE
         if (restartService) {

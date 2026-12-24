@@ -134,6 +134,31 @@ const viewports = [
   { name: 'wide panel', width: 1280, height: 800 },
 ];
 
+// Chromium only: WebKit does not apply a scroll margin when focus moves.
+test('chromium: tabbing backwards never leaves the focused control under the header or the search box', { skip: !existsSync(chrome), timeout: 60_000 }, async () => {
+  const browser = await chromium.launch({ headless: true, ...engines[0].launch });
+  try {
+    const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
+    await page.setContent(html(), { waitUntil: 'load' });
+    await page.waitForFunction(() => document.querySelectorAll('[data-table="current"] tbody tr').length === 100);
+    await page.locator('[data-table="current"] tbody tr:nth-child(30) select').focus();
+    let above = 0;
+    for (let press = 0; press < 80; press += 1) {
+      await page.keyboard.press('Shift+Tab');
+      const at = await page.evaluate(() => {
+        const focused = document.activeElement, row = document.querySelector('.entity-search-row');
+        const after = !!(row.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING) && !row.contains(focused);
+        return { tag: focused.outerHTML.slice(0, 90), top: focused.getBoundingClientRect().top, after,
+          cover: (after ? row : document.querySelector('.topbar')).getBoundingClientRect().bottom };
+      });
+      if (at.tag.startsWith('<body') || at.tag.includes('class="nav')) break;
+      if (!at.after) above += 1;
+      assert.ok(at.top >= at.cover - 1, `press ${press}: ${JSON.stringify(at)}`);
+    }
+    assert.ok(above > 1, 'the walk reached the controls above the search box');
+  } finally { await browser.close(); }
+});
+
 for (const engine of engines) {
   for (const viewport of viewports) {
     test(`${engine.name} ${viewport.name}: the search box stays in view through repeated refinement`, { skip: !engine.available, timeout: 60_000 }, async () => {

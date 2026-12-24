@@ -6,6 +6,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.storage.allocatableBytes
 import io.panelassistant.android.util.AndroidWebViewUpdateIo
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
@@ -64,6 +65,7 @@ internal fun controlPlaneDependencies(
         confirmOtherUpload = { ConfirmedSelfInstaller.available(appContext, otherPackage = true) },
         pending = pendingApks,
         createStagingFile = { ApkUploadStaging.create(appContext.cacheDir) },
+        allocatableBytes = { staged -> allocatableBytes(appContext, staged) },
         inspect = { staged ->
             withContext(Dispatchers.IO) { AppInstaller.inspect(appContext, staged.absolutePath) }?.let {
                 UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode, it.minSdk, it.abis)

@@ -1,13 +1,17 @@
 package io.panelassistant.android
 
+import android.content.ContextWrapper
 import android.net.Uri
 import android.os.SystemClock
+import android.view.View
 import android.webkit.ValueCallback
+import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import io.panelassistant.android.control.BuiltinDashboard
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -111,8 +115,8 @@ class DashboardLoaderTest {
         rig.loader.loadFirst(page, rig.config, "lovelace")
 
         assertEquals(listOf("loadData"), page.calls)
-        SystemClock.advanceSensorTest(60_000)
-        assertEquals(listOf("loadData", "onPause", "pauseTimers"), page.calls)
+        SystemClock.advanceSensorTest(31_000 + DashboardRendererPacer.CARD_CLOSE_MS) // two waits, and real time counts between them
+        assertEquals(listOf("loadData", "told hidden", "onPause", "pauseTimers"), page.calls)
     }
 
     @Test fun aFirstLoadAnswersTheReloadsAskedForBeforeIt() {
@@ -177,5 +181,36 @@ class DashboardLoaderTest {
         rig.loader.consentToRetry("test")
         assertFalse(rig.page.authLatched)
         assertEquals("a first miss again, not a third", HandshakeRecoveryStep.RELOAD, rig.pacer.retryPolicy.onWatchdogFired(screenAwake = true))
+    }
+
+    @Test fun anOutageIsReadOutOnceHoweverManyRetriesItTakes() {
+        load()
+        var read = 0
+        val paintReload: (AppCompatActivity, View?, String) -> View = { _, _, _ ->
+            object : View(ContextWrapper(null)) {
+                override fun announceForAccessibility(text: CharSequence?) { read++ }
+            }
+        }
+        DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
+            .set(rig.statusScreens, paintReload)
+        fun retry() {
+            rig.pacer.retryPolicy.onWatchdogFired(screenAwake = true)
+            rig.loader.recoveryStarting()
+        }
+        repeat(3) { retry() }
+        assertEquals("only the first retry's card is read out", 1, read)
+
+        says(ExternalBusProtocol.ConnectionEvent.CONNECTED)
+        rig.page.on(RendererEvent.MAIN_FRAME_FAILED)
+        rig.cover.said = "Reconnecting"
+        retry()
+        assertEquals("the reconnecting cover has said it already", 1, read)
+        rig.page.on(RendererEvent.LOAD_STARTED)
+        assertEquals("the retry takes the cover down, and it is still not news", "Reconnecting", rig.cover.said)
+
+        says(ExternalBusProtocol.ConnectionEvent.CONNECTED)
+        assertNull("the next outage's cover is news", rig.cover.said)
+        retry()
+        assertEquals("and so is its first retry", 2, read)
     }
 }

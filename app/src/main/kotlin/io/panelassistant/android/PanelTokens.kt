@@ -153,8 +153,11 @@ internal object PanelTokens {
         const val NAVBAR_PRESS = 0x55FFFFFF.toInt()
         /** 60% white group divider. */
         const val NAVBAR_SEPARATOR = 0x99FFFFFF.toInt()
-        /** The slider's unfilled track, about 33% white. */
-        const val NAVBAR_SLIDER_TRACK = 0x55FFFFFF.toInt()
+        /**
+         * The slider's unfilled track, 36% white: 3:1 on the opaque pop-up and under the white
+         * fill.
+         */
+        const val NAVBAR_SLIDER_TRACK = 0x5CFFFFFF.toInt()
         const val DASHBOARD_DARK = 0xFF121212.toInt()
     }
 

@@ -370,7 +370,11 @@ internal class DashboardLoader(
     override fun blockHandshakeMissed() =
         host.block(R.string.home_assistant_unresponsive, R.string.home_assistant_did_not_start_detail, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED)
 
-    override fun recoveryStarting() { screens.announceDeliberateRestart(RECONNECT_RELOAD_REASON) }
+    /** Shown for every retry, read out for the first one only, and not when the reconnecting cover has said it. */
+    override fun recoveryStarting() = screens.announceDeliberateRestart(
+        RECONNECT_RELOAD_REASON,
+        spoken = pacer.retryPolicy.consecutiveMisses <= 1 && !page.reconnecting,
+    )
 
     /**
      * A reload has already failed [DashboardRetryPolicy.consecutiveMisses] times in a row, so do more

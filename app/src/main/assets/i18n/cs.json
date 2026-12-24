@@ -63,6 +63,11 @@
       "sourceHash": "5474eef8d0f179c707cf418e2bbb468c77cc24edc5e9f5f4e137e85e06a8eea0",
       "state": "machine-cross-checked"
     },
+    "configure.adb_keep_off.waiting": {
+      "text": "Volba „Nechat ADB vypnuté“ je zapnutá, ale ADB zatím neudržuje zavřené. Funguje jen tehdy, když je panel připojený k Home Assistant.",
+      "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
+      "state": "machine-cross-checked"
+    },
     "configure.advanced.hide": {
       "text": "Skrýt pokročilá nastavení",
       "sourceHash": "82557c7e15d55184ae10aa64a264e4f03235e662d398d48b1fd3f1d24a515911",
@@ -1108,31 +1113,6 @@
       "sourceHash": "98d6ce0ae7ddc3af8406b87feaba58535a5f45b9a47286fa83adcc6db2df7808",
       "state": "machine-cross-checked"
     },
-    "configure.enum.presence_mode.automatic": {
-      "text": "Automaticky",
-      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.presence_mode.home_assistant": {
-      "text": "Zařízení Home Assistant",
-      "sourceHash": "0e7822ccc39d40e601271e0a49edbfca5d441f5e6be7a5f018d362664b6c63be",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.presence_mode.manual": {
-      "text": "Ručně",
-      "sourceHash": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.presence_mode.hybrid": {
-      "text": "Hybridní",
-      "sourceHash": "6c67dc13f83949fe089ca86225b136b5f40ac5268ebf92fbefe45f1f94e8064b",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.presence_mode.off": {
-      "text": "Vypnuto",
-      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-      "state": "machine-cross-checked"
-    },
     "configure.enum.camera_resolution.1080p": {
       "text": "1080p (Full HD)",
       "sourceHash": "d646b89f5b435e75eabfdf35e0514535ba66e149ef010ff0808c113a72068d3b",
@@ -1183,21 +1163,6 @@
       "sourceHash": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
       "state": "machine-cross-checked"
     },
-    "configure.enum.network_address_family.automatic": {
-      "text": "Automaticky",
-      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.network_address_family.force_ipv4": {
-      "text": "Vynutit „IPv4“",
-      "sourceHash": "e4194f462f23b9aaa2a7a012aa6777724da24e9803959e7733be55448d99afb7",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.network_address_family.prefer_ipv4": {
-      "text": "Upřednostnit „IPv4“",
-      "sourceHash": "8ae39c17c14dfdfa362d47698eb755f56e43a1ea98df0626f30a90a2c67172a9",
-      "state": "machine-cross-checked"
-    },
     "configure.enum.navbar_mode.always_on": {
       "text": "Vždy zapnuto",
       "sourceHash": "044ba8a9ae43b296f0908d5f94c2ec616c7703ef71e1e3218393fad6c91a83b2",
@@ -1218,6 +1183,46 @@
       "sourceHash": "09d51331b616bdd52b2e76eaec3d72b1f5906627266dd577ca0bcd49c29222d1",
       "state": "machine-cross-checked"
     },
+    "configure.enum.network_address_family.automatic": {
+      "text": "Automaticky",
+      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.network_address_family.force_ipv4": {
+      "text": "Vynutit „IPv4“",
+      "sourceHash": "e4194f462f23b9aaa2a7a012aa6777724da24e9803959e7733be55448d99afb7",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.network_address_family.prefer_ipv4": {
+      "text": "Upřednostnit „IPv4“",
+      "sourceHash": "8ae39c17c14dfdfa362d47698eb755f56e43a1ea98df0626f30a90a2c67172a9",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.presence_mode.automatic": {
+      "text": "Automaticky",
+      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.presence_mode.home_assistant": {
+      "text": "Zařízení Home Assistant",
+      "sourceHash": "0e7822ccc39d40e601271e0a49edbfca5d441f5e6be7a5f018d362664b6c63be",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.presence_mode.hybrid": {
+      "text": "Hybridní",
+      "sourceHash": "6c67dc13f83949fe089ca86225b136b5f40ac5268ebf92fbefe45f1f94e8064b",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.presence_mode.manual": {
+      "text": "Ručně",
+      "sourceHash": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.presence_mode.off": {
+      "text": "Vypnuto",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
     "configure.enum.voice_audio_source.mic": {
       "text": "Mikrofon",
       "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
@@ -1231,6 +1236,66 @@
     "configure.enum.voice_audio_source.voice_recognition": {
       "text": "Rozpoznávání hlasu",
       "sourceHash": "619742a53cee9ccd92bd7087ade07b7582fdfac6193a8c971491fe8a2a0e3e7e",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_channels.1": {
+      "text": "Jeden (mono)",
+      "sourceHash": "6bbb429f6d77d7924b1095de57536157ddfaacd1db2f74049bd5d966b0a5bc3b",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_channels.2": {
+      "text": "Dva (stereo)",
+      "sourceHash": "3a838f23cef16365a4793327d296a42b3e1f1b64a01d7a524c419cee46d3da1e",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_channels.auto": {
+      "text": "Automaticky",
+      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_downmix.auto": {
+      "text": "Automaticky",
+      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_downmix.average": {
+      "text": "Průměr",
+      "sourceHash": "b38ae2c5b84529e8027b43a69c8ce9426a3cb081dae97b77bdcd2fdc5a9df742",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_downmix.dominance": {
+      "text": "Převažující kanál",
+      "sourceHash": "2f13fcedc4b21aec5214e6185409c4f2bb2fa72fbd0dafbe81bf45f1daa1eb95",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_downmix.left": {
+      "text": "Levý",
+      "sourceHash": "58eb9032e3bb83f0e39d644ebc87ca254117b95bf458483bec7379bea0b419d0",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_downmix.right": {
+      "text": "Pravý",
+      "sourceHash": "883361d5d682a1574410961ce51450b6e036a779c9f098dec71e28aec832bfa6",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_rate.16000": {
+      "text": "16 kHz",
+      "sourceHash": "bcdf763f5f68bb67a6c229d8862c59fc10145831035203c3d422cc924c736c54",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_rate.44100": {
+      "text": "44.1 kHz",
+      "sourceHash": "21b2f3f1b4bb28c1938ffedf1abb080ac0df6d1ea2172521984cf8b12e369362",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_rate.48000": {
+      "text": "48 kHz",
+      "sourceHash": "0f1a7608b8d0399d74119634986f13a1533bba8ea185c8f1bca840300a94f2f5",
+      "state": "machine-cross-checked"
+    },
+    "configure.enum.voice_capture_rate.auto": {
+      "text": "Automaticky",
+      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
       "state": "machine-cross-checked"
     },
     "configure.enum.voice_sensitivity.high": {
@@ -1278,6 +1343,406 @@
       "sourceHash": "ca4431193303dd52b89f68f0bf95e20f84c566ee4e39fadaaaa8c4b063646118",
       "state": "machine-cross-checked"
     },
+    "configure.gestures.action.area_lights_off": {
+      "text": "Zhasnout světla v této oblasti",
+      "sourceHash": "7945cab4cb5cf98b1f5cbc130464969d1e122bcc4a15d6a3416839b0f8e80c6a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.area_lights_on": {
+      "text": "Rozsvítit světla v této oblasti",
+      "sourceHash": "aba800fb8961e5cea8be69b5cfa33c6bd26a38330d3ce88e22011bfe7e15a5bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist": {
+      "text": "Spustit Assist",
+      "sourceHash": "13f546b9555e88fabd9d338f3b9a42a497213a02cd1a8577f589ff5dcfde4084",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist_stop": {
+      "text": "Zastavit Assist",
+      "sourceHash": "b403c50c7178e758c702b8ccd676dad5f0eedc127bedf14e7f0d2e7d037ae0f6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.back": {
+      "text": "Zpět",
+      "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_down": {
+      "text": "Snížit jas",
+      "sourceHash": "02012c97e8ae41f383022a04b9f45db6b19af452b1acf4c2fd59c031a9b5b5ee",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_up": {
+      "text": "Zvýšit jas",
+      "sourceHash": "8ec60b0889be8db021ae3da6d11e46f11dbedfaee2d05277d67142758031b282",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.default_dashboard": {
+      "text": "Výchozí ovládací panel",
+      "sourceHash": "4913c67008f3ac58e570bd6ad4335646c4aa83985939b355bf7b7e5b06735817",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.event": {
+      "text": "Odeslat událost gesta",
+      "sourceHash": "0b521c20a580d5f19db051ec89c649473e8d75563aa642e72c8d05f1e2324b12",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.guide": {
+      "text": "Zobrazit přehled gest",
+      "sourceHash": "452255e87a05667e69ec48af3bb5df44262db1600a8c9d73479856b4e39f41f7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.ignore": {
+      "text": "Žádná akce",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.launcher": {
+      "text": "Spouštěč aplikací",
+      "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.lock": {
+      "text": "Zamknout nebo odemknout ovládací panel",
+      "sourceHash": "76fbc012674b740a64eed615bab99aa1813766593d3323f0a9dd9e173a8945b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.navbar": {
+      "text": "Zobrazit navigační lištu",
+      "sourceHash": "e790ac719ea6d376c8d8488dc85d4c593592d62706661ebdf440c5bc53a223f1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.next_view": {
+      "text": "Další zobrazení",
+      "sourceHash": "37d655edd1fec225bdea4e95eb2281bc9e1cd87e958316fc5653ef5b052ef590",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.none": {
+      "text": "Vypnuto",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.play_pause": {
+      "text": "Přehrát nebo pozastavit média panelu",
+      "sourceHash": "b6332525347618b2b3ac626f0d1b5e7247856687b9632f50978c0db327d83c4a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.previous_view": {
+      "text": "Předchozí zobrazení",
+      "sourceHash": "7c57bf9dbb757fd6f2795a648e59695b1df208822aa320a374546fc901a9bc87",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.reload": {
+      "text": "Znovu načíst stránku",
+      "sourceHash": "fdb615579fd060a0426aa7deaeb1e67dcd274d3d22340ab71ba3b5f224bdb88b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screen_off": {
+      "text": "Vypnout obrazovku",
+      "sourceHash": "60b978d865ae80e7c940b2fd6f15f6be66519be121bd614978f2edc29658cf2d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screensaver": {
+      "text": "Spustit nebo zastavit spořič",
+      "sourceHash": "9dcb13d7840ac3b40693f738f56cb34c9c79da7a0ef8c6e606236d13cfccb4ce",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.search": {
+      "text": "Rychlé hledání",
+      "sourceHash": "7d186b29779eee7f661d3d81ce1e8cc0cdeb9fd6914d391236eac867147f8a1e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.settings": {
+      "text": "Otevřít nastavení panelu",
+      "sourceHash": "c6330de5351ce17edd287eaabd5723dd21ae9fb619898fd5163d5375eef7c5d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.wake": {
+      "text": "Probudit obrazovku",
+      "sourceHash": "56f02b29b1ab23bf39c5d1937cbf27bc5e36b5527e04d21b5cfa79d7cc967ef3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.add": {
+      "text": "Přidat",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.all_panels_value": {
+      "text": "Všechny panely: {action}.",
+      "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.choose": {
+      "text": "Vybrat…",
+      "sourceHash": "7ca41615c19be38d63b5defd85e2db57712e18014c8d9e985f449245c0fdabc4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.area": {
+      "text": "Oblast tohoto panelu",
+      "sourceHash": "dae3a6c0bb5cb468e0a52ba78fdb4d8fc692b931ec2d7131851e8ae608ee981d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.assist": {
+      "text": "Assist",
+      "sourceHash": "ac9e2cacfba09524c9ce8f3c7ed4a567ddf99881b99e412423ed7d38a2dfc181",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.automations": {
+      "text": "Automatizace",
+      "sourceHash": "ad1fb9ec0cb3c7a4747e4c161c83af164f3f49b2b88ed79f26c2af640a7af57e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.cameras": {
+      "text": "Kamery",
+      "sourceHash": "a9b675db7c20dfbdc4a742e2b59345ed29b2530f02d4cef11519c2154c08da61",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.dashboards": {
+      "text": "Ovládací panely",
+      "sourceHash": "a53bcafb67d960dfa5c39237f0ec8ed84f32b49ed717e09913441d86ebaa327a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.home_assistant": {
+      "text": "Home Assistant",
+      "sourceHash": "2a366abb0cd47f51f3725bf0fb7ebcb4fefa6e20f4971e25fe2bb8da8145ce2b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.media": {
+      "text": "Média",
+      "sourceHash": "d357175cfe8978d39b0f86552dcd9404973493e2816101d9ff6c05ee248ef6bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.navigation": {
+      "text": "Navigace",
+      "sourceHash": "3db65f8c2a7d1861b4bca37da3adec5aa7905931eb6faddbc595a35f75e6ca40",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.panel": {
+      "text": "Panel",
+      "sourceHash": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.screen": {
+      "text": "Obrazovka",
+      "sourceHash": "6e56137e21d3222a2e3135fc3458286fc3fb6b2e2c679e9ae28db268fe982af7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.scripts": {
+      "text": "Skripty",
+      "sourceHash": "8d0e6b4ab60543cfb39c28fc2f8bc370ec1291fd6fc9ee2ab089c460b50710b5",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.help_ha": {
+      "text": "Skripty, automatizace, akce oblasti a událost gesta se zpracovávají v Home Assistant s názvem a oblastí tohoto panelu a s informací o gestu. Stejná volba tak funguje v každé místnosti.",
+      "sourceHash": "f2d6d67a844ffa63ac96e34dea898a0ee66f5809628839869858d0e36e4f77ef",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.hide_followed": {
+      "text": "Skrýt gesta podle „Všechny panely“",
+      "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.ignore_note": {
+      "text": "Gesto se zachytí a ignoruje. Ovládací panel ho nedostane.",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset": {
+      "text": "Obnovit",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset_label": {
+      "text": "U gesta {gesture} obnovit hodnotu z nastavení „Všechny panely“",
+      "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set": {
+      "text": "Nastavit pro tento panel",
+      "sourceHash": "707466cec0c67bc399c0a2aa00b2e1ff6a279dcd84bc7bad9d033929762f32a9",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set_summary": {
+      "text": "Vyberte gesto, které má na tomto panelu provádět jinou akci. Ostatní gesta se řídí nastavením „Všechny panely“.",
+      "sourceHash": "62ba5e0ab14f8d150b2d514e3fabddf760e9cfd878892a364528394cc1f606eb",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed": {
+      "text": "Zobrazit gesta podle „Všechny panely“ ({count})",
+      "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed_one": {
+      "text": "Zobrazit 1 gesto podle „Všechny panely“",
+      "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.automation": {
+      "text": "Spustit {name}",
+      "sourceHash": "8e3e9cfd84cd5910747f3b0722f6c5fbd348d2dbd8feddd6438f71ffcceea702",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.camera": {
+      "text": "Zobrazit {name}",
+      "sourceHash": "94cf7a9396b0b6468e9d130ca2ea73ca85eb19f59e7b23d998c31b2c49939a5c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.dashboard": {
+      "text": "Otevřít {name}",
+      "sourceHash": "f687d18152a5b541e172a5468106160deb5dd30fdee78ecb4596cdc835a4c013",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.script": {
+      "text": "Spustit {name}",
+      "sourceHash": "7e8d49b80b7db8ae0f9f855dcea020d9a124fca1f7bf1ecb15a63ed0a88afb11",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target_not_listed": {
+      "text": "{target} · chybí v seznamu Home Assistant",
+      "sourceHash": "8fd56b6ad3b934b260140100363ea189ac3709a4fd7c8d17d4d694da69bede09",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.this_panel": {
+      "text": "Tento panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_left": {
+      "text": "Přejetí dovnitř od levého okraje",
+      "sourceHash": "170e4da1499cff8ccc4504ed94f7142ff06b9acaf6b99d7256b02d1c5705285a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_right": {
+      "text": "Přejetí dovnitř od pravého okraje",
+      "sourceHash": "1cd322a3e7b9c0fa74d52c91fad776bbed8b5e651a8b0ebb3912e6d787e0cece",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_top": {
+      "text": "Přejetí dolů od horního okraje",
+      "sourceHash": "b31f5d091349eba338db6533c303325691b79c5c9f67734865090894d42dcf7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_left": {
+      "text": "Podržení levého dolního rohu",
+      "sourceHash": "c3055f8d7dea711ea91cd8c3c7c54014d658050c8632f48fb491f2d12e1ef09a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_right": {
+      "text": "Podržení pravého dolního rohu",
+      "sourceHash": "ae6c6a163c5e4cafa1f13a82f9feebfa2131fa4766c384ae088df8be6c6514e0",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_left": {
+      "text": "Podržení levého horního rohu",
+      "sourceHash": "91239aa248c21843a0a14b877c2854c1975546620f04822f961ebff3c5572844",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_right": {
+      "text": "Podržení pravého horního rohu",
+      "sourceHash": "a44c1de6813519c75dcaa489e9e8151ff41c6f05276c93fd3b338594f35ea39a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_double_tap": {
+      "text": "Dvojité klepnutí dvěma prsty",
+      "sourceHash": "93014f7d6ab5d4c762022661cf1127f5b31cf5f61105c1af47eaf3137985c980",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_down": {
+      "text": "Přejetí dvěma prsty dolů",
+      "sourceHash": "0dff38366501a72cd1bd948d4bd43b18db6ef152d51cf85d8c121411d39a06e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_left": {
+      "text": "Přejetí dvěma prsty doleva",
+      "sourceHash": "04f66e702e45e7b27e1d8f78bc94f0bd7affd714903c48af0a7ae16a603a8c2e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_right": {
+      "text": "Přejetí dvěma prsty doprava",
+      "sourceHash": "ba201c9fd92404dd0a59f7542ef2389dc6a41740fc177a2d1ff57e53cd6cae7c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_up": {
+      "text": "Přejetí dvěma prsty nahoru",
+      "sourceHash": "a5f781f463e4a231c803348a2f426cecefb29b7d696dc61949175072b6db70a7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.wave": {
+      "text": "Mávnutí při zhaslé obrazovce",
+      "sourceHash": "87936eb7089e3d19a88ec527534a26ac24332a200f76932b700b37348d870d8f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_left": {
+      "text": "Jedním prstem od levého okraje.",
+      "sourceHash": "68e768a8eaa88444c3b34da9c5f4615cd80a8b95ee50890f799ad6f55714802a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_right": {
+      "text": "Jedním prstem od pravého okraje.",
+      "sourceHash": "ecbab07969e76349dbb2f64afea08f6523160fcd50542e99729587ee34517426",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_top": {
+      "text": "Začněte nejvýše 24 dp od horního okraje a přejeďte dolů.",
+      "sourceHash": "7751f71ed7198a669ff1dc78b7191ac5402a9ae38f6e3cd0ba99fa6514a2cd83",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_left": {
+      "text": "Přibližně jednu sekundu.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_right": {
+      "text": "Přibližně jednu sekundu.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_left": {
+      "text": "Přibližně jednu sekundu. Sedm rychlých klepnutí v tomto rohu i nadále odemkne ovládací panel.",
+      "sourceHash": "5c48279cfcbced84f42f5481e926b158e37cafcf430a6730a38044cd68e8f78e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_right": {
+      "text": "Přibližně jednu sekundu.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_double_tap": {
+      "text": "Kdekoli na ovládacím panelu.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_down": {
+      "text": "Kdekoli na ovládacím panelu.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_left": {
+      "text": "Kdekoli na ovládacím panelu.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_right": {
+      "text": "Kdekoli na ovládacím panelu.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_up": {
+      "text": "Kdekoli na ovládacím panelu.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.wave": {
+      "text": "Máchněte rukou nad panelem, když je obrazovka vypnutá. Jen u panelů se snímačem přiblížení.",
+      "sourceHash": "5f7a515c854359e85a5556ddecae9a09b3ee4f484ab52b6697798b3afba7aa7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.unavailable": {
+      "text": "The All panels gestures could not be read from this panel. Reload this page to try again.",
+      "sourceHash": "4ad0e889a54bdfaa88dd2f6f9a9a7363afe40f7fbf3d16631ff7f09537d5e9ff",
+      "state": "english-fallback"
+    },
     "configure.group.auto_sleep": {
       "text": "Automatický spánek",
       "sourceHash": "ffa395b8fc89398516172e390d9e37039d65a7421abeeafd6d7c1931dbaaa084",
@@ -1311,6 +1776,11 @@
     "configure.group.display": {
       "text": "Displej",
       "sourceHash": "34e108c0896d0158ca4f2797d4f12a143943803be2151aa5d2136ea1bcd9a468",
+      "state": "machine-cross-checked"
+    },
+    "configure.group.gestures": {
+      "text": "Gesta",
+      "sourceHash": "19f425135f78d2b1d6874131c4f7e2a73fd064057c651e08d388449ebf18c606",
       "state": "machine-cross-checked"
     },
     "configure.group.ha_connection": {
@@ -1366,6 +1836,21 @@
     "configure.loading": {
       "text": "Načítání…",
       "sourceHash": "ba3bbbe10d8bef66441c88536ce7b8e724e2829b59a3da658654f4961cd61ae5",
+      "state": "machine-cross-checked"
+    },
+    "configure.network_adb.external": {
+      "text": "Panel hlásí, že je ADB zapnuté pro síťový přístup, ale ne přes volbu „Síťové ADB“. Kdokoli ve vaší síti k němu může získat přístup. Volba „Nechat ADB vypnuté“ níže ho může zavřít.",
+      "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
+      "state": "machine-cross-checked"
+    },
+    "configure.network_adb.external_closing": {
+      "text": "Panel hlásí, že je ADB zapnuté pro síťový přístup, ale ne přes volbu „Síťové ADB“. Volba „Nechat ADB vypnuté“ je zapnutá, ale zatím přístup neuzavřela.",
+      "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
+      "state": "machine-cross-checked"
+    },
+    "configure.network_adb.kept_off": {
+      "text": "ADB je vypnuté, protože je zapnutá volba „Nechat ADB vypnuté“. Zapnutím tohoto přepínače tuto volbu vypnete a otevřete ADB.",
+      "sourceHash": "0ff229384af39de9c65c39bbfa15d4c251b392c7aed96b9aee054277f1a75083",
       "state": "machine-cross-checked"
     },
     "configure.oauth.browser_recommended": {
@@ -1568,6 +2053,11 @@
       "sourceHash": "72d1cd5d2b1c44b329fe1e32663c239842d6dfd391cce90cf89289eef0bf1ad4",
       "state": "english-fallback"
     },
+    "configure.proximity.setup.no_source": {
+      "text": "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel.",
+      "sourceHash": "72707f4069bce9fb93ac572e8f7e34405af2ce62983bad1fc87f9ebe5ea3d9f3",
+      "state": "english-fallback"
+    },
     "configure.proximity.setup.ready": {
       "text": "Detekce přiblížení je připravena",
       "sourceHash": "04c0b7d2c142ac192b0217e7c7581ec1709282a8e6bd5548ff8606c955026d7a",
@@ -1738,6 +2228,41 @@
       "sourceHash": "d4affb536e8740d6e1dcf2dd16e3d52e92b4d0bb800240b986684c3cd7f03d6e",
       "state": "machine-cross-checked"
     },
+    "configure.renderer.central.all_panels_value": {
+      "text": "Všechny panely: {value}.",
+      "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.follows": {
+      "text": "Z nastavení „Všechny panely“.",
+      "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.off": {
+      "text": "Vypnuto",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.on": {
+      "text": "Zapnuto",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset": {
+      "text": "Obnovit",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset_label": {
+      "text": "U položky {setting} obnovit hodnotu z nastavení „Všechny panely“",
+      "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.this_panel": {
+      "text": "Tento panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
     "configure.renderer.clear_requested": {
       "text": "Požadováno vymazání.",
       "sourceHash": "e6a898912dc779815fe42bbd35ade077c360fbfdc49cde43262c7d1960e4afb7",
@@ -1801,6 +2326,16 @@
     "configure.save.partial": {
       "text": "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.",
       "sourceHash": "f074cebca2a4a983aa5dc2fe2dd8d6e441160dce83ace5d78909ccb56a884ca1",
+      "state": "english-fallback"
+    },
+    "configure.save.refused": {
+      "text": "Neuloženo: {reason}",
+      "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
+      "state": "machine-cross-checked"
+    },
+    "configure.save.unconfirmed": {
+      "text": "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.",
+      "sourceHash": "92a5771554c16b7b32d5913e5dc9bec4ebad93c798fec1c7273dfeaf26ba06d9",
       "state": "english-fallback"
     },
     "configure.secret.blank_keeps_current": {
@@ -1911,6 +2446,11 @@
     "configure.validation.range": {
       "text": "{label} musí být v rozmezí {min} a {max}.",
       "sourceHash": "054c9181365746dd56b7fd3565f1e9a019456a996732f3d0caff9184baa22585",
+      "state": "machine-cross-checked"
+    },
+    "configure.validation.whole_range": {
+      "text": "{label} musí být celé číslo mezi {min} a {max}.",
+      "sourceHash": "f50400f2dd16ee35194f64bbdd54ea514a8d29ac8ff70edfa9af83e7df2b8ec3",
       "state": "machine-cross-checked"
     },
     "configure.voice.central.change": {
@@ -2052,6 +2592,31 @@
       "text": "Importovat naučené aktivační slovo",
       "sourceHash": "67ca4b530450a4ac62a77d2916c15496edc7a423f82f7639dd6ff386eddee540",
       "state": "machine-cross-checked"
+    },
+    "configure.voice.microphone_absent": {
+      "text": "Tento panel hlásí, že nemá mikrofon, nebo má v profilu zařízení hardware.microphone nastaveno na false, proto hlasové funkce nenabízí.",
+      "sourceHash": "4de4b6204ee7bace69a84ce679fa1b1d918a717fd4d7045ae0854ebcca6cd84f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.microphone_muted": {
+      "text": "Mikrofon je ztlumený. Panel nic neslyší, dokud nebude zrušeno ztlumení jeho mikrofonu.",
+      "sourceHash": "1c8015177506eead973a22ded414317f38c61b3a5c615315b2467e717f7f7c87",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.microphone_no_audio": {
+      "text": "Při kontrole panelem mikrofon neposkytl žádný zvuk, proto panel neposlouchá. Vypněte a znovu zapněte hlasového asistenta, aby se kontrola zopakovala.",
+      "sourceHash": "161b1ad1b64eeb61758adf95b0fafe1e88965b0998c4623c18514b349a24c533",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.microphone_silent": {
+      "text": "Při kontrole panelem mikrofon zaznamenal pouze ticho, proto panel neposlouchá. Zkuste jiný zdroj zvuku nebo vypněte a znovu zapněte hlasového asistenta, aby se kontrola zopakovala.",
+      "sourceHash": "f199f52a53f3d02c180b4cdb110fc6809a2b599f8f6de24003d3fd97bbec60ce",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.pipeline_not_connected": {
+      "text": "This panel is not signed in to Home Assistant, so it has no pipelines to list. Sign in under Configure → Home Assistant connection.",
+      "sourceHash": "f58ebf7338d20be2e93c9f5f024a43e83bd59a25b3ab29455d044e8d6d39f66a",
+      "state": "english-fallback"
     },
     "configure.voice.pipeline_not_listed": {
       "text": "{pipeline} · není na seznamu Home Assistant",
@@ -2406,6 +2971,176 @@
     "configure.voice.tuning.wake_waiting": {
       "text": "Vyslovte aktivační slovo. Čekání na skóre; zbývá {seconds} s.",
       "sourceHash": "be2bc602f2bb7382e5109e60fac5ab321addf511619a8a1175cf4f6091284d7f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.command": {
+      "text": "následoval příkaz",
+      "sourceHash": "76da9ad6d6e0987998e59f496f1d30154e91e7c40ee75ed7083788c8684d779d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.count": {
+      "text": "{count} v Home Assistant",
+      "sourceHash": "b6f1992899f7f7a54fc73b1774c431d7537733fb3f0e0252ca9fa112b0800b00",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day": {
+      "text": "Na 1 den",
+      "sourceHash": "1a0558fa1cfbd64c67900c6ffd5d20b2639931df948c81fcfcd281332ebdd7c2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day_from_now": {
+      "text": "Na 1 den od této chvíle",
+      "sourceHash": "a4c71e10c0cc6d4120d16fe917f7b9cb1f008ad2e0b485c01da8816ab2b1cf42",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete": {
+      "text": "Odstranit",
+      "sourceHash": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all": {
+      "text": "Odstranit vše",
+      "sourceHash": "978111835dfadd7a1327db1cd6613b6109d92a0dfe4c627f64eaeae6056bff21",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all_confirm": {
+      "text": "Odstranit z Home Assistant všechny nahrávky aktivace tohoto panelu ({count})?",
+      "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_failed": {
+      "text": "Home Assistant did not confirm the deletion, so the clips may still be there. Reload this page and check the list.",
+      "sourceHash": "66c31c9f8920bc7ffd07e4d42ce243058f4904c039441be60cc413b2c0ebd1f1",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.download": {
+      "text": "Stáhnout vše",
+      "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.download_help": {
+      "text": "Každá nahrávka obsahuje zvuk, který detektor aktivačního slova zachytil před zesílením. Stáhnete soubory WAV se seznamem časů, aktivačních slov a skóre.",
+      "sourceHash": "a3f6a9944eb8fab85216f2ffedd5aae38ea856abf6ab991e67677607b56c4106",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.empty": {
+      "text": "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.",
+      "sourceHash": "85d1e1089ba4778fd1a0a3d41dd134cb55325e008b61e8436638ee63f1a7a752",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.get_failed": {
+      "text": "The clip could not be played or downloaded. Try again; if it keeps failing, reload this page.",
+      "sourceHash": "240f5fc297a9f0ea08a38db1f0243d5441e9125adf19d07eaed1139adb8691f6",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.hour": {
+      "text": "Na 1 hodinu",
+      "sourceHash": "445a11fd9d5e53b109a52eebe461b3261d1b9b79cb4c2648cbb9d68f433de1e6",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.hour_from_now": {
+      "text": "Na 1 hodinu od této chvíle",
+      "sourceHash": "6730892da755c28bc6031556aa3271e2b516f277ab80b6a0832e90d7a3559ac2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.in_panel_assistant": {
+      "text": "Nahrávky přehrajete, stáhnete nebo odstraníte na stránce „Konfigurovat“ tohoto panelu v Panel Assistant.",
+      "sourceHash": "407afc2b8d807a067719544cdd6f6b9a04a04c6eaf8ce1c40c55ae0637c19eb2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.keeping": {
+      "text": "Until {time}, the sound of each wake word that starts a conversation is saved in Home Assistant.",
+      "sourceHash": "8042e84ecc0958545ed011524ec2cf980c913b67966896f72736ada7600d9444",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.last_handover": {
+      "text": "Home Assistant převzal poslední nahrávku {time}.",
+      "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.list_failed": {
+      "text": "The wake clips could not be read from Home Assistant. Reload this page to try again.",
+      "sourceHash": "e77231d0e580472220bc95387aabd15bb6163805188d1462c82ae327d793765b",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.more": {
+      "text": "Zobrazit starší nahrávky ({count})",
+      "sourceHash": "e7dbe19ac85ed44e3c1fd4fc1cc022186a9ad88848be0ad1b75cf4ef09dffa71",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.no_command": {
+      "text": "poté nikdo nic neřekl",
+      "sourceHash": "e0aac524afa9f981aacd0de3494d4d30b2c8a80ce677ba621a25bbed6890862d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.off": {
+      "text": "Vypnuto",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on": {
+      "text": "Zapnuto",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on_until": {
+      "text": "Zapnuto do {time}",
+      "sourceHash": "25d4bed92e57688c44addd3556b2b67092a17a0cb8141e8af625cd3b13762d62",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_full": {
+      "text": "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them. If this lasts, check in Home Assistant that Panel Assistant is connected to this panel.",
+      "sourceHash": "e7d62bf1d409bf185a8a01cdcdd6c9de5dd84fa5e8c930659712d202909aa822",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.paused_not_granted": {
+      "text": "No clips are being saved, because Panel Assistant has not accepted them from this panel yet. Check in Home Assistant that Panel Assistant is up to date and connected to this panel; saving then starts by itself.",
+      "sourceHash": "04f033c29131a06e89f5067cb20b349afa82c7b15a1d2480517b20d79b448cc6",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.paused_storage": {
+      "text": "Clips are not being saved because the panel is short of storage. This does not stop voice control, and saving starts again by itself when there is enough space.",
+      "sourceHash": "b77a8394dff12054317cd3c089f2aab3cdf0b8e7c7b2e13cb6f0883c9116aaec",
+      "state": "english-fallback"
+    },
+    "configure.voice.wake_clips.play": {
+      "text": "Přehrát",
+      "sourceHash": "436e61016e26fcb773b9725745cbbf0afe7f001ea26041a814a7712c2925c442",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.score": {
+      "text": "skóre {score}, práh {cutoff}",
+      "sourceHash": "b3d43f1d2930ec30d85fcc71606dd3b57ca536b768b842b54bbdb000a0385936",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop": {
+      "text": "Zastavit ihned",
+      "sourceHash": "6ebe38635e6234cdfb08342a0d1f55baafcecf8ced7dd38094f9f382994a2040",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop_link": {
+      "text": "Zastavit",
+      "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.title": {
+      "text": "Nahrávky aktivace",
+      "sourceHash": "3b93b174fad36fea4f868bc7cd63ef021d9d77980bb6b3b191697fca12410b56",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.waiting": {
+      "text": "Na tomto panelu čeká {count}.",
+      "sourceHash": "03583868198be34de821f345280c3ce47f8647e4b6ab36cca8101f1ca088e8e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week": {
+      "text": "Na 7 dní",
+      "sourceHash": "8098d29ff93012ed3657c20493416ef7391e1646c976dbf5051117f33834b3b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week_from_now": {
+      "text": "Na 7 dní od této chvíle",
+      "sourceHash": "62c02f19ff17c50730b2cfe512ff3151278f39497ed9d77de316e20632403e93",
       "state": "machine-cross-checked"
     },
     "configure.zigbee.already_joined": {
@@ -3043,19 +3778,9 @@
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
       "state": "machine-cross-checked"
     },
-    "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
-      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
-      "state": "english-fallback"
-    },
     "dashboard.capability.note.android_sleep": {
       "text": "Uspání systému Android pomocí KEYCODE_SLEEP; Home Assistant jej vždy probudí, místní dotyk jen tehdy, pokud je dotyková obrazovka tohoto panelu zdrojem probuzení systému",
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.android_timeout": {
-      "text": "Uspání systému Android pomocí krátkého časového limitu obrazovky; Home Assistant jej vždy probudí, místní dotyk jen tehdy, pokud je dotyková obrazovka tohoto panelu zdrojem probuzení systému",
-      "sourceHash": "7589666b9d75687119cb26eea23eb757cf86e84b324701c21e442e26c5743b32",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep_wake": {
@@ -3063,39 +3788,14 @@
       "sourceHash": "0de62b88b78d9c24fb9a80ad0c53f2f9d33a14de0d6610c2b932742abef77c5c",
       "state": "machine-cross-checked"
     },
+    "dashboard.capability.note.android_timeout": {
+      "text": "Uspání systému Android pomocí krátkého časového limitu obrazovky; Home Assistant jej vždy probudí, místní dotyk jen tehdy, pokud je dotyková obrazovka tohoto panelu zdrojem probuzení systému",
+      "sourceHash": "7589666b9d75687119cb26eea23eb757cf86e84b324701c21e442e26c5743b32",
+      "state": "machine-cross-checked"
+    },
     "dashboard.capability.note.android_timeout_wake": {
       "text": "Uspání systému Android pomocí krátkého časového limitu obrazovky; {wake}",
       "sourceHash": "c11df05c1e8f72209f97e19f6b725cf016b12e8de1aef0777a30b2eead4e07b4",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.device_admin_lock_wake": {
-      "text": "Uspání systému Android pomocí zámku obrazovky správce zařízení; {wake}",
-      "sourceHash": "fa8f7213beff957b15ba0b4ecd951c502acebe1b1e8ae59ab8035a9d11fe13d5",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.wake_button": {
-      "text": "probudí jej jeho tlačítko; {then}",
-      "sourceHash": "2369e96708f9ca17eeb1c91a091a77acae7cb01f5e80dd9cd50c2a2e6cf96068",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.wake_home_assistant_always": {
-      "text": "Home Assistant jej vždy probudí",
-      "sourceHash": "435191558295fd9deac5e85a22d7fd263c3f7ce91840c51ed206dd85f818d5d7",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.wake_home_assistant_only": {
-      "text": "probudit jej může jen Home Assistant",
-      "sourceHash": "5d754a0f861c847a94599d977b368421aea6ba7efad6b9513874410170918848",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.wake_proximity": {
-      "text": "mávnutí rukou jej probudí, jakmile je kalibrován senzor přiblížení; {then}",
-      "sourceHash": "8d7a14d630917fbd7f7f1b7182698e3e5353508d4230b8425b2607a2a9420d51",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.wake_touch": {
-      "text": "probudí jej jakýkoli dotyk; {then}",
-      "sourceHash": "880ebf6dbaf52b62badfce62ff1996ad20ed8b0eae63cc5132ee6d2a883211b2",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.available": {
@@ -3208,6 +3908,16 @@
       "sourceHash": "a416b84983227d3d5b5c7753db52c0c6e08de5a44de5aced6cb28f17ccc86889",
       "state": "machine-cross-checked"
     },
+    "dashboard.capability.note.device_admin_lock_wake": {
+      "text": "Uspání systému Android pomocí zámku obrazovky správce zařízení; {wake}",
+      "sourceHash": "fa8f7213beff957b15ba0b4ecd951c502acebe1b1e8ae59ab8035a9d11fe13d5",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
+      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
+      "state": "english-fallback"
+    },
     "dashboard.capability.note.dim_android_sleep_grant": {
       "text": "the screen cannot sleep until Android lets Panel Assistant modify system settings",
       "sourceHash": "85704c2cf23b7074c1e24cf3aa5307757a4428a03fd3dcacfc6a60fdc0ae2404",
@@ -3301,6 +4011,31 @@
     "dashboard.capability.note.sysfs_led_helper": {
       "text": "sysfs LED prostřednictvím pomocného démona",
       "sourceHash": "6e48992050b0bb9ef7ad7b482b89a339b779873721ede294ffb3929ccb77e7d8",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.wake_button": {
+      "text": "probudí jej jeho tlačítko; {then}",
+      "sourceHash": "2369e96708f9ca17eeb1c91a091a77acae7cb01f5e80dd9cd50c2a2e6cf96068",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.wake_home_assistant_always": {
+      "text": "Home Assistant jej vždy probudí",
+      "sourceHash": "435191558295fd9deac5e85a22d7fd263c3f7ce91840c51ed206dd85f818d5d7",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.wake_home_assistant_only": {
+      "text": "probudit jej může jen Home Assistant",
+      "sourceHash": "5d754a0f861c847a94599d977b368421aea6ba7efad6b9513874410170918848",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.wake_proximity": {
+      "text": "mávnutí rukou jej probudí, jakmile je kalibrován senzor přiblížení; {then}",
+      "sourceHash": "8d7a14d630917fbd7f7f1b7182698e3e5353508d4230b8425b2607a2a9420d51",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.wake_touch": {
+      "text": "probudí jej jakýkoli dotyk; {then}",
+      "sourceHash": "880ebf6dbaf52b62badfce62ff1996ad20ed8b0eae63cc5132ee6d2a883211b2",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.write_settings_granted": {
@@ -3962,6 +4697,11 @@
       "text": "Odstranit",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
       "state": "machine-cross-checked"
+    },
+    "dashboard.notification.image": {
+      "text": "Picture",
+      "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+      "state": "english-fallback"
     },
     "dashboard.notification.reminder": {
       "text": "Oznámení",
@@ -4781,6 +5521,46 @@
     "dashboard.status.waiting_state_traffic": {
       "text": "čekání na stavové zprávy…",
       "sourceHash": "5c02c0e1b12925d95cd99573e743e22c483550539b4217e6c888560222132ff4",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.cancel": {
+      "text": "Zrušit",
+      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.confirm": {
+      "text": "Odeslat",
+      "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.confirm_explanation": {
+      "text": "Vývojáři Panel Assistant se odešle název panelu, model, verze, výpis diagnostických dat a poslední řádky protokolu. Zprávu si může přečíst pouze vývojář.",
+      "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.explanation": {
+      "text": "Máte s tímto panelem potíže? Odešlete vývojáři výpis diagnostických dat a poslední řádky protokolu.",
+      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.failed": {
+      "text": "Zprávu se nepodařilo odeslat. Stáhněte si výpis diagnostických dat výše a přiložte jej k hlášení na GitHub.",
+      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.send": {
+      "text": "Odeslat vývojáři",
+      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.sending": {
+      "text": "Odesílání…",
+      "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.sent": {
+      "text": "Odesláno. Vaše referenční číslo je {reference}. Uveďte je v hlášení na GitHub nebo ve zprávě na Discord týkající se tohoto panelu.",
+      "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
       "state": "machine-cross-checked"
     },
     "dashboard.top_processes.needs_root": {
@@ -9778,6 +10558,16 @@
       "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
       "state": "english-fallback"
     },
+    "runtime.ha_time.title": {
+      "text": "Čas panelu se liší od Home Assistant",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.zone": {
+      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+      "state": "english-fallback"
+    },
     "runtime.mdns.attempts.one": {
       "text": "{attempts} pokus o obnovení",
       "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -9998,6 +10788,51 @@
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },
+    "settings.adaptive_volume.help": {
+      "text": "Podle údajů ze senzoru hluku v místnosti upravuje hlasitost odpovědí a oznámení asistenta. V tiché místnosti znějí tišeji, v hlučné mohou dosáhnout nastavené hlasitosti panelu. Hudba a další média se dál přehrávají s hlasitostí panelu.\n\nPo ruční změně hlasitosti panelu zůstane zvolená hlasitost v platnosti, dokud se v místnosti znatelně nezvýší nebo nesníží hladina hluku. Senzor hluku v místnosti musí být zapnutý.",
+      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.label": {
+      "text": "Adaptivní hlasitost řeči",
+      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.summary": {
+      "text": "V tiché místnosti asistent ztiší odpovědi a oznámení.",
+      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.help": {
+      "text": "Hlasitost odpovědí a oznámení v tiché místnosti jako procento hlasitosti panelu. S rostoucím hlukem v místnosti se zvyšuje až na nastavenou hlasitost panelu.",
+      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.label": {
+      "text": "Adaptivní hlasitost v tichu (%)",
+      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.summary": {
+      "text": "Hlasitost odpovědí v tiché místnosti jako podíl hlasitosti panelu.",
+      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+      "state": "machine-cross-checked"
+    },
+    "settings.adb_keep_off.help": {
+      "text": "**Volitelné:** Panel Assistant používá vlastní připojení k Home Assistant a ADB na tomto panelu nepotřebuje. Pokud ADB používáte sami, například přes „Síťové ADB“, nechte tuto volbu vypnutou.\n\n**Co tato volba dělá:** Panel Assistant zavře ADB po síti i přes USB bez ohledu na to, co ho otevřelo, a nechá ho zavřené. Může to udělat jen tehdy, když je panel připojený k Home Assistant. ADB tak může například po restartu zůstat chvíli otevřené. „Síťové ADB“ ukazuje, kdy je otevřené.\n\n**Proč ji zapnout:** ADB může umožnit komukoli ve vaší síti plně ovládat panel, často bez hesla.\n\n**Vztah k volbě „Síťové ADB“:** Zapnutím „Síťové ADB“ tuto volbu vypnete. Zapnutím této volby vypnete „Síťové ADB“.\n\n**Vypnutí:** Jestliže volba „Nechat ADB vypnuté“ udržovala ADB zavřené, ADB se znovu otevře a „Síťové ADB“ bude ukazovat, že je zapnuté. Zavřete ho vypnutím „Síťové ADB“.",
+      "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
+      "state": "machine-cross-checked"
+    },
+    "settings.adb_keep_off.label": {
+      "text": "Nechat ADB vypnuté",
+      "sourceHash": "9247975568c67aee1c2da39e47bcc85ed4e48bdc7f0370a735deccf95c5b3ec0",
+      "state": "machine-cross-checked"
+    },
+    "settings.adb_keep_off.summary": {
+      "text": "Volitelné zabezpečení. Zavře ADB, jakmile se panel připojí k Home Assistant.",
+      "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
+      "state": "machine-cross-checked"
+    },
     "settings.auto_brightness.help": {
       "text": "Integrovaný engine mapuje proud luxů na podsvícení (vypnuto = obrazovku řídí HA).",
       "sourceHash": "5073ca9b58a1e1351998c43b8ef589b1952549e47a6db902e9f155176eaccea7",
@@ -10103,36 +10938,6 @@
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
       "state": "machine-cross-checked"
     },
-    "settings.dashboard_microphone.help": {
-      "text": "Umožní ovládacímu panelu Home Assistant na tomto zařízení nahrávat z mikrofonu, aby karty, které poslouchají, například interkomy, fungovaly stejně jako v prohlížeči. Nahrávat mohou jen vlastní stránky Home Assistant. Jiné weby, na které ovládací panel odkazuje nebo které vkládá, nahrávat nemohou. Rozpoznávání aktivačního slova se po dobu nahrávání pozastaví a po jeho skončení se obnoví.\n\nJe-li hlasový asistent panelu zapnutý, tlačítko Assist na ovládacím panelu používá tohoto asistenta bez ohledu na adresu stránky. Stránky ovládacího panelu mohou nahrávat jen na zabezpečené adrese (HTTPS). Vypnutím této volby nahrávání z těchto stránek zakážete.",
-      "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
-      "state": "machine-cross-checked"
-    },
-    "settings.dashboard_microphone.label": {
-      "text": "Mikrofon pro ovládací panel",
-      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
-      "state": "machine-cross-checked"
-    },
-    "settings.dashboard_microphone.summary": {
-      "text": "Umožní kartám, které poslouchají, například interkomům, používat mikrofon.",
-      "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
-      "state": "machine-cross-checked"
-    },
-    "settings.presence_mode.help": {
-      "text": "Jak panel pozná, že je někdo poblíž. Dotyk obrazovky se vždy počítá jako přítomnost.\n\n- **Automaticky** kalibruje senzor přiblížení podle vašich dotyků.\n- **Zařízení Home Assistant** používá zařízení přítomnosti v oblasti panelu v Home Assistant. Bez použitelného zařízení platí prodleva od posledního dotyku.\n- **Ručně** používá hodnoty zaznamenané průvodcem kalibrací.\n- **Hybridní** začíná hodnotami z průvodce a dále se učí z dotyků.\n- **Vypnuto** nepoužívá přítomnost; automatický spánek vypne obrazovku po prodlevě od posledního dotyku.",
-      "sourceHash": "29f58d54686b32bedf4ae556bb9c514cce2051c80216e2d801ee321db3bf8741",
-      "state": "machine-cross-checked"
-    },
-    "settings.presence_mode.label": {
-      "text": "Přítomnost",
-      "sourceHash": "d6b3e8c828d3742089ed59ebbfd89492ec2ce0bc89a19294cae52a6ac233b244",
-      "state": "machine-cross-checked"
-    },
-    "settings.presence_mode.summary": {
-      "text": "Jak panel pozná, že je někdo poblíž.",
-      "sourceHash": "237dd010ba3255b755bbfbf406c792b8965cdb630aaf68867e83188bd2421e3f",
-      "state": "machine-cross-checked"
-    },
     "settings.auto_sleep_touch_delay_seconds.help": {
       "text": "Když je Přítomnost Vypnuto nebo Zařízení Home Assistant nemá použitelné zařízení, zcela vypnout obrazovku po tomto počtu sekund bez dotyku.",
       "sourceHash": "754ff4d9a8ed0b627c9067527d343515102816904199b50efc97091db15a46d5",
@@ -10146,6 +10951,16 @@
     "settings.auto_sleep_touch_delay_seconds.summary": {
       "text": "Počet sekund bez dotyku, po kterém se obrazovka vypne.",
       "sourceHash": "ac4a72aa8108adf757c92d42ab1fa992256f3b7cb01929428b463ad75080bf23",
+      "state": "machine-cross-checked"
+    },
+    "settings.bluetooth_proxy.label": {
+      "text": "Proxy pro Bluetooth",
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "state": "machine-cross-checked"
+    },
+    "settings.bluetooth_proxy.summary": {
+      "text": "Předává vysílané pakety Bluetooth z okolí do Home Assistant.",
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
@@ -10331,6 +11146,21 @@
     "settings.dashboard_idle_return_min.summary": {
       "text": "Počet minut nečinnosti před návratem domů. Hodnota 0 funkci vypne.",
       "sourceHash": "c09a7ad02ecc153c31c694acf64312f9b69bc920fad09a62091730ac4f61d05c",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.help": {
+      "text": "Umožní ovládacímu panelu Home Assistant na tomto zařízení nahrávat z mikrofonu, aby karty, které poslouchají, například interkomy, fungovaly stejně jako v prohlížeči. Nahrávat mohou jen vlastní stránky Home Assistant. Jiné weby, na které ovládací panel odkazuje nebo které vkládá, nahrávat nemohou. Rozpoznávání aktivačního slova se po dobu nahrávání pozastaví a po jeho skončení se obnoví.\n\nJe-li hlasový asistent panelu zapnutý, tlačítko Assist na ovládacím panelu používá tohoto asistenta bez ohledu na adresu stránky. Stránky ovládacího panelu mohou nahrávat jen na zabezpečené adrese (HTTPS). Vypnutím této volby nahrávání z těchto stránek zakážete.",
+      "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Mikrofon pro ovládací panel",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Umožní kartám, které poslouchají, například interkomům, používat mikrofon.",
+      "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
       "state": "machine-cross-checked"
     },
     "settings.dashboard_native_kiosk.help": {
@@ -10548,6 +11378,21 @@
       "sourceHash": "2b7babb55807e9fe58ad6ec530965e8511d1259bf99e459ceafe9073ec479f92",
       "state": "machine-cross-checked"
     },
+    "settings.gesture_overrides.help": {
+      "text": "Gesto nastavené zde spouští akci určenou pro tento panel. Všechna ostatní gesta se řídí nastavením „Všechny panely“ v Panel Assistant.",
+      "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.label": {
+      "text": "Gesta na tomto panelu",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.summary": {
+      "text": "Gesta, která na tomto panelu provádějí jinou akci.",
+      "sourceHash": "2e58a818460807a32a58dd9f0b76fc481074b066d559a884a8a1b2fc3bc0f7a3",
+      "state": "machine-cross-checked"
+    },
     "settings.ha_area.help": {
       "text": "Umístění tohoto panelu podle názvu oblasti „Home Assistant“. Toto nastavení lze změnit pouze na stránce Panel Assistant, pokud má váš uživatel HA oprávnění správce; v opačném případě jej změňte na svém zařízení v části HA.",
       "sourceHash": "511bca0d9133ce234fcc2592eacd03cfca60155df52a3f747e904d6ad1d95885",
@@ -10581,6 +11426,21 @@
     "settings.ha_refresh_token.label": {
       "text": "HA obnovovací token",
       "sourceHash": "9807017e2526d55ffd3ea99555ab867dcfdc6ab59dc56de7d1be68600ea75cc2",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "Každých pět minut kontroluje čas Home Assistant přes stávající připojení. Změny času a časového pásma použije, pokud to dovolí oprávnění Android nebo stávající přístup root. Chyby se zapisují do protokolu; při velké zbývající odchylce času nebo nesouladu časového pásma se zobrazí varování. Automatické nastavení času Android i případný nastavený server NTP zůstávají zachovány. Vypněte tuto volbu, chcete-li správu času ponechat systému Android. Čas, který brání zabezpečenému připojení, může vyžadovat ruční opravu.",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "Používat čas a časové pásmo Home Assistant",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "Udržuje čas a časové pásmo tohoto panelu v souladu s Home Assistant.",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     },
     "settings.ha_token.help": {
@@ -10753,21 +11613,6 @@
       "sourceHash": "ca6b303ae590f03bc698654dc1506b6ab7ae9ace6609b91d5f37a427f69d985f",
       "state": "machine-cross-checked"
     },
-    "settings.network_address_family.help": {
-      "text": "Platí pro připojení panelu k Home Assistant přes WebSocket; běžná čtení přes HTTPS vždy zkoušejí všechny zveřejněné adresy. Automaticky se naučí funkční trasu a při výpadku přepíná mezi IPv6 a IPv4. Upřednostnit „IPv4“ ponechá IPv6 jako zálohu; Vynutit „IPv4“ odmítá koncové body bez adresy IPv4.",
-      "sourceHash": "2f44d1ec32f8e5a629bde0c6fb769ab53c9c746816c71317b9218618840a6050",
-      "state": "machine-cross-checked"
-    },
-    "settings.network_address_family.label": {
-      "text": "Rodina adres pro Home Assistant WebSocket",
-      "sourceHash": "f97bb46f422f8778630da01f9363dde4bf1455af861d866b28d87e329a4bdd98",
-      "state": "machine-cross-checked"
-    },
-    "settings.network_address_family.summary": {
-      "text": "Použijte IPv4, IPv6 nebo obojí pro spojení s Home Assistant.",
-      "sourceHash": "1f9dfb4ea985952ceb8b078a460c33ef6759696c97a87375fc1b789d6d1ea19f",
-      "state": "machine-cross-checked"
-    },
     "settings.navbar_mode.help": {
       "text": "Softwarová navigační lišta na obrazovce pro panely bez nativní navigační lišty. **Nativní** přenechává navigaci vlastní navigační liště panelu Android a nic nekreslí.\n\nSkrytí systémových lišt Android, ať už z nastavení celé obrazovky vestavěného rendereru nebo z uzamčení ovládacího panelu Android, stále skryje nativní lištu.",
       "sourceHash": "5a6df2f1452dcbc4734840f9f5cef12eacdb2ecb12bd2d00c3107b445a069d36",
@@ -10798,6 +11643,21 @@
       "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
       "state": "machine-cross-checked"
     },
+    "settings.network_address_family.help": {
+      "text": "Platí pro připojení panelu k Home Assistant přes WebSocket; běžná čtení přes HTTPS vždy zkoušejí všechny zveřejněné adresy. Automaticky se naučí funkční trasu a při výpadku přepíná mezi IPv6 a IPv4. Upřednostnit „IPv4“ ponechá IPv6 jako zálohu; Vynutit „IPv4“ odmítá koncové body bez adresy IPv4.",
+      "sourceHash": "2f44d1ec32f8e5a629bde0c6fb769ab53c9c746816c71317b9218618840a6050",
+      "state": "machine-cross-checked"
+    },
+    "settings.network_address_family.label": {
+      "text": "Rodina adres pro Home Assistant WebSocket",
+      "sourceHash": "f97bb46f422f8778630da01f9363dde4bf1455af861d866b28d87e329a4bdd98",
+      "state": "machine-cross-checked"
+    },
+    "settings.network_address_family.summary": {
+      "text": "Použijte IPv4, IPv6 nebo obojí pro spojení s Home Assistant.",
+      "sourceHash": "1f9dfb4ea985952ceb8b078a460c33ef6759696c97a87375fc1b789d6d1ea19f",
+      "state": "machine-cross-checked"
+    },
     "settings.notifications_enabled.help": {
       "text": "Zobrazí oznámení nad ovládacím panelem a povolí zvuky upozornění. Zprávy zavírejte v seznamu oznámení v Home Assistant.",
       "sourceHash": "bae5186d6cdeedcb5e0ef9a32303a5a43a7c001a4d615f4eedd9522339c6cbec",
@@ -10826,6 +11686,21 @@
     "settings.panel_id.summary": {
       "text": "Stabilní identifikátor používaný v identifikátorech entit tohoto panelu.",
       "sourceHash": "c5e1f07b36269495d41932f08dfe0e841910759a9471c8ec5cc1f0ddc5a3248d",
+      "state": "machine-cross-checked"
+    },
+    "settings.presence_mode.help": {
+      "text": "Jak panel pozná, že je někdo poblíž. Dotyk obrazovky se vždy počítá jako přítomnost.\n\n- **Automaticky** kalibruje senzor přiblížení podle vašich dotyků.\n- **Zařízení Home Assistant** používá zařízení přítomnosti v oblasti panelu v Home Assistant. Bez použitelného zařízení platí prodleva od posledního dotyku.\n- **Ručně** používá hodnoty zaznamenané průvodcem kalibrací.\n- **Hybridní** začíná hodnotami z průvodce a dále se učí z dotyků.\n- **Vypnuto** nepoužívá přítomnost; automatický spánek vypne obrazovku po prodlevě od posledního dotyku.",
+      "sourceHash": "29f58d54686b32bedf4ae556bb9c514cce2051c80216e2d801ee321db3bf8741",
+      "state": "machine-cross-checked"
+    },
+    "settings.presence_mode.label": {
+      "text": "Přítomnost",
+      "sourceHash": "d6b3e8c828d3742089ed59ebbfd89492ec2ce0bc89a19294cae52a6ac233b244",
+      "state": "machine-cross-checked"
+    },
+    "settings.presence_mode.summary": {
+      "text": "Jak panel pozná, že je někdo poblíž.",
+      "sourceHash": "237dd010ba3255b755bbfbf406c792b8965cdb630aaf68867e83188bd2421e3f",
       "state": "machine-cross-checked"
     },
     "settings.prevent_idle_dim.label": {
@@ -10863,6 +11738,21 @@
       "sourceHash": "45bda834ac56f2428579800f7db2e0f91139109a5142820b5eeee4e605880831",
       "state": "machine-cross-checked"
     },
+    "settings.rest_api.help": {
+      "text": "**Co je to?** HTTP API panelu, které můžete volat z vlastních skriptů a nástrojů na portu 8888. Panel Assistant toto rozhraní nepotřebuje. Panel spravuje přes vlastní připojení k Home Assistant.\n\n**Co se děje, když je volba vypnutá?** Rozhraní zůstává dostupné po dobu, kdy Panel Assistant panel nastavuje. Vypne se, jakmile správu panelu převezme Panel Assistant ve verzi 1.1 nebo novější. Pokud jste se přihlásili vlastním účtem Home Assistant a Panel Assistant ověřil připojení, může se API po odebrání panelu z Panel Assistant znovu zapnout až do dalšího nastavení panelu. Volba se dál zobrazuje jako vypnutá. Při spravovaném nastavení zůstane API po odebrání vypnuté.\n\n**Co se stane po zapnutí?** Rozhraní pak může bez hesla volat kdokoli ve vaší síti.",
+      "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.label": {
+      "text": "REST API",
+      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.summary": {
+      "text": "HTTP API panelu pro vaše vlastní skripty. Panel Assistant ho nepotřebuje.",
+      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+      "state": "machine-cross-checked"
+    },
     "settings.room_humidity.label": {
       "text": "Vlhkost v místnosti",
       "sourceHash": "b5b23b83711c932f7584f48ce893840e7febe392151c3bdd1e23d2271ee983c5",
@@ -10886,6 +11776,36 @@
     "settings.room_lights_presence.summary": {
       "text": "Nechte obrazovku zapnutou, dokud v místnosti svítí světlo.",
       "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.help": {
+      "text": "Počet decibelů nad hodnotou, kterou tento panel naměří za ticha. Zasílá se jen při zapnutém nastavení „Senzor hluku v místnosti“.",
+      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.label": {
+      "text": "Hladina hluku v místnosti",
+      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.summary": {
+      "text": "O kolik hladina hluku překračuje hodnotu naměřenou tímto panelem za ticha.",
+      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.help": {
+      "text": "Měří hladinu hluku v místnosti v decibelech nad hodnotou, kterou tento panel naměří za ticha, a výsledek zasílá do Home Assistant.\n\nZ panelu odchází pouze naměřená hodnota. Zvuk se nenahrává ani neodesílá. Pokud je hlasový asistent vypnutý, zapnutím senzoru se mikrofon aktivuje pouze pro měření. Vlastní odpovědi a oznámení panelu se do měření nezapočítávají.",
+      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.label": {
+      "text": "Senzor hluku v místnosti",
+      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.summary": {
+      "text": "Zasílá hladinu hluku v místnosti do Home Assistant.",
+      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
       "state": "machine-cross-checked"
     },
     "settings.room_temp.help": {
@@ -11013,6 +11933,51 @@
       "sourceHash": "a04c96b3883f2a61916c36f5a3f1987b16a9ef4bb82eca78c897d85471f918f6",
       "state": "machine-cross-checked"
     },
+    "settings.voice_capture_channels.help": {
+      "text": "Kolik kanálů panel požaduje od systému Android nahrát. Dva kanály se smíchají do jednoho podle nastavení mixování.\n\n**Automaticky** použije počet kanálů z profilu, jinak jeden.",
+      "sourceHash": "d01331c3100fe0609b1f95f704798a1db54ab37e64085f29c2473c42c204fa26",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_channels.label": {
+      "text": "Nahrávané kanály",
+      "sourceHash": "9f47091894ecf486c884e98231b26c2df2c14217585d0f763997156591ac6dea",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_channels.summary": {
+      "text": "Nahrávat jeden nebo dva kanály.",
+      "sourceHash": "762bab95033676e35d71ea502ae15f478271595190c27e8a53aad8ac37bab2a3",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_downmix.help": {
+      "text": "Platí jen při nahrávání dvou kanálů.\n\n- **Převažující kanál** použije samotný kanál, pokud je alespoň čtyřikrát hlasitější než druhý; jinak je zprůměruje, aby nefunkční kanál nesnížil signál na polovinu.\n- **Průměr** vždy smíchá oba stejně.\n- **Levý** nebo **Pravý** zachová jeden kanál.\n\n**Automaticky** použije volbu z profilu, jinak možnost Převažující kanál.",
+      "sourceHash": "a23d53ca4275f78b65d919c92e7fc99448d43348eaba227790611e73cf0aef15",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_downmix.label": {
+      "text": "Mixování kanálů",
+      "sourceHash": "a41238fdd1ee783c882408a745a347db670e8583faea64745b60fc88a346f43f",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_downmix.summary": {
+      "text": "Jak se dva nahrávané kanály spojí v jeden.",
+      "sourceHash": "acd2f6e971931ac891ade90cc1d6a66838779b6adaa50f69d55d45cf567cc322",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_rate.help": {
+      "text": "Frekvence, kterou panel požaduje pro nahrávání od systému Android. Zvuk se před detekcí aktivačního slova a zpracováním v Assist převede na 16 kHz.\n\n**Automaticky** použije frekvenci uvedenou v profilu panelu, jinak 16 kHz. Pokud Android frekvenci odmítne, panel přejde na 16 kHz mono, aby nepřestal slyšet.",
+      "sourceHash": "7cc50a1993f880176e6e0821e3e5686ef047c65ce1b3ee5000c7108c5b9afe03",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_rate.label": {
+      "text": "Frekvence nahrávání",
+      "sourceHash": "e73b8dec7d8808a3236570e2f91d1886de40faff74dd2d7623a2655d1e3d94c0",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_capture_rate.summary": {
+      "text": "Vzorkovací frekvence při otevření mikrofonu.",
+      "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
+      "state": "machine-cross-checked"
+    },
     "settings.voice_enabled.label": {
       "text": "Hlasový asistent",
       "sourceHash": "290b79b6acea4aeba750f9bbe47409feb5ebad3516fb66d4532e577d4d9ae40f",
@@ -11077,6 +12042,21 @@
       "text": "Řekněte „stop“ pro ukončení odpovědi, oznámení nebo zvonícího časovače.",
       "sourceHash": "76a087aa8402b64f4be9f3f428c0df4ee90d531cffddf1b62a289277fef00ea8",
       "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.help": {
+      "text": "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take clips, the panel holds at most 25, then saves no more until some are collected.",
+      "sourceHash": "a7a9965bd44db32aab7b65a6fe3d5ba712982107e8384302ebb63a4bc3bda586",
+      "state": "english-fallback"
+    },
+    "settings.voice_wake_clips_until.label": {
+      "text": "Ukládat nahrávky aktivace",
+      "sourceHash": "07a4d96df76be02abebe58d5d5c0de34520f5048517464be43fce27875b54fc8",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.summary": {
+      "text": "Let Home Assistant keep the sound that set off the wake word, so you can hear it.",
+      "sourceHash": "7268807934a54c8a5799c804ea9ca6444048ab8b5bd0efc514e36134fb524bde",
+      "state": "english-fallback"
     },
     "settings.voice_wake_words.help": {
       "text": "Aktivační slova, kterým se naslouchá: dodaná Okay Nabu, Hey Jarvis, Hey Mycroft a Alexa a všechna, která níže importujete.",
@@ -11968,6 +12948,26 @@
       "sourceHash": "a938cc673af7082e7f536b8bc5112ff8e586f28f9d1ecbbccb227c9828f70352",
       "state": "english-fallback"
     },
+    "shell.dashboard_substitute.detail": {
+      "text": "This panel cannot open {configured}, so it shows {shown}. Choose a dashboard in Configure → Dashboard.",
+      "sourceHash": "c061c0edd1716d024c8a872e5e767254e3057fc24fb4cee7ec9516745828230b",
+      "state": "english-fallback"
+    },
+    "shell.dashboard_substitute.title": {
+      "text": "Ovládací panel nenalezen",
+      "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
+      "state": "machine-cross-checked"
+    },
+    "shell.download.failed": {
+      "text": "The file could not be downloaded. Try again.",
+      "sourceHash": "c0031d75d7a80aea35e0f1f71643dc33bbffb9635643050960085bc3ccce4898",
+      "state": "english-fallback"
+    },
+    "shell.form.refused": {
+      "text": "The panel did not confirm this change. Reload this page and check it before you try again.",
+      "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",
+      "state": "english-fallback"
+    },
     "shell.github.title": {
       "text": "Panel Assistant na GitHub",
       "sourceHash": "f5a3f0d6d16ca9fe0f1f8cca2494622b9d1b32b33d516463370460f68e71e18c",
@@ -11986,6 +12986,16 @@
     "shell.menu.label": {
       "text": "Nabídka",
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
+      "state": "machine-cross-checked"
+    },
+    "shell.microphone_muted": {
+      "text": "Mikrofon ztlumený",
+      "sourceHash": "984fdad8bb94eedbcd1657cb3fdb0c09e558af95a7da4f7fac8dd7e1524b7c54",
+      "state": "machine-cross-checked"
+    },
+    "shell.microphone_on": {
+      "text": "Mikrofon zapnutý",
+      "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
       "state": "machine-cross-checked"
     },
     "shell.nav.configure": {
@@ -12073,146 +13083,6 @@
       "sourceHash": "2034edeb1cb1522b1c88d589fd68d240cdbb052b8303e62787557e0745ccc8f0",
       "state": "machine-cross-checked"
     },
-    "shell.runtime.duration_minutes": {
-      "text": "{count} min",
-      "sourceHash": "1829c58ba472520fd39e61f9e337a1b7da27e86299332dde5bfdea355c3895a8",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.duration_seconds": {
-      "text": "{count} s",
-      "sourceHash": "e4e6c0fbc1a49d45c3bd828a8f1db1b256b17db672e68d19b15d5cf58ca0aa52",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_lifecycle.back_online": {
-      "text": "Home Assistant je opět online.",
-      "sourceHash": "938f565142c69816f7acb66d1ac9276462f027ce189f7cc78cb626fd6b504c89",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_lifecycle.offline": {
-      "text": "This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. If this lasts, check that Home Assistant is running and the network is up.",
-      "sourceHash": "4513b459290ba7cea494a687b4172874adbdb1d616c67b9888055029cb693b44",
-      "state": "english-fallback"
-    },
-    "shell.runtime.ha_lifecycle.shutting_down": {
-      "text": "Home Assistant se vypíná — ovládací prvky mohou být dočasně nedostupné.",
-      "sourceHash": "1a8b1c2ba3df8a092796db2f9d3e427244b27a32d69dacbcbdb12929190a5f3e",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_lifecycle.starting": {
-      "text": "Home Assistant se spouští.",
-      "sourceHash": "0d8f9279bc43086733f4b99c222e66a07a3fbd805dd9b3595ae1c5f784e17fb0",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_lifecycle.step_starting": {
-      "text": "Spouštění",
-      "sourceHash": "aeed4d26bb5f0c312bc8a9ee9ce362899252110089263414690ae7b5d6625427",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_lifecycle.step_stopping": {
-      "text": "Zastavování",
-      "sourceHash": "a71ee1d4ac5c2b7a820bdc4c3ac45e38885f52b41b4bfd3f5cd1328ce600f940",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network.banner_latency_severe": {
-      "text": "Síťová cesta k Home Assistant je velmi pomalá. Každá akce na této cestě čeká. Měří se na síťové úrovni, takže nejde o pomalost panelu ani Home Assistant — zkontrolujte Wi-Fi nebo spojení mezi nimi.",
-      "sourceHash": "6a6d84abadf8da8dfe107a419223e113570115808c8b3cd7d21dc53d11c93d9a",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network.banner_latency_warning": {
-      "text": "Síťová cesta k Home Assistant je pomalá. Každá akce na této cestě čeká. Měří se na síťové úrovni, takže nejde o pomalost panelu ani Home Assistant — zkontrolujte Wi-Fi nebo spojení mezi nimi.",
-      "sourceHash": "fd5ccd80b1d2ac8253830913ea3dc551a4568be7f34de58807723b1cf9e6d733",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network.banner_severe": {
-      "text": "This panel is losing contact with Home Assistant, so controls may not work. Check that the Home Assistant machine is on, then check the Wi-Fi signal or cabling between them. Details: {evidence}.",
-      "sourceHash": "96ed351e95c7943dcd68dfaf1fde1991a7d9fbdb1a6e86bc555c0accb52aa9f7",
-      "state": "english-fallback"
-    },
-    "shell.runtime.ha_network.banner_warning": {
-      "text": "Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: {evidence}.",
-      "sourceHash": "ddeab260ed95f59a4008d2ab7c348607e7be4871cc375d8e18af0ca1f84b978a",
-      "state": "english-fallback"
-    },
-    "shell.runtime.ha_network_evidence_no_answer": {
-      "text": "žádná sonda nedostala odpověď za posledních 5 minut; poslední odpověď před {lastReplyAge}",
-      "sourceHash": "61d66bd6d22069ccd67549427d92a05db60734b8063501a0fed935a5887cbf81",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network_evidence_no_probes": {
-      "text": "v posledních 5 minutách zatím žádné sondy",
-      "sourceHash": "ae90ef3d81c59edb8074aee5e29e6687d38be76209872b9883bddc6cbd041231",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network_evidence_no_reply_missed": {
-      "text": "žádná odpověď; za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
-      "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network_evidence_p95_missed": {
-      "text": "p95 {p95Ms} ms, za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
-      "sourceHash": "29a99757d7b4706415aea5c8666e6fdaaee9cc74e7a29e4c9e958572a78c1572",
-      "state": "machine-cross-checked"
-    },
-    "shell.runtime.ha_network_evidence_p95_no_misses": {
-      "text": "p95 {p95Ms} ms, žádné ztracené sondy za posledních 5 minut",
-      "sourceHash": "a08cd2009df8200e13ce7cdb0024bd922a85da3afde81dcc4c13bafa1749ae99",
-      "state": "machine-cross-checked"
-    },
-    "configure.proximity.setup.no_source": {
-      "text": "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel.",
-      "sourceHash": "72707f4069bce9fb93ac572e8f7e34405af2ce62983bad1fc87f9ebe5ea3d9f3",
-      "state": "english-fallback"
-    },
-    "configure.save.refused": {
-      "text": "Neuloženo: {reason}",
-      "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "machine-cross-checked"
-    },
-    "configure.save.unconfirmed": {
-      "text": "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.",
-      "sourceHash": "92a5771554c16b7b32d5913e5dc9bec4ebad93c798fec1c7273dfeaf26ba06d9",
-      "state": "english-fallback"
-    },
-    "configure.validation.whole_range": {
-      "text": "{label} musí být celé číslo mezi {min} a {max}.",
-      "sourceHash": "f50400f2dd16ee35194f64bbdd54ea514a8d29ac8ff70edfa9af83e7df2b8ec3",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.microphone_absent": {
-      "text": "Tento panel hlásí, že nemá mikrofon, nebo má v profilu zařízení hardware.microphone nastaveno na false, proto hlasové funkce nenabízí.",
-      "sourceHash": "4de4b6204ee7bace69a84ce679fa1b1d918a717fd4d7045ae0854ebcca6cd84f",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.microphone_muted": {
-      "text": "Mikrofon je ztlumený. Panel nic neslyší, dokud nebude zrušeno ztlumení jeho mikrofonu.",
-      "sourceHash": "1c8015177506eead973a22ded414317f38c61b3a5c615315b2467e717f7f7c87",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.microphone_no_audio": {
-      "text": "Při kontrole panelem mikrofon neposkytl žádný zvuk, proto panel neposlouchá. Vypněte a znovu zapněte hlasového asistenta, aby se kontrola zopakovala.",
-      "sourceHash": "161b1ad1b64eeb61758adf95b0fafe1e88965b0998c4623c18514b349a24c533",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.microphone_silent": {
-      "text": "Při kontrole panelem mikrofon zaznamenal pouze ticho, proto panel neposlouchá. Zkuste jiný zdroj zvuku nebo vypněte a znovu zapněte hlasového asistenta, aby se kontrola zopakovala.",
-      "sourceHash": "f199f52a53f3d02c180b4cdb110fc6809a2b599f8f6de24003d3fd97bbec60ce",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.pipeline_not_connected": {
-      "text": "This panel is not signed in to Home Assistant, so it has no pipelines to list. Sign in under Configure → Home Assistant connection.",
-      "sourceHash": "f58ebf7338d20be2e93c9f5f024a43e83bd59a25b3ab29455d044e8d6d39f66a",
-      "state": "english-fallback"
-    },
-    "shell.microphone_muted": {
-      "text": "Mikrofon ztlumený",
-      "sourceHash": "984fdad8bb94eedbcd1657cb3fdb0c09e558af95a7da4f7fac8dd7e1524b7c54",
-      "state": "machine-cross-checked"
-    },
-    "shell.microphone_on": {
-      "text": "Mikrofon zapnutý",
-      "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
-      "state": "machine-cross-checked"
-    },
     "shell.pickles.back": {
       "text": "Zpět na ovládací panel",
       "sourceHash": "97ba1d394fab183d035d1f789a8fac45d0aa61b00fb378dbe152b014df418639",
@@ -12243,6 +13113,21 @@
       "sourceHash": "10900dbad0a7d181905313e1d894eed1632529f34f0fd2dd1e95db7fe7bee17f",
       "state": "machine-cross-checked"
     },
+    "shell.runtime.duration_minutes": {
+      "text": "{count} min",
+      "sourceHash": "1829c58ba472520fd39e61f9e337a1b7da27e86299332dde5bfdea355c3895a8",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.duration_seconds": {
+      "text": "{count} s",
+      "sourceHash": "e4e6c0fbc1a49d45c3bd828a8f1db1b256b17db672e68d19b15d5cf58ca0aa52",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_lifecycle.back_online": {
+      "text": "Home Assistant je opět online.",
+      "sourceHash": "938f565142c69816f7acb66d1ac9276462f027ce189f7cc78cb626fd6b504c89",
+      "state": "machine-cross-checked"
+    },
     "shell.runtime.ha_lifecycle.expected_in": {
       "text": "Očekávaný návrat za {duration}",
       "sourceHash": "5fb48607582ca74c0c76d7d4aed7ce6e988e6094b583a6184d20046824e68a71",
@@ -12252,6 +13137,11 @@
       "text": "Doba návratu zatím nebyla změřena",
       "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
       "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_lifecycle.offline": {
+      "text": "This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. If this lasts, check that Home Assistant is running and the network is up.",
+      "sourceHash": "4513b459290ba7cea494a687b4172874adbdb1d616c67b9888055029cb693b44",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.overdue": {
       "text": "{duration} po odhadovaném čase",
@@ -12278,29 +13168,49 @@
       "sourceHash": "cf12e4b6973d5aa2768a203ba1cacb82fe4d962d2c56860db3d4674159ea93fa",
       "state": "machine-cross-checked"
     },
+    "shell.runtime.ha_lifecycle.shutting_down": {
+      "text": "Home Assistant se vypíná — ovládací prvky mohou být dočasně nedostupné.",
+      "sourceHash": "1a8b1c2ba3df8a092796db2f9d3e427244b27a32d69dacbcbdb12929190a5f3e",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_lifecycle.starting": {
+      "text": "Home Assistant se spouští.",
+      "sourceHash": "0d8f9279bc43086733f4b99c222e66a07a3fbd805dd9b3595ae1c5f784e17fb0",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_lifecycle.step_starting": {
+      "text": "Spouštění",
+      "sourceHash": "aeed4d26bb5f0c312bc8a9ee9ce362899252110089263414690ae7b5d6625427",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_lifecycle.step_stopping": {
+      "text": "Zastavování",
+      "sourceHash": "a71ee1d4ac5c2b7a820bdc4c3ac45e38885f52b41b4bfd3f5cd1328ce600f940",
+      "state": "machine-cross-checked"
+    },
     "shell.runtime.ha_lifecycle.taking_longer": {
       "text": "Trvá to déle než obvykle",
       "sourceHash": "1a5787cd1c50370a5f25674b47d5ccbedd5182efd90dd526dae38c7f732463df",
       "state": "machine-cross-checked"
     },
-    "shell.dashboard_substitute.detail": {
-      "text": "This panel cannot open {configured}, so it shows {shown}. Choose a dashboard in Configure → Dashboard.",
-      "sourceHash": "c061c0edd1716d024c8a872e5e767254e3057fc24fb4cee7ec9516745828230b",
-      "state": "english-fallback"
-    },
-    "shell.dashboard_substitute.title": {
-      "text": "Ovládací panel nenalezen",
-      "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
+    "shell.runtime.ha_network.banner_latency_severe": {
+      "text": "Síťová cesta k Home Assistant je velmi pomalá. Každá akce na této cestě čeká. Měří se na síťové úrovni, takže nejde o pomalost panelu ani Home Assistant — zkontrolujte Wi-Fi nebo spojení mezi nimi.",
+      "sourceHash": "6a6d84abadf8da8dfe107a419223e113570115808c8b3cd7d21dc53d11c93d9a",
       "state": "machine-cross-checked"
     },
-    "shell.download.failed": {
-      "text": "The file could not be downloaded. Try again.",
-      "sourceHash": "c0031d75d7a80aea35e0f1f71643dc33bbffb9635643050960085bc3ccce4898",
+    "shell.runtime.ha_network.banner_latency_warning": {
+      "text": "Síťová cesta k Home Assistant je pomalá. Každá akce na této cestě čeká. Měří se na síťové úrovni, takže nejde o pomalost panelu ani Home Assistant — zkontrolujte Wi-Fi nebo spojení mezi nimi.",
+      "sourceHash": "fd5ccd80b1d2ac8253830913ea3dc551a4568be7f34de58807723b1cf9e6d733",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_network.banner_severe": {
+      "text": "This panel is losing contact with Home Assistant, so controls may not work. Check that the Home Assistant machine is on, then check the Wi-Fi signal or cabling between them. Details: {evidence}.",
+      "sourceHash": "96ed351e95c7943dcd68dfaf1fde1991a7d9fbdb1a6e86bc555c0accb52aa9f7",
       "state": "english-fallback"
     },
-    "shell.form.refused": {
-      "text": "The panel did not confirm this change. Reload this page and check it before you try again.",
-      "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",
+    "shell.runtime.ha_network.banner_warning": {
+      "text": "Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: {evidence}.",
+      "sourceHash": "ddeab260ed95f59a4008d2ab7c348607e7be4871cc375d8e18af0ca1f84b978a",
       "state": "english-fallback"
     },
     "shell.runtime.ha_network_echo_evidence": {
@@ -12313,939 +13223,34 @@
       "sourceHash": "bdd1a4e418c8f95e7f9470f012c6f1497656821a6ea2ce4df4051d7f2ed97362",
       "state": "machine-cross-checked"
     },
+    "shell.runtime.ha_network_evidence_no_answer": {
+      "text": "žádná sonda nedostala odpověď za posledních 5 minut; poslední odpověď před {lastReplyAge}",
+      "sourceHash": "61d66bd6d22069ccd67549427d92a05db60734b8063501a0fed935a5887cbf81",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_network_evidence_no_probes": {
+      "text": "v posledních 5 minutách zatím žádné sondy",
+      "sourceHash": "ae90ef3d81c59edb8074aee5e29e6687d38be76209872b9883bddc6cbd041231",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_network_evidence_no_reply_missed": {
+      "text": "žádná odpověď; za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
+      "sourceHash": "91632b179b17726f8beecc801ba088b2c4a7a243b4aa897260e0705df5e0a1d9",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_network_evidence_p95_missed": {
+      "text": "p95 {p95Ms} ms, za posledních 5 minut {missCount} z {probeCount} sond bez odpovědi",
+      "sourceHash": "29a99757d7b4706415aea5c8666e6fdaaee9cc74e7a29e4c9e958572a78c1572",
+      "state": "machine-cross-checked"
+    },
+    "shell.runtime.ha_network_evidence_p95_no_misses": {
+      "text": "p95 {p95Ms} ms, žádné ztracené sondy za posledních 5 minut",
+      "sourceHash": "a08cd2009df8200e13ce7cdb0024bd922a85da3afde81dcc4c13bafa1749ae99",
+      "state": "machine-cross-checked"
+    },
     "shell.runtime.ha_network_with_evidence": {
       "text": "{verdict}; {evidence}",
       "sourceHash": "df42587b95447408d7bf60f413e8cb0921c3523565e128b86c4c07893776ae37",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_channels.1": {
-      "text": "Jeden (mono)",
-      "sourceHash": "6bbb429f6d77d7924b1095de57536157ddfaacd1db2f74049bd5d966b0a5bc3b",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_channels.2": {
-      "text": "Dva (stereo)",
-      "sourceHash": "3a838f23cef16365a4793327d296a42b3e1f1b64a01d7a524c419cee46d3da1e",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_channels.auto": {
-      "text": "Automaticky",
-      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_downmix.auto": {
-      "text": "Automaticky",
-      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_downmix.average": {
-      "text": "Průměr",
-      "sourceHash": "b38ae2c5b84529e8027b43a69c8ce9426a3cb081dae97b77bdcd2fdc5a9df742",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_downmix.dominance": {
-      "text": "Převažující kanál",
-      "sourceHash": "2f13fcedc4b21aec5214e6185409c4f2bb2fa72fbd0dafbe81bf45f1daa1eb95",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_downmix.left": {
-      "text": "Levý",
-      "sourceHash": "58eb9032e3bb83f0e39d644ebc87ca254117b95bf458483bec7379bea0b419d0",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_downmix.right": {
-      "text": "Pravý",
-      "sourceHash": "883361d5d682a1574410961ce51450b6e036a779c9f098dec71e28aec832bfa6",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_rate.16000": {
-      "text": "16 kHz",
-      "sourceHash": "bcdf763f5f68bb67a6c229d8862c59fc10145831035203c3d422cc924c736c54",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_rate.44100": {
-      "text": "44.1 kHz",
-      "sourceHash": "21b2f3f1b4bb28c1938ffedf1abb080ac0df6d1ea2172521984cf8b12e369362",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_rate.48000": {
-      "text": "48 kHz",
-      "sourceHash": "0f1a7608b8d0399d74119634986f13a1533bba8ea185c8f1bca840300a94f2f5",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.voice_capture_rate.auto": {
-      "text": "Automaticky",
-      "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_channels.help": {
-      "text": "Kolik kanálů panel požaduje od systému Android nahrát. Dva kanály se smíchají do jednoho podle nastavení mixování.\n\n**Automaticky** použije počet kanálů z profilu, jinak jeden.",
-      "sourceHash": "d01331c3100fe0609b1f95f704798a1db54ab37e64085f29c2473c42c204fa26",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_channels.label": {
-      "text": "Nahrávané kanály",
-      "sourceHash": "9f47091894ecf486c884e98231b26c2df2c14217585d0f763997156591ac6dea",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_channels.summary": {
-      "text": "Nahrávat jeden nebo dva kanály.",
-      "sourceHash": "762bab95033676e35d71ea502ae15f478271595190c27e8a53aad8ac37bab2a3",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_downmix.help": {
-      "text": "Platí jen při nahrávání dvou kanálů.\n\n- **Převažující kanál** použije samotný kanál, pokud je alespoň čtyřikrát hlasitější než druhý; jinak je zprůměruje, aby nefunkční kanál nesnížil signál na polovinu.\n- **Průměr** vždy smíchá oba stejně.\n- **Levý** nebo **Pravý** zachová jeden kanál.\n\n**Automaticky** použije volbu z profilu, jinak možnost Převažující kanál.",
-      "sourceHash": "a23d53ca4275f78b65d919c92e7fc99448d43348eaba227790611e73cf0aef15",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_downmix.label": {
-      "text": "Mixování kanálů",
-      "sourceHash": "a41238fdd1ee783c882408a745a347db670e8583faea64745b60fc88a346f43f",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_downmix.summary": {
-      "text": "Jak se dva nahrávané kanály spojí v jeden.",
-      "sourceHash": "acd2f6e971931ac891ade90cc1d6a66838779b6adaa50f69d55d45cf567cc322",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_rate.help": {
-      "text": "Frekvence, kterou panel požaduje pro nahrávání od systému Android. Zvuk se před detekcí aktivačního slova a zpracováním v Assist převede na 16 kHz.\n\n**Automaticky** použije frekvenci uvedenou v profilu panelu, jinak 16 kHz. Pokud Android frekvenci odmítne, panel přejde na 16 kHz mono, aby nepřestal slyšet.",
-      "sourceHash": "7cc50a1993f880176e6e0821e3e5686ef047c65ce1b3ee5000c7108c5b9afe03",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_rate.label": {
-      "text": "Frekvence nahrávání",
-      "sourceHash": "e73b8dec7d8808a3236570e2f91d1886de40faff74dd2d7623a2655d1e3d94c0",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_capture_rate.summary": {
-      "text": "Vzorkovací frekvence při otevření mikrofonu.",
-      "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
-      "state": "machine-cross-checked"
-    },
-    "settings.bluetooth_proxy.label": {
-      "text": "Proxy pro Bluetooth",
-      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
-      "state": "machine-cross-checked"
-    },
-    "settings.bluetooth_proxy.summary": {
-      "text": "Předává vysílané pakety Bluetooth z okolí do Home Assistant.",
-      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.external": {
-      "text": "Panel hlásí, že je ADB zapnuté pro síťový přístup, ale ne přes volbu „Síťové ADB“. Kdokoli ve vaší síti k němu může získat přístup. Volba „Nechat ADB vypnuté“ níže ho může zavřít.",
-      "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.external_closing": {
-      "text": "Panel hlásí, že je ADB zapnuté pro síťový přístup, ale ne přes volbu „Síťové ADB“. Volba „Nechat ADB vypnuté“ je zapnutá, ale zatím přístup neuzavřela.",
-      "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.kept_off": {
-      "text": "ADB je vypnuté, protože je zapnutá volba „Nechat ADB vypnuté“. Zapnutím tohoto přepínače tuto volbu vypnete a otevřete ADB.",
-      "sourceHash": "0ff229384af39de9c65c39bbfa15d4c251b392c7aed96b9aee054277f1a75083",
-      "state": "machine-cross-checked"
-    },
-    "settings.adb_keep_off.help": {
-      "text": "**Volitelné:** Panel Assistant používá vlastní připojení k Home Assistant a ADB na tomto panelu nepotřebuje. Pokud ADB používáte sami, například přes „Síťové ADB“, nechte tuto volbu vypnutou.\n\n**Co tato volba dělá:** Panel Assistant zavře ADB po síti i přes USB bez ohledu na to, co ho otevřelo, a nechá ho zavřené. Může to udělat jen tehdy, když je panel připojený k Home Assistant. ADB tak může například po restartu zůstat chvíli otevřené. „Síťové ADB“ ukazuje, kdy je otevřené.\n\n**Proč ji zapnout:** ADB může umožnit komukoli ve vaší síti plně ovládat panel, často bez hesla.\n\n**Vztah k volbě „Síťové ADB“:** Zapnutím „Síťové ADB“ tuto volbu vypnete. Zapnutím této volby vypnete „Síťové ADB“.\n\n**Vypnutí:** Jestliže volba „Nechat ADB vypnuté“ udržovala ADB zavřené, ADB se znovu otevře a „Síťové ADB“ bude ukazovat, že je zapnuté. Zavřete ho vypnutím „Síťové ADB“.",
-      "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
-      "state": "machine-cross-checked"
-    },
-    "settings.adb_keep_off.label": {
-      "text": "Nechat ADB vypnuté",
-      "sourceHash": "9247975568c67aee1c2da39e47bcc85ed4e48bdc7f0370a735deccf95c5b3ec0",
-      "state": "machine-cross-checked"
-    },
-    "settings.adb_keep_off.summary": {
-      "text": "Volitelné zabezpečení. Zavře ADB, jakmile se panel připojí k Home Assistant.",
-      "sourceHash": "b688a3e4bca7a348fd9964da5ad8fcf89f3b0f5f14e2ba37441f3c0d82a8dda8",
-      "state": "machine-cross-checked"
-    },
-    "configure.adb_keep_off.waiting": {
-      "text": "Volba „Nechat ADB vypnuté“ je zapnutá, ale ADB zatím neudržuje zavřené. Funguje jen tehdy, když je panel připojený k Home Assistant.",
-      "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
-      "state": "machine-cross-checked"
-    },
-    "settings.rest_api.help": {
-      "text": "**Co je to?** HTTP API panelu, které můžete volat z vlastních skriptů a nástrojů na portu 8888. Panel Assistant toto rozhraní nepotřebuje. Panel spravuje přes vlastní připojení k Home Assistant.\n\n**Co se děje, když je volba vypnutá?** Rozhraní zůstává dostupné po dobu, kdy Panel Assistant panel nastavuje. Vypne se, jakmile správu panelu převezme Panel Assistant ve verzi 1.1 nebo novější. Pokud jste se přihlásili vlastním účtem Home Assistant a Panel Assistant ověřil připojení, může se API po odebrání panelu z Panel Assistant znovu zapnout až do dalšího nastavení panelu. Volba se dál zobrazuje jako vypnutá. Při spravovaném nastavení zůstane API po odebrání vypnuté.\n\n**Co se stane po zapnutí?** Rozhraní pak může bez hesla volat kdokoli ve vaší síti.",
-      "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
-      "state": "machine-cross-checked"
-    },
-    "settings.rest_api.label": {
-      "text": "REST API",
-      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
-      "state": "machine-cross-checked"
-    },
-    "settings.rest_api.summary": {
-      "text": "HTTP API panelu pro vaše vlastní skripty. Panel Assistant ho nepotřebuje.",
-      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
-      "state": "machine-cross-checked"
-    },
-    "configure.group.gestures": {
-      "text": "Gesta",
-      "sourceHash": "19f425135f78d2b1d6874131c4f7e2a73fd064057c651e08d388449ebf18c606",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.edge_top": {
-      "text": "Přejetí dolů od horního okraje",
-      "sourceHash": "b31f5d091349eba338db6533c303325691b79c5c9f67734865090894d42dcf7d",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.edge_top": {
-      "text": "Začněte nejvýše 24 dp od horního okraje a přejeďte dolů.",
-      "sourceHash": "7751f71ed7198a669ff1dc78b7191ac5402a9ae38f6e3cd0ba99fa6514a2cd83",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.edge_left": {
-      "text": "Přejetí dovnitř od levého okraje",
-      "sourceHash": "170e4da1499cff8ccc4504ed94f7142ff06b9acaf6b99d7256b02d1c5705285a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.edge_left": {
-      "text": "Jedním prstem od levého okraje.",
-      "sourceHash": "68e768a8eaa88444c3b34da9c5f4615cd80a8b95ee50890f799ad6f55714802a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.edge_right": {
-      "text": "Přejetí dovnitř od pravého okraje",
-      "sourceHash": "1cd322a3e7b9c0fa74d52c91fad776bbed8b5e651a8b0ebb3912e6d787e0cece",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.edge_right": {
-      "text": "Jedním prstem od pravého okraje.",
-      "sourceHash": "ecbab07969e76349dbb2f64afea08f6523160fcd50542e99729587ee34517426",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.two_left": {
-      "text": "Přejetí dvěma prsty doleva",
-      "sourceHash": "04f66e702e45e7b27e1d8f78bc94f0bd7affd714903c48af0a7ae16a603a8c2e",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.two_left": {
-      "text": "Kdekoli na ovládacím panelu.",
-      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.two_right": {
-      "text": "Přejetí dvěma prsty doprava",
-      "sourceHash": "ba201c9fd92404dd0a59f7542ef2389dc6a41740fc177a2d1ff57e53cd6cae7c",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.two_right": {
-      "text": "Kdekoli na ovládacím panelu.",
-      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.two_up": {
-      "text": "Přejetí dvěma prsty nahoru",
-      "sourceHash": "a5f781f463e4a231c803348a2f426cecefb29b7d696dc61949175072b6db70a7",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.two_up": {
-      "text": "Kdekoli na ovládacím panelu.",
-      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.two_down": {
-      "text": "Přejetí dvěma prsty dolů",
-      "sourceHash": "0dff38366501a72cd1bd948d4bd43b18db6ef152d51cf85d8c121411d39a06e8",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.two_down": {
-      "text": "Kdekoli na ovládacím panelu.",
-      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.two_double_tap": {
-      "text": "Dvojité klepnutí dvěma prsty",
-      "sourceHash": "93014f7d6ab5d4c762022661cf1127f5b31cf5f61105c1af47eaf3137985c980",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.two_double_tap": {
-      "text": "Kdekoli na ovládacím panelu.",
-      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.hold_top_left": {
-      "text": "Podržení levého horního rohu",
-      "sourceHash": "91239aa248c21843a0a14b877c2854c1975546620f04822f961ebff3c5572844",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.hold_top_left": {
-      "text": "Přibližně jednu sekundu. Sedm rychlých klepnutí v tomto rohu i nadále odemkne ovládací panel.",
-      "sourceHash": "5c48279cfcbced84f42f5481e926b158e37cafcf430a6730a38044cd68e8f78e",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.hold_top_right": {
-      "text": "Podržení pravého horního rohu",
-      "sourceHash": "a44c1de6813519c75dcaa489e9e8151ff41c6f05276c93fd3b338594f35ea39a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.hold_top_right": {
-      "text": "Přibližně jednu sekundu.",
-      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.hold_bottom_left": {
-      "text": "Podržení levého dolního rohu",
-      "sourceHash": "c3055f8d7dea711ea91cd8c3c7c54014d658050c8632f48fb491f2d12e1ef09a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.hold_bottom_left": {
-      "text": "Přibližně jednu sekundu.",
-      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.hold_bottom_right": {
-      "text": "Podržení pravého dolního rohu",
-      "sourceHash": "ae6c6a163c5e4cafa1f13a82f9feebfa2131fa4766c384ae088df8be6c6514e0",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.hold_bottom_right": {
-      "text": "Přibližně jednu sekundu.",
-      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger.wave": {
-      "text": "Mávnutí při zhaslé obrazovce",
-      "sourceHash": "87936eb7089e3d19a88ec527534a26ac24332a200f76932b700b37348d870d8f",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.trigger_summary.wave": {
-      "text": "Máchněte rukou nad panelem, když je obrazovka vypnutá. Jen u panelů se snímačem přiblížení.",
-      "sourceHash": "5f7a515c854359e85a5556ddecae9a09b3ee4f484ab52b6697798b3afba7aa7d",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.none": {
-      "text": "Vypnuto",
-      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.back": {
-      "text": "Zpět",
-      "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.next_view": {
-      "text": "Další zobrazení",
-      "sourceHash": "37d655edd1fec225bdea4e95eb2281bc9e1cd87e958316fc5653ef5b052ef590",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.previous_view": {
-      "text": "Předchozí zobrazení",
-      "sourceHash": "7c57bf9dbb757fd6f2795a648e59695b1df208822aa320a374546fc901a9bc87",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.default_dashboard": {
-      "text": "Výchozí ovládací panel",
-      "sourceHash": "4913c67008f3ac58e570bd6ad4335646c4aa83985939b355bf7b7e5b06735817",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.reload": {
-      "text": "Znovu načíst stránku",
-      "sourceHash": "fdb615579fd060a0426aa7deaeb1e67dcd274d3d22340ab71ba3b5f224bdb88b",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.search": {
-      "text": "Rychlé hledání",
-      "sourceHash": "7d186b29779eee7f661d3d81ce1e8cc0cdeb9fd6914d391236eac867147f8a1e",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.wake": {
-      "text": "Probudit obrazovku",
-      "sourceHash": "56f02b29b1ab23bf39c5d1937cbf27bc5e36b5527e04d21b5cfa79d7cc967ef3",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.screen_off": {
-      "text": "Vypnout obrazovku",
-      "sourceHash": "60b978d865ae80e7c940b2fd6f15f6be66519be121bd614978f2edc29658cf2d",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.screensaver": {
-      "text": "Spustit nebo zastavit spořič",
-      "sourceHash": "9dcb13d7840ac3b40693f738f56cb34c9c79da7a0ef8c6e606236d13cfccb4ce",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.brightness_up": {
-      "text": "Zvýšit jas",
-      "sourceHash": "8ec60b0889be8db021ae3da6d11e46f11dbedfaee2d05277d67142758031b282",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.brightness_down": {
-      "text": "Snížit jas",
-      "sourceHash": "02012c97e8ae41f383022a04b9f45db6b19af452b1acf4c2fd59c031a9b5b5ee",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.navbar": {
-      "text": "Zobrazit navigační lištu",
-      "sourceHash": "e790ac719ea6d376c8d8488dc85d4c593592d62706661ebdf440c5bc53a223f1",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.settings": {
-      "text": "Otevřít nastavení panelu",
-      "sourceHash": "c6330de5351ce17edd287eaabd5723dd21ae9fb619898fd5163d5375eef7c5d1",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.launcher": {
-      "text": "Spouštěč aplikací",
-      "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.lock": {
-      "text": "Zamknout nebo odemknout ovládací panel",
-      "sourceHash": "76fbc012674b740a64eed615bab99aa1813766593d3323f0a9dd9e173a8945b2",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.guide": {
-      "text": "Zobrazit přehled gest",
-      "sourceHash": "452255e87a05667e69ec48af3bb5df44262db1600a8c9d73479856b4e39f41f7",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.assist": {
-      "text": "Spustit Assist",
-      "sourceHash": "13f546b9555e88fabd9d338f3b9a42a497213a02cd1a8577f589ff5dcfde4084",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.assist_stop": {
-      "text": "Zastavit Assist",
-      "sourceHash": "b403c50c7178e758c702b8ccd676dad5f0eedc127bedf14e7f0d2e7d037ae0f6",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.area_lights_off": {
-      "text": "Zhasnout světla v této oblasti",
-      "sourceHash": "7945cab4cb5cf98b1f5cbc130464969d1e122bcc4a15d6a3416839b0f8e80c6a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.area_lights_on": {
-      "text": "Rozsvítit světla v této oblasti",
-      "sourceHash": "aba800fb8961e5cea8be69b5cfa33c6bd26a38330d3ce88e22011bfe7e15a5bd",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.event": {
-      "text": "Odeslat událost gesta",
-      "sourceHash": "0b521c20a580d5f19db051ec89c649473e8d75563aa642e72c8d05f1e2324b12",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.action.play_pause": {
-      "text": "Přehrát nebo pozastavit média panelu",
-      "sourceHash": "b6332525347618b2b3ac626f0d1b5e7247856687b9632f50978c0db327d83c4a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.navigation": {
-      "text": "Navigace",
-      "sourceHash": "3db65f8c2a7d1861b4bca37da3adec5aa7905931eb6faddbc595a35f75e6ca40",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.dashboards": {
-      "text": "Ovládací panely",
-      "sourceHash": "a53bcafb67d960dfa5c39237f0ec8ed84f32b49ed717e09913441d86ebaa327a",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.screen": {
-      "text": "Obrazovka",
-      "sourceHash": "6e56137e21d3222a2e3135fc3458286fc3fb6b2e2c679e9ae28db268fe982af7",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.panel": {
-      "text": "Panel",
-      "sourceHash": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
-      "state": "english-fallback"
-    },
-    "configure.gestures.group.cameras": {
-      "text": "Kamery",
-      "sourceHash": "a9b675db7c20dfbdc4a742e2b59345ed29b2530f02d4cef11519c2154c08da61",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.assist": {
-      "text": "Assist",
-      "sourceHash": "ac9e2cacfba09524c9ce8f3c7ed4a567ddf99881b99e412423ed7d38a2dfc181",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.scripts": {
-      "text": "Skripty",
-      "sourceHash": "8d0e6b4ab60543cfb39c28fc2f8bc370ec1291fd6fc9ee2ab089c460b50710b5",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.automations": {
-      "text": "Automatizace",
-      "sourceHash": "ad1fb9ec0cb3c7a4747e4c161c83af164f3f49b2b88ed79f26c2af640a7af57e",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.area": {
-      "text": "Oblast tohoto panelu",
-      "sourceHash": "dae3a6c0bb5cb468e0a52ba78fdb4d8fc692b931ec2d7131851e8ae608ee981d",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.home_assistant": {
-      "text": "Home Assistant",
-      "sourceHash": "2a366abb0cd47f51f3725bf0fb7ebcb4fefa6e20f4971e25fe2bb8da8145ce2b",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.group.media": {
-      "text": "Média",
-      "sourceHash": "d357175cfe8978d39b0f86552dcd9404973493e2816101d9ff6c05ee248ef6bd",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.target.dashboard": {
-      "text": "Otevřít {name}",
-      "sourceHash": "f687d18152a5b541e172a5468106160deb5dd30fdee78ecb4596cdc835a4c013",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.target.camera": {
-      "text": "Zobrazit {name}",
-      "sourceHash": "94cf7a9396b0b6468e9d130ca2ea73ca85eb19f59e7b23d998c31b2c49939a5c",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.target.script": {
-      "text": "Spustit {name}",
-      "sourceHash": "7e8d49b80b7db8ae0f9f855dcea020d9a124fca1f7bf1ecb15a63ed0a88afb11",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.target.automation": {
-      "text": "Spustit {name}",
-      "sourceHash": "8e3e9cfd84cd5910747f3b0722f6c5fbd348d2dbd8feddd6438f71ffcceea702",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.target_not_listed": {
-      "text": "{target} · chybí v seznamu Home Assistant",
-      "sourceHash": "8fd56b6ad3b934b260140100363ea189ac3709a4fd7c8d17d4d694da69bede09",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.this_panel": {
-      "text": "Tento panel",
-      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.all_panels_value": {
-      "text": "Všechny panely: {action}.",
-      "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.reset": {
-      "text": "Obnovit",
-      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.reset_label": {
-      "text": "U gesta {gesture} obnovit hodnotu z nastavení „Všechny panely“",
-      "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.set": {
-      "text": "Nastavit pro tento panel",
-      "sourceHash": "707466cec0c67bc399c0a2aa00b2e1ff6a279dcd84bc7bad9d033929762f32a9",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.set_summary": {
-      "text": "Vyberte gesto, které má na tomto panelu provádět jinou akci. Ostatní gesta se řídí nastavením „Všechny panely“.",
-      "sourceHash": "62ba5e0ab14f8d150b2d514e3fabddf760e9cfd878892a364528394cc1f606eb",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.choose": {
-      "text": "Vybrat…",
-      "sourceHash": "7ca41615c19be38d63b5defd85e2db57712e18014c8d9e985f449245c0fdabc4",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.show_followed": {
-      "text": "Zobrazit gesta podle „Všechny panely“ ({count})",
-      "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.show_followed_one": {
-      "text": "Zobrazit 1 gesto podle „Všechny panely“",
-      "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.hide_followed": {
-      "text": "Skrýt gesta podle „Všechny panely“",
-      "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.help_ha": {
-      "text": "Skripty, automatizace, akce oblasti a událost gesta se zpracovávají v Home Assistant s názvem a oblastí tohoto panelu a s informací o gestu. Stejná volba tak funguje v každé místnosti.",
-      "sourceHash": "f2d6d67a844ffa63ac96e34dea898a0ee66f5809628839869858d0e36e4f77ef",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.unavailable": {
-      "text": "The All panels gestures could not be read from this panel. Reload this page to try again.",
-      "sourceHash": "4ad0e889a54bdfaa88dd2f6f9a9a7363afe40f7fbf3d16631ff7f09537d5e9ff",
-      "state": "english-fallback"
-    },
-    "settings.gesture_overrides.label": {
-      "text": "Gesta na tomto panelu",
-      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
-      "state": "machine-cross-checked"
-    },
-    "settings.gesture_overrides.summary": {
-      "text": "Gesta, která na tomto panelu provádějí jinou akci.",
-      "sourceHash": "2e58a818460807a32a58dd9f0b76fc481074b066d559a884a8a1b2fc3bc0f7a3",
-      "state": "machine-cross-checked"
-    },
-    "settings.gesture_overrides.help": {
-      "text": "Gesto nastavené zde spouští akci určenou pro tento panel. Všechna ostatní gesta se řídí nastavením „Všechny panely“ v Panel Assistant.",
-      "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.cancel": {
-      "text": "Zrušit",
-      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.confirm": {
-      "text": "Odeslat",
-      "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.confirm_explanation": {
-      "text": "Vývojáři Panel Assistant se odešle název panelu, model, verze, výpis diagnostických dat a poslední řádky protokolu. Zprávu si může přečíst pouze vývojář.",
-      "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.explanation": {
-      "text": "Máte s tímto panelem potíže? Odešlete vývojáři výpis diagnostických dat a poslední řádky protokolu.",
-      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.failed": {
-      "text": "Zprávu se nepodařilo odeslat. Stáhněte si výpis diagnostických dat výše a přiložte jej k hlášení na GitHub.",
-      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.send": {
-      "text": "Odeslat vývojáři",
-      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.sending": {
-      "text": "Odesílání…",
-      "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.sent": {
-      "text": "Odesláno. Vaše referenční číslo je {reference}. Uveďte je v hlášení na GitHub nebo ve zprávě na Discord týkající se tohoto panelu.",
-      "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.command": {
-      "text": "následoval příkaz",
-      "sourceHash": "76da9ad6d6e0987998e59f496f1d30154e91e7c40ee75ed7083788c8684d779d",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.count": {
-      "text": "{count} v Home Assistant",
-      "sourceHash": "b6f1992899f7f7a54fc73b1774c431d7537733fb3f0e0252ca9fa112b0800b00",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.day": {
-      "text": "Na 1 den",
-      "sourceHash": "1a0558fa1cfbd64c67900c6ffd5d20b2639931df948c81fcfcd281332ebdd7c2",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.day_from_now": {
-      "text": "Na 1 den od této chvíle",
-      "sourceHash": "a4c71e10c0cc6d4120d16fe917f7b9cb1f008ad2e0b485c01da8816ab2b1cf42",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.delete": {
-      "text": "Odstranit",
-      "sourceHash": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.delete_all": {
-      "text": "Odstranit vše",
-      "sourceHash": "978111835dfadd7a1327db1cd6613b6109d92a0dfe4c627f64eaeae6056bff21",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.delete_all_confirm": {
-      "text": "Odstranit z Home Assistant všechny nahrávky aktivace tohoto panelu ({count})?",
-      "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.delete_failed": {
-      "text": "Home Assistant did not confirm the deletion, so the clips may still be there. Reload this page and check the list.",
-      "sourceHash": "66c31c9f8920bc7ffd07e4d42ce243058f4904c039441be60cc413b2c0ebd1f1",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.download": {
-      "text": "Stáhnout vše",
-      "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.download_help": {
-      "text": "Každá nahrávka obsahuje zvuk, který detektor aktivačního slova zachytil před zesílením. Stáhnete soubory WAV se seznamem časů, aktivačních slov a skóre.",
-      "sourceHash": "a3f6a9944eb8fab85216f2ffedd5aae38ea856abf6ab991e67677607b56c4106",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.empty": {
-      "text": "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.",
-      "sourceHash": "85d1e1089ba4778fd1a0a3d41dd134cb55325e008b61e8436638ee63f1a7a752",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.get_failed": {
-      "text": "The clip could not be played or downloaded. Try again; if it keeps failing, reload this page.",
-      "sourceHash": "240f5fc297a9f0ea08a38db1f0243d5441e9125adf19d07eaed1139adb8691f6",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.hour": {
-      "text": "Na 1 hodinu",
-      "sourceHash": "445a11fd9d5e53b109a52eebe461b3261d1b9b79cb4c2648cbb9d68f433de1e6",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.hour_from_now": {
-      "text": "Na 1 hodinu od této chvíle",
-      "sourceHash": "6730892da755c28bc6031556aa3271e2b516f277ab80b6a0832e90d7a3559ac2",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.in_panel_assistant": {
-      "text": "Nahrávky přehrajete, stáhnete nebo odstraníte na stránce „Konfigurovat“ tohoto panelu v Panel Assistant.",
-      "sourceHash": "407afc2b8d807a067719544cdd6f6b9a04a04c6eaf8ce1c40c55ae0637c19eb2",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.keeping": {
-      "text": "Until {time}, the sound of each wake word that starts a conversation is saved in Home Assistant.",
-      "sourceHash": "8042e84ecc0958545ed011524ec2cf980c913b67966896f72736ada7600d9444",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.last_handover": {
-      "text": "Home Assistant převzal poslední nahrávku {time}.",
-      "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.list_failed": {
-      "text": "The wake clips could not be read from Home Assistant. Reload this page to try again.",
-      "sourceHash": "e77231d0e580472220bc95387aabd15bb6163805188d1462c82ae327d793765b",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.more": {
-      "text": "Zobrazit starší nahrávky ({count})",
-      "sourceHash": "e7dbe19ac85ed44e3c1fd4fc1cc022186a9ad88848be0ad1b75cf4ef09dffa71",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.no_command": {
-      "text": "poté nikdo nic neřekl",
-      "sourceHash": "e0aac524afa9f981aacd0de3494d4d30b2c8a80ce677ba621a25bbed6890862d",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.off": {
-      "text": "Vypnuto",
-      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.on": {
-      "text": "Zapnuto",
-      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.on_until": {
-      "text": "Zapnuto do {time}",
-      "sourceHash": "25d4bed92e57688c44addd3556b2b67092a17a0cb8141e8af625cd3b13762d62",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.paused_full": {
-      "text": "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them. If this lasts, check in Home Assistant that Panel Assistant is connected to this panel.",
-      "sourceHash": "e7d62bf1d409bf185a8a01cdcdd6c9de5dd84fa5e8c930659712d202909aa822",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.paused_not_granted": {
-      "text": "No clips are being saved, because Panel Assistant has not accepted them from this panel yet. Check in Home Assistant that Panel Assistant is up to date and connected to this panel; saving then starts by itself.",
-      "sourceHash": "04f033c29131a06e89f5067cb20b349afa82c7b15a1d2480517b20d79b448cc6",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.paused_storage": {
-      "text": "Clips are not being saved because the panel is short of storage. This does not stop voice control, and saving starts again by itself when there is enough space.",
-      "sourceHash": "b77a8394dff12054317cd3c089f2aab3cdf0b8e7c7b2e13cb6f0883c9116aaec",
-      "state": "english-fallback"
-    },
-    "configure.voice.wake_clips.play": {
-      "text": "Přehrát",
-      "sourceHash": "436e61016e26fcb773b9725745cbbf0afe7f001ea26041a814a7712c2925c442",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.score": {
-      "text": "skóre {score}, práh {cutoff}",
-      "sourceHash": "b3d43f1d2930ec30d85fcc71606dd3b57ca536b768b842b54bbdb000a0385936",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.stop": {
-      "text": "Zastavit ihned",
-      "sourceHash": "6ebe38635e6234cdfb08342a0d1f55baafcecf8ced7dd38094f9f382994a2040",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.stop_link": {
-      "text": "Zastavit",
-      "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.title": {
-      "text": "Nahrávky aktivace",
-      "sourceHash": "3b93b174fad36fea4f868bc7cd63ef021d9d77980bb6b3b191697fca12410b56",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.waiting": {
-      "text": "Na tomto panelu čeká {count}.",
-      "sourceHash": "03583868198be34de821f345280c3ce47f8647e4b6ab36cca8101f1ca088e8e8",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.week": {
-      "text": "Na 7 dní",
-      "sourceHash": "8098d29ff93012ed3657c20493416ef7391e1646c976dbf5051117f33834b3b2",
-      "state": "machine-cross-checked"
-    },
-    "configure.voice.wake_clips.week_from_now": {
-      "text": "Na 7 dní od této chvíle",
-      "sourceHash": "62c02f19ff17c50730b2cfe512ff3151278f39497ed9d77de316e20632403e93",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_wake_clips_until.help": {
-      "text": "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take clips, the panel holds at most 25, then saves no more until some are collected.",
-      "sourceHash": "a7a9965bd44db32aab7b65a6fe3d5ba712982107e8384302ebb63a4bc3bda586",
-      "state": "english-fallback"
-    },
-    "settings.voice_wake_clips_until.label": {
-      "text": "Ukládat nahrávky aktivace",
-      "sourceHash": "07a4d96df76be02abebe58d5d5c0de34520f5048517464be43fce27875b54fc8",
-      "state": "machine-cross-checked"
-    },
-    "settings.voice_wake_clips_until.summary": {
-      "text": "Let Home Assistant keep the sound that set off the wake word, so you can hear it.",
-      "sourceHash": "7268807934a54c8a5799c804ea9ca6444048ab8b5bd0efc514e36134fb524bde",
-      "state": "english-fallback"
-    },
-    "configure.gestures.action.ignore": {
-      "text": "Žádná akce",
-      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.add": {
-      "text": "Přidat",
-      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
-      "state": "machine-cross-checked"
-    },
-    "configure.gestures.ignore_note": {
-      "text": "Gesto se zachytí a ignoruje. Ovládací panel ho nedostane.",
-      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.follows": {
-      "text": "Z nastavení „Všechny panely“.",
-      "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.this_panel": {
-      "text": "Tento panel",
-      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.all_panels_value": {
-      "text": "Všechny panely: {value}.",
-      "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.reset": {
-      "text": "Obnovit",
-      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.reset_label": {
-      "text": "U položky {setting} obnovit hodnotu z nastavení „Všechny panely“",
-      "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.on": {
-      "text": "Zapnuto",
-      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
-      "state": "machine-cross-checked"
-    },
-    "configure.renderer.central.off": {
-      "text": "Vypnuto",
-      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume.help": {
-      "text": "Podle údajů ze senzoru hluku v místnosti upravuje hlasitost odpovědí a oznámení asistenta. V tiché místnosti znějí tišeji, v hlučné mohou dosáhnout nastavené hlasitosti panelu. Hudba a další média se dál přehrávají s hlasitostí panelu.\n\nPo ruční změně hlasitosti panelu zůstane zvolená hlasitost v platnosti, dokud se v místnosti znatelně nezvýší nebo nesníží hladina hluku. Senzor hluku v místnosti musí být zapnutý.",
-      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume.label": {
-      "text": "Adaptivní hlasitost řeči",
-      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume.summary": {
-      "text": "V tiché místnosti asistent ztiší odpovědi a oznámení.",
-      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume_quiet_percent.help": {
-      "text": "Hlasitost odpovědí a oznámení v tiché místnosti jako procento hlasitosti panelu. S rostoucím hlukem v místnosti se zvyšuje až na nastavenou hlasitost panelu.",
-      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume_quiet_percent.label": {
-      "text": "Adaptivní hlasitost v tichu (%)",
-      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
-      "state": "machine-cross-checked"
-    },
-    "settings.adaptive_volume_quiet_percent.summary": {
-      "text": "Hlasitost odpovědí v tiché místnosti jako podíl hlasitosti panelu.",
-      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_level.help": {
-      "text": "Počet decibelů nad hodnotou, kterou tento panel naměří za ticha. Zasílá se jen při zapnutém nastavení „Senzor hluku v místnosti“.",
-      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_level.label": {
-      "text": "Hladina hluku v místnosti",
-      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_level.summary": {
-      "text": "O kolik hladina hluku překračuje hodnotu naměřenou tímto panelem za ticha.",
-      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_sensor.help": {
-      "text": "Měří hladinu hluku v místnosti v decibelech nad hodnotou, kterou tento panel naměří za ticha, a výsledek zasílá do Home Assistant.\n\nZ panelu odchází pouze naměřená hodnota. Zvuk se nenahrává ani neodesílá. Pokud je hlasový asistent vypnutý, zapnutím senzoru se mikrofon aktivuje pouze pro měření. Vlastní odpovědi a oznámení panelu se do měření nezapočítávají.",
-      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_sensor.label": {
-      "text": "Senzor hluku v místnosti",
-      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
-      "state": "machine-cross-checked"
-    },
-    "settings.room_noise_sensor.summary": {
-      "text": "Zasílá hladinu hluku v místnosti do Home Assistant.",
-      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.title": {
-      "text": "Čas panelu se liší od Home Assistant",
-      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.zone": {
-      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
-      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
-      "state": "english-fallback"
-    },
-    "settings.ha_time_sync.help": {
-      "text": "Každých pět minut kontroluje čas Home Assistant přes stávající připojení. Změny času a časového pásma použije, pokud to dovolí oprávnění Android nebo stávající přístup root. Chyby se zapisují do protokolu; při velké zbývající odchylce času nebo nesouladu časového pásma se zobrazí varování. Automatické nastavení času Android i případný nastavený server NTP zůstávají zachovány. Vypněte tuto volbu, chcete-li správu času ponechat systému Android. Čas, který brání zabezpečenému připojení, může vyžadovat ruční opravu.",
-      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.label": {
-      "text": "Používat čas a časové pásmo Home Assistant",
-      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.summary": {
-      "text": "Udržuje čas a časové pásmo tohoto panelu v souladu s Home Assistant.",
-      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }

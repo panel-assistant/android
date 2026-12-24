@@ -541,7 +541,7 @@ class CameraSessionOwner(
             Handler(t.looper).also { handler = it }
         }
         boundTarget = requested ?: defaultResolution()
-        boundFps = (bindingFps ?: defaultFps()).coerceIn(1, 30)
+        boundFps = bindingFps ?: defaultFps()
         policy = CameraSessionPolicy(frameIntervalMs = 1_000L / boundFps)
         deliveryPacer = FramePacer(boundFps)
         // The finish of the session that ended may still be pending, and it will not touch a readiness

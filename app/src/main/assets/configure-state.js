@@ -289,6 +289,14 @@ window.ConfigurePage = {};
     return e;
   }
 
+  // Says a result aloud through the page's one live region: a rebuilt card's own text is not announced.
+  // Cleared first, so a message identical to the last one is announced again.
+  function announce(message) {
+    var live = document.getElementById("cfg-msg");
+    live.textContent = "";
+    setTimeout(function () { live.textContent = message; }, 50);
+  }
+
   cfg.wellFormedDashboardPath = wellFormedDashboardPath;
   cfg.dashboardRootOf = dashboardRootOf;
   cfg.i18nText = i18nText;
@@ -299,4 +307,5 @@ window.ConfigurePage = {};
   cfg.reloadForSavedUiLanguage = reloadForSavedUiLanguage;
   cfg.reloadSchemaForHaLanguage = reloadSchemaForHaLanguage;
   cfg.el = el;
+  cfg.announce = announce;
 })(window.ConfigurePage);

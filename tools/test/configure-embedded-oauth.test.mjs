@@ -138,6 +138,7 @@ for (const engine of [
     f.state.releaseStart({ error: 'invalid-panel-origin' });
     await closed;
     await f.row.getByText('Sign-in could not start. Try again, or sign in on the panel.', { exact: true }).waitFor();
+    await f.content.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Sign-in could not start. Try again, or sign in on the panel.');
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
     assert.equal(await f.row.getByRole('link', { name: 'Open sign-in' }).count(), 0);
   });
@@ -163,8 +164,11 @@ for (const engine of [
 
   browserTest(`${engine.name}: sidebar account status follows the panel after a same-address user switch`, async t => {
     const f = await open(t, engine);
+    await f.page.waitForTimeout(100);   // longer than the announcement delay
+    assert.equal(await f.content.locator('#cfg-msg').textContent(), '', 'opening the page announces nothing');
     await f.page.evaluate(() => window.setPanelAccount({ phase: 'connected', display_name: 'Different panel account' }));
     await f.row.getByText('Connected as Different panel account', { exact: true }).waitFor();
+    await f.content.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Connected as Different panel account');
     assert.equal(await f.content.locator('#cfg-ha_url input').inputValue(), haUrl);
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
   });

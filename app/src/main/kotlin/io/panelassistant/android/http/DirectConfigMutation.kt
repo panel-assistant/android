@@ -165,7 +165,7 @@ internal fun directConfigOrdinaryOutcomes(
             spec != null -> config.getRaw(spec)
             SettingsRegistry.parseExposure(key) != null -> {
                 val exposed = requireNotNull(SettingsRegistry.parseExposure(key))
-                config.haExposed(exposed.key, exposed.haExposedByDefault).toString()
+                config.haExposed(exposed.key).toString()
             }
             key == "http_allowed_hosts" -> config.httpAllowedHostsRaw
             key == "http_port" -> (config.httpPortRequest ?: config.httpPort).toString()
@@ -231,7 +231,7 @@ internal fun configMutationWantsJson(accept: String?, contentType: String?): Boo
         contentType?.startsWith("application/json", ignoreCase = true) == true
 
 internal fun configMutationHtml(message: String): String {
-    return "<!doctype html><base href=\"/\"><meta charset=utf-8>" +
+    return resultPageHead("en", message) +
         "<meta http-equiv=refresh content='2;url=configure'>" +
         "<body style='font-family:system-ui;background:${PanelTokens.Page.BACKGROUND};color:${PanelTokens.Page.TEXT};padding:20px'>" +
         esc(message) + "</body>"

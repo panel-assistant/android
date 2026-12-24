@@ -110,11 +110,11 @@ internal fun factRowsHtml(
         } else if (k == "Display") {
             displayCell(v)
         } else if (k == "System WebView" && webViewTooOld) {
-            """<span style="color:var(--fact-warn)">${esc(v)} ⚠</span>"""
+            """<span style="color:var(--fg-warn)">${esc(v)} ⚠</span>"""
         } else if (k in SECRET_FIELDS || (k in ADDRESS_FIELDS && isRoutable(v))) {
             // Blurred by default so a casual screenshot doesn't leak it; "Reveal" un-blurs (screenshot
             // hygiene, not access control — the value is still in the page source).
-            """<span class="secret">${esc(v)}</span>"""
+            """<span class="secret" tabindex="0">${esc(v)}</span>"""
         } else {
             esc(v)
         }
@@ -126,10 +126,18 @@ internal fun factRowsHtml(
 }
 
 internal fun capRowsHtml(capabilities: List<DiagReader.Cap>, strings: AppStrings): String {
-    val capColor = mapOf("ok" to "var(--cap-ok)", "degraded" to "var(--cap-degraded)", "none" to "var(--cap-none)")
     return capabilities.joinToString("\n") { c ->
-        val col = capColor[c.status] ?: "var(--fg-muted)"
-        """<tr><th>${esc(c.name(strings))}</th><td><span style="color:$col">●</span> ${esc(c.note(strings))}</td></tr>"""
+        // The mark's shape and name carry the status as well as its colour.
+        val (color, mark, nameKey) = when (c.status) {
+            "ok" -> Triple("var(--fg-ok)", "●", "dashboard.capability.note.available")
+            "degraded" -> Triple("var(--fg-warn)", "◐", "entities.status.state.degraded")
+            else -> Triple("var(--fg-bad)", "○", "configure.state.unavailable_lower")
+        }
+        val name = strings.get(nameKey)
+        val note = c.note(strings)
+        // A note that already says the status is not read twice.
+        val spoken = if (note == name) "aria-hidden=\"true\"" else "role=\"img\" aria-label=\"${esc(name)}\""
+        """<tr><th>${esc(c.name(strings))}</th><td><span $spoken style="color:$color">$mark</span> ${esc(note)}</td></tr>"""
     }
 }
 

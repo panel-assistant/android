@@ -560,7 +560,16 @@ internal class DirectConfigPost(
             return
         }
         if (!committed) {
-            call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
+            val notSaved = mutationPlan.changedKeys.toList()
+            respondConfigMutation(
+                call,
+                "commit-failed",
+                emptyList(),
+                emptyList(),
+                notSaved,
+                "Settings could not be durably accepted: ${notSaved.joinToString()}.",
+                HttpStatusCode.InternalServerError,
+            )
             return
         }
         if (mutationPlan.isNoOp) {

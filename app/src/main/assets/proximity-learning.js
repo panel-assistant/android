@@ -39,6 +39,8 @@
     else cardRoot.appendChild(card);
   }
   placeCard();
+  // Every reading comes through here; only a changed line is written, so only a change is announced.
+  function say(line, text) { if (line.textContent !== text) line.textContent = text; }
 
   function stopHeartbeat() {
     clearTimeout(heartbeatTimer); heartbeatTimer = null; ownedSession = null;
@@ -64,12 +66,13 @@
       source_unavailable: ["unavailable", "The proximity sensor is not giving usable readings"]
     };
     var status = phases[available ? phase : "source_unavailable"] || phases.calibration_required;
-    state.textContent = unreadable ? label("unreadable", "The saved proximity calibration could not be read") : label(status[0], status[1]);
+    var stateText = unreadable ? label("unreadable", "The saved proximity calibration could not be read") : label(status[0], status[1]);
     if (available && phase === "ready" && typeof d.presenceSupported === "boolean" && typeof d.waveSupported === "boolean") {
-      state.textContent = d.presenceSupported
+      stateText = d.presenceSupported
         ? (d.waveSupported ? label("ready_both", "Presence and wave are ready") : label("ready_presence", "Presence is ready; wave is unavailable"))
         : label("ready_wave", "Wave is ready; presence is unavailable");
     }
+    say(state, stateText);
     var mode = d.signalMode || d.mode;
     detail.textContent = active
       ? label("follow", "Follow the instructions on the panel. Keep the browser tab open until setup finishes; you can leave it in the background.")
@@ -88,12 +91,12 @@
     };
     // A session the panel ended says why in endCode; a Cancel the owner pressed has none.
     var progress = stages[!active && d.endCode] || stages[stage];
-    evidence.textContent = active && stage === "intro" && d.health === "source_unavailable"
+    say(evidence, active && stage === "intro" && d.health === "source_unavailable"
       ? label("waiting", "Waiting for sensor status…")
       : progress ? label("stage." + progress[0], progress[1], {
       seen: d.acceptedGestures == null ? 0 : d.acceptedGestures,
       required: d.requiredGestures == null ? 3 : d.requiredGestures
-    }) : "";
+    }) : "");
     start.hidden = active;
     start.disabled = busy || d.present === false || (!available && d.canCalibrate !== true) || d.canCalibrate === false || (d.canCalibrate == null && d.canTeach === false);
     cancel.hidden = !active;
@@ -107,8 +110,13 @@
   }
   function show(d) {
     last = d;
-    if (d) { render(d); changed(); return; }
-    state.textContent = label("status_unavailable", "The proximity status cannot be read right now. It normally returns by itself. If it does not, check that the panel is on, then reload this page.");
+    if (d) {
+      render(d); changed();
+      // Live only once the first reading is written, so opening the page announces nothing.
+      [state, evidence].forEach(function (line) { line.setAttribute("role", "status"); });
+      return;
+    }
+    say(state, label("status_unavailable", "The proximity status cannot be read right now. It normally returns by itself. If it does not, check that the panel is on, then reload this page."));
     start.disabled = reset.disabled = true;
     cardSizeInvalid = true;
     if (window.configCardSizeGeometryInvalid) window.configCardSizeGeometryInvalid();

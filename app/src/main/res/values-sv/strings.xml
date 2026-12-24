@@ -31,6 +31,7 @@
     <string name="open_configuration">Öppna konfigurationen</string>
     <string name="panel_not_set_up">Den här panelen är inte konfigurerad än.</string>
     <string name="panel_not_set_up_hint">Skanna koden med mobilen. Det tar ungefär två minuter. Du kan också trycka på %1$s för att göra det på den här skärmen.</string>
+    <string name="panel_not_connected_hint">Den här panelen är inte ansluten till Wi-Fi. Tryck på %1$s för att ansluta den.</string>
     <string name="browser_engine_too_old">Panelens webbläsarmotor är för gammal.</string>
     <string name="browser_engine_too_old_hint">Du kan ändå slutföra konfigurationen, men kontrollpanelerna i Home Assistant behöver en nyare version. På konfigurationssidan i webbläsaren kan du se hur du uppdaterar den.</string>
     <string name="choose_dashboard_app">Välj en app för kontrollpanelen.</string>

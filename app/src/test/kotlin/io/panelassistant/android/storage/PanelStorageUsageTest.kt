@@ -121,6 +121,36 @@ class PanelStorageUsageTest {
         }
     }
 
+    @Test fun theUpdateLimitIsPublishedOnlyWhileItsSampleIsRecent() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val now = AtomicLong(0)
+        val release = CountDownLatch(1)
+        val count = AtomicInteger()
+        val observer = PanelStorageUsage(scope, { false }, {
+            if (count.incrementAndGet() > 1) release.await(5, SECONDS)
+            StorageUsageSample(1L, 100L, 200L, emptyMap(), maxAppUpdateBytes = 42L)
+        }, now::get)
+        fun published() = checkNotNull(observer.snapshot()).json()
+        try {
+            withTimeout(5_000) { while (observer.snapshot()?.maxAppUpdateBytes == null) delay(1) }
+            now.set(180_000L)
+            assertEquals(42L, published().getLong("max_app_update_bytes"))
+            now.set(180_001L)
+            assertTrue(published().isNull("max_app_update_bytes"))
+            assertEquals(100L, published().getLong("available_bytes"))
+        } finally {
+            release.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test fun anUpdateFitsInWhatIsLeftForEveryCopyOneMoreApkAndItsLibraries() {
+        assertEquals(25L, largestAppUpdateBytes(100L, apkCopies = 2))
+        assertEquals(20L, largestAppUpdateBytes(100L, apkCopies = 3))
+        // An abandoned upload is deleted before the next one arrives, so it does not hold the limit down.
+        assertEquals(30L, largestAppUpdateBytes(100L, apkCopies = 2, pendingUploadBytes = 20L))
+    }
+
     private fun paths(data: Path) = StorageUsagePaths(
         apk = listOf(data.resolve("install/base.apk"), data.resolve("install/split_config.apk")),
         compiledCode = data.resolve("install/oat"),

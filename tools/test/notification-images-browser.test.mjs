@@ -93,7 +93,7 @@ const show = (p, id, image, prominence = 'critical') => p.evaluate((v) => window
 const imageState = (p) => p.evaluate(() => {
   const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
   const img = s.getElementById('notification-image');
-  return { visible: !img.hidden && !!img.getAttribute('src'), natural: img.naturalWidth, message: s.getElementById('notification-message').textContent, card: !s.getElementById('notification-arrival').hidden };
+  return { visible: !img.hidden && !!img.getAttribute('src'), natural: img.naturalWidth, name: img.alt, message: s.getElementById('notification-message').textContent, card: !s.getElementById('notification-arrival').hidden };
 });
 const urls = (p) => p.evaluate(() => ({ created: window.objectUrls.created, revoked: window.objectUrls.revoked, live: window.objectUrls.live.size }));
 const settled = (p) => p.evaluate(() => new Promise((r) => setTimeout(r, 50)));
@@ -108,7 +108,7 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await show(p, 'door', '/api/camera_proxy/camera.porch'), true);
     await p.waitForFunction(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-image').hidden === false);
     const state = await imageState(p);
-    assert.equal(state.visible, true); assert.equal(state.natural, 32);
+    assert.equal(state.visible, true); assert.equal(state.natural, 32); assert.equal(state.name, 'Picture');
     assert.equal(state.message, 'Someone is at the door.');
     const imageRequests = requests.filter((r) => r.url.includes('camera_proxy'));
     assert.equal(imageRequests.length, 1, 'one fetch');

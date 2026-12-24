@@ -71,6 +71,8 @@
     var valueControl = f.readOnly ? null : cfg.control(f);
     if (valueControl) {
       if (!valueControl.getAttribute("aria-label")) valueControl.setAttribute("aria-label", f.label);
+      // A picker's wrapper may carry the label and the notes below only with a role; its controls name themselves.
+      if (valueControl.tagName === "DIV" && !valueControl.getAttribute("role")) valueControl.setAttribute("role", "group");
       valueControl.setAttribute("lang", f.labelLanguage);
       if (secretNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + secretNote.id).trim());
       if (managedNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + managedNote.id).trim());
@@ -446,7 +448,7 @@
       // corrupted localStorage/IndexedDB that survives reloads. Never logs the panel out (auth lives
       // in ha-paneld's config, not the WebView).
       if (g === "Built-in renderer" && !terms.length) {
-        var st = cfg.el("span", { class: "muted" });
+        var st = cfg.el("span", { class: "muted", role: "status" });
         var clearStatusTimer = null;
         function setClearStatus(text, transient) {
           if (clearStatusTimer) clearTimeout(clearStatusTimer);

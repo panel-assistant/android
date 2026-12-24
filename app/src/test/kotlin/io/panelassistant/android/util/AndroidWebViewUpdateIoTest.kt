@@ -651,6 +651,30 @@ class AndroidWebViewUpdateIoTest {
                 fixture.pm.othersUnreadable = false
                 assertEquals(InstallOutcome.Succeeded, runBlocking { installListed("listed-google.apk") })
                 assertEquals(listOf("pm install -S ${dualAbiBytes.size} -r 2>&1"), listedCommands)
+                // Android's own out-of-space result carries the same reason on both routes as the helper's does.
+                for (suReady in listOf(true, false)) {
+                    val outcome = runBlocking {
+                        AppInstaller.installLocalApkAdmitted(
+                            context = fixture.context,
+                            apk = File(fixture.root, "no-space-$suReady.apk").apply { writeBytes(dualAbiBytes) },
+                            component = "apk", reviewedUpload = true,
+                            webViewPolicy = { smt1019Policy }, observeWebView = ::liveObservation,
+                            currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                            hasSu = { suReady }, hasDaemon = { true }, canConfirm = { true },
+                            runSuInstall = { _, _ -> "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]" },
+                            runConfirmedInstall = { _, _, _, _ ->
+                                val report = ConfirmedSelfInstaller.SessionReport(
+                                    android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE, "full",
+                                )
+                                (ConfirmedSelfInstaller.classify(report) as ConfirmedSelfInstaller.Step.Done).outcome
+                            },
+                        )
+                    }
+                    assertEquals(
+                        InstallPresentation("install-retryable-failure", mapOf("component" to "apk", "install_reason" to "no_space")),
+                        (outcome as InstallOutcome.Failure).presentation,
+                    )
+                }
                 fixture.pm.others[google] = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
                     packageName = google
                     versionName = "138.0.7204.63"

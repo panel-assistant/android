@@ -28,7 +28,7 @@ CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
 # sysexec and never run main, so a valid REBOOT/RELOAD/WATCH/GPIOWATCH can't exec or spawn on the build host.
 # The dispatch-only ENSURE fixture and socket/fuzz fixtures additionally wrap its publisher; the
 # real replacement driver separately exercises publication and detached recovery processes.
-CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c ezsp.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c stk_i2c.c version.c companion.c guard_maintenance.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
+CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c ezsp.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c stk_i2c.c version.c companion.c guard_maintenance.c guard_db.c guard_journal.c guard_package.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
 DAEMON_SRCS := $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c
 STUB := test/sysexec_stub.c
 TEST_BUILD_ID := aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -221,7 +221,7 @@ $(BUILD)/post-replacement-supervisor: $(CORE_SRCS) $(STUB) $(SRC_DIR)/main.c tes
 
 $(BUILD)/guard-maintenance-gates: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_gates.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
-		test/guard_maintenance_gates.c $(LDLIBS) -Wl,--wrap=write -o $@
+		test/guard_maintenance_gates.c $(LDLIBS) -Wl,--wrap=write -Wl,--wrap=fchmod -Wl,--wrap=chmod -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=mkdir -Wl,--wrap=mkdirat -o $@
 
 $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new: UNIT_NAME = replacement-lease
 $(BUILD)/replacement-lease-old: $(BUILD)/replacement-lease-new $(CORE_SRCS) $(STUB) test/replacement_lease_process.c | $(BUILD)

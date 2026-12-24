@@ -562,11 +562,23 @@
   }
 
   function runAutoBrightnessAction(op, button) {
-    button.disabled = true; cfg.autoBrightMessage = cfg.i18nText("configure.action.working", "Working…"); cfg.render();
+    button.disabled = true; cfg.autoBrightMessage = cfg.i18nText("configure.action.working", "Working…"); cfg.announce(cfg.autoBrightMessage); cfg.render();
     window.PaneldTransport.request(op)
       .then(function (r) { var body = r.result || {}; if (r.outcome !== "applied") throw (body.error || r.code || r.outcome); return body; })
-      .then(function () { cfg.autoBrightMessage = cfg.i18nText("configure.action.updated", "Updated."); loadAutoBrightnessData(true); })
-      .catch(function (error) { cfg.autoBrightMessage = cfg.autoBrightFailure = cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }); button.disabled = false; cfg.render(); });
+      .then(function () { cfg.autoBrightMessage = cfg.i18nText("configure.action.updated", "Updated."); cfg.announce(cfg.autoBrightMessage); loadAutoBrightnessData(true); })
+      .catch(function (error) { cfg.autoBrightMessage = cfg.autoBrightFailure = cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }); cfg.announce(cfg.autoBrightMessage); button.disabled = false; cfg.render(); });
+  }
+
+  // What the chart is, then its newest readings, which the canvas only paints.
+  function autoBrightnessChartLabel() {
+    var label = cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range").replace(/[.。]$/, "");   // some translations end with a full stop
+    var points = normalizedChartPoints();
+    if (!points.length) return label + ". " + cfg.i18nText("configure.brightness.history_none", "No ambient-light history yet");
+    var latest = points.reduce(function (a, b) { return b.minute > a.minute ? b : a; });
+    var readings = [cfg.i18nText("configure.brightness.observed", "Observed") + ": " + Math.round(latest.mean) + " lx"];
+    if (latest.expected != null) readings.push(cfg.i18nText("configure.brightness.learned_baseline", "Learned baseline") + ": " + Math.round(latest.expected) + " lx");
+    if (latest.brightness != null) readings.push(cfg.i18nText("configure.brightness.proposed_level", "Proposed level") + ": " + Math.round(latest.brightness / 255 * 100) + "%");
+    return label + ". " + readings.join(", ");
   }
 
   function autoBrightnessPanel() {
@@ -598,10 +610,10 @@
     } else message.textContent = cfg.autoBrightMessage;
     var panel = cfg.el("div", { class: "autobright-panel", id: "auto-brightness-learning" }, [
       cfg.el("div", { class: "autobright-head" }, [
-        cfg.el("div", {}, [cfg.el("strong", { text: cfg.i18nText("configure.brightness.daily_learning", "Daily ambient learning") }), cfg.el("small", { text: autoBrightnessSummary() })]),
+        cfg.el("div", {}, [cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.brightness.daily_learning", "Daily ambient learning") }), cfg.el("small", { text: autoBrightnessSummary() })]),
         cfg.el("div", { class: "autobright-actions" }, [reset, resume])
       ]),
-      cfg.el("canvas", { id: "auto-brightness-chart", class: "autobright-chart", role: "img", "aria-label": cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range") }),
+      cfg.el("canvas", { id: "auto-brightness-chart", class: "autobright-chart", role: "img", "aria-label": autoBrightnessChartLabel() }),
       cfg.el("div", { class: "autobright-legend" }, [
         cfg.el("span", { class: "observed", text: cfg.i18nText("configure.brightness.observed", "Observed") }),
         cfg.el("span", { class: "expected", text: cfg.i18nText("configure.brightness.learned_baseline", "Learned baseline") }),

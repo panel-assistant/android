@@ -287,7 +287,7 @@
       var localAnnouncement = autoSleepSummaryAnnouncementNode();
       setAutoSleepSummary(localSummary, localAnnouncement, autoSleepSummaryModel(cfg.autoSleepStatus));
       return cfg.el("div", { class: "autobright-panel", id: "auto-sleep-status" }, [
-        cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.source_panel", "This panel’s proximity sensor") }),
+        cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.source_panel", "This panel’s proximity sensor") }),
         localSummary, localAnnouncement,
         proximitySetupLink()
       ]);
@@ -316,7 +316,7 @@
     var panel = cfg.el("div", { class: "autobright-panel", id: "auto-sleep-status" }, [
       cfg.el("div", { class: "autobright-head auto-sleep-head" }, [
       cfg.el("div", {}, [
-          cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.activity", "Auto-sleep activity") })
+          cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.activity", "Auto-sleep activity") })
         ]),
         cfg.el("div", { class: "autobright-actions" }, [windows])
       ]),
@@ -533,10 +533,10 @@
     box.roomLightsShown = roomLightsShown();
     box.textContent = "";
     var data = cfg.autoSleepRoomLights;
-    box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));
+    box.appendChild(cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));
     if (cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.autoSleepRoomLightsError }));
     if (!data) {
-      if (!cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", text: cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…") }));
+      if (!cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…") }));
       return;
     }
     var busy = !!cfg.autoSleepRoomLightsSaving;
@@ -612,10 +612,10 @@
   function renderPresenceSources(box) {
     box.textContent = "";
     var data = cfg.autoSleepPresenceSources;
-    box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.sensors_heading", "Activity sensors") }));
+    box.appendChild(cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.sensors_heading", "Activity sensors") }));
     if (cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.autoSleepPresenceSourcesError }));
     if (!data) {
-      if (!cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", text: cfg.i18nText("configure.auto_sleep.sensors_loading", "Loading Home Assistant sensors…") }));
+      if (!cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.i18nText("configure.auto_sleep.sensors_loading", "Loading Home Assistant sensors…") }));
       return;
     }
     var busy = !!cfg.autoSleepPresenceSourcesSaving;
@@ -954,7 +954,7 @@
         class: "auto-sleep-lane " + (kind === "policy" ? "policy" : "source") + (included ? "" : " suppressed") + (updating ? " updating" : ""),
         role: sourceKey ? "button" : "img",
         "aria-label": cfg.i18nText("configure.auto_sleep.lane_label", "{label}{kind}{state}, over {hours} hours: {detail}", {
-          label: label,
+          label: labelText,
           kind: source ? cfg.i18nText("configure.auto_sleep.activity_source_separator", " activity source, ") : cfg.i18nText("configure.auto_sleep.result_separator", " result, "),
           state: stateText, hours: displayedHours, detail: detail || cfg.i18nText("configure.auto_sleep.no_intervals", "no intervals")
         })

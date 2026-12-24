@@ -26,8 +26,8 @@ $uninstall
 <div class="card" data-layout-key="health-audit"><h2>${esc(strings.get("install.audit.title"))}</h2>
 <p class="note">${esc(strings.get("install.audit.description"))}</p>
 <button class="pbtn" onclick="healthAudit(this)">${esc(strings.get("install.audit.run"))}</button>
-<div id="audit-out" style="margin-top:10px"></div>
-<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("install.audit.diagnostics"))}</a> — ${esc(strings.get("install.audit.diagnostics_help"))}</p></div>
+<div id="audit-out" role="status" style="margin-top:10px"></div>
+<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--accent2)">⭳ ${esc(strings.get("install.audit.diagnostics"))}</a> — ${esc(strings.get("install.audit.diagnostics_help"))}</p></div>
 $vendor
 $display
 $backup

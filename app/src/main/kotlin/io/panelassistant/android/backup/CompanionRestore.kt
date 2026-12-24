@@ -3,9 +3,12 @@ package io.panelassistant.android.backup
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallPresentation
+import io.panelassistant.android.util.isStorageFull
+import io.panelassistant.android.util.nullIfInvalid
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.Base64
 
 /** Pure validation and file-backed execution boundary for a destructive HA Companion data restore. */
@@ -45,6 +48,7 @@ object CompanionRestore {
         files: List<EncodedFile>,
         installedPackages: Set<String>,
         stagingDir: File,
+        openStaging: (File) -> OutputStream = { it.outputStream() },
     ): PlanResult {
         validateMetadata(packageName, files.map { it.relativePath }, installedPackages)?.let { return it }
         val staged = ArrayList<FilePayload>(files.size)
@@ -57,21 +61,22 @@ object CompanionRestore {
                     return invalidAndDelete(staged, "Companion file is too large: ${encoded.relativePath}")
                 }
                 val target = File.createTempFile("companion-restore-", ".payload", stagingDir)
-                val ok = runCatching {
+                staged += FilePayload(encoded.relativePath, target)
+                val ok = nullIfInvalid {
                     Base64.getDecoder().wrap(StringAsciiInputStream(encoded.base64)).use { decoded ->
-                        target.outputStream().use { output -> BoundedStreams.copy(decoded, output, max) }
+                        openStaging(target).use { output -> BoundedStreams.copy(decoded, output, max) }
                     }
                     target.length() in 1..max
-                }.getOrDefault(false)
+                } ?: false
                 if (!ok) {
-                    target.delete()
                     return invalidAndDelete(staged, "Invalid base64 for Companion file: ${encoded.relativePath}")
                 }
-                staged += FilePayload(encoded.relativePath, target)
             }
             validateFiles(packageName, staged, installedPackages)
-        } catch (_: Exception) {
-            invalidAndDelete(staged, "Could not stage Companion restore files")
+        } catch (error: Exception) {
+            val invalid = invalidAndDelete(staged, "Could not stage Companion restore files")
+            if (error.isStorageFull()) throw error
+            invalid
         }
     }
 

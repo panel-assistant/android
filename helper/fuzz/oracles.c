@@ -61,6 +61,9 @@ static int harmless_critical_form(const char *base, const char *const argv[], si
     // Read-only dumpsys inspection of the app's own package (`dumpsys package|gfxinfo <own app>`).
     if (!strcmp(base, "dumpsys") && argc == 3 && own_app(argv[2]) &&
             (!strcmp(argv[1], "package") || !strcmp(argv[1], "gfxinfo"))) return 1;
+    // The app compiling its own code from its use profile (`cmd package compile -m speed-profile <own app>`).
+    if (!strcmp(base, "cmd") && argc == 6 && !strcmp(argv[1], "package") && !strcmp(argv[2], "compile") &&
+            !strcmp(argv[3], "-m") && !strcmp(argv[4], "speed-profile") && own_app(argv[5])) return 1;
     // Read-only process existence probe (`pidof <pkg>`).
     if (!strcmp(base, "pidof") && argc == 2) return 1;
     return 0;

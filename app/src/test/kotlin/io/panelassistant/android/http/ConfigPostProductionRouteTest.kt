@@ -593,7 +593,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.OK, imported.status, imported.bodyAsText())
                 assertEquals("applied", JSONObject(imported.bodyAsText()).getString("status"))
                 assertEquals("Imported panel", config.friendlyName)
-                assertEquals(false, config.haExposed("touch_sound", true))
+                assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                 observations.snapCache.set(observedHardware)
                     val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
                 assertEquals(1, revisions.length())
@@ -601,7 +601,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
                 assertEquals("partial", JSONObject(restored.bodyAsText()).getString("status"))
                 assertEquals("Contract panel", config.friendlyName)
-                assertEquals(true, config.haExposed("touch_sound", false))
+                assertEquals(true, config.haExposed("touch_sound"))
                 assertEquals("private-test-value", config.haToken)
                 assertEquals(2, JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).length())
             }
@@ -857,7 +857,7 @@ class ConfigPostProductionRouteTest {
                     val unavailable = configResult.getString("detail")
                     assertTrue(unavailable.contains("voice_enabled"), unavailable)
                     assertTrue(unavailable.contains("network_adb"), unavailable)
-                    assertEquals(false, config.haExposed("touch_sound", true))
+                    assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)
                 }
@@ -1276,9 +1276,10 @@ class ConfigPostProductionRouteTest {
         }
     }
 
-    @Test fun `failed production config commit reports failure and leaves SQLite and live effects unchanged`() =
+    @Test fun `a settings save on a full disk says what was not saved and leaves SQLite and live effects unchanged`() =
         withRouteConfig { config, persistence, server, live ->
-            persistence.failWrites = true
+            val saved = persistence.initialize()
+            persistence.diskFull = true
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -1287,13 +1288,21 @@ class ConfigPostProductionRouteTest {
                 }
                 val response = client.submitForm("/api/v1/config", Parameters.build {
                     append("friendly_name", "Changed")
+                    // Longer than a database page, so saving it always needs more room.
+                    append("ha_token", "t".repeat(8_192))
                     append("home_dashboard", "/lovelace/changed")
                 }) { accept(ContentType.Application.Json) }
                 assertEquals(HttpStatusCode.InternalServerError, response.status)
-                assertEquals("configuration commit failed\n", response.bodyAsText())
+                val body = JSONObject(response.bodyAsText())
+                assertFalse(body.getBoolean("ok"))
+                assertEquals("commit-failed", body.getString("status"))
+                val rejected = body.getJSONArray("rejected").let { list -> List(list.length(), list::getString) }
+                assertEquals(setOf("friendly_name", "ha_token", "home_dashboard"), rejected.toSet())
+                assertEquals("Settings could not be durably accepted: ${rejected.joinToString()}.", body.getString("message"))
+                assertEquals(0, body.getJSONArray("applied").length())
             }
             assertEquals("Contract panel", config.friendlyName)
-            assertEquals("Contract panel", persistence.initialize()["friendly_name"])
+            assertEquals(saved, persistence.initialize())
             assertTrue(live.isEmpty(), "failed persistence must not dispatch hardware or reconfigure")
         }
 

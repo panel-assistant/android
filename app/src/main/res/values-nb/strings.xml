@@ -31,6 +31,7 @@
     <string name="open_configuration">Åpne konfigurasjon</string>
     <string name="panel_not_set_up">Dette panelet er ikke satt opp ennå.</string>
     <string name="panel_not_set_up_hint">Skann koden med telefonen. Det tar omtrent to minutter. Eller trykk på %1$s for å gjøre det på denne skjermen.</string>
+    <string name="panel_not_connected_hint">Dette panelet er ikke koblet til Wi-Fi. Trykk på %1$s for å koble det til.</string>
     <string name="browser_engine_too_old">Nettlesermotoren på dette panelet er for gammel.</string>
     <string name="browser_engine_too_old_hint">Du kan fortsatt fullføre oppsettet, men Home Assistant-dashbord krever en nyere nettlesermotor. Oppsettssiden i en nettleser viser hvordan du oppdaterer den.</string>
     <string name="choose_dashboard_app">Velg en dashbordapp.</string>

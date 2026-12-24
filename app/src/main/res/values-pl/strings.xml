@@ -31,6 +31,7 @@
     <string name="open_configuration">Otwórz konfigurację</string>
     <string name="panel_not_set_up">Ten panel nie został jeszcze skonfigurowany.</string>
     <string name="panel_not_set_up_hint">Zeskanuj kod telefonem – zajmie to około dwóch minut. Albo dotknij %1$s, aby zrobić to na tym ekranie.</string>
+    <string name="panel_not_connected_hint">Ten panel nie jest połączony z Wi-Fi. Dotknij %1$s, aby go połączyć.</string>
     <string name="browser_engine_too_old">Silnik przeglądarki tego panelu jest zbyt stary.</string>
     <string name="browser_engine_too_old_hint">Konfigurację można dokończyć, ale pulpity Home Assistant wymagają nowszego silnika. Strona konfiguracji w przeglądarce pokazuje, jak go zaktualizować.</string>
     <string name="choose_dashboard_app">Wybierz aplikację do pulpitu.</string>

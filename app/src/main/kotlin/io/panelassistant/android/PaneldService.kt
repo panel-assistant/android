@@ -59,6 +59,7 @@ import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.OwnedThread
 import io.panelassistant.android.util.awaitTrue
 import io.panelassistant.android.util.ProfileRestartCoordinator
+import io.panelassistant.android.util.SelfCompile
 import io.panelassistant.android.util.scheduleDashboardAppRestart
 import io.panelassistant.android.util.ServiceRestartBarrier
 import kotlinx.coroutines.cancel
@@ -891,6 +892,20 @@ class PaneldService internal constructor(
                 }
             }
             startStateObservationTick()
+            val selfCompile = SelfCompile(this@PaneldService) {
+                !teardownBoundary.isStopping && !InstallProgress.running && !UpgradeShutdownCoordinator.isArmed() &&
+                    GuardDbProcessAdmission.ordinaryMutationsAllowed() &&
+                    !GuidedSetupPresence.activelyWalked(android.os.SystemClock.elapsedRealtime()) &&
+                    voiceAudio.isQuiet() && (displayPower.screen.observedLit() == false || SelfCompile.waitedADay(this@PaneldService))
+            }
+            scope.periodic(
+                intervalMs = SelfCompile.CHECK_MS,
+                initialDelayMs = SelfCompile.CHECK_MS, // the start this compiles for is recorded by then
+                tag = TAG,
+                name = "self-compile",
+            ) {
+                withContext(Dispatchers.IO) { selfCompile.check() }
+            }
             // Never-blank-screen watchdog. A screen-off kills the backlight but leaves the device
             // interactive, and nothing re-lights it — so a stray or stale screen-off command
             // or a firmware idle-dim can leave the panel dark and apparently bricked. If the screen

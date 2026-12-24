@@ -3778,11 +3778,6 @@
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
       "state": "machine-cross-checked"
     },
-    "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
-      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
-      "state": "english-fallback"
-    },
     "dashboard.capability.note.android_sleep": {
       "text": "Android går i dvale via KEYCODE_SLEEP. Home Assistant kan altid vække panelet. Et tryk på skærmen virker kun, hvis platformen understøtter berøring som vækkekilde.",
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -3917,6 +3912,11 @@
       "text": "Android-dvale gennem skærmlås via enhedsadministratoren; {wake}",
       "sourceHash": "fa8f7213beff957b15ba0b4ecd951c502acebe1b1e8ae59ab8035a9d11fe13d5",
       "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
+      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.dim_android_sleep_grant": {
       "text": "the screen cannot sleep until Android lets Panel Assistant modify system settings",
@@ -4697,6 +4697,11 @@
       "text": "Afvis",
       "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
       "state": "machine-cross-checked"
+    },
+    "dashboard.notification.image": {
+      "text": "Picture",
+      "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+      "state": "english-fallback"
     },
     "dashboard.notification.reminder": {
       "text": "Notifikation",
@@ -10553,6 +10558,16 @@
       "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
       "state": "english-fallback"
     },
+    "runtime.ha_time.title": {
+      "text": "Panelets tid afviger fra Home Assistant",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.zone": {
+      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+      "state": "english-fallback"
+    },
     "runtime.mdns.attempts.one": {
       "text": "{attempts} gendannelsesforsøg",
       "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -11411,6 +11426,21 @@
     "settings.ha_refresh_token.label": {
       "text": "HA-opdateringstoken",
       "sourceHash": "9807017e2526d55ffd3ea99555ab867dcfdc6ab59dc56de7d1be68600ea75cc2",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "Kontrollér tiden i Home Assistant via den eksisterende forbindelse hvert femte minut. Ret klokkeslæt og tidszone, hvor Android-tilladelser eller eksisterende root-adgang tillader det. Fejl logges; en stor tilbageværende tidsfejl eller forskel i tidszone viser en advarsel. Androids indstillinger for automatisk tid og en eventuelt konfigureret NTP-server bevares. Slå dette fra for at lade Android styre tiden. Et ur, der forhindrer en sikker forbindelse, kan kræve manuel korrektion.",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "Brug tid og tidszone fra Home Assistant",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "Hold panelets ur og tidszone synkroniseret med Home Assistant.",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     },
     "settings.ha_token.help": {
@@ -13221,31 +13251,6 @@
     "shell.runtime.ha_network_with_evidence": {
       "text": "{verdict}; {evidence}",
       "sourceHash": "df42587b95447408d7bf60f413e8cb0921c3523565e128b86c4c07893776ae37",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.title": {
-      "text": "Panelets tid afviger fra Home Assistant",
-      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.zone": {
-      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
-      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
-      "state": "english-fallback"
-    },
-    "settings.ha_time_sync.help": {
-      "text": "Kontrollér tiden i Home Assistant via den eksisterende forbindelse hvert femte minut. Ret klokkeslæt og tidszone, hvor Android-tilladelser eller eksisterende root-adgang tillader det. Fejl logges; en stor tilbageværende tidsfejl eller forskel i tidszone viser en advarsel. Androids indstillinger for automatisk tid og en eventuelt konfigureret NTP-server bevares. Slå dette fra for at lade Android styre tiden. Et ur, der forhindrer en sikker forbindelse, kan kræve manuel korrektion.",
-      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.label": {
-      "text": "Brug tid og tidszone fra Home Assistant",
-      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.summary": {
-      "text": "Hold panelets ur og tidszone synkroniseret med Home Assistant.",
-      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }

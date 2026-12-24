@@ -31,6 +31,7 @@
     <string name="open_configuration">Åbn konfigurationen</string>
     <string name="panel_not_set_up">Panelet er endnu ikke sat op.</string>
     <string name="panel_not_set_up_hint">Scan koden med telefonen. Det tager cirka to minutter. Du kan også trykke på %1$s for at gøre det på denne skærm.</string>
+    <string name="panel_not_connected_hint">Panelet er ikke forbundet til Wi-Fi. Tryk på %1$s for at forbinde det.</string>
     <string name="browser_engine_too_old">Panelets browsermotor er for gammel.</string>
     <string name="browser_engine_too_old_hint">Du kan stadig færdiggøre opsætningen, men betjeningspaneler i Home Assistant kræver en nyere browsermotor. Opsætningssiden i en browser viser, hvordan du opdaterer den.</string>
     <string name="choose_dashboard_app">Vælg en app til betjeningspanelet.</string>

@@ -390,6 +390,8 @@ class AppInstallerTest {
             AppInstaller.DownloadResult.Failed,
             AppInstaller.downloadFailure(java.io.IOException("connection reset")),
         )
+        assertEquals(AppInstaller.DownloadResult.DiskFull, AppInstaller.downloadFailure(failedWrite(DISK_FULL_ERRNO)))
+        assertEquals(AppInstaller.DownloadResult.Failed, AppInstaller.downloadFailure(failedWrite(OTHER_ERRNO)))
     }
 
     /** A download whose owner cancelled before it began must not reach the network. This runs offline:
@@ -524,6 +526,19 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
         )
     }
 
+    @Test fun aFullDiskThatStopsStateBeingSavedIsReportedAsNoSpaceRatherThanAsStillSaving() {
+        val full = AppInstaller.stateNotSaved("apk", io.panelassistant.android.storage.StorageDatabaseFailureKind.STORAGE_FULL)
+        // Panel Assistant matches this wording up to the bracket as a definite failure.
+        assertEquals("install failed: insufficient storage (no free space)", full.message)
+        assertEquals(mapOf("component" to "apk", "install_reason" to "no_space"), full.presentation?.params)
+
+        for (other in listOf(null, io.panelassistant.android.storage.StorageDatabaseFailureKind.BUSY)) {
+            val waiting = AppInstaller.stateNotSaved("apk", other)
+            assertEquals("install deferred: application state is still being saved", waiting.message)
+            assertEquals("install-deferred-saving-state", waiting.presentation?.code)
+        }
+    }
+
     @Test fun mutablePackageManagerFailuresAndSuccessInDiagnosticTextAreRetryable() {
         val failures = listOf(
             "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]",
@@ -531,7 +546,10 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
             "Failure [INSTALL_FAILED_INTERNAL_ERROR: Previous release named Success]",
         )
         for (reply in failures) {
-            assertEquals(InstallOutcome.Retryable("install failed: $reply"), AppInstaller.classifyPmInstallReply(reply))
+            assertEquals(
+                InstallOutcome.Retryable("install failed: $reply", noSpace = "STORAGE" in reply),
+                AppInstaller.classifyPmInstallReply(reply),
+            )
         }
     }
 

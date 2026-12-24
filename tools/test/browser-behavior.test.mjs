@@ -634,6 +634,33 @@ browserTest('Top processes switches between CPU and resident RAM rankings', asyn
   assert.equal(await page.locator('.top-process-mode[data-mode="ram"]').getAttribute('aria-pressed'), 'false');
 });
 
+browserTest('Dashboard: a hidden value reads by keyboard, and a click still hides it again', async (t) => {
+  const harness = await startHarness(screenshotRoutes(), () => screenshotFixture().replace('<div id="ctlzone">', '<span class="secret" tabindex="0">192.0.2.10</span><div id="ctlzone">'));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url);
+  const secret = page.locator('.secret');
+  const blurred = (value) => page.waitForFunction((want) => (getComputedStyle(document.querySelector('.secret')).filter !== 'none') === want, value);
+  await blurred(true);
+  await secret.click(); await blurred(false);
+  await secret.click(); await blurred(true);
+  await page.locator('[data-mode=ram]').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await secret.evaluate((node) => node === document.activeElement), true);
+  await blurred(false);
+});
+
+browserTest('Dashboard: a first screenshot that fails says so instead of loading for ever', async (t) => {
+  const harness = await startHarness(screenshotRoutes({ screenshot: () => ({ status: 503 }) }), () => screenshotFixture().replace('src="/initial.png" ', ''));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url);
+  await page.evaluate(() => refreshScreenshot(document.getElementById('shotcard')));
+  await page.locator('.shot.failed').waitFor();
+});
+
 browserTest('Dashboard hydration forwards only an admitted explicit locale', async (t) => {
   for (const [locale, expected] of [
     ['zh-Hans', '/api/v1/info?lang=zh-Hans'],
@@ -1910,7 +1937,7 @@ function dashboardHarness(options = {}) {
   const state = { posts: [], current: options.current ?? '/alpha' };
   const schema = [{
     key: 'home_dashboard', label: 'Home dashboard', group: 'Dashboard', type: 'STRING',
-    picker: 'ha_dashboard', maxLength: 2048, available: true,
+    picker: 'ha_dashboard', maxLength: 255, available: true,
   }];
   const routes = async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
@@ -2002,8 +2029,9 @@ browserTest('An empty custom dashboard path never reaches the server as Auto', a
   await input.fill('');
   await input.press('Tab');
 
-  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText('Enter a dashboard path such as /dashboard-name/tab-name.', { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, 'Enter a dashboard path such as /dashboard-name/tab-name.');
+  const rule = 'Enter a dashboard path such as /dashboard-name/tab-name.';
+  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText(rule, { exact: true }).waitFor();
+  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule);
   await noSend(page);
   assert.deepEqual(state.posts, []);
   assert.equal(await page.locator('#cfg-home_dashboard select').inputValue(), '/alpha', 'the panel value comes back');

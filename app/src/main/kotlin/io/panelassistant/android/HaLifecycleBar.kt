@@ -289,7 +289,9 @@ internal class HaLifecycleBar private constructor(
             return
         }
         render(card, state, snap)
+        val appeared = !visible
         visibility(true)
+        notice.announce(appeared)
         view.postDelayed(hide, TICK_MS)
     }
 

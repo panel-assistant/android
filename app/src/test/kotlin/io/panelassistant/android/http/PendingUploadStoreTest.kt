@@ -26,6 +26,20 @@ class PendingUploadStoreTest {
     }
 
     @Test
+    fun anAbandonedUploadIsCountedUntilItsLifetimeEndsAndThenLeavesTheDisk() {
+        var now = 1_000L
+        val store = PendingUploadStore(monotonicMs = { now }, ttlMs = 100L, newToken = { "token" }).apply { open() }
+        assertEquals(0L, store.pendingBytes())
+        val staged = file("abandoned.apk").apply { writeBytes(ByteArray(7)) }
+        store.stage(granted(store.begin()), staged)
+
+        assertEquals(7L, store.pendingBytes())
+        now += 100L
+        assertEquals(0L, store.pendingBytes())
+        assertFalse(staged.exists())
+    }
+
+    @Test
     fun backwardClockExpiresStagedUploadAndDeletesIt() {
         var now = 1_000L
         val store = PendingUploadStore(monotonicMs = { now }, ttlMs = 100L, newToken = { "token" }).apply { open() }

@@ -48,11 +48,14 @@ class DashboardSubstituteChipTest {
             "Dashboard not found. This panel cannot open /missing?x={shown}, so it shows /lovelace. Choose a dashboard in Configure → Dashboard.",
             view.contentDescription,
         )
+        chip.update("/missing?x={shown}", substitute)
+        assertEquals("a screen reader is told once, not on every update", 1, view.announcements)
 
         chip.update("/lovelace", HomeDashboardResolution("/lovelace", HomeDashboardSource.EXPLICIT))
         assertEquals("an explicitly resolved dashboard needs no notice", View.GONE, view.visibility)
         chip.update("/missing", substitute)
         assertEquals(View.VISIBLE, view.visibility)
+        assertEquals("a notice that comes back is told again", 2, view.announcements)
         chip.update("/missing", null)
         assertEquals("a missing resolution hides the previous notice", View.GONE, view.visibility)
     }
@@ -157,6 +160,8 @@ class DashboardSubstituteChipTest {
         var host: NoticeRoot? = null
         var params: FrameLayout.LayoutParams? = null
         var notice: CompactNotice? = null
+        var announcements = 0
+        override fun announceForAccessibility(text: CharSequence?) { announcements++ }
         override fun getLayoutParams(): ViewGroup.LayoutParams? = params
         override fun setLayoutParams(params: ViewGroup.LayoutParams?) { this.params = params as? FrameLayout.LayoutParams }
         override fun getRootView(): View? = host

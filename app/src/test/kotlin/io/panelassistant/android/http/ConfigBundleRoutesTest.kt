@@ -27,6 +27,7 @@ import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.commitHttpLiveSetting
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
@@ -55,6 +56,9 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
+import io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BorrowedRendererSettings
@@ -1024,6 +1028,108 @@ class ConfigBundleRoutesTest {
         )
     }
 
+    /** Mounts the routes on a panel with a proximity sensor, storing a live wave switch as its command does. */
+    private fun withWavePanel(allPanels: String?, block: suspend ApplicationTestBuilder.(WavePanel) -> Unit) {
+        PaneldServerHttpFixture().use { fixture ->
+            val panel = WavePanel(fixture)
+            panel.allPanels(allPanels)
+            testApplication {
+                application {
+                    mountConfigBundleRoutes(
+                        fixture, readEntityBackup = ::planEntityBackup,
+                        available = Capabilities(networkAdb = true, hasProximity = true),
+                    ) { key, value ->
+                        if (key == "wake_on_wave") {
+                            check(commitHttpLiveSetting(fixture.config, requireNotNull(SettingsRegistry.spec(key)), value) {})
+                            fixture.config.setWakeOnWave(value.toBoolean())
+                        }
+                        LiveSettingRequestOutcome.APPLIED
+                    }
+                }
+                block(panel)
+            }
+        }
+    }
+
+    private class WavePanel(private val fixture: PaneldServerHttpFixture) {
+        private val spec = requireNotNull(SettingsRegistry.spec(PanelGestures.OVERRIDES_KEY))
+
+        fun allPanels(wave: String?) {
+            fixture.values[PanelAssistantSharedSettingsStore.GESTURES_PREF] = wave?.let { """{"wave":"$it"}""" }
+        }
+
+        /** This panel's own gesture choices, as stored. */
+        var own: String
+            get() = fixture.config.gestureOverrides
+            set(value) = fixture.config.setRaw(spec, value)
+
+        val wave get() = PanelGestureRuntime.waveAction(fixture.config, proximityReady = true)
+    }
+
+    private suspend fun ApplicationTestBuilder.applied(path: String, bundle: ConfigBundle? = null): JSONObject {
+        val response = client.post(path) { bundle?.let { setBody(it.serialize()) } }
+        assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+        return JSONObject(response.bodyAsText())
+    }
+
+    private suspend fun ApplicationTestBuilder.exported() =
+        requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
+
+    @Test fun `a rollback and an import give the panel its own wave action again`() {
+        for (allPanels in listOf(null, "wake")) {
+            for (own in listOf("event", "dashboard:hall", "wake", "none", "ignore")) withWavePanel(allPanels) { panel ->
+                val saved = """{"wave":"$own"}"""
+                val case = "All panels $allPanels, own $own"
+                val action = own.takeUnless { it == "ignore" } ?: "none"
+                panel.own = saved
+                val export = exported()
+                applied("/api/v1/config/import", ConfigBundle.fromValues(mapOf("friendly_name" to "Renamed panel")))
+                val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+                val other = """{"wave":"${if (own == "event") "launcher" else "event"}"}"""
+
+                panel.own = other
+                val restored = applied("/api/v1/config/revisions/$revision/restore")
+                assertEquals("$case, rolled back", saved, panel.own)
+                assertEquals("$case, rolled back", action, panel.wave)
+                assertTrue("$case: $restored", "\"wake_on_wave\"" in restored.getJSONArray("applied").toString())
+
+                panel.own = other
+                applied("/api/v1/config/import", export)
+                assertEquals("$case, imported", saved, panel.own)
+                assertEquals("$case, imported", action, panel.wave)
+            }
+        }
+    }
+
+    @Test fun `a panel that followed All panels follows it again after a rollback, whatever All panels says now`() =
+        withWavePanel("wake") { panel ->
+            panel.own = "{}"
+            applied("/api/v1/config/import", ConfigBundle.fromValues(mapOf("friendly_name" to "Renamed panel")))
+            val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+            panel.own = """{"wave":"event"}"""
+            panel.allPanels(null)
+            applied("/api/v1/config/revisions/$revision/restore")
+            assertEquals("{}", panel.own)
+            assertEquals("none", panel.wave)
+        }
+
+    /** A fleet-mode import carries the switch but not the source's gesture choices. */
+    @Test fun `a fleet import that agrees with the wave switch leaves the panel's own wave alone`() {
+        val on = ConfigBundle.fromValues(mapOf("wake_on_wave" to "true", "gesture_overrides" to """{"wave":"wake"}"""))
+        val off = ConfigBundle.fromValues(mapOf("wake_on_wave" to "false"))
+        for (allPanels in listOf(null, "wake")) withWavePanel(allPanels) { panel ->
+            panel.own = """{"wave":"screensaver"}"""
+            applied("/api/v1/config/import?mode=fleet", on)
+            assertEquals("""{"wave":"screensaver"}""", panel.own)
+            assertEquals("screensaver", panel.wave)
+            // One that disagrees still moves the switch, both ways.
+            applied("/api/v1/config/import?mode=fleet", off)
+            assertEquals("none", panel.wave)
+            applied("/api/v1/config/import?mode=fleet", on)
+            assertEquals("wake", panel.wave)
+        }
+    }
+
     /**
      * The production route owner over the fixture's real Config. [onSensitiveAdmission] runs where the route
      * reads capabilities, after its certificate precheck and before the commit, so a test can land a delivery there.
@@ -1035,6 +1141,8 @@ class ConfigBundleRoutesTest {
         config: Config = fixture.config,
         readEntityBackup: (JSONObject) -> DashboardEntityBackupState = { error("No entity state") },
         onSensitiveAdmission: suspend () -> Unit = {},
+        available: Capabilities = Capabilities(networkAdb = true),
+        applySetting: (String, String) -> LiveSettingRequestOutcome = { _, _ -> LiveSettingRequestOutcome.APPLIED },
     ) {
         intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = peer() }
         // This fixture has no device model to name the panel from.
@@ -1070,7 +1178,7 @@ class ConfigBundleRoutesTest {
                 override fun directStart(component: String) = error("No launch")
             }),
             values = values,
-            applySetting = { _, _ -> LiveSettingRequestOutcome.APPLIED },
+            applySetting = applySetting,
             onEntityTargetChanged = {},
             setEntityLearningEnabled = { true },
             effectiveDashboardIsBuiltin = { false },
@@ -1089,7 +1197,7 @@ class ConfigBundleRoutesTest {
                         planEntityBackup = readEntityBackup,
                         capabilities = {
                             kotlinx.coroutines.runBlocking { onSensitiveAdmission() }
-                            Capabilities(networkAdb = true)
+                            available
                         },
                     )
                 }

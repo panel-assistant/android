@@ -4,6 +4,7 @@ import io.panelassistant.android.assist.wakeword.WakeWordCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 import java.util.Base64
 
 /**
@@ -64,7 +65,13 @@ object WakeWordBackup {
      * when the entry is missing, the wrong size, or not a wake word list; a model the engine would refuse
      * is still returned here, so the restore can name it rather than lose it.
      */
-    fun read(archive: File, section: JSONObject, allowedEntries: Set<String>, stagingDir: File): List<WakeWordCatalog.ImportedFiles> {
+    fun read(
+        archive: File,
+        section: JSONObject,
+        allowedEntries: Set<String>,
+        stagingDir: File,
+        openStaging: (File) -> OutputStream = { it.outputStream() },
+    ): List<WakeWordCatalog.ImportedFiles> {
         val size = entrySize(section)
         require(declaredEntry(section) in allowedEntries)
         val target = File.createTempFile("wake-word-restore-", ".payload", stagingDir)
@@ -74,6 +81,7 @@ object WakeWordBackup {
                     archive,
                     listOf(PanelBackup.ArchiveTarget(ENTRY, target, MAX_ENTRY_BYTES)),
                     allowedEntries,
+                    openStaging,
                 ),
             ) { "wake word entry could not be extracted" }
             require(target.length() == size) { "wake word entry size mismatch" }

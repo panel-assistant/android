@@ -31,6 +31,7 @@
     <string name="open_configuration">A konfiguráció megnyitása</string>
     <string name="panel_not_set_up">Ez a panel még nincs beállítva.</string>
     <string name="panel_not_set_up_hint">Olvassa be a kódot a telefonjával. A beállítás körülbelül két percet vesz igénybe. Ha ezen a képernyőn szeretné elvégezni, koppintson erre: %1$s.</string>
+    <string name="panel_not_connected_hint">Ez a panel nincs Wi-Fi-hálózathoz csatlakoztatva. A csatlakozáshoz koppintson erre: %1$s.</string>
     <string name="browser_engine_too_old">A panel böngészőmotorja túl régi.</string>
     <string name="browser_engine_too_old_hint">A beállítást így is befejezheti, de a Home Assistant-irányítópultokhoz újabb böngészőmotor szükséges. A böngészőben megnyitott beállítási oldal bemutatja, hogyan frissítheti.</string>
     <string name="choose_dashboard_app">Válasszon egy irányítópult-alkalmazást.</string>

@@ -110,7 +110,7 @@ internal fun Route.displayRoutes(
             )
         } else {
             call.respondText(
-                "<!doctype html><base href=\"/\"><meta charset=utf-8>" +
+                resultPageHead(strings.requestedLocale, message) +
                     (if (ok) "<meta http-equiv=refresh content='1;url=${escapeHtml(returnTo)}'>" else "") +
                     "<body style='font-family:system-ui;background:${PanelTokens.Page.BACKGROUND};color:${PanelTokens.Page.TEXT};padding:20px'>" +
                     escapeHtml(message) + (if (ok) "…" else " <a href='${escapeHtml(returnTo)}' style='color:${PanelTokens.Page.LINK}'>${escapeHtml(strings.get("install.display.return"))}</a>") + "</body>",

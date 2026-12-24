@@ -31,12 +31,14 @@ internal class PanelStorageUsage(
         context: Context,
         scope: CoroutineScope,
         emmcCollector: EmmcWearCollector = EmmcWearCollector(),
+        maxAppUpdateBytes: () -> Long?,
         stopping: () -> Boolean,
     ) : this(scope, stopping, {
         val measuredAtMs = System.currentTimeMillis()
         val emmc = runCatching { emmcCollector.snapshot() }.getOrNull()
         try {
             measurePanelStorage(context, measuredAtMs, emmc)
+                .copy(maxAppUpdateBytes = maxAppUpdateBytes())
         } catch (_: RuntimeException) {
             // Credential storage or package metadata may be unavailable during startup.
             StorageUsageSample(measuredAtMs, null, null, emptyMap(), emmc)
@@ -46,16 +48,20 @@ internal class PanelStorageUsage(
     private val sample = Cached(SAMPLE_TTL_MS, nowMs, measure)
     private val refreshing = AtomicBoolean()
 
+    /** The last sample at any age, except its update limit: an hours-old one must not decide an update now. */
     fun snapshot(): StorageUsageSample? {
-        if (sample.ageMs() >= SAMPLE_TTL_MS && !stopping() && refreshing.compareAndSet(false, true)) {
+        val ageMs = sample.ageMs()
+        if (ageMs >= SAMPLE_TTL_MS && !stopping() && refreshing.compareAndSet(false, true)) {
             val job = scope.launch(Dispatchers.IO) { if (!stopping()) sample.get() }
             job.invokeOnCompletion { refreshing.set(false) }
         }
-        return sample.peek()
+        val last = sample.peek()
+        return if (ageMs > UPDATE_LIMIT_MAX_AGE_MS) last?.copy(maxAppUpdateBytes = null) else last
     }
 
     private companion object {
         const val SAMPLE_TTL_MS = 60_000L
+        const val UPDATE_LIMIT_MAX_AGE_MS = 3 * SAMPLE_TTL_MS
     }
 }
 
@@ -65,11 +71,13 @@ internal data class StorageUsageSample(
     val totalBytes: Long?,
     val categories: Map<String, Long?>,
     val emmc: EmmcWearSnapshot? = null,
+    val maxAppUpdateBytes: Long? = null,
 ) {
     fun json(): JSONObject = JSONObject()
         .put("measured_at_ms", measuredAtMs)
         .put("available_bytes", availableBytes ?: JSONObject.NULL)
         .put("total_bytes", totalBytes ?: JSONObject.NULL)
+        .put("max_app_update_bytes", maxAppUpdateBytes ?: JSONObject.NULL)
         .put("categories", JSONObject().apply {
             STORAGE_CATEGORIES.forEach { category -> put(category, categories[category] ?: JSONObject.NULL) }
         })
