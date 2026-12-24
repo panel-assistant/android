@@ -276,6 +276,9 @@
     COMPARED.forEach(function (key) { if (field(key)) wizard.start[key] = setting(key); });
     var w = wizard;
     status.textContent = "";
+    // Until the panel answers and the first step begins, only Cancel applies: nothing an earlier run left counts.
+    stepTitle.textContent = stepText.textContent = stepProgress.textContent = "";
+    sourceRow.hidden = nextButton.hidden = skipButton.hidden = saveButton.hidden = true;
     wizardBox.hidden = false;
     // Cancel can come while either reply is outstanding. Its Stop is then already on its way, so a late reply
     // must start nothing more: no wake-word test after Stop, and no step for a wizard that has closed.
@@ -511,6 +514,7 @@
     if (wizard !== w) return;
     if (wizard.step === "source") recordSource();
     await stopAll();
+    if (wizard !== w) return;
     var gain = suggestGain(parseInt(wizard.start.voice_mic_gain_db, 10) || 0);
     var sensitivity = suggestSensitivity(wizard.start.voice_sensitivity);
     var best = bestSource();

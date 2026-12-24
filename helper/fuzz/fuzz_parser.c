@@ -595,6 +595,7 @@ int main(int argc, char **argv) {
         "RELAYREAD RELAY 0\n", "RELAYREAD /sys/class/relay COUNT\n", "RELAYREAD RELAY 01\n",
         "GPIOREAD 0\n", "GPIOREAD 65535\n", "GPIOREAD 65536\n", "GPIOREAD 01\n", "GPIOREAD 1 extra\n",
         "ADBRECOVERYENSURE\n", "ADBRECOVERYENSURE extra\n", "GFXINFO SELF\n", "GFXINFO\n", "GFXINFO io.panelassistant.android\n", "GFXINFO SELF reset\n",
+        "COMPILE SELF\n", "COMPILE\n", "COMPILE com.android.webview\n", "COMPILE SELF -f\n",
         "CDPSTATE\n", "CDPSTATE x\n", "CDPSTATE /proc\n", "CDPSTATE ;reboot\n",
         "ADBSTATE\n", "ADBSTATE x\n", "ADBSTATE /proc/net/tcp\n", "ADBSTATE ;reboot\n",
         "WIFISTATUS\n", "WIFISTATUS x\n", "WIFISTATUS ;reboot\n",

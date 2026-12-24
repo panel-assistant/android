@@ -2,13 +2,13 @@ package io.panelassistant.android.state
 
 /**
  * Pure helpers for the local-state → Home Assistant sync,
- * split out of the network runtime so the publish-decision logic + the /diag event log are unit-testable
- * without a session. See docs on the sync contract: publish only past a deadband AND once settled, so fast
- * oscillation publishes nothing and steady state costs zero messages.
+ * split out of the network runtime so the decision to adopt a local change + the /diag event log are unit-testable
+ * without a session. A change is adopted only past a deadband AND once settled; the local pass reports every
+ * channel once whether or not anything was adopted.
  */
 object SyncGate {
     /**
-     * Publish predicate for a NUMERIC channel that HA must track when it changes outside ha-paneld's API
+     * Adoption predicate for a NUMERIC channel that HA must track when it changes outside ha-paneld's API
      * (auto-brightness, hardware volume keys, firmware node-dims). Fires when [cur] differs from the last
      * [published] value by more than [deadband] AND has **settled** — its change since the [prevTick] read
      * is within [settleBand], so a still-moving mid-ramp value waits for the next tick instead of spamming

@@ -37,7 +37,7 @@ internal fun normalizedHaAreaName(raw: String): String =
 object SettingsRegistry {
 
     private fun SettingSpec.percentageChannel() = copy(ha = haEntity("number", key) {
-        range(requireNotNull(min).toInt(), requireNotNull(max).toInt(), requireNotNull(step).toInt())
+        range(intRange.first, intRange.last, requireNotNull(step).toInt())
         unit("%")
         entityCategory("config")
     })
@@ -432,7 +432,7 @@ object SettingsRegistry {
             help = "When Presence is Off, or Home Assistant device has no usable device, switch the screen fully off after this many seconds without a touch.",
         ).let { spec ->
             spec.copy(ha = haEntity("number", "auto_sleep_touch_delay") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                range(spec.intRange.first, spec.intRange.last, 1)
                 unit("s")
                 entityCategory("config")
             })
@@ -695,6 +695,7 @@ object SettingsRegistry {
         SettingSpec(
             key = "camera_kbps", type = SettingType.INT, group = "Camera",
             tier = Tier.ADVANCED, summary = "Default bitrate; a stream URL can override it.",
+            // Below this, H.264 at any size is not a picture.
             label = "Bitrate (kbps)", default = "2000", min = 250.0, max = 8000.0, step = 250.0,
             scope = Scope.DEVICE,
             help = "What a stream gets when its URL does not ask for something else. A stream URL can " +
@@ -810,7 +811,7 @@ object SettingsRegistry {
             liveApply = true,
         ).let { spec ->
             spec.copy(ha = haEntity("number", "dashboard_idle_return") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                range(spec.intRange.first, spec.intRange.last, 1)
                 unit("min")
                 entityCategory("config")
             })
@@ -1141,7 +1142,7 @@ object SettingsRegistry {
             availableWhen = { it.microphone.offered },
         ).let { spec ->
             spec.copy(ha = haEntity("number", "adaptive_volume_quiet") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 5)
+                range(spec.intRange.first, spec.intRange.last, 5)
                 unit("%")
                 entityCategory("config")
             })
@@ -1273,7 +1274,7 @@ object SettingsRegistry {
         // ---- Diagnostics -------------------------------------------------------------------------
         // Publish-only panel telemetry (readOnly sensors), all OPT-IN (haExposedByDefault=false): the
         // panel stays quiet in HA until a pip is enabled. Values come from [metrics.PanelMetrics] and
-        // are pushed on the heartbeat tick with a deadband so they never flap Home Assistant. (Issue #19)
+        // are reported once on every local pass, changed or not. (Issue #19)
         SettingSpec(
             key = "diag_ip", type = SettingType.STRING, group = "Diagnostics",
             shortDescriptionUsefulInPopover = true,

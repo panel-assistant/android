@@ -49,6 +49,32 @@ internal class NativeNoReadingTest : PanelRuntimeRig() {
         } finally { rig.close() }
     }
 
+    /** The page reads whether a sensor is shared from the registry; the reports must agree when nobody chose. */
+    @Test(timeout = 90_000) fun anUntouchedPanelSharesWhatItsPageSaysItShares() {
+        // The rig shares a few entities itself; this panel's owner has chosen nothing. The room noise
+        // sensor is on because its reading says "not shared" while that sensor is off, whatever is chosen.
+        val rig = rig(lightChannel = { true }, hasCht8305 = true, configure = { config ->
+            val editor = config.editor()
+            SettingsRegistry.persistedExposureDefaults().keys.forEach(editor::remove)
+            check(config.commit(editor))
+            config.setRaw(requireNotNull(SettingsRegistry.spec("room_noise_sensor")), "true")
+        })
+        try {
+            val report = fullSync(session(rig), unknownGranted = true)
+            val readings = SettingsRegistry.SPECS.filter { it.ha != null && it.readOnly }
+                .associate { it to reason(report, it.key) }.filterValues { it != "not reported" }
+            val reported = readings.keys.map { it.key }
+            assertTrue(
+                "missing from $reported",
+                reported.containsAll(listOf("auto_sleep_activity", "room_noise_level", "illuminance", "humidity")),
+            )
+            assertEquals(
+                readings.keys.filterNot { it.haExposedByDefault }.map { it.key },
+                readings.filterValues { it == "not_shared" }.keys.map { it.key },
+            )
+        } finally { rig.close() }
+    }
+
     @Test(timeout = 90_000) fun anIntegrationThatDidNotGrantTheStateGetsUnavailable() {
         val rig = rig()
         try {

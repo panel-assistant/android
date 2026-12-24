@@ -151,21 +151,14 @@ internal fun autoBrightnessHistoryParameters(
     val boundedHours = if (hours == null) 168 else hours.toIntOrNull()
         ?: throw IllegalArgumentException("hours must be between 1 and 168")
     require(boundedHours in 1..168) { "hours must be between 1 and 168" }
-    val boundedSensitivity = sensitivity?.let {
-        it.toIntOrNull()?.takeIf { value -> value in 0..100 }
-            ?: throw IllegalArgumentException("sensitivity must be between 0 and 100")
+    fun bounded(name: String, raw: String?, key: String): Int? = raw?.let {
+        val range = requireNotNull(SettingsRegistry.spec(key)).intRange
+        it.toIntOrNull()?.takeIf(range::contains)
+            ?: throw IllegalArgumentException("$name must be between ${range.first} and ${range.last}")
     }
-    val minimumRange = SettingsRegistry.MINIMUM_AUTOMATIC_PERCENT..SettingsRegistry.MAX_AUTOMATIC_MINIMUM_PERCENT
-    val boundedMinimum = minimumPercent?.let {
-        it.toIntOrNull()?.takeIf { value -> value in minimumRange }
-            ?: throw IllegalArgumentException(
-                "minimum_percent must be between ${minimumRange.first} and ${minimumRange.last}",
-            )
-    }
-    val boundedMaximum = maximumPercent?.let {
-        it.toIntOrNull()?.takeIf { value -> value in (SettingsRegistry.MINIMUM_AUTOMATIC_PERCENT + 1)..100 }
-            ?: throw IllegalArgumentException("maximum_percent must be between ${SettingsRegistry.MINIMUM_AUTOMATIC_PERCENT + 1} and 100")
-    }
+    val boundedSensitivity = bounded("sensitivity", sensitivity, SettingsRegistry.RESPONSE_PERCENT_KEY)
+    val boundedMinimum = bounded("minimum_percent", minimumPercent, "auto_brightness_minimum_percent")
+    val boundedMaximum = bounded("maximum_percent", maximumPercent, "auto_brightness_maximum_percent")
     require(boundedMaximum == null || boundedMinimum == null || boundedMaximum > boundedMinimum) {
         "maximum_percent must be above minimum_percent"
     }

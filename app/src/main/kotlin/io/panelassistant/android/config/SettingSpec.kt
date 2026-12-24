@@ -290,6 +290,9 @@ data class SettingSpec(
         require(summary.length <= SUMMARY_HARD_MAX_CHARS) { "$key: summary over $SUMMARY_HARD_MAX_CHARS characters" }
     }
 
+    /** The values an INT setting may take, for code that acts on a request or a stored value of its own. */
+    val intRange: IntRange get() = requireNotNull(min).toInt()..requireNotNull(max).toInt()
+
     /** True for publish-only sensor entities that have no settable value. */
     val readOnly: Boolean get() = ha?.readOnly == true
 

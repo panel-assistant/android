@@ -1937,7 +1937,7 @@ function dashboardHarness(options = {}) {
   const state = { posts: [], current: options.current ?? '/alpha' };
   const schema = [{
     key: 'home_dashboard', label: 'Home dashboard', group: 'Dashboard', type: 'STRING',
-    picker: 'ha_dashboard', maxLength: 2048, available: true,
+    picker: 'ha_dashboard', maxLength: 255, available: true,
   }];
   const routes = async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);

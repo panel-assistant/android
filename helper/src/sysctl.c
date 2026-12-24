@@ -431,6 +431,17 @@ void cmd_sethome(conn_ctx *ctx, const char *args) {
     reply(ctx->fd, set_home(comp) == 0 ? "OK\n" : "ERR\n");
 }
 
+// Compile the calling app's own code from the use Android has recorded. It took 37 s on a PX30.
+#define COMPILE_TIMEOUT_MS 180000u
+
+void cmd_compile(conn_ctx *ctx, const char *args) {
+    const helper_app_package *entry = helper_app_package_for(ctx->caller);
+    if (strcmp(args, "SELF") || !entry) { reply(ctx->fd, "ERR\n"); return; }
+    const char *const argv[] = { "cmd", "package", "compile", "-m", "speed-profile", entry->package, NULL };
+    int status = sysexec_run_argv_timeout("/system/bin/cmd", argv, 1, COMPILE_TIMEOUT_MS, NULL);
+    reply(ctx->fd, command_ok(status) ? "OK\n" : "ERR\n");
+}
+
 /*
  * Reboot mechanisms, tried in order.
  *

@@ -165,7 +165,7 @@ internal fun directConfigOrdinaryOutcomes(
             spec != null -> config.getRaw(spec)
             SettingsRegistry.parseExposure(key) != null -> {
                 val exposed = requireNotNull(SettingsRegistry.parseExposure(key))
-                config.haExposed(exposed.key, exposed.haExposedByDefault).toString()
+                config.haExposed(exposed.key).toString()
             }
             key == "http_allowed_hosts" -> config.httpAllowedHostsRaw
             key == "http_port" -> (config.httpPortRequest ?: config.httpPort).toString()

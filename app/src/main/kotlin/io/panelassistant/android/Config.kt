@@ -228,9 +228,7 @@ class Config private constructor(
     private fun defaultPanelId(): String {
         val resolver = requireNotNull(contentResolver) { "Android settings unavailable" }
         val name = Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)
-        // A meaningful, non-generic device name → use it; else model + a short id suffix.
-        return if (!name.isNullOrBlank() && !name.equals(Build.MODEL, ignoreCase = true)) slug(name)
-        else slug(Build.MODEL) + "_" + defaultPanelIdSuffix()
+        return generatedPanelId(name, Build.MODEL, defaultPanelIdSuffix())
     }
 
     /** The disambiguating suffix a generated panel id carries when the device name is generic. */
@@ -1746,9 +1744,7 @@ class Config private constructor(
     }
     /** An INT setting clamped to its spec's range, so the range is declared once, in the registry. */
     internal fun intPrefInRange(key: String): Int = clampToSpec(key, intPref(key))
-    private fun clampToSpec(key: String, value: Int): Int = specOf(key).let { spec ->
-        value.coerceIn(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt())
-    }
+    private fun clampToSpec(key: String, value: Int): Int = value.coerceIn(specOf(key).intRange)
 
     /** Current raw string value for a registry key (the active profile's default if unset). */
     fun getRaw(spec: SettingSpec): String = when (spec.type) {
@@ -2174,14 +2170,14 @@ class Config private constructor(
         return bytes.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
-    /** Whether an HA-capable setting is currently exposed to Home Assistant (per-panel override). */
-    fun haExposed(key: String, default: Boolean): Boolean =
-        prefs.getBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", default)
+    /** Whether a setting is shared with Home Assistant: this panel's choice, else the registry's default. */
+    fun haExposed(key: String): Boolean {
+        val spec = specOf(key)
+        return prefs.getBoolean(SettingsRegistry.exposureKey(spec), spec.haExposedByDefault)
+    }
     fun setHaExposed(key: String, on: Boolean) {
         edit { putBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", on) }
     }
-
-    private fun slug(s: String): String = panelIdSlug(s).ifEmpty { "ha_paneld_panel" }
 
     companion object {
         internal const val TAG = "ha-paneld/config"
@@ -2281,3 +2277,14 @@ internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): S
  */
 internal fun panelIdSuffix(androidId: String, deviceUid: String): String =
     deviceUid.takeLast(4).ifBlank { androidId.takeLast(4).ifBlank { "panel" } }
+
+/**
+ * The id a panel gets when nobody chose one: a meaningful device name, else the model and [suffix]. It keeps
+ * within the length the registry accepts, or the panel's own backup would be refused on restore.
+ */
+internal fun generatedPanelId(deviceName: String?, model: String, suffix: String): String {
+    fun slug(raw: String, room: Int) = panelIdSlug(raw).take(room).trimEnd('_').ifEmpty { "ha_paneld_panel" }
+    return if (!deviceName.isNullOrBlank() && !deviceName.equals(model, ignoreCase = true)) {
+        slug(deviceName, SettingsRegistry.MAX_PANEL_ID_CHARS)
+    } else slug(model, SettingsRegistry.MAX_PANEL_ID_CHARS - suffix.length - 1) + "_" + suffix
+}
