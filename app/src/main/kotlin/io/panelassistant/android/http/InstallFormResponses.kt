@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.i18n.Strings as AppStrings
+import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -17,7 +18,7 @@ internal suspend fun respondInstallFormError(
 ) {
     if (call.request.headers["Accept"]?.contains("application/json") == true) {
         call.respondText(
-            """{"ok":false,"error":${jsonStr(machineText)},"reason":${jsonStr(strings.get(key))}}""",
+            """{"ok":false,"error":${Json.str(machineText)},"reason":${Json.str(strings.get(key))}}""",
             ContentType.Application.Json,
             status,
         )
