@@ -404,14 +404,20 @@ internal class RestoreRoutes(
             } == true
             val ownerChoices = runCatching { config.planOwnerChoices(archivedState, samePanel, profileMatches) }
                 .getOrNull() ?: return call.respondText(
-                    """{"ok":false,"error":"invalid owner choices"}""",
+                    withInstallPresentation(
+                        """{"ok":false,"error":"invalid owner choices"}""",
+                        InstallPresentation("restore-app-state-invalid"),
+                    ),
                     ContentType.Application.Json,
                     HttpStatusCode.UnprocessableEntity,
                 )
             val archivedIssues = runCatching {
                 io.panelassistant.android.persistence.DashboardIssueBackup.decode(obj)
             }.getOrNull() ?: return call.respondText(
-                """{"ok":false,"error":"invalid dashboard ignored findings"}""",
+                withInstallPresentation(
+                    """{"ok":false,"error":"invalid dashboard ignored findings"}""",
+                    InstallPresentation("restore-state-object-invalid"),
+                ),
                 ContentType.Application.Json,
                 HttpStatusCode.UnprocessableEntity,
             )

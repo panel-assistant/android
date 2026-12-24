@@ -14,15 +14,62 @@
   function localized(key) { return locale === 'en' || languages[key] === locale; }
   // This is an explicit copy of the frozen Install v3 code-to-key contract. Never derive a key from
   // received input: an unknown code must leave the byte-compatible English field untouched.
-  var PRESENTATIONS = Object.freeze({"version-install":"install.presentation.version_install","version-upgrade":"install.presentation.version_upgrade","version-downgrade":"install.presentation.version_downgrade","operation-working":"install.presentation.operation_working","operation-cancelled":"install.presentation.operation_cancelled","apk-pending-lost":"install.presentation.apk_pending_lost","backup-ready":"install.presentation.backup_ready","backup-ready-state-unavailable":"install.presentation.backup_ready_state_unavailable","backup-cancelled":"install.presentation.backup_cancelled","backup-companion-too-large":"install.presentation.backup_companion_too_large","backup-staging-retained":"install.presentation.backup_staging_retained","restore-preview-complete":"install.presentation.restore_preview_complete","restore-request-rejected":"install.presentation.restore_request_rejected","restore-completed":"install.presentation.restore_completed","restore-completed-with-state":{"stem":"install.restore.state_values","selector":"count"},"restore-completed-state-unavailable":"install.presentation.restore_completed_state_unavailable","restore-partial":"install.presentation.restore_partial","restore-failed":"install.presentation.restore_failed","package-uninstalled":"install.presentation.package_uninstalled","package-uninstall-failed":"install.presentation.package_uninstall_failed","guard-db-retirement-settled":"install.presentation.guard_db_retirement_settled","guard-db-candidate-discard-finished":"install.presentation.guard_db_candidate_discard_finished","guard-db-candidate-staging-finished":"install.presentation.guard_db_candidate_staging_finished","guard-db-arm-not-started":"install.presentation.guard_db_arm_not_started","managed-release-unresolved":"install.presentation.managed_release_unresolved","managed-apk-missing":"install.presentation.managed_apk_missing","managed-up-to-date":"install.presentation.managed_up_to_date","managed-install-committed":"install.presentation.managed_install_committed","managed-update-committed":"install.presentation.managed_update_committed","managed-downgrade-committed":"install.presentation.managed_downgrade_committed","managed-pinned":"install.presentation.managed_pinned","managed-safety-cap-refused":"install.presentation.managed_safety_cap_refused","managed-manual-downgrade-required":"install.presentation.managed_manual_downgrade_required","managed-play-managed":"install.presentation.managed_play_managed","managed-no-recommendation":"install.presentation.managed_no_recommendation","managed-no-newer":"install.presentation.managed_no_newer","managed-attempt-recorded":"install.presentation.managed_attempt_recorded","install-no-permitted-route":"install.presentation.install_no_permitted_route","install-awaiting-confirmation":"install.presentation.install_awaiting_confirmation","install-download-too-large":"install.presentation.install_download_too_large","install-insufficient-storage":"install.presentation.install_insufficient_storage","install-staging-failed":"install.presentation.install_staging_failed","install-download-failed":"install.presentation.install_download_failed","install-deferred-saving-state":"install.presentation.install_deferred_saving_state","install-guard-db-owned":"install.presentation.install_guard_db_owned","install-durable-rejection":"install.presentation.install_durable_rejection","install-retryable-failure":"install.presentation.install_retryable_failure","component-not-present":"install.presentation.component_not_present","profile-catalog-restore-unavailable":"install.presentation.profile_catalog_restore_unavailable","backup-catalog-changed-selection-unchanged":"install.presentation.restore_partial","backup-import-partial-selection-unchanged":"install.presentation.backup_import_partial_selection_unchanged","backup-restored-selection-unchanged":"install.presentation.backup_restored_selection_unchanged","backup-restored-selection-staged":"install.presentation.backup_restored_selection_staged","backup-selection-restore-failed":"install.presentation.backup_selection_restore_failed","backup-import-selection-stage-failed":"install.presentation.backup_import_selection_stage_failed","backup-restore-rejected-before-mutation":"install.presentation.backup_restore_rejected_before_mutation","destructive-operation-in-progress":"profiles.result.destructive-operation-in-progress","profile-restart-unavailable":"profiles.result.profile-restart-unavailable","profile-activation-abort-persist-failed":"profiles.result.profile-activation-abort-persist-failed","companion-unsupported-package":"install.presentation.companion_unsupported_package","companion-payload-invalid":"install.presentation.companion_payload_invalid","companion-helper-busy":"install.presentation.companion_helper_busy","companion-marker-failed":"install.presentation.companion_marker_failed","companion-urls-repaired":{"stem":"install.companion.urls_repaired","selector":"count"},"companion-owner-restored":"install.presentation.companion_owner_restored","companion-relaunch-unconfirmed":"install.presentation.companion_relaunch_unconfirmed","companion-prior-files-retained":"install.presentation.companion_prior_files_retained","companion-rollback-failed":"install.presentation.companion_rollback_failed","companion-helper-unavailable":"install.presentation.companion_helper_unavailable","companion-rejected-before-commit":"install.presentation.companion_rejected_before_commit","companion-indeterminate":"install.presentation.companion_indeterminate","restore-passphrase-required":"install.presentation.restore_passphrase_required","restore-passphrase-or-bundle-invalid":"install.presentation.restore_passphrase_or_bundle_invalid","restore-not-panel-backup":"install.presentation.restore_not_panel_backup","restore-schema-missing":"install.presentation.restore_schema_missing","restore-config-missing":"install.presentation.restore_config_missing","restore-config-invalid":"install.presentation.restore_config_invalid","restore-legacy-too-large":"install.presentation.restore_legacy_too_large","restore-companion-section-invalid":"install.presentation.restore_companion_section_invalid","restore-entity-object-invalid":"install.presentation.restore_entity_object_invalid","restore-profiles-object-invalid":"install.presentation.restore_profiles_object_invalid","restore-state-object-invalid":"install.presentation.restore_state_object_invalid","restore-archive-metadata-invalid":"install.presentation.restore_archive_metadata_invalid","restore-archive-entries-invalid":"install.presentation.restore_archive_entries_invalid","restore-entity-state-invalid":"install.presentation.restore_entity_state_invalid","restore-entity-owner-missing":"install.presentation.restore_entity_owner_missing","restore-app-state-invalid":"install.presentation.restore_app_state_invalid","restore-profile-archive-invalid":"install.presentation.restore_profile_archive_invalid","restore-profile-catalog-invalid":"install.presentation.restore_profile_catalog_invalid","restore-profile-catalog-not-restorable":"install.presentation.restore_profile_catalog_not_restorable","restore-profile-restore-unavailable":"install.presentation.restore_profile_restore_unavailable","restore-companion-helper-required":"install.presentation.restore_companion_helper_required","status-webview-old":"install.presentation.status_webview_old","status-no-renderer":"install.presentation.status_no_renderer","status-update-available":"install.presentation.status_update_available","status-schema-rollback":"install.presentation.status_schema_rollback","status-builtin-renderer-retries-stopped":"install.presentation.status_builtin_renderer_retries_stopped","status-external-renderer-crash-loop":"install.presentation.status_external_renderer_crash_loop","status-companion-url-missing":{"stem":"install.status.companion_url_missing","selector":"count"},"status-companion-probe-failed":"install.presentation.status_companion_probe_failed","status-zigbee-contained":"install.presentation.status_zigbee_contained","status-zigbee-containment-incomplete":"install.presentation.status_zigbee_containment_incomplete","status-zigbee-runaway":"install.presentation.status_zigbee_runaway","status-zigbee-high-cpu":"install.presentation.status_zigbee_high_cpu","status-zigbee-not-joined":"install.presentation.status_zigbee_not_joined","status-zigbee-legacy-watchdog":"install.presentation.status_zigbee_legacy_watchdog","status-storage-warning":"install.presentation.status_storage_warning","status-storage-critical":"install.presentation.status_storage_critical","status-storage-database-failure":"install.presentation.status_storage_database_failure","status-power-at-risk":"install.presentation.status_power_at_risk","status-power-caution":"install.presentation.status_power_caution","status-power-unknown":"install.presentation.status_power_unknown","status-mdns-not-running":"runtime.mdns.not_running","status-mdns-stale-address":"runtime.mdns.stale_address","status-mdns-unresponsive":{"stem":"runtime.mdns.unresponsive","selector":"attempts"},"status-mdns-recovering":"runtime.mdns.recovering"});
+  var PRESENTATIONS = Object.freeze({"version-install":"install.presentation.version_install","version-upgrade":"install.presentation.version_upgrade","version-downgrade":"install.presentation.version_downgrade","operation-working":"install.presentation.operation_working","operation-cancelled":"install.presentation.operation_cancelled","apk-pending-lost":"install.presentation.apk_pending_lost","backup-ready":"install.presentation.backup_ready","backup-ready-state-unavailable":"install.presentation.backup_ready_state_unavailable","backup-cancelled":"install.presentation.backup_cancelled","backup-companion-too-large":"install.presentation.backup_companion_too_large","backup-staging-retained":"install.presentation.backup_staging_retained","backup-no-space":"install.presentation.backup_no_space","backup-companion-failed":"install.presentation.backup_companion_failed","restore-preview-complete":"install.presentation.restore_preview_complete","restore-request-rejected":"install.presentation.restore_request_rejected","restore-completed":"install.presentation.restore_completed","restore-completed-with-state":{"stem":"install.restore.state_values","selector":"count"},"restore-completed-state-unavailable":"install.presentation.restore_completed_state_unavailable","restore-partial":"install.presentation.restore_partial","restore-failed":"install.presentation.restore_failed","package-uninstalled":"install.presentation.package_uninstalled","package-uninstall-failed":"install.presentation.package_uninstall_failed","guard-db-retirement-settled":"install.presentation.guard_db_retirement_settled","guard-db-candidate-discard-finished":"install.presentation.guard_db_candidate_discard_finished","guard-db-candidate-staging-finished":"install.presentation.guard_db_candidate_staging_finished","guard-db-arm-not-started":"install.presentation.guard_db_arm_not_started","managed-release-unresolved":"install.presentation.managed_release_unresolved","managed-apk-missing":"install.presentation.managed_apk_missing","managed-up-to-date":"install.presentation.managed_up_to_date","managed-install-committed":"install.presentation.managed_install_committed","managed-update-committed":"install.presentation.managed_update_committed","managed-downgrade-committed":"install.presentation.managed_downgrade_committed","managed-pinned":"install.presentation.managed_pinned","managed-safety-cap-refused":"install.presentation.managed_safety_cap_refused","managed-manual-downgrade-required":"install.presentation.managed_manual_downgrade_required","managed-play-managed":"install.presentation.managed_play_managed","managed-no-recommendation":"install.presentation.managed_no_recommendation","managed-no-newer":"install.presentation.managed_no_newer","managed-attempt-recorded":"install.presentation.managed_attempt_recorded","install-no-permitted-route":"install.presentation.install_no_permitted_route","install-awaiting-confirmation":"install.presentation.install_awaiting_confirmation","install-download-too-large":"install.presentation.install_download_too_large","install-insufficient-storage":"install.presentation.install_insufficient_storage","install-staging-failed":"install.presentation.install_staging_failed","install-download-failed":"install.presentation.install_download_failed","install-deferred-saving-state":"install.presentation.install_deferred_saving_state","install-guard-db-owned":"install.presentation.install_guard_db_owned","install-durable-rejection":"install.presentation.install_durable_rejection","install-retryable-failure":"install.presentation.install_retryable_failure","component-not-present":"install.presentation.component_not_present","profile-catalog-restore-unavailable":"install.presentation.profile_catalog_restore_unavailable","backup-catalog-changed-selection-unchanged":"install.presentation.restore_partial","backup-import-partial-selection-unchanged":"install.presentation.backup_import_partial_selection_unchanged","backup-restored-selection-unchanged":"install.presentation.backup_restored_selection_unchanged","backup-restored-selection-staged":"install.presentation.backup_restored_selection_staged","backup-selection-restore-failed":"install.presentation.backup_selection_restore_failed","backup-import-selection-stage-failed":"install.presentation.backup_import_selection_stage_failed","backup-restore-rejected-before-mutation":"install.presentation.backup_restore_rejected_before_mutation","destructive-operation-in-progress":"profiles.result.destructive-operation-in-progress","profile-restart-unavailable":"profiles.result.profile-restart-unavailable","profile-activation-abort-persist-failed":"profiles.result.profile-activation-abort-persist-failed","companion-unsupported-package":"install.presentation.companion_unsupported_package","companion-payload-invalid":"install.presentation.companion_payload_invalid","companion-helper-busy":"install.presentation.companion_helper_busy","companion-marker-failed":"install.presentation.companion_marker_failed","companion-urls-repaired":{"stem":"install.companion.urls_repaired","selector":"count"},"companion-owner-restored":"install.presentation.companion_owner_restored","companion-relaunch-unconfirmed":"install.presentation.companion_relaunch_unconfirmed","companion-prior-files-retained":"install.presentation.companion_prior_files_retained","companion-rollback-failed":"install.presentation.companion_rollback_failed","companion-helper-unavailable":"install.presentation.companion_helper_unavailable","companion-rejected-before-commit":"install.presentation.companion_rejected_before_commit","companion-indeterminate":"install.presentation.companion_indeterminate","restore-passphrase-required":"install.presentation.restore_passphrase_required","restore-passphrase-or-bundle-invalid":"install.presentation.restore_passphrase_or_bundle_invalid","restore-not-panel-backup":"install.presentation.restore_not_panel_backup","restore-schema-missing":"install.presentation.restore_schema_missing","restore-config-missing":"install.presentation.restore_config_missing","restore-config-invalid":"install.presentation.restore_config_invalid","restore-legacy-too-large":"install.presentation.restore_legacy_too_large","restore-companion-section-invalid":"install.presentation.restore_companion_section_invalid","restore-entity-object-invalid":"install.presentation.restore_entity_object_invalid","restore-profiles-object-invalid":"install.presentation.restore_profiles_object_invalid","restore-state-object-invalid":"install.presentation.restore_state_object_invalid","restore-archive-metadata-invalid":"install.presentation.restore_archive_metadata_invalid","restore-archive-entries-invalid":"install.presentation.restore_archive_entries_invalid","restore-entity-state-invalid":"install.presentation.restore_entity_state_invalid","restore-entity-owner-missing":"install.presentation.restore_entity_owner_missing","restore-app-state-invalid":"install.presentation.restore_app_state_invalid","restore-profile-archive-invalid":"install.presentation.restore_profile_archive_invalid","restore-profile-catalog-invalid":"install.presentation.restore_profile_catalog_invalid","restore-profile-catalog-not-restorable":"install.presentation.restore_profile_catalog_not_restorable","restore-profile-restore-unavailable":"install.presentation.restore_profile_restore_unavailable","restore-companion-helper-required":"install.presentation.restore_companion_helper_required","status-webview-old":"install.presentation.status_webview_old","status-no-renderer":"install.presentation.status_no_renderer","status-update-available":"install.presentation.status_update_available","status-schema-rollback":"install.presentation.status_schema_rollback","status-builtin-renderer-retries-stopped":"install.presentation.status_builtin_renderer_retries_stopped","status-external-renderer-crash-loop":"install.presentation.status_external_renderer_crash_loop","status-companion-url-missing":{"stem":"install.status.companion_url_missing","selector":"count"},"status-companion-probe-failed":"install.presentation.status_companion_probe_failed","status-zigbee-contained":"install.presentation.status_zigbee_contained","status-zigbee-containment-incomplete":"install.presentation.status_zigbee_containment_incomplete","status-zigbee-runaway":"install.presentation.status_zigbee_runaway","status-zigbee-high-cpu":"install.presentation.status_zigbee_high_cpu","status-zigbee-not-joined":"install.presentation.status_zigbee_not_joined","status-zigbee-legacy-watchdog":"install.presentation.status_zigbee_legacy_watchdog","status-storage-warning":"install.presentation.status_storage_warning","status-storage-critical":"install.presentation.status_storage_critical","status-storage-database-failure":"install.presentation.status_storage_database_failure","status-power-at-risk":"install.presentation.status_power_at_risk","status-power-caution":"install.presentation.status_power_caution","status-power-unknown":"install.presentation.status_power_unknown","status-mdns-not-running":"runtime.mdns.not_running","status-mdns-stale-address":"runtime.mdns.stale_address","status-mdns-unresponsive":{"stem":"runtime.mdns.unresponsive","selector":"attempts"},"status-mdns-recovering":"runtime.mdns.recovering"});
   var PARAMS = Object.freeze({"operation-working":{"required":["owner"]},"restore-completed-with-state":{"required":["count"]},"package-uninstalled":{"required":["package"]},"package-uninstall-failed":{"required":["package"],"raw":true},"managed-release-unresolved":{"required":["component","channel"]},"managed-apk-missing":{"required":["component","version"]},"managed-up-to-date":{"required":["component","current"]},"managed-install-committed":{"required":["component","version"]},"managed-update-committed":{"required":["component","version"]},"managed-downgrade-committed":{"required":["component","version"]},"managed-pinned":{"required":["component","current","latest","cap"]},"managed-safety-cap-refused":{"required":["component","version","cap"]},"managed-manual-downgrade-required":{"required":["component","current","cap"]},"managed-play-managed":{"required":["component"]},"managed-no-recommendation":{"required":["component"]},"managed-no-newer":{"required":["component","current"]},"managed-attempt-recorded":{"required":["component","version","current"]},"install-no-permitted-route":{"required":["component"]},"install-awaiting-confirmation":{"required":["component"]},"install-download-too-large":{"required":["component"],"raw":true},"install-insufficient-storage":{"required":["component"],"raw":true},"install-staging-failed":{"required":["component"]},"install-download-failed":{"required":["component"]},"install-deferred-saving-state":{"required":["component"]},"install-guard-db-owned":{"required":["component"]},"install-durable-rejection":{"required":["component"],"raw":true},"install-retryable-failure":{"required":["component"],"raw":true},"companion-urls-repaired":{"required":["count"]},"status-webview-old":{"required":["current_engine","target_chromium"],"optional":["guide_url"]},"status-update-available":{"required":["component","current","latest","release_url"]},"status-schema-rollback":{"required":["from_schema","to_schema"]},"status-companion-url-missing":{"required":["count"]},"status-storage-warning":{"optional":["usable_bytes","total_bytes","used_percent","database_bytes","wal_bytes"]},"status-storage-critical":{"optional":["usable_bytes","total_bytes","used_percent","database_bytes","wal_bytes"]},"status-storage-database-failure":{"required":["failure","operation"],"optional":["usable_bytes","total_bytes","used_percent","database_bytes","wal_bytes"]},"status-mdns-stale-address":{"required":["bound_ip","lan_ip"]},"status-mdns-unresponsive":{"required":["attempts","reason_code"]},"status-mdns-recovering":{"required":["reason_code"]}});
-  var COMPONENT_STATUS = Object.freeze({"started":"install.component_status.started","busy":"install.component_status.busy","bad-component":"install.component_status.bad_component","bad-action":"install.component_status.bad_action","bad-version":"install.component_status.bad_version","uncomparable-version":"install.component_status.uncomparable_version","downgrade-refused":"install.component_status.downgrade_refused"});
-  var APK_STATUS = Object.freeze({"started":"install.apk_status.started","busy":"install.apk_status.busy","stale-or-missing":"install.apk_status.stale_or_missing","disabled":"install.apk_status.disabled","no-root":"install.apk_status.no_root","panel-confirmation-unavailable":"install.apk.panel_confirmation","invalid-url":"install.apk_status.invalid_url","upload-busy":"install.apk_status.upload_busy","stopping":"install.apk_status.stopping","upload-staging-failed":"install.apk_status.upload_staging_failed","insufficient-storage":"install.apk_status.insufficient_storage","upload-too-large":"install.apk_status.upload_too_large","fetch-too-large":"install.apk_status.fetch_too_large","upload-timeout":"install.apk_status.upload_timeout","fetch-timeout":"install.apk_status.fetch_timeout","fetch-failed":"install.apk_status.fetch_failed","cancelled":"install.apk_status.cancelled","invalid-request":"install.apk_status.invalid_request","not-an-apk":"install.apk_status.not_an_apk"});
+  // Refusals the panel sends by code, each with its own whole message: code -> [catalogue key, English].
+  var REST_API_OFF = ['install.shared.rest_api_off', 'Changes from this page are switched off on this panel, so nothing was changed. Open the panel from Panel Assistant in the Home Assistant sidebar and try again there.'];
+  var COMPONENT_REFUSED = Object.freeze({
+    'uncomparable-version': ['install.component_status.uncomparable_version', 'The panel could not compare that version with the installed Home Assistant Companion, so it was not installed. Nothing was changed. Update Home Assistant Companion the same way it was installed.'],
+    'downgrade-refused': ['install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Choose a newer version.']
+  });
+  var APK_REFUSED = Object.freeze({
+    'rest_api_off': REST_API_OFF,
+    'disabled': ['install.apk_status.disabled', 'APK install is switched off on this panel, so nothing was installed. Turn “Enable APK install on this panel” off and on again above, then try again.'],
+    'no-root': ['install.apk_status.no_root', 'Panel Assistant cannot install apps on this panel at the moment, so nothing was installed. Wait a minute, reload this page, then try again.'],
+    'panel-confirmation-unavailable': ['install.apk_status.panel_confirmation_unavailable', 'Panel Assistant cannot ask Android to install this app, so nothing was installed. In Android settings on the panel, allow Panel Assistant to install unknown apps, then try again. Some managed panels do not allow this at all.'],
+    'invalid-url': ['install.apk_status.invalid_url', 'The panel cannot use this link. Paste the whole link, starting with https://, then try again.'],
+    'upload-busy': ['install.apk_status.upload_busy', 'Another APK is still being uploaded to this panel, so this one was not accepted. Try again in a few minutes.'],
+    'stopping': ['install.apk_status.stopping', 'The panel stopped handling this APK before it was ready, so nothing was installed. Wait a minute, reload this page, then try again.'],
+    'upload-staging-failed': ['install.apk_status.upload_staging_failed', 'The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, use Send to the developer on the Dashboard tab.'],
+    'insufficient-storage': ['install.apk_status.insufficient_storage', 'There is not enough free space on the panel for this APK, so nothing was installed. Remove an app you no longer need from the panel, then try again.'],
+    'too-large': ['install.apk_status.upload_too_large', 'This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.'],
+    'upload-too-large': ['install.apk_status.upload_too_large', 'This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.'],
+    'fetch-too-large': ['install.apk_status.upload_too_large', 'This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.'],
+    'upload-timeout': ['install.apk_status.upload_timeout', 'The upload took too long, so the panel stopped it. Nothing was installed. Check the panel\'s network connection, then choose the APK again.'],
+    'fetch-timeout': ['install.apk_status.fetch_timeout', 'The download stalled or took too long, so the panel stopped it. Nothing was installed. Try again in a few minutes.'],
+    'fetch-failed': ['install.apk_status.fetch_failed', 'The panel could not download this link, so nothing was installed. Open the link in your browser. If it downloads an APK, use Choose APK… to upload that file instead.'],
+    'not-an-apk': ['install.apk_status.not_an_apk', 'The panel could not read this file as an APK, so nothing was installed. Check that it is the app\'s APK, or a direct link to it, then try again.'],
+    'webview-provider-unknown': ['install.apk_status.webview_unknown', 'The panel could not check its current Android System WebView, so nothing was installed. Try again in a minute.'],
+    'webview-installer-unknown': ['install.apk_status.webview_unknown', 'The panel could not check its current Android System WebView, so nothing was installed. Try again in a minute.'],
+    'webview-play-managed': ['install.apk_status.webview_play_managed', 'Google Play manages Android System WebView on this panel, so nothing was installed. Update it in the Play Store on the panel.'],
+    'webview-downgrade': ['install.apk_status.webview_downgrade', 'This panel already has this version of Android System WebView or a newer one, so nothing was installed. There is nothing to do.'],
+    'webview-different-provider': ['install.apk_status.webview_unsuitable', 'The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.'],
+    'webview-signer-mismatch': ['install.apk_status.webview_unsuitable', 'The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.'],
+    'webview-unsupported-sdk': ['install.apk_status.webview_unsuitable', 'The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.'],
+    'webview-unsupported-abi': ['install.apk_status.webview_unsuitable', 'The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.'],
+    'webview-version-unknown': ['install.apk_status.webview_unsuitable', 'The panel could not confirm that this file is a suitable update for its Android System WebView, so nothing was installed. If there is an update for this panel, Home Assistant shows it in Settings → Updates.']
+  });
   var RESTORE_OUTCOME = Object.freeze({"succeeded":"install.restore_outcome.succeeded","partial":"install.restore_outcome.partial","failed":"install.restore_outcome.failed","skipped":"install.restore_outcome.skipped","rolled_back":"install.restore_outcome.rolled_back","rollback_failed":"install.restore_outcome.rollback_failed"});
   var RADIO_JOIN = Object.freeze({"cancelled":"install.radio_join.cancelled","send_failed":"install.radio_join.send_failed","waiting":"install.radio_join.waiting","not_received":"install.radio_join.not_received","no_reply":"install.radio_join.no_reply","searching":"install.radio_join.searching","search_ended":"install.radio_join.search_ended","joined":"install.radio_join.joined","unobserved":"install.radio_join.unobserved"});
   var RADIO_JOIN_RADIO = Object.freeze({"not_captured":"install.radio_join_radio.not_captured","not_answering":"install.radio_join_radio.not_answering","refused":"install.radio_join_radio.refused","on_a_network":"install.radio_join_radio.on_a_network","scanned":"install.radio_join_radio.scanned","quiet":"install.radio_join_radio.quiet"});
   var RADIO_STATE = Object.freeze({"off":"install.radio_state.off","starting":"install.radio_state.starting","healthy":"install.radio_state.healthy","degraded_unjoined":"install.radio_state.degraded_unjoined","degraded_high_cpu":"install.radio_state.degraded_high_cpu","runaway":"install.radio_state.runaway","contained":"install.radio_state.contained","containment_failed":"install.radio_state.containment_failed","unknown":"install.radio_state.unknown"});
-  var CONFIG_IMPORT_STATUS = Object.freeze({"too-large":"install.config_import_status.too_large","timeout":"install.config_import_status.timeout","bad-bundle":"install.config_import_status.bad_bundle","wrong-kind-or-schema":"install.config_import_status.wrong_kind_or_schema","bad-expected-cfg":"install.config_import_status.bad_expected_cfg","rejected":"install.config_import_status.rejected","dry_run":"install.config_import_status.dry_run","no-op":"install.config_import_status.no_op","stale-preview":"install.config_import_status.stale_preview","error":"install.config_import_status.error","database-compatibility-refused":"install.config_import_status.database_compatibility_refused","applied":"install.config_import_status.applied","partial":"install.config_import_status.partial","restored":"install.config_import_status.restored"});
+  var RESTORE_REFUSED = Object.freeze({
+    'rest_api_off': REST_API_OFF,
+    'insufficient-storage': ['install.backup.dynamic.restore_no_space', 'This panel does not have enough free space to restore this backup. Nothing was changed. Free some space on the panel, then choose the file again.'],
+    'bundle-too-large': ['install.backup.dynamic.restore_too_large', 'This file is larger than any backup this panel can restore. Nothing was changed. Choose a file made with Download backup.'],
+    'bundle-timeout': ['install.config_import_status.timeout', 'The file took too long to reach the panel. Nothing was changed. Choose the file again, on a faster connection if you can.']
+  });
+  var IMPORT_REFUSED = Object.freeze({
+    'stale-preview': ['install.backup.dynamic.import_changed', 'Import not applied: panel settings changed after the preview. Preview the file again.'],
+    'too-large': ['install.config_import_status.too_large', 'This file is larger than the panel accepts for settings. Nothing was changed. Choose a file made with Export settings.'],
+    'timeout': ['install.config_import_status.timeout', 'The file took too long to reach the panel. Nothing was changed. Choose the file again, on a faster connection if you can.'],
+    'bad-bundle': ['install.config_import_status.bad_bundle', 'This file is not a settings export that this panel can read. Nothing was changed. Choose a file made with Export settings.'],
+    'wrong-kind-or-schema': ['install.config_import_status.bad_bundle', 'This file is not a settings export that this panel can read. Nothing was changed. Choose a file made with Export settings.'],
+    'rejected': ['install.config_import_status.rejected', 'The panel did not accept the settings in this file. Nothing was changed. The details below say why; correct them or choose another file.'],
+    'error': ['install.config_import_status.error', 'The panel could not apply the imported settings. Reload this page and check them in Configure before you import the file again.'],
+    'database-compatibility-refused': ['install.config_import_status.database_compatibility_refused', 'The panel did not accept this import, so nothing was changed. The reason is below. If another operation is running, try again when it finishes.']
+  });
+  var CONFIG_IMPORT_STATUS = Object.freeze({"applied":"install.config_import_status.applied","partial":"install.config_import_status.partial","dry_run":"install.config_import_status.dry_run","no-op":"install.config_import_status.no_op","restored":"install.config_import_status.restored"});
   var COMPONENT_LABEL = Object.freeze({paneld:'Panel Assistant',companion:'Home Assistant Companion',webview:'System WebView',apk:'APK'});
   var POWER_PRESENTATION_STATE = Object.freeze({'status-power-at-risk':'at_risk','status-power-caution':'caution','status-power-unknown':'unknown'});
   function closedToken(table, value) {
@@ -91,14 +138,10 @@
     evidence.className = 'install-raw-evidence'; evidence.setAttribute('lang', 'en'); evidence.textContent = String(text);
     node.appendChild(evidence);
   }
-  function renderPresentedEvidence(node, envelope, compatibility, labelKey, labelFallback) {
+  function renderPresentedEvidence(node, envelope, compatibility) {
     if (!node) return;
     var exact = String(compatibility == null ? '' : compatibility), value = presentation(envelope, exact);
     node.removeAttribute('lang'); node.textContent = '';
-    if (labelKey) {
-      var label = document.createElement('span'); label.textContent = t(labelKey, labelFallback); node.appendChild(label);
-      node.appendChild(document.createTextNode(' '));
-    }
     if (value.fallback) appendEnglishEvidence(node, exact, '');
     else {
       var controlled = document.createElement('span'); controlled.textContent = value.text; node.appendChild(controlled);
@@ -109,7 +152,13 @@
     if (!node) return;
     node.removeAttribute('lang'); node.textContent = '';
     var controlled = document.createElement('span'); controlled.textContent = t(key, fallback); node.appendChild(controlled);
-    appendEnglishEvidence(node, String(diagnostic == null || diagnostic === '' ? 'request failed' : diagnostic), ' ');
+    appendEnglishEvidence(node, diagnostic, ' ');
+  }
+  function show(node, text) { if (node) { node.removeAttribute('lang'); node.textContent = text; } }
+  // One refusal from its table entry; an unknown code follows the general sentence as evidence.
+  function renderRefusal(node, table, code, general, detail) {
+    var known = own.call(table, code) ? table[code] : null;
+    if (known) renderFailure(node, known[0], known[1], detail); else renderFailure(node, general[0], general[1], detail || code);
   }
   function installCardHref(fragment) {
     var params = new URLSearchParams(location.search), supported = (window.HaI18n && window.HaI18n.locales) || [];
@@ -202,7 +251,11 @@
     if (typeof body === 'string') return { message: body.trim() };
     return body && typeof body === 'object' ? body : {};
   }
-  function api(op, args) { return transport.request(op, args).then(replyBody); }
+  // The sidebar reports a request the panel never answered as failed with no result.
+  function lost(reply) { return reply.outcome === 'failed' && reply.result == null; }
+  function api(op, args) {
+    return transport.request(op, args).then(function (reply) { if (lost(reply)) throw new Error('no answer'); return replyBody(reply); });
+  }
 
   // Follows install/status through the install family until the operation finishes; gives up when the
   // panel stays unreachable for lostAfterMs.
@@ -252,8 +305,9 @@
     var versionArgs = { name: name };
     if (channelSelect) versionArgs.channel = chan;
     return api('install.versions', versionArgs).then(function (d) {
-        var vs = (d && d.versions) || [];
-        if (!vs.length) { placeholder(vsel, t('install.progress.no_versions', 'no versions found')); verChanged(name); markVersionGeometryValid(); return true; }
+        var vs = d.versions;
+        if (!Array.isArray(vs)) throw new Error('no version list');
+        if (!vs.length) { placeholder(vsel, t('install.progress.no_versions', 'no versions found'), t('install.progress.no_versions_reason', 'The panel got no Home Assistant Companion versions from GitHub. Check that the panel can reach the internet, then reload this page. If it is online, try again later.')); verChanged(name); markVersionGeometryValid(); return true; }
         vsel.innerHTML = '';
         var firstInstallable = -1, installedIndex = -1;
         vs.forEach(function (v, i) {
@@ -276,14 +330,14 @@
         verChanged(name);
         markVersionGeometryValid();
         return true;
-      }).catch(function () { installCardMemoryReady = false; placeholder(vsel, t('install.progress.check_failed', 'check failed')); verChanged(name);
+      }).catch(function () { installCardMemoryReady = false; placeholder(vsel, t('install.progress.check_failed', 'check failed'), t('install.shared.list_failed', 'This page could not get this list from the panel. Reload this page to try again.')); verChanged(name);
         if (window.CardSizeMemory) window.CardSizeMemory.invalidate('install-cards');return false; });
   };
 
   // The menu shows a status line as its only, valueless option while it has no releases to offer.
-  function placeholder(vsel, text) {
+  function placeholder(vsel, text, reason) {
     vsel.textContent = '';
-    var o = document.createElement('option'); o.value = ''; o.textContent = text; vsel.appendChild(o);
+    var o = document.createElement('option'); o.value = ''; o.textContent = text; o.setAttribute('data-reason', reason || ''); vsel.appendChild(o);
   }
 
   function selectedVersion(r) {
@@ -299,7 +353,7 @@
     var url = o ? o.getAttribute('data-notes') : '', installable = o && o.getAttribute('data-installable') === '1';
     var older = btn && installable && o.hasAttribute('data-older'); // the panel refuses to install an older version
     if (why) {
-      why.textContent = older ? t('install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Nothing was changed. Choose a newer version.') : o ? o.getAttribute('data-reason') : '';
+      why.textContent = older ? t('install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Choose a newer version.') : (r.querySelector('.cvsel').selectedOptions[0] || o || { getAttribute: function () { return ''; } }).getAttribute('data-reason') || '';
       why.hidden = !why.textContent;
     }
     setSafeLink(notes, url, 'visibility', 'visible', 'hidden');
@@ -335,8 +389,11 @@
     if (extra.action) fields.action = extra.action;
     if (extra.version) fields.version = extra.version;
     api('install.component', fields).then(function (d) {
-        if (d.status === 'busy') { msg(t('install.progress.busy', 'Another install is already running — try again shortly.')); if (btn) btn.disabled = false; return; }
-        if (d.status !== 'started') { var status = d.status || 'error'; msg(t('install.progress.could_not_start', 'Could not start: {status}', { status: closedToken(COMPONENT_STATUS, status) })); if (btn) btn.disabled = false; return; }
+        if (d.status === 'busy') { msg(t('install.progress.operation_busy', 'Another operation is running — try again shortly.')); if (btn) btn.disabled = false; return; }
+        if (d.status !== 'started') {
+          renderRefusal(document.getElementById('comp-msg'), d.error === 'rest_api_off' ? { rest_api_off: REST_API_OFF } : COMPONENT_REFUSED, d.error || d.status, ['install.progress.start_failed', 'This page could not confirm that the install started. Wait a minute, reload this page and check the installed version. If it has not changed, try again.']);
+          scheduleInstallColumnAlignment(); if (btn) btn.disabled = false; return;
+        }
         pollInstall(btn);
       }).catch(function () { msg(t('install.progress.start_failed', 'This page could not confirm that the install started. Wait a minute, reload this page and check the installed version. If it has not changed, try again.')); if (btn) btn.disabled = false; });
   }
@@ -397,7 +454,14 @@
   window.apkAllow = function (cb) {
     var ui = document.getElementById('apk-ui'); if (ui) ui.style.display = cb.checked ? '' : 'none';
     scheduleInstallColumnAlignment();
-    transport.request('install.apk.allow', { on: cb.checked ? '1' : '0' }).catch(function () {});
+    transport.request('install.apk.allow', { on: cb.checked ? '1' : '0' }).then(function (reply) {
+      if (reply.outcome !== 'applied') throw reply;
+    }).catch(function (reply) {
+      // Show what the panel still has, not what was asked for.
+      cb.checked = !cb.checked; if (ui) ui.style.display = cb.checked ? '' : 'none';
+      renderRefusal(document.getElementById('apk-msg'), { rest_api_off: REST_API_OFF }, replyBody(reply || {}).error, ['install.backup.dynamic.form_failed', 'The panel could not complete this change. Reload this page to see the current state.']);
+      scheduleInstallColumnAlignment();
+    });
   };
 
   // One counter across BOTH APK sources. Whichever the operator acted on last owns the preview, so a
@@ -406,53 +470,25 @@
   var apkPreviewGeneration = 0;
   var apkFetchRequest = null;
 
-  // Server refusal codes in the operator's words. An administrator doing this from a phone, away from
-  // the panel, cannot inspect logs — the difference between "too big", "stalled" and "unreachable" is
-  // the difference between knowing what to do next and guessing.
-  var APK_ERRORS = {
-    'disabled': 'APK install is switched off on this panel',
-    'no-root': 'this panel has no root or helper daemon',
-    'panel-confirmation-unavailable': 'This panel cannot show Android’s required confirmation. Check the permission to install unknown apps. Some managed panels cannot show the prompt even with permission.',
-    'invalid-url': 'that is not a valid https:// link',
-    'upload-busy': 'the panel is still busy with another APK — try again shortly',
-    'stopping': 'the panel is shutting down',
-    'upload-staging-failed': 'the panel could not open a staging file',
-    'insufficient-storage': 'not enough free space on the panel',
-    'upload-too-large': 'that file is larger than the panel accepts',
-    'fetch-too-large': 'that file is larger than the panel accepts',
-    'upload-timeout': 'the upload took too long',
-    'fetch-timeout': 'the download stalled or took too long',
-    'fetch-failed': 'the panel could not download that link',
-    'cancelled': 'the download was cancelled',
-    'invalid-request': 'the panel rejected this request identifier',
-    'not-an-apk': 'that file is not a readable APK',
-    'webview-provider-unknown': 'could not verify the panel’s installed WebView provider',
-    'webview-different-provider': 'that WebView APK does not match this panel’s allowed installed WebView provider',
-    'webview-play-managed': 'this panel’s WebView is managed by Google Play and cannot be replaced here',
-    'webview-installer-unknown': 'could not verify whether Google Play manages this panel’s WebView',
-    'webview-signer-mismatch': 'that WebView APK’s signature does not match the installed WebView provider',
-    'webview-unsupported-sdk': 'that WebView APK is outside this panel’s Android SDK or Chromium version limit',
-    'webview-unsupported-abi': 'that WebView APK does not include all native architectures required by this panel',
-    'webview-version-unknown': 'could not verify the WebView APK or installed WebView version',
-    'webview-downgrade': 'installing the same or an older System WebView version is not permitted'
-  };
-  function apkErrorText(code) {
-    var fallback = APK_ERRORS[code] || code || 'error', key = APK_STATUS[code];
-    if (code === 'panel-confirmation-unavailable') return t(key, fallback);
-    return key && localized(key) ? t(key, fallback) : fallback;
-  }
-
   // Render the inspected identity + the Confirm-install button. Shared by both APK
   // sources so a fetched APK gets exactly the review an uploaded one does, from the same token.
   // Cancel sits beside Install because the identity shown here is the moment the operator learns they
   // picked the wrong file — the original report navigated Back here, and Back abandons the staged
   // file without releasing it.
-  function renderApkPreview(prev, d, failedLabel) {
+  var UPLOAD_UNCONFIRMED = ['install.apk.dynamic.upload_failed_sentence', 'The panel did not confirm this upload. Nothing was installed. Check that the panel is connected and has free space, then choose the APK again.'];
+  var FETCH_UNCONFIRMED = ['install.apk.dynamic.download_failed_sentence', 'The panel did not confirm this download. Nothing was installed. Check that the panel is on and connected, then press Fetch and inspect again.'];
+  function renderApkProblem(prev, code, general) {
+    if (!prev) return;
+    prev.innerHTML = '<p class="note"></p>';
+    // Several checks share one sentence here; the code after it tells support which one refused.
+    renderRefusal(prev.firstChild, APK_REFUSED, code, general, /^webview-(different|signer|unsupported|version)/.test(code) ? code : '');
+    scheduleInstallColumnAlignment();
+  }
+  function renderApkPreview(prev, d, general) {
     if (!prev) return;
     if (!d.ok) {
-      if (d.error === 'upload-busy') { renderApkBusyRecovery(prev, failedLabel); return; }
-      prev.innerHTML = '<p class="note">' + failedLabel + ': ' + esc(apkErrorText(d.error)) + '</p>';
-      scheduleInstallColumnAlignment();
+      renderApkProblem(prev, d.error, general);
+      if (d.error === 'upload-busy') offerPendingDiscard(prev);
       return;
     }
     prev.innerHTML = '<table class="dt"><tr><th>' + esc(t('install.apk.dynamic.package', 'Package')) + '</th><td>' + esc(d.package) + '</td></tr>' +
@@ -469,9 +505,7 @@
   // "upload-busy" can mean two different situations needing different actions: a transfer is still
   // arriving (wait), or an inspected upload is holding the slot (discard it). Ask the panel which,
   // and only offer "Discard pending upload" when there is actually something to discard.
-  function renderApkBusyRecovery(prev, failedLabel) {
-    prev.innerHTML = '<p class="note">' + failedLabel + ': ' + esc(apkErrorText('upload-busy')) + '</p>';
-    scheduleInstallColumnAlignment();
+  function offerPendingDiscard(prev) {
     var mine = apkPreviewGeneration;
     // A failed probe deliberately changes nothing: the busy text is already painted, and inventing a
     // discard offer without knowing something is staged is the dishonesty this probe exists to avoid.
@@ -493,20 +527,24 @@
     scheduleInstallColumnAlignment();
   }
 
+  function apkNote(prev, text) { prev.innerHTML = '<p class="note">' + esc(text) + '</p>'; scheduleInstallColumnAlignment(); }
+
   // After a page load the browser holds no preview token, but the panel may still be holding an
   // inspected upload from before the reload. Probe and surface it rather than letting the operator
   // rediscover it as an error.
-  function apkProbePending() {
+  // After a refused discard ([discarding]) the answer replaces the progress line, whatever it is.
+  function apkProbePending(discarding) {
     var prev = document.getElementById('apk-preview');
     if (!prev) return;
     var mine = apkPreviewGeneration;
-    // Fail-quiet on purpose: this is a page-load enhancement, and a probe error must not paint a
+    // On page load, fail quiet: this is an enhancement, and a probe error must not paint a
     // recovery card the panel never confirmed. A real pending entry resurfaces on the next action
     // as upload-busy, which re-probes.
     api('install.apk.pending').then(function (d) {
-      if (mine !== apkPreviewGeneration || !d.pending) return;
-      renderApkPendingRecovery(prev, d);
-    }).catch(function () {});
+      if (mine !== apkPreviewGeneration) return;
+      if (d.pending) renderApkPendingRecovery(prev, d);
+      else if (discarding) apkNote(prev, d.pending === false ? t('install.apk.dynamic.none_pending', 'The panel is no longer holding an APK, so there was nothing to discard.') : t('install.apk.dynamic.discard_failed', 'The panel did not answer, so it may still be holding this APK. Try again in a moment.'));
+    }).catch(function () { if (discarding && mine === apkPreviewGeneration) apkNote(prev, t('install.apk.dynamic.discard_failed', 'The panel did not answer, so it may still be holding this APK. Try again in a moment.')); });
   }
 
   // Upload the chosen APK (raw body), then render its parsed identity + a Confirm-install button.
@@ -516,14 +554,15 @@
     apkMsg('');
     var mine = ++apkPreviewGeneration;
     apkFetchRequest = null;
+    input.value = ''; // so choosing the same file again starts a new upload
     if (prev) { prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.uploading', 'Uploading + inspecting {filename}…', { filename: f.name })) + '</p>'; scheduleInstallColumnAlignment(); }
     api('install.apk', { blob: f }).then(function (d) {
         if (mine !== apkPreviewGeneration) return;
-        renderApkPreview(prev, d, t('install.apk.dynamic.upload_failed', 'Upload failed'));
-      }).catch(function () {
+        renderApkPreview(prev, d, UPLOAD_UNCONFIRMED);
+      }).catch(function (error) {
         if (mine !== apkPreviewGeneration) return;
-        if (prev) prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.upload_failed_sentence', 'Upload failed.')) + '</p>';
-        scheduleInstallColumnAlignment();
+        // The panel can refuse the file before it is sent; that answer comes with the error.
+        renderApkProblem(prev, replyBody((error && error.reply) || {}).error, UPLOAD_UNCONFIRMED);
       });
   };
 
@@ -560,15 +599,12 @@
         if (prev) { prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.download_cancelled', 'Download cancelled — the panel stopped it.')) + '</p>'; scheduleInstallColumnAlignment(); }
         return;
       }
-      renderApkPreview(prev, d, t('install.apk.dynamic.download_failed', 'Download failed'));
+      renderApkPreview(prev, d, FETCH_UNCONFIRMED);
     }).catch(function () {
       if (mine !== apkPreviewGeneration) return;
       apkMsg('');
       apkFetchRequest = null;
-      if (prev) {
-        prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.download_failed_sentence', 'Download failed.')) + '</p>';
-        scheduleInstallColumnAlignment();
-      }
+      renderApkProblem(prev, '', FETCH_UNCONFIRMED);
     });
   };
 
@@ -611,13 +647,18 @@
         }
         return;
       }
+      if (d.error !== 'different-pending') {
+        btn.disabled = false;
+        renderRefusal(document.getElementById('apk-msg'), { rest_api_off: REST_API_OFF }, d.error, ['install.apk.dynamic.discard_failed', 'The panel did not answer, so it may still be holding this APK. Try again in a moment.']);
+        scheduleInstallColumnAlignment(); return;
+      }
       // Refused: this view is stale — a newer upload owns the slot. Say so, then repaint from the
       // panel's truth instead of leaving a card that lies.
       if (prev) {
         prev.innerHTML = '<p class="note">' + esc(t('install.apk.dynamic.pending_changed', 'The pending upload changed — checking what the panel is holding…')) + '</p>';
         scheduleInstallColumnAlignment();
       }
-      apkProbePending();
+      apkProbePending(true);
     }).catch(function () {
       btn.disabled = false;
       if (mine !== apkPreviewGeneration) return;
@@ -630,17 +671,20 @@
     api('install.apk.commit', { token: btn.getAttribute('data-token') || '' }).then(function (d) {
       if (d.status === 'busy') { apkMsg(t('install.apk.dynamic.install_busy', 'The panel is busy with another job, such as an install, uninstall, backup or restore. This APK has not been installed yet. Try again in a minute.')); btn.disabled = false; return; }
       if (d.status === 'stale-or-missing') { apkMsg(t('install.apk.dynamic.stale', 'The panel is no longer holding this APK, so it cannot be installed from here. Choose the file or fetch the link again.')); btn.disabled = false; return; }
-      if (d.status !== 'started') { var status = d.status || 'error'; apkMsg(t('install.progress.could_not_start', 'Could not start: {status}', { status: apkErrorText(status) })); btn.disabled = false; return; }
+      if (d.status !== 'started') {
+        renderRefusal(document.getElementById('apk-msg'), APK_REFUSED, d.error || d.status, ['install.apk.dynamic.start_failed', 'The panel did not confirm that this install started. Check on the panel whether the app was installed. If it was not, press Install again.']);
+        scheduleInstallColumnAlignment(); btn.disabled = false; return;
+      }
       var prev = document.getElementById('apk-preview');
       if (prev) prev.querySelectorAll('button').forEach(function (action) { action.disabled = true; });
       pollApk();
-    }).catch(function () { apkMsg(t('install.apk.dynamic.start_failed', 'Failed to start.')); btn.disabled = false; });
+    }).catch(function () { apkMsg(t('install.apk.dynamic.start_failed', 'The panel did not confirm that this install started. Check on the panel whether the app was installed. If it was not, press Install again.')); btn.disabled = false; });
   };
 
   function pollApk() {
     watchInstall(function (d) { apkMsg(presentation(d.presentation, t('install.apk.dynamic.installing', 'Installing…')).text); }, function (d) {
       var node = document.getElementById('apk-msg');
-      if (node) { renderPresentedEvidence(node, d.presentation, d.message || 'done', 'install.apk.dynamic.result_label', 'Result:'); scheduleInstallColumnAlignment(); }
+      if (node) { renderPresentedEvidence(node, d.presentation, d.message || 'done'); scheduleInstallColumnAlignment(); }
     }, function () { apkMsg(t('install.apk.dynamic.lost_contact', 'This page lost contact with the panel, so it is not known whether the app was installed. Reload this page, then check for the app on the panel before you try again.')); }, 50000);
   }
 
@@ -650,11 +694,15 @@
   function loadPackages() {
     var sel = document.getElementById('uninst-pkg'); if (!sel) return Promise.resolve();
     return api('packages').then(function (d) {
-      var ps = (d && d.packages) || [];
+      var ps = d.packages;
+      if (!Array.isArray(ps)) throw new Error('no app list');
       if (!ps.length) { sel.textContent = ''; var none = document.createElement('option'); none.value = ''; none.textContent = t('install.uninstall.dynamic.none', 'no removable apps'); sel.appendChild(none); return true; }
       sel.innerHTML = ps.map(function (p) { return '<option value="' + esc(p.pkg) + '">' + esc(p.label) + ' (' + esc(p.pkg) + ')</option>'; }).join('');
       return true;
-    }).catch(function () { sel.textContent = ''; var failed = document.createElement('option'); failed.value = ''; failed.textContent = t('install.uninstall.dynamic.load_failed', 'load failed'); sel.appendChild(failed); return false; });
+    }).catch(function () { sel.textContent = ''; var failed = document.createElement('option'); failed.value = ''; failed.textContent = t('install.uninstall.dynamic.load_failed', 'load failed'); sel.appendChild(failed);
+      // Keep the result of an uninstall that has just finished.
+      var note = document.getElementById('uninst-msg'); if (note && !note.textContent) note.textContent = t('install.shared.list_failed', 'This page could not get this list from the panel. Reload this page to try again.');
+      return false; });
   }
   window.doUninstall = function (btn) {
     var sel = document.getElementById('uninst-pkg'), msg = document.getElementById('uninst-msg');
@@ -662,10 +710,9 @@
     if (!confirm(t('install.uninstall.dynamic.confirm', 'Uninstall {package}? This removes the app and its data.', { package: pkg }))) return;
     btn.disabled = true; if (msg) msg.textContent = t('install.uninstall.dynamic.working', 'Uninstalling {package}…', { package: pkg });
     api('uninstall', { pkg: pkg }).then(function (d) {
-        if (msg) {
-          var compatibility = d.ok ? ('Uninstalled ' + pkg) : ('Failed: ' + (d.result || d.error || 'error'));
-          renderPresentedEvidence(msg, d.presentation, compatibility);
-        }
+        if (d.ok) renderPresentedEvidence(msg, { code: 'package-uninstalled', params: { package: pkg } }, 'Uninstalled ' + pkg);
+        else if (d.error === 'busy') show(msg, t('install.progress.operation_busy', 'Another operation is running — try again shortly.'));
+        else renderRefusal(msg, { rest_api_off: REST_API_OFF, 'no-root': ['install.uninstall.root_unavailable', 'Panel Assistant cannot uninstall apps on this panel. You may be able to remove an app in Android settings on the panel itself.'] }, d.error, ['install.uninstall.dynamic.request_failed', 'The panel did not confirm that the app was removed. Reload this page. If the app is still in the list, try again.'], d.result);
         btn.disabled = false; if (d.ok) loadPackages();
       }).catch(function () { if (msg) msg.textContent = t('install.uninstall.dynamic.request_failed', 'The panel did not confirm that the app was removed. Reload this page. If the app is still in the list, try again.'); btn.disabled = false; });
   };
@@ -719,6 +766,25 @@
     restorePassphrase.addEventListener('change', passphraseChanged);
   }
 
+  // A backup or settings download that did not arrive. [body] is the panel's refusal; without one it did not answer.
+  function renderDownloadFailure(node, body) {
+    if (!node) return;
+    if (!body) show(node, t('install.backup.dynamic.download_no_answer', 'The file did not reach this page. Check that the panel is switched on and connected, then try again.'));
+    else if (body.error === 'busy') show(node, t('install.progress.operation_busy', 'Another operation is running — try again shortly.'));
+    else if (body.error === 'rest_api_off') show(node, t(REST_API_OFF[0], REST_API_OFF[1]));
+    else if (!presentation(body.presentation, '').fallback) setPresented(node, body.presentation, '');
+    else {
+      var detail = body.message || body.error;
+      renderFailure(node, 'install.backup.dynamic.download_failed', 'No file was downloaded.', detail);
+      if (!detail) node.appendChild(document.createTextNode(' ' + t('install.backup.dynamic.request_failed', 'The panel did not give a reason. Try again.')));
+    }
+    scheduleInstallColumnAlignment();
+  }
+  function downloadedBlob(reply) {
+    if (reply.outcome === 'applied' && reply.result instanceof Blob) return reply.result;
+    throw lost(reply) ? new Error('no answer') : { refusal: replyBody(reply) };
+  }
+
   window.doBackup = function (btn) {
     var pw = (document.getElementById('bk-pw') || {}).value || '';
     var plain = !!((document.getElementById('bk-plain') || {}).checked);
@@ -729,14 +795,7 @@
     }
     btn.disabled = true; bkMsg(pw ? t('install.backup.dynamic.building_encrypted', 'Building encrypted backup…') : t('install.backup.dynamic.building_plain', 'Building unencrypted ZIP…'));
     transport.request('backup', { passphrase: pw, allow_plaintext: plain ? '1' : '0', include_companion: comp && comp.checked ? '1' : '0' })
-      .then(function (r) {
-        var d = replyBody(r);
-        if (r.outcome === 'applied' && r.result instanceof Blob) return r.result;
-        if (r.outcome === 'applied') throw new Error(d.message || d.error || t('install.backup.dynamic.accepted_without_archive', 'Backup was accepted without an archive.'));
-        var failure = new Error(d.message || d.error || t('install.backup.dynamic.request_failed', 'request failed'));
-        failure.presentation = d.presentation;
-        throw failure;
-      }).then(function (b) {
+      .then(downloadedBlob).then(function (b) {
         return downloadName().then(function (panelName) { return { b: b, panelName: panelName }; });
       }).then(function (named) {
         var b = named.b, panelName = named.panelName;
@@ -748,9 +807,7 @@
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
         bkMsg(pw ? t('install.backup.dynamic.downloaded_encrypted', 'Backup downloaded (encrypted) — keep the passphrase.') : t('install.backup.dynamic.downloaded_plain', 'Backup downloaded (unencrypted ZIP).')); btn.disabled = false;
       }).catch(function (e) {
-        if (e && e.presentation) renderPresentedEvidence(document.getElementById('bk-msg'), e.presentation, e.message, 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:');
-        else renderFailure(document.getElementById('bk-msg'), 'install.backup.dynamic.backup_failed_prefix', 'Backup failed:', e && e.message);
-        scheduleInstallColumnAlignment();
+        renderDownloadFailure(document.getElementById('bk-msg'), e && e.refusal);
         btn.disabled = false;
       });
   };
@@ -760,10 +817,9 @@
     if (btn) btn.disabled = true;
     if (out) out.textContent = includeSecrets ? t('install.backup.dynamic.export_requesting_secrets', 'Requesting credential-inclusive export…') : t('install.backup.dynamic.export_building', 'Building configuration export…');
     transport.request('config.export', includeSecrets ? { include_secrets: 1 } : {}).then(function (r) {
-      var d = replyBody(r);
-      if (r.outcome !== 'applied') throw new Error(d.message || d.error || (r.code || r.outcome));
-      if (r.result instanceof Blob) return r.result;
-      if (!r.result || typeof r.result !== 'object' || !Object.keys(r.result).length) throw new Error(t('install.backup.dynamic.export_accepted_without_download', 'Export was accepted without a download.'));
+      // The panel's page loads the export as a file, a page opened directly as the settings themselves.
+      if (r.outcome !== 'applied' || r.result instanceof Blob) return downloadedBlob(r);
+      if (!r.result || typeof r.result !== 'object' || !Object.keys(r.result).length) throw { refusal: {} };
       return new Blob([JSON.stringify(r.result, null, 2)], { type: 'application/json' });
     }).then(function (blob) {
       return downloadName().then(function (panelName) { return { blob: blob, panelName: panelName }; });
@@ -776,10 +832,18 @@
       if (out) out.textContent = includeSecrets ? t('install.backup.dynamic.export_downloaded_secrets', 'Configuration export downloaded with stored credentials.') : t('install.backup.dynamic.export_downloaded', 'Configuration export downloaded.');
       if (btn) btn.disabled = false;
     }).catch(function (error) {
-      renderFailure(out, 'install.backup.dynamic.export_failed_prefix', 'Export failed:', error && error.message);
+      renderDownloadFailure(out, error && error.refusal);
       if (btn) btn.disabled = false;
     });
   };
+
+  function renderRestoreRefusal(node, d, general) {
+    if (!node) return;
+    if (d.status === 'busy') show(node, t('install.progress.operation_busy', 'Another operation is running — try again shortly.'));
+    else if (d.presentation) setPresented(node, d.presentation, d.error);
+    else renderRefusal(node, RESTORE_REFUSED, d.error, general);
+    scheduleInstallColumnAlignment();
+  }
 
   // Pick a bundle → preview (dry run, non-destructive) → offer a Confirm restore. Passphrase only needed
   // for an encrypted bundle (the server says so if it is one and the field is blank).
@@ -792,7 +856,11 @@
     if (prev) { prev.innerHTML = '<p class="note">' + esc(t('install.backup.dynamic.restore_reading', 'Reading preview…')) + '</p>'; scheduleInstallColumnAlignment(); }
     api('restore', { dry_run: 1, passphrase: selection.passphrase, blob: selection.file }).then(function (d) {
         if (rsSelection !== selection || !prev) return;
-        if (!d.ok) { var refusedFallback = d.error || t('install.backup.dynamic.restore_unreadable', 'could not read bundle'); prev.textContent = ''; var refusedNode = document.createElement('p'); refusedNode.className = 'note'; setPresented(refusedNode, d.presentation, refusedFallback); prev.appendChild(refusedNode); scheduleInstallColumnAlignment(); return; }
+        if (!d.ok) {
+          input.value = ''; // so the same file can be chosen again
+          prev.innerHTML = '<p class="note"></p>';
+          renderRestoreRefusal(prev.firstChild, d, ['install.backup.dynamic.restore_unreadable', 'The panel could not check this backup. Nothing was changed. Choose the file again to retry.']); return;
+        }
         var comp = d.companion_files ? window.HaI18n.plural('install.backup.preview_files', d.companion_files, '{package} ({count} file)', '{package} ({count} files)', { package: d.companion_pkg, count: String(d.companion_files) }) : t('install.backup.dynamic.preview_none', 'none');
         prev.innerHTML = '<table class="dt"><tr><th>' + esc(t('install.backup.dynamic.preview_panel', 'Panel')) + '</th><td>' + esc(d.panel_id) + '</td></tr>' +
           '<tr><th>' + esc(t('install.backup.dynamic.preview_config_keys', 'Config keys')) + '</th><td>' + esc(d.config_keys) + '</td></tr>' +
@@ -806,6 +874,7 @@
         scheduleInstallColumnAlignment();
       }).catch(function () {
         if (rsSelection !== selection) return;
+        input.value = '';
         if (prev) prev.innerHTML = '<p class="note">' + esc(t('install.backup.dynamic.preview_failed', 'This file could not be checked with the panel. Nothing was changed. Check that the panel is switched on and connected, then choose the file again.')) + '</p>';
         scheduleInstallColumnAlignment();
       });
@@ -820,8 +889,7 @@
     if (!confirm(t('install.backup.dynamic.restore_confirm', 'Restore overwrites this panel\'s config and, if included in the backup, Home Assistant Companion data. Continue?'))) return;
     btn.disabled = true; bkMsg(t('install.backup.dynamic.restoring', 'Restoring…'));
     api('restore', { passphrase: selection.passphrase, blob: selection.file }).then(function (d) {
-        if (d.status === 'busy') { bkMsg(t('install.progress.operation_busy', 'Another operation is running — try again shortly.')); btn.disabled = false; return; }
-        if (d.status !== 'started') { setPresented(document.getElementById('bk-msg'), d.presentation, t('install.progress.could_not_start', 'Could not start: {status}', { status: closedToken(COMPONENT_STATUS, d.status || 'error') })); scheduleInstallColumnAlignment(); btn.disabled = false; return; }
+        if (d.status !== 'started') { renderRestoreRefusal(document.getElementById('bk-msg'), d, ['install.backup.dynamic.restore_start_failed', 'This page could not confirm that the restore started, so it may be running. Wait a few minutes, then reload this page and check your settings before you restore again.']); btn.disabled = false; return; }
         pollRestore();
       }).catch(function () { bkMsg(t('install.backup.dynamic.restore_start_failed', 'This page could not confirm that the restore started, so it may be running. Wait a few minutes, then reload this page and check your settings before you restore again.')); btn.disabled = false; });
   };
@@ -835,10 +903,10 @@
   // the config fingerprint into apply so another writer cannot invalidate the reviewed changes.
   window.configImport = function (input) {
     var file = input.files && input.files[0]; if (!file) return;
-    var out = document.getElementById('cfg-import-result');
+    var out = document.getElementById('cfg-import-result'), sent = false;
     file.text().then(function (bodyText) {
       return transport.request('config.import', { dry_run: 1, body: bodyText })
-        .then(function (r) { var body = replyBody(r); if (r.outcome !== 'applied') throw (body.status || r.code || r.outcome); return body; })
+        .then(function (r) { if (r.outcome !== 'applied') throw { reply: r }; return replyBody(r); })
         .then(function (dry) {
           var changes = dry.changes || [];
           var summary = changes.length ? changes.map(function (c) {
@@ -849,15 +917,12 @@
             if (out) out.textContent = t('install.backup.dynamic.import_cancelled', 'Import cancelled.');
             return;
           }
+          sent = true;
           return transport.request('config.import', { expected_cfg: dry.expected_cfg || '', body: bodyText })
-            .then(function (r) { return { ok: r.outcome === 'applied', code: r.code || r.outcome, body: replyBody(r) }; })
-            .then(function (response) {
-              if (response.code === 'not_commandable') {
-                if (out) out.textContent = t('install.backup.dynamic.import_changed', 'Import not applied: panel settings changed after the preview. Preview the file again.');
-                return;
-              }
-              if (!response.ok) throw (response.body.status || response.code);
-              var res = response.body;
+            .then(function (r) {
+              if (r.outcome !== 'applied') throw { reply: r };
+              // Leave the list of settings that were not applied on screen.
+              var res = replyBody(r), partial = res.status === 'partial';
               if (out) {
                 out.textContent = '';
                 var controlled = document.createElement('span');
@@ -868,13 +933,20 @@
                 if ((res.warnings || []).length) evidenceParts.push('warnings:\n  ' + res.warnings.join('\n  '));
                 if ((res.errors || []).length) evidenceParts.push('errors:\n  ' + res.errors.join('\n  '));
                 if (evidenceParts.length) { out.appendChild(document.createTextNode('\n')); var evidence = document.createElement('span'); evidence.className = 'install-raw-evidence'; evidence.setAttribute('lang', 'en'); evidence.textContent = evidenceParts.join('\n'); out.appendChild(evidence); }
-                out.appendChild(document.createTextNode('\n' + t('install.backup.dynamic.import_reloading', 'Reloading to show the imported settings…')));
+                out.appendChild(document.createTextNode('\n' + (partial
+                  ? t('install.backup.dynamic.import_partial_next', 'Some settings were not applied or are still waiting; see the details above. Check your settings in Configure.')
+                  : t('install.backup.dynamic.import_reloading', 'Reloading to show the imported settings…'))));
               }
-              setTimeout(function () { location.reload(); }, 1800);
+              if (!partial) setTimeout(function () { location.reload(); }, 1800);
             });
         });
     }).catch(function (e) {
-      renderFailure(out, 'install.backup.dynamic.import_failed_prefix', 'Import failed:', String(e == null ? 'request failed' : e));
+      var d = replyBody((e && e.reply) || {});
+      if (d.error === 'rest_api_off') { show(out, t(REST_API_OFF[0], REST_API_OFF[1])); return; }
+      renderRefusal(out, IMPORT_REFUSED, d.status, sent
+        ? ['install.backup.dynamic.import_unconfirmed', 'This page could not confirm the import, so some settings may have changed. Reload this page and check them before you import again.']
+        : ['install.backup.dynamic.preview_failed', 'This file could not be checked with the panel. Nothing was changed. Check that the panel is switched on and connected, then choose the file again.'],
+        (d.errors || []).map(function (line) { return '\n' + line; }).join('') || d.message);
     });
     input.value = '';
   };
@@ -904,7 +976,7 @@
     transport.request(path, fields).then(function (response) {
       var result = replyBody(response);
       if (response.outcome !== 'applied' || result.ok !== true) {
-        throw new Error(result.message || result.error || (response.code || response.outcome));
+        throw lost(response) ? new Error('') : { answer: result, message: result.message || result.error || response.code || response.outcome };
       }
       return result;
     }).then(function (result) {
@@ -913,7 +985,11 @@
       var target = installCardHref(path === tame ? '#cfg-tame' : '#cfg-display');
       setTimeout(function () { location.href = target; }, path === tame ? 1800 : 900);
     }).catch(function (error) {
-      renderFailure(note, 'install.backup.dynamic.form_failed', 'Could not apply this change.', error && error.message ? error.message : error);
+      var answer = error && error.answer, detail = error && error.message;
+      if (answer && answer.error === 'rest_api_off') show(note, t(REST_API_OFF[0], REST_API_OFF[1]));
+      else if (answer && typeof answer.reason === 'string') show(note, answer.reason); // already in the page's language
+      else if (answer) renderFailure(note, 'install.backup.dynamic.form_failed', 'The panel could not complete this change. Reload this page to see the current state.', detail);
+      else renderFailure(note, 'install.backup.dynamic.form_unconfirmed', 'The panel did not answer, so this change may or may not have been made. Reload this page to check before you try again.', detail);
       if (submitter && submitter.id === 'tame-package-submit' && typeof updateTamePackageSubmit === 'function') {
         updateTamePackageSubmit();
       } else if (submitter) submitter.disabled = false;
@@ -955,7 +1031,9 @@
     if (join.outcome === 'joined' && typeof join.network === 'string') outcome += ' (' + join.network + ')';
     parts.push(outcome);
     // What the radio itself did during the search, from the gateway's own output.
-    if (typeof join.radio === 'string' && Object.prototype.hasOwnProperty.call(RADIO_JOIN_RADIO, join.radio)) {
+    // Its advice to start again is wrong after a join that worked, and a repeat after not_received.
+    var radioSays = join.outcome !== 'joined' && join.outcome !== 'cancelled' && !(join.outcome === 'not_received' && join.radio === 'not_captured');
+    if (radioSays && typeof join.radio === 'string' && Object.prototype.hasOwnProperty.call(RADIO_JOIN_RADIO, join.radio)) {
       parts.push(closedToken(RADIO_JOIN_RADIO, join.radio));
     }
     cell.textContent = parts.join(' · ');

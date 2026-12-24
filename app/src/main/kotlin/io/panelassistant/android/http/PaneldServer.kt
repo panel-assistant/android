@@ -406,6 +406,7 @@ class PaneldServer internal constructor(
                 restApiProof = restApiProof,
                 directPeer = directPeer,
                 goneCounts = goneCounts,
+                requestStrings = ::requestStrings,
             ) {
                 haCertificateRecoveryRoute(restApiProof, directPeer, config::restApiAuthorization, ::applyManagedSettings)
                 serveOperations(manageTable)

@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.RestApiAuthorization
+import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
 import io.panelassistant.android.util.isLoopbackPeer
@@ -37,6 +38,8 @@ internal fun Application.paneldRoot(
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
+    /** The language of the page a browser gets when it opens the panel by a name the panel does not accept. */
+    requestStrings: ((ApplicationCall) -> AppStrings)? = null,
     routes: Route.() -> Unit,
 ) {
     intercept(ApplicationCallPipeline.Plugins) {
@@ -72,7 +75,9 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         if (!OriginGuard.hostAllowed(call.request.headers["Host"], allowedHosts())) {
-            call.respondText("host not allowed\n", status = HttpStatusCode.Forbidden)
+            val strings = requestStrings?.takeIf { call.request.httpMethod == HttpMethod.Get && installFormWantsHtml(call.request.headers["Accept"]) }
+            if (strings == null) call.respondText("host not allowed\n", status = HttpStatusCode.Forbidden)
+            else respondInstallFormError(call, strings(call), "shell.host_not_allowed", "host not allowed", HttpStatusCode.Forbidden)
             return@intercept finish()
         }
         // Past the guards, a retired path, or the entity editor while the server manages it, is gone.

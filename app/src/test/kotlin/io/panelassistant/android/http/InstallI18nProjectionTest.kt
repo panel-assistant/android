@@ -19,7 +19,7 @@ class InstallI18nProjectionTest {
         val strings = payload.getJSONObject("strings")
         val expected = mapOf(
             "install.radio_state.degraded_unjoined" to "aktiviert, aber keinem Netz beigetreten",
-            "install.config_import_status.wrong_kind_or_schema" to "falscher Pakettyp oder falsches Schema",
+            "install.config_import_status.partial" to "teilweise angewendet",
             "install.restore_outcome.rollback_failed" to "Rollback fehlgeschlagen",
         )
 

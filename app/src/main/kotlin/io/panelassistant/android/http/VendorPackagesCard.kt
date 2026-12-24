@@ -127,11 +127,12 @@ $body
 </dialog>
 <script>function pkgPick(){var d=document.getElementById('pkgdlg');d.showModal();
 document.getElementById('pkgdlgbody').textContent=${Json.str(strings.get("install.shared.loading"))};
-PaneldTransport.request('tame.suggest',${localizedArgs(strings)}).then(function(r){if(r.outcome!=='applied')throw new Error(r.code);document.getElementById('pkgdlgbody').innerHTML=r.result}).catch(function(){document.getElementById('pkgdlgbody').textContent=${Json.str(strings.get("install.tame.dialog.list_failed"))};});}
+PaneldTransport.request('tame.suggest',${localizedArgs(strings)}).then(function(r){if(r.outcome!=='applied'){if(r.result&&r.result.error==='rest_api_off'){document.getElementById('pkgdlgbody').textContent=${Json.str(strings.get("install.shared.rest_api_off"))};return;}throw new Error(r.code);}document.getElementById('pkgdlgbody').innerHTML=r.result}).catch(function(){document.getElementById('pkgdlgbody').textContent=${Json.str(strings.get("install.tame.dialog.list_failed"))};});}
 function updateTamePackageSubmit(){var input=document.getElementById('tame-pkg'),button=document.getElementById('tame-package-submit');if(!input||!button)return;button.disabled=input.disabled||!input.checkValidity();}updateTamePackageSubmit();
 function handBackHome(){var b=document.getElementById('hand-back-home-button'),s=document.getElementById('hand-back-home-status');if(!b||!s)return;b.disabled=true;s.textContent=${Json.str(strings.get("install.shared.loading"))};
 PaneldTransport.request('hand_back_home',${localizedArgs(strings)}).then(function(r){
 if(r.outcome==='applied'&&r.result&&r.result.home_handed_to){s.textContent=${Json.str(strings.get("install.tame.hand_back.done"))};return;}
-b.disabled=false;s.textContent=${Json.str(strings.get("install.tame.hand_back.failed"))};
+var d=r.result||{},why={'rest_api_off':${Json.str(strings.get("install.shared.rest_api_off"))},'no-replacement-home':${Json.str(strings.get("install.tame.hand_back.no_home"))},'original-home-missing':${Json.str(strings.get("install.tame.hand_back.original_missing"))}}[d.error];
+b.disabled=false;s.textContent=why?why.replace('{package}',function(){return String(d.original_home||'').split('/')[0];}):${Json.str(strings.get("install.tame.hand_back.failed"))};
 }).catch(function(){b.disabled=false;s.textContent=${Json.str(strings.get("install.tame.hand_back.failed"))};});}</script></div>"""
 }

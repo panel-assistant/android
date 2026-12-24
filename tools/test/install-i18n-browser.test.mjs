@@ -218,6 +218,15 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.match(shown, / · search ended without joining · the Zigbee radio did not answer the gateway$/);
   });
 
+  browserTest(`Install gives no advice to start again after a Zigbee join that worked (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<table><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table>';
+    const joined = { requested_at_ms: 1797175016000, outcome: 'joined', network: 'home', radio: 'not_captured' };
+    const { page } = await rig(t, { engine, projection, html, radio: { present: true, status: 'ready', state: 'healthy', last_join: joined } });
+    await page.waitForFunction(() => document.getElementById('radio-join-row').style.display === '');
+    assert.match(await page.locator('#radio-join').textContent(), / · joined a network \(home\)$/);
+  });
+
   browserTest(`Install keeps following an open Zigbee join after a failed read (${engine})`, async (t) => {
     const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
     const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
@@ -557,6 +566,7 @@ browserTest('Install warning rows take their severity from warning_severities an
 });
 
 browserTest('Install APK and uninstall results localize their controlled summary while retaining exact legacy evidence', async (t) => {
+  let uninstall = { ok: false, result: '<i>exact uninstall failure</i>' };
   const route = (request, response, url) => {
     if (url.pathname === '/api/v1/packages') {
       response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"packages":[{"pkg":"io.example.app","label":"Example"}]}'); return true;
@@ -570,33 +580,37 @@ browserTest('Install APK and uninstall results localize their controlled summary
     }
     if (url.pathname === '/api/v1/uninstall') {
       response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ ok: false, result: '<i>exact uninstall failure</i>', presentation: { code: 'package-uninstall-failed', params: { package: 'io.example.app' } } })); return true;
+      response.end(JSON.stringify(uninstall)); return true;
     }
     return false;
   };
   const { page } = await rig(t, {
     route,
-    extraStrings: { 'install.apk.dynamic.result_label': 'LOC result:' },
     html: '<div id="apk-msg"></div><div id="apk-preview"><button data-token="token"></button></div><select id="uninst-pkg"><option value="io.example.app">Example</option></select><div id="uninst-msg"></div>',
   });
   await page.evaluate(() => window.apkInstall(document.querySelector('#apk-preview button')));
   await page.waitForFunction(() => document.getElementById('apk-msg').textContent.includes('LOC:managed-install-committed:'));
-  assert.match(await page.locator('#apk-msg').textContent(), /^LOC result: LOC:managed-install-committed:/);
+  assert.match(await page.locator('#apk-msg').textContent(), /^LOC:managed-install-committed:/);
   assert.equal(await page.locator('#apk-msg [lang="en"]').count(), 0, 'non-raw completion must show only the localized controlled result');
   assert.equal(await page.locator('#apk-msg b').count(), 0, 'raw APK evidence must remain inert text');
 
   page.on('dialog', (dialog) => dialog.accept());
   await page.evaluate(() => window.doUninstall(document.createElement('button')));
   await page.waitForFunction(() => document.querySelector('#uninst-msg [lang="en"]'));
-  assert.match(await page.locator('#uninst-msg').textContent(), /^LOC:package-uninstall-failed:/);
-  assert.equal(await page.locator('#uninst-msg [lang="en"]').textContent(), 'Failed: <i>exact uninstall failure</i>');
+  assert.match(await page.locator('#uninst-msg').textContent(), /did not confirm that the app was removed/);
+  assert.equal(await page.locator('#uninst-msg [lang="en"]').textContent(), '<i>exact uninstall failure</i>');
   assert.equal(await page.locator('#uninst-msg i').count(), 0, 'raw uninstall evidence must remain inert text');
+  for (const [answer, expected] of [[{ ok: false, error: 'busy' }, /Another operation is running/], [{ ok: true, result: 'Success' }, /^LOC:package-uninstalled:/]]) {
+    uninstall = answer;
+    await page.evaluate(() => window.doUninstall(document.createElement('button')));
+    await page.waitForFunction((source) => new RegExp(source).test(document.getElementById('uninst-msg').textContent), expected.source);
+  }
 });
 
 browserTest('A helper-only upload without Android confirmation shows the refusal before offering Install', async (t) => {
   // The refusal in whatever language the German catalogue holds for it: a translation, or English until one lands.
   const projection = await realCatalogueProjection('de', ['install.']);
-  const refusal = projection.strings['install.apk.panel_confirmation'];
+  const refusal = projection.strings['install.apk_status.panel_confirmation_unavailable'];
   assert.ok(refusal, 'the catalogue names the confirmation refusal');
   for (const engine of ['Chromium', 'WebKit']) {
     const { page } = await rig(t, {
@@ -636,7 +650,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
         if (url.pathname !== '/api/v1/install/status') return false;
         reads++; response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(statuses[current])); return true;
       },
-      extraStrings: { 'install.apk.dynamic.installing': 'LOC installing', 'install.apk.dynamic.result_label': 'LOC result:' },
+      extraStrings: { 'install.apk.dynamic.installing': 'LOC installing' },
       html: '<div id="apk-msg"></div><div id="apk-preview"><button id="install" data-token="token" onclick="apkInstall(this)">Install</button><button id="discard">Discard</button></div>',
     });
     for (current = 0; current < statuses.length; current++) {
@@ -647,7 +661,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
       const text = await page.locator('#apk-msg').textContent();
       if (current === 0) assert.equal(text, 'Tap Install on the panel to install this APK.', engine + ': pending system confirmation must tell the operator what to do');
       else if (statuses[current].running) assert.equal(text, 'LOC installing', engine + ': invalid or absent running presentation keeps the localized generic fallback');
-      else assert.match(text, /^LOC result: LOC:managed-install-committed:/);
+      else assert.match(text, /^LOC:managed-install-committed:/);
       assert.equal(await page.locator('#apk-msg').getAttribute('lang'), null);
       assert.equal(await page.locator('#apk-msg img').count(), 0);
       assert.equal(await page.evaluate(() => typeof window.__apkOwned), 'undefined');
@@ -700,10 +714,12 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
         const form = page.locator(`form[action="${endpoint}"]`), button = form.locator('button');
         const note = form.locator('.protected-form-result');
         const diagnostic = '<img src=x onerror=window.__formOwned=1> exact failure';
-        for (const [kind, status, body, expected] of [
-          ['network', 0, null, engine === 'WebKit' ? 'Load failed' : 'Failed to fetch'],
-          ['rejected', 500, { message: diagnostic }, diagnostic],
-          ['rest-off', 403, { error: 'rest_api_off' }, 'rest_api_off'],
+        const text = (key) => projection.strings[key];
+        for (const [kind, status, body, sentence, expected] of [
+          ['network', 0, null, text('install.backup.dynamic.form_unconfirmed'), engine === 'WebKit' ? 'Load failed' : 'Failed to fetch'],
+          ['rejected', 500, { message: diagnostic }, text('install.backup.dynamic.form_failed'), diagnostic],
+          ['reason', 500, { error: 'machine text', reason: 'Localized reason.' }, 'Localized reason.', null],
+          ['rest-off', 403, { error: 'rest_api_off' }, text('install.shared.rest_api_off'), null],
         ]) {
           const requests = [];
           let answer;
@@ -723,9 +739,10 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           answer();
           await button.waitFor({ state: 'visible' });
           await page.waitForFunction((action) => !document.querySelector(`form[action="${action}"] button`).disabled, endpoint);
-          assert.equal(await note.locator('[lang="en"]').count(), 1, 'a failure keeps its exact diagnostic separate from localized framing');
-          assert.equal(await note.locator('span').first().textContent(), projection.strings['install.backup.dynamic.form_failed']);
-          assert.equal(await note.locator('[lang="en"]').textContent(), expected);
+          // A failure keeps its exact diagnostic separate from the localized sentence; a known reason stands alone.
+          assert.equal(await note.locator('[lang="en"]').count(), expected === null ? 0 : 1);
+          assert.equal(await (expected === null ? note : note.locator('span').first()).textContent(), sentence);
+          if (expected !== null) assert.equal(await note.locator('[lang="en"]').textContent(), expected);
           assert.equal(await note.getAttribute('lang'), null);
           assert.equal(await note.locator('img').count(), 0);
           assert.equal(await page.evaluate(() => window.__formOwned), undefined);
@@ -756,9 +773,8 @@ browserTest('Install Backup, Export and Import failures localize prefixes and is
   const { page } = await rig(t, {
     route,
     extraStrings: {
-      'install.backup.dynamic.backup_failed_prefix': 'LOC backup failed:',
-      'install.backup.dynamic.export_failed_prefix': 'LOC export failed:',
-      'install.backup.dynamic.import_failed_prefix': 'LOC import failed:',
+      'install.backup.dynamic.download_failed': 'LOC no file:',
+      'install.backup.dynamic.preview_failed': 'LOC import failed:',
     },
     html: '<input id="bk-pw" value="secret"><input id="bk-plain" type="checkbox"><input id="bk-comp" type="checkbox"><div id="bk-msg"></div><div id="cfg-export-result"></div><div id="cfg-import-result"></div><input id="cfg-import" type="file" onchange="configImport(this)">',
   });
@@ -773,8 +789,8 @@ browserTest('Install Backup, Export and Import failures localize prefixes and is
     return { text: node.textContent, raw: node.querySelector('[lang="en"]')?.textContent, images: node.querySelectorAll('img').length };
   }));
   assert.deepEqual(outcomes, [
-    { text: 'LOC backup failed: <img src=x onerror=window.__backupOwned=1>', raw: '<img src=x onerror=window.__backupOwned=1>', images: 0 },
-    { text: 'LOC export failed: <img src=x onerror=window.__exportOwned=1>', raw: '<img src=x onerror=window.__exportOwned=1>', images: 0 },
+    { text: 'LOC no file: <img src=x onerror=window.__backupOwned=1>', raw: '<img src=x onerror=window.__backupOwned=1>', images: 0 },
+    { text: 'LOC no file: <img src=x onerror=window.__exportOwned=1>', raw: '<img src=x onerror=window.__exportOwned=1>', images: 0 },
     { text: 'LOC import failed: <img src=x onerror=window.__importOwned=1>', raw: '<img src=x onerror=window.__importOwned=1>', images: 0 },
   ]);
   assert.deepEqual(await page.evaluate(() => ({
@@ -808,7 +824,7 @@ browserTest('Install Backup failures preserve controlled evidence and allow a la
         }
         return true;
       },
-      extraStrings: { 'install.backup.dynamic.backup_failed_prefix': 'LOC backup failed:', 'install.backup.dynamic.downloaded_encrypted': 'LOC downloaded' },
+      extraStrings: { 'install.backup.dynamic.download_failed': 'LOC no file:', 'install.backup.dynamic.downloaded_encrypted': 'LOC downloaded' },
       html: '<input id="bk-pw" value="secret"><input id="bk-plain" type="checkbox"><input id="bk-comp" type="checkbox"><button id="backup" onclick="doBackup(this)">Backup</button><div id="bk-msg"></div>',
     });
     page.on('download', () => { downloads++; });
@@ -822,10 +838,10 @@ browserTest('Install Backup failures preserve controlled evidence and allow a la
       await page.waitForFunction(() => !document.getElementById('backup').disabled);
       const actual = await page.locator('#bk-msg').textContent();
       if (failure.code) {
-        assert.ok(actual.startsWith('LOC backup failed: LOC:' + failure.code + ':'), engine + ': controlled backup failure: ' + actual);
+        assert.ok(actual.startsWith('LOC:' + failure.code + ':'), engine + ': controlled backup failure: ' + actual);
         assert.equal(await page.locator('#bk-msg [lang="en"]').count(), 0);
       } else {
-        assert.equal(actual, 'LOC backup failed: ' + hostile);
+        assert.equal(actual, 'LOC no file: ' + hostile);
         assert.equal(await page.locator('#bk-msg [lang="en"]').textContent(), hostile);
       }
       assert.equal(await page.locator('#bk-msg img').count(), 0);
@@ -885,7 +901,7 @@ browserTest('Install Restore confirms show preflight refusals after a fresh prev
       await page.waitForFunction(() => !document.querySelector('#rs-preview button').disabled);
       const actual = await page.locator('#bk-msg').textContent();
       if (failure.code) assert.ok(actual.startsWith('LOC:' + failure.code + ':'), engine + ': controlled restore refusal: ' + actual);
-      else assert.equal(actual, 'Could not start: error');
+      else assert.ok(actual.endsWith(hostile) && actual !== 'Restoring…', engine + ': ' + actual);
       assert.equal(await page.locator('#bk-msg img').count(), 0);
       assert.equal(await page.evaluate(() => typeof window.__restoreOwned), 'undefined');
     }
@@ -1011,7 +1027,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Release menu shows the
   await page.locator('.cvsel').selectOption('v1');
   assert.equal(await page.locator('.cvreason').isVisible(), false);
   await page.locator('.cinstall').click();
-  await page.waitForFunction(() => document.querySelector('#comp-msg').textContent.includes('Another install'));
+  await page.waitForFunction(() => document.querySelector('#comp-msg').textContent.includes('Another operation'));
   assert.equal(new URLSearchParams(posted).get('version'), 'v1');
 });
 
@@ -1032,6 +1048,68 @@ browserTest('Import shows queued work as pending alongside the acknowledged appl
   await page.waitForFunction(() => document.querySelector('#cfg-import-result [lang="en"]'));
   assert.match(await page.locator('#cfg-import-result').textContent(), /applied 1, skipped 0/);
   assert.equal(await page.locator('#cfg-import-result [lang="en"]').textContent(), 'pending:\n  kiosk_lock');
+  await page.waitForTimeout(2200);
+  assert.match(await page.locator('#cfg-import-result').textContent(), /Some settings were not applied/, 'the list is not reloaded away');
+});
+
+browserTest('Import names each refusal and never calls a busy panel a stale preview', async (t) => {
+  let refusal;
+  const { page } = await rig(t, {
+    noHelper: true,
+    route(_request, response, url) {
+      if (url.pathname !== '/api/v1/config/import') return false;
+      const dry = url.searchParams.get('dry_run') === '1';
+      response.writeHead(dry ? 200 : refusal[0], { 'content-type': 'application/json' });
+      response.end(JSON.stringify(dry ? { changes: [], expected_cfg: 'preview' } : refusal[1]));
+      return true;
+    },
+    html: '<div id="cfg-import-result"></div><input id="cfg-import" type="file" onchange="configImport(this)">',
+  });
+  page.on('dialog', (dialog) => dialog.accept());
+  for (refusal of [
+    [409, { status: 'stale-preview' }, /settings changed after the preview/],
+    [409, { status: 'database-compatibility-refused', errors: ['another panel operation'] }, /If another operation is running.*\nanother panel operation$/s],
+    [422, { status: 'rejected', errors: ['key: bad', 'other: bad'] }, /did not accept the settings.*key: bad\nother: bad$/s],
+    [500, {}, /could not confirm the import/],
+  ]) {
+    await page.locator('#cfg-import').setInputFiles({ name: 'config.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+    await page.waitForFunction((source) => new RegExp(source, 's').test(document.querySelector('#cfg-import-result').textContent), refusal[2].source, { timeout: 5000 });
+  }
+});
+
+browserTest('Lists the panel could not send say so instead of looking empty', async (t) => {
+  let versions = [500, '{}'];
+  const { page } = await rig(t, {
+    noHelper: true,
+    html: '<div class="comprow" data-name="companion"><select class="cvsel"></select><span class="cvreason" hidden></span></div><select id="uninst-pkg"></select><p id="uninst-msg"></p>',
+    route(_request, response, url) {
+      const answer = url.pathname === '/api/v1/install/versions' ? versions : url.pathname === '/api/v1/packages' ? [403, '{"error":"rest_api_off"}'] : null;
+      if (!answer) return false;
+      response.writeHead(answer[0], { 'content-type': 'application/json' }); response.end(answer[1]); return true;
+    },
+  });
+  await page.evaluate(() => loadVersions('companion'));
+  assert.match(await page.locator('.cvreason').textContent(), /could not get this list/);
+  await page.waitForFunction(() => /could not get this list/.test(document.getElementById('uninst-msg').textContent));
+  assert.doesNotMatch(await page.locator('#uninst-pkg').textContent(), /no removable apps/);
+  versions = [200, '{"versions":[]}'];
+  await page.evaluate(() => loadVersions('companion'));
+  assert.match(await page.locator('.cvreason').textContent(), /from GitHub/);
+});
+
+browserTest('A refused APK switch goes back and says why', async (t) => {
+  const { page } = await rig(t, {
+    noHelper: true,
+    html: '<input type="checkbox" id="apk-allow" onchange="apkAllow(this)"><div id="apk-ui" style="display:none"></div><p id="apk-msg"></p>',
+    route(_request, response, url) {
+      if (url.pathname !== '/api/v1/install/apk/allow') return false;
+      response.writeHead(403, { 'content-type': 'application/json' }); response.end('{"error":"rest_api_off"}'); return true;
+    },
+  });
+  await page.locator('#apk-allow').click();
+  await page.waitForFunction(() => /switched off on this panel/.test(document.getElementById('apk-msg').textContent));
+  assert.equal(await page.locator('#apk-allow').isChecked(), false);
+  assert.equal(await page.locator('#apk-ui').isVisible(), false);
 });
 
 browserTest('Health Audit localizes the server-selected WebView link and preserves legacy links', async (t) => {

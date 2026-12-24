@@ -58,7 +58,7 @@ class TameFullMountTest {
                     assertEquals("text/html; charset=UTF-8", response.headers[HttpHeaders.ContentType])
                     assertEquals("DENY", response.headers["X-Frame-Options"])
                     assertEquals(
-                        "<p class=\"note\">${esc(catalogue.strings(locale).get("install.tame.suggest.none_found"))}</p>",
+                        "<p class=\"note\">${esc(catalogue.strings(locale).get("install.tame.dialog.list_failed"))}</p>",
                         response.bodyAsText(),
                     )
                     assertTrue(observations > before, "Each admitted request must observe packages anew")
@@ -127,10 +127,16 @@ class TameFullMountTest {
                 }
                 val invalid = post("pkg=not-a-package")
                 assertEquals(HttpStatusCode.BadRequest, invalid.status)
-                assertEquals("invalid or protected package\n", invalid.bodyAsText())
+                JSONObject(invalid.bodyAsText()).let {
+                    assertEquals("invalid or protected package", it.getString("error"))
+                    assertTrue(it.getString("reason").isNotBlank(), "the page needs the reason in its own language")
+                }
                 val unknown = post("pkg=com.vendor.unknown")
                 assertEquals(HttpStatusCode.BadRequest, unknown.status)
-                assertEquals("invalid or protected package\n", unknown.bodyAsText())
+                JSONObject(unknown.bodyAsText()).let {
+                    assertEquals("invalid or protected package", it.getString("error"))
+                    assertTrue(it.getString("reason").isNotBlank(), "the page needs the reason in its own language")
+                }
                 val origin = client.post("/api/v1/tame") {
                     header(HttpHeaders.Origin, "http://elsewhere.example")
                 }

@@ -53,7 +53,7 @@ export async function exerciseStates(page, { pointer = true } = {}) {
   // End states are recognised by their localized text or control state, never by length: a CJK
   // message is short, and the qualification fixture pads every string.
   await page.waitForFunction(() => document.querySelector('#comp-msg').textContent
-    === (window.HaI18n ? window.HaI18n.t('install.progress.busy', 'Another install is already running — try again shortly.') : 'Another install is already running — try again shortly.'));
+    === (window.HaI18n ? window.HaI18n.t('install.progress.operation_busy', 'Another operation is running — try again shortly.') : 'Another operation is running — try again shortly.'));
   await press(page, 'button[onclick^="doUninstall"]', pointer);
   await page.waitForFunction(() => document.querySelector('#uninst-msg').textContent.length > 0 && !document.querySelector('button[onclick^="doUninstall"]').disabled);
   await press(page, 'button[onclick^="healthAudit"]', pointer);

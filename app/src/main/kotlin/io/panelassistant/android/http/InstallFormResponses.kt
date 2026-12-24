@@ -7,7 +7,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 
-/** Browser form failures get a localized, escaped mini-page; API callers retain the stable legacy token. */
+/** A browser form gets a localized mini-page, the page's script (which asks for JSON) the localized reason; other callers keep the stable token. */
 internal suspend fun respondInstallFormError(
     call: OpCall,
     strings: AppStrings,
@@ -15,6 +15,14 @@ internal suspend fun respondInstallFormError(
     machineText: String,
     status: HttpStatusCode,
 ) {
+    if (call.request.headers["Accept"]?.contains("application/json") == true) {
+        call.respondText(
+            """{"ok":false,"error":${jsonStr(machineText)},"reason":${jsonStr(strings.get(key))}}""",
+            ContentType.Application.Json,
+            status,
+        )
+        return
+    }
     if (!installFormWantsHtml(call.request.headers["Accept"])) {
         call.respondText("$machineText\n", status = status)
         return

@@ -44,6 +44,3 @@ internal fun installWarning(
  *  no-root user sees the feature and what root would unlock, next to controls rendered disabled. */
 internal fun rootLockBanner(unlocks: String, strings: AppStrings, attrs: String = ""): String =
     titled(NoticeSeverity.UNAVAILABLE, formattedString(strings, "install.lock.root_required", "detail" to unlocks), attrs = attrs).html(strings)
-
-internal fun privilegedLockBanner(unlocks: String, strings: AppStrings): String =
-    titled(NoticeSeverity.UNAVAILABLE, formattedString(strings, "install.lock.privileged_required", "detail" to unlocks)).html(strings)

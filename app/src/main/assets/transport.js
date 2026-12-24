@@ -156,7 +156,8 @@
   // panel sends crosses its own uplink first (a screenshot is about 1 MB on a large screen), which on a slow or
   // remote link takes longer than ten seconds, and Panel Assistant stops waiting at the deadline.
   var LONG_DEADLINE_MS = {
-    backup: 120000, restore: 120000, "config.import": 120000, "install.apk": 120000,
+    backup: 120000, restore: 120000, "config.import": 120000, "install.apk": 120000, "install.apk.from_url": 120000,
+    hand_back_home: 120000, // waits for taming in progress, then runs slow commands
     screenshot: 120000, "config.export": 120000, "dashboard.entities.export": 120000,
     // Building the report and the upload's own connect and read timeouts (SupportReport.kt), with headroom.
     support_report: 40000,
@@ -608,7 +609,7 @@
       var ref = { size: bytes.length, sha256: sha256Hex(bytes), type: bytesBlob.type || "application/octet-stream" };
       return transport.request("blob.upload", ref).then(function (reply) {
         var target = reply.result && (reply.result.url || (reply.result.blob && reply.result.blob.url));
-        if (reply.outcome !== "applied" || !target) throw new Error("blob upload refused");
+        if (reply.outcome !== "applied" || !target) throw Object.assign(new Error("blob upload refused"), { reply: reply });
         return fetch(target, { method: "PUT", body: bytes, headers: { "Content-Type": ref.type } }).then(function (response) {
           if (!response.ok) throw new Error("blob upload failed");
           ref.url = target;

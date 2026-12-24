@@ -324,7 +324,7 @@ class AssetSyntaxTest {
             submitHandler({target:form,submitter:submit,preventDefault(){}});
             setImmediate(()=>setImmediate(()=>{
               if(mode==='failure'){
-                if(note.children[0]?.textContent!=='Could not apply this change.'||note.children[2]?.textContent!=='Display command was rejected.'||note.children[2]?.lang!=='en'||location.href!=='http://panel/install'||submit.disabled)process.exit(2);
+                if(note.children[0]?.textContent!=='The panel could not complete this change. Reload this page to see the current state.'||note.children[2]?.textContent!=='Display command was rejected.'||note.children[2]?.lang!=='en'||location.href!=='http://panel/install'||submit.disabled)process.exit(2);
               }else if(location.href!=='install#cfg-tame'||!note.textContent.includes('Taming started.'))process.exit(3);
             }));
         """.trimIndent()
@@ -348,20 +348,20 @@ class AssetSyntaxTest {
             global.URL={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
             global.fetch=url=>{
               if(url==='api/v1/radio')return Promise.resolve({json:()=>Promise.resolve({present:false})});
-              if(mode==='refused')return Promise.resolve({status:403,ok:false,json:()=>Promise.resolve({error:'rest_api_off'})});
+              if(mode==='refused')return Promise.resolve({status:422,ok:false,json:()=>Promise.resolve({error:'exact refusal'})});
               // The export route answers its bundle as JSON (ConfigBundleRoutes).
               return Promise.resolve({status:200,ok:true,headers:{get:n=>/^content-type$/i.test(n)?'application/json':null,forEach(){}},json:()=>Promise.resolve({settings:{friendly_name:'test-panel'}})});
             };
             ${NodeI18n.REAL_BRIDGE}
             const i18n=global.HaI18n;
             global.HaI18n={...i18n,locale:'de',t:(key,fallback,values)=>
-              key==='install.backup.dynamic.export_failed_prefix'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
+              key==='install.backup.dynamic.download_failed'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
             vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
             global.configExport(true,button);
             setImmediate(()=>setImmediate(()=>{
               if(mode==='refused'){
                 if(out.children[0]?.textContent!=='Export fehlgeschlagen:'||
-                  out.children[2]?.textContent!=='rest_api_off'||out.children[2]?.lang!=='en'||
+                  out.children[2]?.textContent!=='exact refusal'||out.children[2]?.lang!=='en'||
                   clicks!==0||button.disabled)process.exit(2);
               }else if(clicks!==1||button.disabled||!out.textContent.includes('stored credentials'))process.exit(3);
             }));

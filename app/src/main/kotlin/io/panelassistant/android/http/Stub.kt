@@ -352,7 +352,10 @@ internal fun Route.stubRoutes(
  * sidebar relay embeds a page (`args.embed`), so the query never switches presentation.
  */
 private suspend fun ApplicationCall.answerPage(door: () -> ManageDoor?, op: String) {
-    val dispatcher = door() ?: return respondText("starting\n", status = HttpStatusCode.ServiceUnavailable)
+    val dispatcher = door() ?: run {
+        response.headers.append("Refresh", "3") // the browser loads the page again by itself
+        return respondText("starting\n", status = HttpStatusCode.ServiceUnavailable)
+    }
     val args = JSONObject()
     PAGE_QUERY_ARGS.forEach { name -> request.queryParameters[name]?.let { args.put(name, it) } }
     val origin = CommandOrigin.peer(request.origin.remoteAddress).withHeaders(doorHeaders(request.headers))

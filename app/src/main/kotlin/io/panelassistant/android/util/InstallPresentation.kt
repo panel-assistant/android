@@ -73,6 +73,8 @@ class InstallPresentation(
             "backup-cancelled",
             "backup-companion-too-large",
             "backup-staging-retained",
+            "backup-no-space",
+            "backup-companion-failed",
             "restore-preview-complete",
             "restore-request-rejected",
             "restore-completed",

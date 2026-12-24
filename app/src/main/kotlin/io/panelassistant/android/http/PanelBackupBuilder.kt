@@ -25,6 +25,7 @@ import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.withStagedFiles
 import java.io.File
@@ -62,7 +63,9 @@ internal class PanelBackupBuilder(
             CompanionInstaller.installedPkg(appContext) != null
         }
         if (cacheDir.usableSpace < backupStagingRequirement(includeCompanion, passphrase.isNotEmpty())) {
-            throw CompanionBackupUnavailable("Insufficient storage to stage a backup safely")
+            throw CompanionBackupUnavailable(
+                "Insufficient storage to stage a backup safely", InstallPresentation("backup-no-space"),
+            )
         }
         val capture = if (includeCompanion) captureCompanion() else null
         return withBackupCaptureAndPlaintext(
