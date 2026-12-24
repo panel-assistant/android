@@ -129,8 +129,9 @@
     var state={items:[],total:0,offset:0,sortKey:'entity_id',sortDir:1,request:0,selected:new Set()};
     // Rewriting a live region with the same words can announce them again, and every refresh redraws the table.
     function write(node,text){if(node.textContent!==text)node.textContent=text}
-    // The row count speaks only after this table was paged or sorted; a search has its own single line.
-    function turn(){msg.setAttribute('aria-live','polite');load(activeGeneration)}
+    // The row count speaks only for the read that paging or sorting this table asked for; a search has its own
+    // single line. Any other read turns it off when its answer arrives, so the owner's own answer is not cut short.
+    function turn(){msg.setAttribute('aria-live','polite');load(activeGeneration,true)}
     function render(){
       body.innerHTML='';
       state.items.forEach(function(e){var tr=document.createElement('tr'),reason=e.reasons||'';
@@ -141,7 +142,7 @@
       selectPage.checked=state.items.length>0&&state.items.every(function(e){return state.selected.has(e.entity_id)});selectPage.indeterminate=!selectPage.checked&&state.items.some(function(e){return state.selected.has(e.entity_id)});write(selectedMsg,state.selected.size?t('entities.selection.count','{count} selected',{count:n(state.selected.size)}):t('entities.selection.none','0 selected'));refreshMutationControls();
     }
     function report(generation,ok){settleSection(generation,index,{ok:ok,total:ok?state.total:0,label:sectionLabel,table:sectionTable,card:card})}
-    async function load(generation){var request=++state.request;state.pending=request;try{var query={limit:pageSize,offset:state.offset,filter:card.dataset.filter,q:search.value.trim(),sort:state.sortKey,dir:state.sortDir>0?'asc':'desc'};var r=await transport.request('dashboard.entities',query);if(request!==state.request)return;if(r.outcome!=='applied'){msg.textContent=unavailable('entities.row.list_unavailable','Entity list unavailable',r);report(generation,false);return}var d=r.result;state.items=d.items||[];state.total=Number(d.total)||0;render();report(generation,true)}catch(e){if(request!==state.request)return;msg.textContent=t('entities.row.list_unavailable','Entity list unavailable');report(generation,false)}finally{if(state.pending===request){state.pending=0;listReadDone()}}}
+    async function load(generation,turned){var request=++state.request;state.pending=request;try{var query={limit:pageSize,offset:state.offset,filter:card.dataset.filter,q:search.value.trim(),sort:state.sortKey,dir:state.sortDir>0?'asc':'desc'};var r=await transport.request('dashboard.entities',query);if(request!==state.request)return;if(!turned)msg.setAttribute('aria-live','off');if(r.outcome!=='applied'){write(msg,unavailable('entities.row.list_unavailable','Entity list unavailable',r));report(generation,false);return}var d=r.result;state.items=d.items||[];state.total=Number(d.total)||0;render();report(generation,true)}catch(e){if(request!==state.request)return;if(!turned)msg.setAttribute('aria-live','off');write(msg,t('entities.row.list_unavailable','Entity list unavailable'));report(generation,false)}finally{if(state.pending===request){state.pending=0;listReadDone()}}}
     body.addEventListener('focusout',function(){if(listsStale)setTimeout(refreshLists,0)});
     body.addEventListener('change',async function(ev){var sel=ev.target;if(sel.matches('.entity-select')){if(sel.checked)state.selected.add(sel.dataset.id);else state.selected.delete(sel.dataset.id);render();return}if(!sel.matches('select[data-id]'))return;var claim=claimMutation('override');if(!claim){loadAll();return}try{var id=sel.getAttribute('data-id'),choice=sel.value,force=choice==='forced_exclude'&&confirm(t('entities.override.exclude_confirm','Exclude {entity_id} even if the dashboard depends on it?',{entity_id:id}));if(choice==='forced_exclude'&&!force){await loadAll();return}var r=await mutationRequest(claim,'dashboard.entities.override',{entity_id:id,override:choice,force:force});if(r.outcome!=='applied')alert(replyText(r));await Promise.all([loadStatus(),loadAll()])}catch(e){alert(e&&e.message?e.message:t('entities.override.failed','Entity override failed'))}finally{releaseMutation(claim)}});
     selectPage.addEventListener('change',function(){state.items.forEach(function(e){if(selectPage.checked)state.selected.add(e.entity_id);else state.selected.delete(e.entity_id)});render()});
@@ -149,7 +150,7 @@
     card.querySelectorAll('button[data-bulk]').forEach(function(b){b.addEventListener('click',function(){bulk(b.dataset.bulk,false)})});var all=card.querySelector('button[data-all-candidates]');if(all)all.addEventListener('click',function(){bulk('pinned',true)});
     card.querySelector('thead').addEventListener('click',function(ev){var b=ev.target.closest('button[data-sort]');if(!b)return;var key=b.dataset.sort;if(state.sortKey===key)state.sortDir=-state.sortDir;else{state.sortKey=key;state.sortDir=(key==='entity_id'||key==='reasons'||key==='override')?1:-1}state.offset=0;turn()});
     prev.addEventListener('click',function(){state.offset=Math.max(0,state.offset-pageSize);turn()});next.addEventListener('click',function(){state.offset+=pageSize;turn()});
-    return {load:load,reset:function(generation){state.offset=0;msg.setAttribute('aria-live','off');return load(generation)},invalidate:function(){state.request++},busy:function(){return !!state.pending}};
+    return {load:load,reset:function(generation){state.offset=0;return load(generation)},invalidate:function(){state.request++},busy:function(){return !!state.pending}};
   }
   var tables=Array.prototype.map.call(document.querySelectorAll('.entity-list'),controller);
   function loadAll(){return beginQuery({})}

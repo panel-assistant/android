@@ -155,7 +155,7 @@ for (const [name, engine, launch, executable] of engines) {
       eligible = false;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await page.getByText('Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.', { exact: true }).waitFor();
-      await tokenColor(page, '#auto-sleep-prerequisite-status', 'color', '--status-warn');
+      await tokenColor(page, '#auto-sleep-prerequisite-status', 'color', '--fg-warn');
       await statusRelation(page, '#cfg-auto_sleep [role=switch]', '#auto-sleep-prerequisite-status');
     });
 
@@ -174,7 +174,14 @@ for (const [name, engine, launch, executable] of engines) {
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note .notice-pill').count(), 0);
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note').evaluate((el) => getComputedStyle(el).fontSize), customSize, 'custom warning retains ordinary help typography');
       assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /A path on this Home Assistant/);
-      await page.locator('#wiz-home_dashboard_custom').fill('My Dash');
+      await page.evaluate(() => {
+        window.__noteWrites = 0;
+        new MutationObserver((records) => { window.__noteWrites += records.filter((record) => record.addedNodes.length).length; })
+          .observe(document.querySelector('#wiz-step'), { childList: true, subtree: true });
+      });
+      await page.locator('#wiz-home_dashboard_custom').fill('');
+      await page.locator('#wiz-home_dashboard_custom').pressSequentially('My Dash');
+      assert.equal(await page.evaluate(() => window.__noteWrites), 1, 'typing on does not repeat the same message');
       assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /Enter a dashboard path/, 'a path that disables the button says why');
       assert.equal(await page.locator('#wiz-home_dashboard_custom').getAttribute('aria-invalid'), 'true');
       await page.locator('#wiz-home_dashboard_custom').fill('/');
@@ -190,6 +197,10 @@ for (const [name, engine, launch, executable] of engines) {
       await page.locator('#ef-decline').focus();
       const samples = await page.evaluate(() => new Promise((done) => {
         const values = [];
+        window.__verdictWrites = [];
+        new MutationObserver((records) => records.forEach(({ target, addedNodes }) => {
+          if (addedNodes.length && target.id !== 'ef-count') window.__verdictWrites.push(`${target.id}: ${target.textContent}`);
+        })).observe(document.querySelector('#wiz-step'), { childList: true, subtree: true });
         const sample = () => {
           const count = Number(document.getElementById('ef-count').textContent.replaceAll(',', ''));
           values.push({ count, word: document.querySelector('#ef-verdict .notice-pill')?.textContent });
@@ -199,6 +210,9 @@ for (const [name, engine, launch, executable] of engines) {
       }));
       assert.ok(samples.some(({ count }) => count > 0 && count < 800), 'count visibly eases between server samples');
       for (const { count, word } of samples) assert.equal(word, count >= 600 ? 'Action needed' : count >= 200 ? 'Warning' : 'Note', `displayed count ${count}`);
+      const writes = await page.evaluate(() => window.__verdictWrites);
+      assert.ok(writes.some((write) => write.startsWith('ef-severity: ')), 'a changed verdict is written');
+      assert.deepEqual(writes, [...new Set(writes)], 'the climbing count never writes the same words twice');
       await severity(page, '#ef-verdict', 'Action needed');
       assert.equal(await page.locator('#ef-panel').innerText(), 'Sample chip');
       assert.equal(await page.locator('#ef-tag').innerText(), 'Counting');
