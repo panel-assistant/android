@@ -970,7 +970,7 @@ class PanelAssistantLogsTest {
     }
 
     @Test fun aDamagedFileCostsOnlyWhatFollowsTheDamageAndIsReplacedByTheNextSave() {
-        for (damage in listOf("{\"meta\":", "\u0000\u0000\u0000\n", "\u0000\u0000\n{\"meta\":{}}\n")) {
+        for (damage in listOf("{\"meta\":", "{\"meta\":{}}\n", "\u0000\u0000\u0000\n", "\u0000\u0000\n{\"meta\":{}}\n")) {
             val directory = java.nio.file.Files.createTempDirectory("panel-logs-torn").toFile()
             try {
                 PanelLogSpool(directory).apply {
@@ -984,6 +984,19 @@ class PanelAssistantLogsTest {
                 PanelLogSpool(directory).apply { authority("owner"); assertEquals(listOf("before", "after"), drain()) }
             } finally { directory.deleteRecursively() }
         }
+    }
+
+    @Test fun floorsThatMayHaveReachedTheFileAreWrittenOverWhenTheyAreTakenBack() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-floors").toFile()
+        var fail = false
+        try {
+            PanelLogSpool(directory) { if (fail) throw IOException("not confirmed") }.apply {
+                authority("owner"); policy(mapOf("app" to 6)); append(listOf(record("error", priority = 6))); save(connected = false)
+                fail = true; assertFalse(narrow(mapOf("app" to 5)))
+                fail = false; assertTrue(narrow(mapOf("app" to 6)))
+            }
+            assertEquals(mapOf("app" to 6), afterPowerCut(directory).grant)
+        } finally { directory.deleteRecursively() }
     }
 
     @Test fun aSaveThatFailsHalfWayLeavesNothingTwice() {
@@ -1250,7 +1263,7 @@ class PanelAssistantLogsTest {
         } finally { fixture.close(); directory.deleteRecursively() }
     }
 
-    private fun record(message: String) = PanelLogSpool.Admission(JSONObject().put("source", "app").put("priority", 5)
+    private fun record(message: String, priority: Int = 5) = PanelLogSpool.Admission(JSONObject().put("source", "app").put("priority", priority)
         .put("tag", "Example").put("message", message), live = false)
 
     /** The queue of a process started now without the last one having closed. */

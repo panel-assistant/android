@@ -213,7 +213,8 @@ internal class PanelLogSpool(
     /** One write, and one sync, however much changed. False when the file could not be brought up to date. */
     private fun write(added: List<Entry>): Boolean {
         val held = entries.filter { it.id in savedIds }
-        if (directory == null || (added.isEmpty() && held.size == savedIds.size && savedPolicy == policy())) return true
+        // A write that failed may still have reached the file, so what was last saved says nothing about it.
+        if (directory == null || (!damaged && added.isEmpty() && held.size == savedIds.size && savedPolicy == policy())) return true
         return try {
             val line = encode(savedIds - held.map { it.id }.toSet(), added)
             if (damaged || held.isEmpty() || journal.length() + line.size > FILE_LIMIT) {
@@ -236,16 +237,18 @@ internal class PanelLogSpool(
             .toByteArray(Charsets.UTF_8)
 
     private fun apply(operation: JSONObject, live: List<Boolean> = emptyList()) {
-        metadata = operation.getJSONObject("meta")
+        // Read in full before anything changes, so a malformed line in the file costs nothing read before it.
+        val meta = operation.getJSONObject("meta")
         val removed = operation.getJSONArray("remove").let { ids -> (0 until ids.length()).map { ids.getLong(it) }.toSet() }
-        entries.removeAll { it.id in removed }
-        operation.optJSONArray("add")?.let { additions -> repeat(additions.length()) { index ->
+        val added = operation.optJSONArray("add")?.let { additions -> List(additions.length()) { index ->
             val item = additions.getJSONObject(index)
             val record = item.getJSONObject("record")
-            val id = item.getLong("id")
-            entries.addLast(Entry(id, record, record.toString().toByteArray(Charsets.UTF_8).size, live.getOrElse(index) { false }))
-            nextId = maxOf(nextId, id + 1)
-        } }
+            Entry(item.getLong("id"), record, record.toString().toByteArray(Charsets.UTF_8).size, live.getOrElse(index) { false })
+        } }.orEmpty()
+        metadata = meta
+        entries.removeAll { it.id in removed }
+        entries.addAll(added)
+        added.forEach { nextId = maxOf(nextId, it.id + 1) }
     }
 
     companion object {
