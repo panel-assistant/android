@@ -476,6 +476,37 @@ class DashboardHomeAnswerTest {
         assertEquals(listOf("reload", "reload", "other"), loads)
     }
 
+    /** A page may only be made for the dashboard its filter is for; one already up is left alone while home is asked. */
+    @Test fun aHomeTheFilterIsNotForYetStaysUpUntilTheAnswer() {
+        rig.config.setHomeDashboard("/lovelace")
+        rig.filterServedFor("/garden")
+        rig.admitted("/lovelace")
+        val sent = rig.liveBus()
+        val question = homeChangesTo("")
+        assertEquals("the page is still home", "/lovelace", rig.home)
+        question.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals("the page is sent to the new home", listOf(true), sent.map { "garden" in it })
+        assertEquals("and is not made again", emptyList<String>(), page.calls)
+        assertEquals("/garden", rig.home)
+    }
+
+    /** The same home opens nothing once the page it was up on is gone. */
+    @Test fun aHomeTheFilterIsNotForIsNotOpenedByABuild() {
+        rig.config.setHomeDashboard("/lovelace")
+        rig.filterServedFor("/garden")
+        rig.admitted("/lovelace")
+        val question = homeChangesTo("")
+        rig.launchScreenUp()
+        rig.web = null
+        rig.homeChoice.resolve(rig.config)
+
+        val refused = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY
+        assertEquals(if (refused) null else "/lovelace", rig.buildingAt)
+        (if (refused) asked() else question).answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        assertEquals("/garden", rig.buildingAt)
+    }
+
     /** Home Assistant refused the login: that page stays until someone asks again, and then opens the new home. */
     @Test fun aRefusedLoginIsNotLoadedOverByTheAnswer() {
         rig.withoutPhoneSignIn()

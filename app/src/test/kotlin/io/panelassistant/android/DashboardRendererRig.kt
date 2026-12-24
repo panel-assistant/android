@@ -318,12 +318,16 @@ internal class DashboardRendererRig(
     fun launchesWithNoPage() {
         web = null
         homeChoice.invalidate()
-        config.edit {
-            for (key in listOf("dashboard_entity_instance", SERVED_FILTER_INSTANCE_KEY)) putString(key, "instance")
-            for (key in listOf("dashboard_entity_instance_origin", SERVED_FILTER_ORIGIN_KEY)) putString(key, HA)
-            putString(SERVED_FILTER_AUTHORITY_KEY, "server")
-        }
+        filterServedFor("")
         homeChoice.resolve(config)
+    }
+
+    /** Home Assistant manages the entity filter, and the one it last gave is for [dashboard]. */
+    fun filterServedFor(dashboard: String) = config.edit {
+        for (key in listOf("dashboard_entity_instance", SERVED_FILTER_INSTANCE_KEY)) putString(key, "instance")
+        for (key in listOf("dashboard_entity_instance_origin", SERVED_FILTER_ORIGIN_KEY)) putString(key, HA)
+        putString("dashboard_entity_dashboard_path", dashboard)
+        putString(SERVED_FILTER_AUTHORITY_KEY, "server")
     }
 
     /** The loading screen a launch puts up is still on, so nothing else is said while home is looked up. */

@@ -132,8 +132,15 @@ internal class DashboardHome(
 
     fun resolve(config: Config) {
         val owner = config.homeDashboardOwner()
-        val owned = resolution?.takeIf { it.owner == owner && config.canOpenCentralAutoHome(it.resolution.path) }
-        if (owned == null && resolution?.owner == owner) resolution = null
+        // Which dashboard the entity filter is for limits the page about to be made, not the one already up: a home
+        // shown until the answer stays held, or a changed setting would take the connected page away to ask.
+        val owned = resolution?.takeIf {
+            it.owner == owner && (page.surface != null && !it.confirmed || config.canOpenCentralAutoHome(it.resolution.path))
+        }
+        if (owned == null && resolution?.owner == owner) {
+            resolution = null
+            job?.cancel() // asked behind a page now gone: ask again, and say so on screen
+        }
         fun cachedPath() = config.cachedHomeDashboardLaunchPath()?.takeIf { config.canOpenCentralAutoHome(it) }
         if (owned != null && owned.confirmed) {
             val path = owned.resolution.path
