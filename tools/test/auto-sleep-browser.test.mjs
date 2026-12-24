@@ -931,6 +931,7 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   let statusCalls = 0;
   let historyCalls = 0;
   const replacementHistory = deferred();
+  const replacementRequested = deferred();
   const schema = [
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
     { key: 'friendly_name', label: 'Panel name', group: 'System', type: 'STRING', available: true },
@@ -957,7 +958,9 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
     if (path === '/api/v1/auto-sleep/source' && request.method === 'POST') return json({ updated: true });
     if (path === '/api/v1/auto-sleep/history') {
       historyCalls++;
-      return historyCalls === 1 ? json(autoSleepHistory({ hours: 24 })) : replacementHistory.promise;
+      if (historyCalls === 1) return json(autoSleepHistory({ hours: 24 }));
+      replacementRequested.resolve();
+      return replacementHistory.promise;
     }
   }, configureVisualFixture);
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
@@ -1029,6 +1032,8 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
     page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-sleep/history'),
     sourceRow.press('Enter'),
   ]);
+  // The browser reports a request once it is sent, which can be before the server has counted it.
+  await replacementRequested.promise;
   await page.waitForFunction(() => document.querySelector('#auto-sleep-summary').textContent.includes('All sources unavailable'));
   assert.equal(historyCalls, 2);
   // Keep sampling through two paints of the changed status, even on a slow compositor.
