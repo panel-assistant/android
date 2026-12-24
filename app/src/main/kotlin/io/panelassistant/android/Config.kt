@@ -2174,9 +2174,11 @@ class Config private constructor(
         return bytes.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
-    /** Whether an HA-capable setting is currently exposed to Home Assistant (per-panel override). */
-    fun haExposed(key: String, default: Boolean): Boolean =
-        prefs.getBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", default)
+    /** Whether a setting is shared with Home Assistant: this panel's choice, else the registry's default. */
+    fun haExposed(key: String): Boolean {
+        val spec = specOf(key)
+        return prefs.getBoolean(SettingsRegistry.exposureKey(spec), spec.haExposedByDefault)
+    }
     fun setHaExposed(key: String, on: Boolean) {
         edit { putBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", on) }
     }

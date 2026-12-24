@@ -16,9 +16,7 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.i18n.Strings as AppStrings
 
 internal fun persistedExposureValues(config: Config): Map<String, String> =
-    SettingsRegistry.persistedExposureDefaults().mapValues { (key, default) ->
-        config.haExposed(key.removePrefix(SettingsRegistry.HA_EXPOSE_PREFIX), default).toString()
-    }
+    SettingsRegistry.haCapable().associate { SettingsRegistry.exposureKey(it) to config.haExposed(it.key).toString() }
 
 /** Registry-backed effective values and Configure response projection; owns no mutable state. */
 internal class ConfigValueProjection(
@@ -77,7 +75,7 @@ internal class ConfigValueProjection(
     /** Per-key HA-exposure flags for every HA-capable setting (for the inline expose pips). */
     fun haExposeJson(): String {
         val parts = SettingsRegistry.SPECS.filter { it.ha != null }.joinToString(",") { spec ->
-            "\"${spec.key}\":${config.haExposed(spec.key, spec.haExposedByDefault)}"
+            "\"${spec.key}\":${config.haExposed(spec.key)}"
         }
         return "{$parts}"
     }
@@ -300,7 +298,7 @@ internal class ConfigValueProjection(
             val stepJson = spec.step?.toString() ?: nullJson
             val sized = spec.type == SettingType.STRING || spec.type == SettingType.PASSWORD
             val maxLengthJson = if (sized) spec.maxChars.toString() else nullJson
-            val exposed = if (isHa) config.haExposed(spec.key, spec.haExposedByDefault) else false
+            val exposed = isHa && config.haExposed(spec.key)
             val placeholderJson = placeholder?.let { s(it) } ?: nullJson
             val label = strings.resolve(spec.labelKey)
             val helpKey = spec.helpKeyFor(caps)

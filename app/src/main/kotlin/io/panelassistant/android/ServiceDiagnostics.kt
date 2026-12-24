@@ -153,7 +153,7 @@ internal class ServiceDiagnostics(
         sensors.start(
             onLux = { lux ->
                 submitIlluminanceIfExposed(
-                    exposed = config().haExposed("illuminance", true),
+                    exposed = config().haExposed("illuminance"),
                     lux = lux,
                     submit = lightPublisher::submit,
                 )
