@@ -17,15 +17,15 @@ const href = (s, path) => {
 
 // ---- infoHtml() cold shell ------------------------------------------------------------------------
 function body(s) {
-  const placeholder = `<tr><td style="color:#888">${s.t('dashboard.status.reading')}</td></tr>`;
+  const placeholder = `<tr><td style="color:var(--dim)">${s.t('dashboard.status.reading')}</td></tr>`;
   const tcard = (id, titleKey, post = '', pre = '') => `<div class="card" data-layout-key="${id}"><h2>${s.t(titleKey)}</h2>${pre}<table id="${id}">${placeholder}</table>${post}</div>`;
-  const profNote = `<p class="note">${s.t('dashboard.profile_note.prefix')} <a href="https://example.invalid/device-profiles" target="_blank" rel="noopener" style="color:#9cf">${s.t('dashboard.profile_note.link')}</a>.<br><span class="profile-reference-links"><a href="https://example.invalid/vendor-manual" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><bdi class="profile-reference-label" dir="auto">Vendor installation manual</bdi> · <bdi class="profile-reference-host" dir="ltr">example.invalid</bdi></a></span></p>`;
-  const capNote = `<p class="note"><a href="api/v1/diag" target="_blank" style="color:#9cf">⭳ ${s.t('dashboard.diagnostics_dump.link')}</a> — ${s.t('dashboard.diagnostics_dump.explanation')}</p>`;
+  const profNote = `<p class="note">${s.t('dashboard.profile_note.prefix')} <a href="https://example.invalid/device-profiles" target="_blank" rel="noopener" style="color:var(--accent2)">${s.t('dashboard.profile_note.link')}</a>.<br><span class="profile-reference-links"><a href="https://example.invalid/vendor-manual" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><bdi class="profile-reference-label" dir="auto">Vendor installation manual</bdi> · <bdi class="profile-reference-host" dir="ltr">example.invalid</bdi></a></span></p>`;
+  const capNote = `<p class="note"><a href="api/v1/diag" target="_blank" style="color:var(--accent2)">⭳ ${s.t('dashboard.diagnostics_dump.link')}</a> — ${s.t('dashboard.diagnostics_dump.explanation')}</p>`;
   const shotTitle = `<h2>${s.t('dashboard.card.screenshot')} <small>· ${s.t('dashboard.card.live_panel')}</small><a class="card-title-action" href="#" onclick="refreshScreenshot(this.closest('.card'));return false" title="${s.t('dashboard.screenshot.capture_title')}">↻ ${s.t('dashboard.action.refresh')}</a></h2>`;
   const shotInner = `<a class="shot" href="api/v1/screenshot.png" target="_blank" rel="noopener" title="${s.t('dashboard.screenshot.open_full_size')}" data-error-label="${s.t('dashboard.screenshot.unavailable')}" style="aspect-ratio:480/480"><img  alt="${s.t('dashboard.screenshot.alt')}" onload="this.parentElement.classList.add('loaded')" onerror="this.parentElement.classList.add('failed')"></a>`;
   const shotCard = `<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="0" style="display:none">${shotTitle}${shotInner}</div>`;
   const cameraCard = `<div class="card" data-layout-key="camera-stream"><h2>${s.t('dashboard.camera.title')} <small id="camhdr"></small></h2>
-<table id="camtbl"><tr><td style="color:#888">${s.t('dashboard.status.reading')}</td></tr></table>
+<table id="camtbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.reading')}</td></tr></table>
 <p class="note">${s.t('dashboard.camera.note')} ${s.t('dashboard.camera.settings_on')} <a href="${href(s, 'configure')}">${s.t('dashboard.camera.configure_link')}</a>.</p></div>`;
   return `<div id="bannerzone"></div>
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
@@ -39,23 +39,23 @@ ${tcard('contexttbl', 'dashboard.card.runtime_diagnostics')}
 ${tcard('captbl', 'dashboard.card.capabilities', capNote)}
 <div class="card" data-layout-key="responsiveness"><h2>${s.t('dashboard.card.responsiveness')} <small id="smhdr"></small></h2>
 <canvas id="respchart" width="600" height="150" style="height:150px"></canvas>
-<div class="leg"><span style="color:#d04a3b">▬</span> ${s.t('dashboard.chart.interaction_latency')}&nbsp;&nbsp;<span style="color:#4a9eff">▬</span> ${s.t('dashboard.chart.state_updates')}&nbsp;&nbsp;<span style="color:#f5a623">▬</span> ${s.t('dashboard.chart.main_thread_blocking')} · ~4 min</div>
-<table id="smtbl"><tr><td style="color:#888">${s.t('dashboard.status.measuring')}</td></tr></table></div>
+<div class="leg"><span style="color:var(--chart-interaction)">▬</span> ${s.t('dashboard.chart.interaction_latency')}&nbsp;&nbsp;<span style="color:var(--chart-updates)">▬</span> ${s.t('dashboard.chart.state_updates')}&nbsp;&nbsp;<span style="color:var(--chart-blocked)">▬</span> ${s.t('dashboard.chart.main_thread_blocking')} · ~4 min</div>
+<table id="smtbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.measuring')}</td></tr></table></div>
 <div class="card" data-layout-key="ha-state-stream"><h2>${s.t('dashboard.card.ha_state_stream')} <small>· ${s.t('dashboard.card.builtin_renderer')}</small></h2>
-<table id="streamtbl"><tr><td style="color:#888">${s.t('dashboard.status.waiting_state_traffic')}</td></tr></table>
-<table class="dt" id="noisyentities"><tr><td style="color:#888">${s.t('dashboard.status.waiting_entity_contributors')}</td></tr></table>
+<table id="streamtbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.waiting_state_traffic')}</td></tr></table>
+<table class="dt" id="noisyentities"><tr><td style="color:var(--dim)">${s.t('dashboard.status.waiting_entity_contributors')}</td></tr></table>
 <p class="note">${s.t('dashboard.ha_stream.note')} <a href="${href(s, 'entities')}">${s.t('dashboard.ha_stream.open_diagnostics')}</a>.</p></div>
 <div class="card" data-layout-key="sensors"><h2>${s.t('dashboard.card.sensors')} <small id="sensage"></small></h2>
-<table id="senstbl"><tr><td style="color:#888">${s.t('dashboard.status.reading')}</td></tr></table>
+<table id="senstbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.reading')}</td></tr></table>
 <p class="note">${s.t('dashboard.sensors.note')}</p></div>
 ${cameraCard}
 <div class="card" data-layout-key="performance"><h2>${s.t('dashboard.card.performance')} <small id="perfage"></small></h2>
-<div style="color:#666;font-size:.78rem;margin-bottom:8px">${s.t('dashboard.performance.samples_note')}</div>
+<div style="color:var(--dim);font-size:.78rem;margin-bottom:8px">${s.t('dashboard.performance.samples_note')}</div>
 <canvas id="perfchart" width="600" height="96" style="height:96px"></canvas>
-<div class="leg"><span style="color:#4a9eff">■</span> CPU&nbsp;&nbsp;<span style="color:#48c774">■</span> RAM&nbsp;&nbsp;<span style="color:#f5a623">■</span> GPU (${s.t('dashboard.chart.percent_used')}) · ~4&nbsp;min</div>
-<table id="perf"><tr><td style="color:#888">${s.t('dashboard.status.sampling')}</td></tr></table></div>
+<div class="leg"><span style="color:var(--chart-cpu)">■</span> CPU&nbsp;&nbsp;<span style="color:var(--chart-ram)">■</span> RAM&nbsp;&nbsp;<span style="color:var(--chart-gpu)">■</span> GPU (${s.t('dashboard.chart.percent_used')}) · ~4&nbsp;min</div>
+<table id="perf"><tr><td style="color:var(--dim)">${s.t('dashboard.status.sampling')}</td></tr></table></div>
 <div class="card" data-layout-key="top-processes"><h2>${s.t('dashboard.card.top_processes')} <span class="seg top-process-modes" role="group" aria-label="${s.t('dashboard.processes.rank_by')}"><button type="button" class="top-process-mode" data-mode="cpu" aria-pressed="true" onclick="setTopMode('cpu')">CPU</button><button type="button" class="top-process-mode" data-mode="ram" aria-pressed="false" onclick="setTopMode('ram')">RAM</button></span></h2>
-<table class="dt" id="topproc"><tr><td style="color:#888">${s.t('dashboard.status.top_processes')}</td></tr></table></div>
+<table class="dt" id="topproc"><tr><td style="color:var(--dim)">${s.t('dashboard.status.top_processes')}</td></tr></table></div>
 <div class="card" data-layout-key="remote-webview"><h2>${s.t('dashboard.card.remote_webview')} <small id="insthdr"></small></h2>
 <div style="display:flex;gap:8px;margin-bottom:4px">
  <button id="inspstart" type="button" class="pbtn" onclick="inspStart()">${s.t('dashboard.action.enable')}</button>
@@ -65,13 +65,13 @@ ${tcard('livetbl', 'dashboard.card.live_state', '', `<p class="note">${s.t('dash
 ${tcard('behavtbl', 'dashboard.card.behaviour')}
 ${tcard('disptbl', 'dashboard.card.display_tuning')}
 </div>
-<p class="note" style="text-align:center;margin-top:18px"><a href="${href(s, 'api')}" style="color:#9cf">${s.t('dashboard.footer.api_explorer')}</a>
- · <a href="api/v1/diag" target="_blank" style="color:#9cf">${s.t('dashboard.footer.diagnostics')}</a> · <a href="${REPO}" target="_blank" rel="noopener" style="color:#9cf">GitHub</a></p>`;
+<p class="note" style="text-align:center;margin-top:18px"><a href="${href(s, 'api')}" style="color:var(--accent2)">${s.t('dashboard.footer.api_explorer')}</a>
+ · <a href="api/v1/diag" target="_blank" style="color:var(--accent2)">${s.t('dashboard.footer.diagnostics')}</a> · <a href="${REPO}" target="_blank" rel="noopener" style="color:var(--accent2)">GitHub</a></p>`;
 }
 
 // ---- controlsHtml(): cold = every button disabled "checking"; hydrated = root/nav ready ------------
 function controlsHtml(s, checking) {
-  const button = (action, label, reason, style = '') => `<button class="pbtn"${style ? ` style="${style}"` : ''}${reason ? ` title="${esc(reason)}"` : ''} onclick="act('${action}')"${reason ? ' disabled' : ''}>${label}</button>`;
+  const button = (action, label, reason, style = '', danger = false) => `<button class="pbtn${danger ? ' danger' : ''}"${style ? ` style="${style}"` : ''}${reason ? ` title="${esc(reason)}"` : ''} onclick="act('${action}')"${reason ? ' disabled' : ''}>${label}</button>`;
   const checkingText = checking ? s.text('dashboard.controls.checking_capabilities') : null;
   const lbl = (key) => `<span class="lbl"> ${s.t(key)}</span>`;
   return `<div class="ctlrow">
@@ -82,8 +82,8 @@ function controlsHtml(s, checking) {
 </div>
 <div class="ctlrow ctlrow-secondary">
  ${button('dashboard', `⌂${lbl('dashboard.controls.dashboard')}`, checkingText)}
- ${button('reload', `↻ ${s.t('dashboard.controls.reload')}`, checkingText, 'border-color:#7a6330;color:#f5cf82')}
- ${button('reboot', `⟳ ${s.t('dashboard.controls.reboot')}`, checkingText, 'margin-left:auto;border-color:#7a3a2a;color:#f5a08a')}
+ ${button('reload', `↻ ${s.t('dashboard.controls.reload')}`, checkingText)}
+ ${button('reboot', `⟳ ${s.t('dashboard.controls.reboot')}`, checkingText, 'margin-left:auto', true)}
 </div>`;
 }
 
@@ -106,7 +106,7 @@ function infoRows(s) {
     row(fact(s, 'ram'), '1.9 GB'),
     row(fact(s, 'storage'), '5.1 GB free of 7.3 GB'),
     row(fact(s, 'display'), '480 × 480 · 240 dpi · <span class="diag" data-in="4.0″" data-cm="10.2 cm" title="W 7.2 × H 7.2 cm" onclick="diagToggle(this)">4.0″</span>'),
-    row(fact(s, 'system_webview'), '<span style="color:#f5c451">Chromium 68.0.3440.91 ⚠</span>'),
+    row(fact(s, 'system_webview'), '<span style="color:var(--fg-warn)">Chromium 68.0.3440.91 ⚠</span>'),
     row(fact(s, 'ha_companion'), '2024.9.1-full (not installed as renderer)'),
   ].join('\n');
 }
@@ -157,14 +157,14 @@ function capRows(s) {
   const cap = (nameKey, colour, note) => `<tr><th>${s.t(nameKey)}</th><td><span style="color:${colour}">●</span> ${esc(note)}</td></tr>`;
   const note = (key, values) => s.format(`dashboard.capability.note.${key}`, values);
   return [
-    cap('dashboard.capability.root_su', '#d9a528', note('helper_routed')),
-    cap('dashboard.capability.helper_daemon', '#48c774', note('daemon_state', { state: note('daemon_running'), detail: note('daemon_sandbox_path') })),
-    cap('dashboard.capability.verified_operations', '#48c774', note('root_or_helper')),
-    cap('dashboard.capability.screen_brightness', '#48c774', note('brightness_helper')),
-    cap('dashboard.capability.screen_power', '#d9a528', note('dim_only', { reason: note('dim_backlight_powered') })),
-    cap('dashboard.capability.rgb_led', '#48c774', note('rockchip_led_helper')),
-    cap('dashboard.capability.hardware_buttons', '#d9a528', note('buttons_accessibility_not_verified', { count: 2, detail: 'no key events seen since boot' })),
-    cap('dashboard.capability.system_actions', '#d04a3b', note('needs_su_or_helper')),
+    cap('dashboard.capability.root_su', 'var(--fg-warn)', note('helper_routed')),
+    cap('dashboard.capability.helper_daemon', 'var(--fg-ok)', note('daemon_state', { state: note('daemon_running'), detail: note('daemon_sandbox_path') })),
+    cap('dashboard.capability.verified_operations', 'var(--fg-ok)', note('root_or_helper')),
+    cap('dashboard.capability.screen_brightness', 'var(--fg-ok)', note('brightness_helper')),
+    cap('dashboard.capability.screen_power', 'var(--fg-warn)', note('dim_only', { reason: note('dim_backlight_powered') })),
+    cap('dashboard.capability.rgb_led', 'var(--fg-ok)', note('rockchip_led_helper')),
+    cap('dashboard.capability.hardware_buttons', 'var(--fg-warn)', note('buttons_accessibility_not_verified', { count: 2, detail: 'no key events seen since boot' })),
+    cap('dashboard.capability.system_actions', 'var(--fg-bad)', note('needs_su_or_helper')),
   ].join('\n');
 }
 
@@ -325,7 +325,7 @@ export default {
   },
   async ready(frame) {
     await frame.waitForFunction(() => {
-      const filled = (id) => { const t = document.getElementById(id); return t && t.querySelector('th') && !/color:#888/.test(t.rows[0]?.cells[0]?.getAttribute('style') || ''); };
+      const filled = (id) => { const t = document.getElementById(id); return t && t.querySelector('th') && !/color:var\(--dim\)/.test(t.rows[0]?.cells[0]?.getAttribute('style') || ''); };
       return ['infotbl', 'nettbl', 'proftbl', 'contexttbl', 'captbl', 'livetbl', 'behavtbl', 'disptbl', 'perf', 'smtbl', 'streamtbl', 'senstbl', 'camtbl'].every(filled)
         && document.querySelectorAll('#topproc tr').length > 2 && document.querySelectorAll('#noisyentities tr').length > 2
         && document.querySelector('#bannerzone .notice') && document.querySelector('#ctlzone button:not([disabled])')

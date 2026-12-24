@@ -162,7 +162,7 @@ function uninstallCard(s, b) {
   return `<div class="card" data-layout-key="uninstall-app">${b.cardTitle(s.t('install.uninstall.title'))}
 <p class="note">${s.t('install.uninstall.description_prefix')} <a href="${b.href('install#cfg-tame')}">${s.t('install.uninstall.tame_link')}</a>${s.t('install.uninstall.description_suffix')}</p>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-<select id="uninst-pkg" style="max-width:100%;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
+<select id="uninst-pkg" style="max-width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--border2);border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
 <button class="pbtn" onclick="doUninstall(this)">${s.t('install.uninstall.action')}</button>
 </div>
 <p class="note" id="uninst-msg"></p></div>`;
@@ -177,7 +177,7 @@ function radioAndAudit(s, b) {
 <p class="note">${s.t('install.audit.description')}</p>
 <button class="pbtn" onclick="healthAudit(this)">${s.t('install.audit.run')}</button>
 <div id="audit-out" style="margin-top:10px"></div>
-<p class="note"><a href="api/v1/diag" target="_blank" style="color:#9cf">⭳ ${s.t('install.audit.diagnostics')}</a> — ${s.t('install.audit.diagnostics_help')}</p></div>`;
+<p class="note"><a href="api/v1/diag" target="_blank" style="color:var(--accent2)">⭳ ${s.t('install.audit.diagnostics')}</a> — ${s.t('install.audit.diagnostics_help')}</p></div>`;
 }
 
 // tameRowHtml(showState = false, disabled = false)
@@ -185,13 +185,13 @@ function tameRow(s, b, { label, pkg, tags = [], recommended = false, note = '', 
   const tagNames = { core: 'install.tame.tag.core', vendor: 'install.tame.tag.vendor', user: 'install.tame.tag.user', overlay: 'install.tame.tag.overlay' };
   const tagHtml = tags.map((tag) => ` <span class="pill">${s.t(tagNames[tag])}</span>`).join('');
   const rec = recommended && !tamed ? ` <span class="pill">${s.t('install.tame.badge.recommended')}</span>` : '';
-  const noteHtml = note ? `<br><small style="color:#9aa">${note}</small>` : '';
-  const btn = tamed ? '' : 'background:#7a2e2e;border-color:#7a2e2e';
+  const noteHtml = note ? `<br><small style="color:var(--dim)">${note}</small>` : '';
+  const btn = tamed ? '' : ' class="pbtn danger"';
   const control = !removable
-    ? `<span style="font-size:.8em;color:#777;white-space:nowrap">${s.t('install.tame.state.protected')}</span>`
-    : `<form method="post" action="${b.href('api/v1/tame')}" style="margin:0"><input type="hidden" name="pkg" value="${pkg}"><input type="hidden" name="action" value="${tamed ? 'untame' : 'tame'}"><button type="submit" style="${btn};white-space:nowrap">${s.t(tamed ? 'install.tame.action.reenable' : 'install.tame.action.tame')}</button></form>`;
-  return `  <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #222">
-   <span style="flex:1;min-width:0;overflow:hidden">${label}${rec}${tagHtml}<br><small style="color:#888">${pkg}</small>${noteHtml}</span>
+    ? `<span style="font-size:.8em;color:var(--dim);white-space:nowrap">${s.t('install.tame.state.protected')}</span>`
+    : `<form method="post" action="${b.href('api/v1/tame')}" style="margin:0"><input type="hidden" name="pkg" value="${pkg}"><input type="hidden" name="action" value="${tamed ? 'untame' : 'tame'}"><button type="submit"${btn} style="white-space:nowrap">${s.t(tamed ? 'install.tame.action.reenable' : 'install.tame.action.tame')}</button></form>`;
+  return `  <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--divider)">
+   <span style="flex:1;min-width:0;overflow:hidden">${label}${rec}${tagHtml}<br><small style="color:var(--dim)">${pkg}</small>${noteHtml}</span>
 
    ${control}
   </div>`;
@@ -217,7 +217,7 @@ ${rows}
   <small id="tame-pkg-hint" class="note" style="grid-column:1/-1">${s.t('install.tame.package_hint')}</small>
  </form>
 </div>
-<div id="hand-back-home" style="margin-top:16px;padding-top:12px;border-top:1px solid #222">
+<div id="hand-back-home" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--divider)">
  <h3 style="margin:0 0 4px">${s.t('install.tame.hand_back.title')}</h3>
  <p class="note" style="margin:0 0 4px">${s.t('install.tame.hand_back.description')}</p>
  <p class="note" style="margin:0 0 4px"><strong>${s.t('install.tame.hand_back.warning')}</strong></p>
@@ -225,7 +225,7 @@ ${rows}
  <button id="hand-back-home-button" type="button" onclick="handBackHome()">${s.t('install.tame.hand_back.action')}</button>
  <p id="hand-back-home-status" class="note" role="status" aria-live="polite" style="margin:8px 0 0"></p>
 </div>
-<dialog id="pkgdlg" style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:12px;max-width:520px;width:92%;padding:16px">
+<dialog id="pkgdlg" style="background:var(--card);color:var(--text);border:1px solid var(--border-strong);border-radius:12px;max-width:520px;width:92%;padding:16px">
  <h3 style="margin:0 0 4px">${s.t('install.tame.dialog.title')}</h3>
  <p class="note" style="margin:0 0 8px">${s.t('install.tame.dialog.description')}</p>
  <div id="pkgdlgbody" style="max-height:55vh;overflow:auto">${s.t('install.shared.loading')}</div>
@@ -241,11 +241,11 @@ function displayCard(s, b) {
 <p class="note">${s.t('install.display.description')}</p>
 <form method="post" action="${b.href('api/v1/display/density')}" class="" style="display:flex;flex-direction:column;gap:10px">
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">
-  <span>${s.t('install.display.logical_density')} <small style="color:#888">· ${s.t('install.display.profile_recommendation', { value: 160 })}</small></span>
+  <span>${s.t('install.display.logical_density')} <small style="color:var(--dim)">· ${s.t('install.display.profile_recommendation', { value: 160 })}</small></span>
   <input name="density" type="number" min="120" max="640" value="160" style="width:96px">
  </label>
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">
-  <span>${s.t('install.display.text_size')} <small style="color:#888">· ${s.t('install.display.default_scale')}</small></span>
+  <span>${s.t('install.display.text_size')} <small style="color:var(--dim)">· ${s.t('install.display.default_scale')}</small></span>
   <input name="font" type="number" step="0.05" min="0.85" max="1.3" value="1.0" style="width:96px">
  </label>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
@@ -263,10 +263,10 @@ function backupCard(s, b) {
 <label style="display:flex;flex-direction:row;gap:8px;align-items:center;font-size:.85rem"><input type="checkbox" id="bk-comp" checked> ${s.t('install.backup.companion.include_login')}</label>
 <label for="bk-pw">${s.t('install.backup.passphrase.placeholder')}</label>
 <input type="password" id="bk-pw">
-<label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:#c88"><input type="checkbox" id="bk-plain"> ${s.t('install.backup.plaintext_zip')}</label>
+<label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--fg-bad)"><input type="checkbox" id="bk-plain"> ${s.t('install.backup.plaintext_zip')}</label>
 <button class="pbtn" onclick="doBackup(this)">⭳ ${s.t('install.backup.download')}</button>
 </div>
-<hr style="border:0;border-top:1px solid #2a2a2a;margin:14px 0">
+<hr style="border:0;border-top:1px solid var(--install-rule);margin:14px 0">
 <p class="note"><b>${s.t('install.backup.restore.title')}</b> ${s.t('install.backup.restore.description.with_companion')}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
 <input type="password" id="rs-pw" placeholder="${s.t('install.backup.restore.passphrase_placeholder')}">
@@ -274,7 +274,7 @@ function backupCard(s, b) {
 <div id="rs-preview"></div>
 </div>
 <p class="note" id="bk-msg"></p>
-<hr style="border:0;border-top:1px solid #2a2a2a;margin:14px 0">
+<hr style="border:0;border-top:1px solid var(--install-rule);margin:14px 0">
 <p class="note"><b>${s.t('install.backup.config_bundle.title')}</b> ${s.t('install.backup.config_bundle.description')}</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
  <a class="pbtn" href="api/v1/config/export">⭳ ${s.t('install.backup.config_bundle.export')}</a>

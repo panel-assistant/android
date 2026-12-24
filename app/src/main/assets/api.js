@@ -72,7 +72,7 @@
     var label = el("label", null, labelText);
     if (parameter.description) {
       var description = el("span", null, " — " + parameter.description, "en");
-      description.style.color = "var(--api-desc)";
+      description.style.color = "var(--dim)";
       description.style.fontWeight = "400";
       label.appendChild(description);
     }
@@ -235,7 +235,7 @@
       return response.text().then(function (responseText) {
         status.textContent = "";
         var code = el("b", null, response.status);
-        code.style.color = response.ok ? "var(--api-ok)" : "var(--api-error)";
+        code.style.color = response.ok ? "var(--fg-ok)" : "var(--fg-bad)";
         status.appendChild(code);
         status.appendChild(document.createTextNode(
           " " + (response.headers.get("content-type") || "") + " · " + (Date.now() - started) + " ms"
@@ -249,7 +249,7 @@
     }).catch(function (error) {
       status.textContent = "";
       var label = el("b", null, t("api.status.error", "error"));
-      label.style.color = "var(--api-error)";
+      label.style.color = "var(--fg-bad)";
       status.appendChild(label);
       status.appendChild(document.createTextNode(" "));
       status.appendChild(el("span", null, error, "und"));

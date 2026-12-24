@@ -110,7 +110,7 @@ internal fun factRowsHtml(
         } else if (k == "Display") {
             displayCell(v)
         } else if (k == "System WebView" && webViewTooOld) {
-            """<span style="color:var(--fact-warn)">${esc(v)} ⚠</span>"""
+            """<span style="color:var(--fg-warn)">${esc(v)} ⚠</span>"""
         } else if (k in SECRET_FIELDS || (k in ADDRESS_FIELDS && isRoutable(v))) {
             // Blurred by default so a casual screenshot doesn't leak it; "Reveal" un-blurs (screenshot
             // hygiene, not access control — the value is still in the page source).
@@ -126,9 +126,9 @@ internal fun factRowsHtml(
 }
 
 internal fun capRowsHtml(capabilities: List<DiagReader.Cap>, strings: AppStrings): String {
-    val capColor = mapOf("ok" to "var(--cap-ok)", "degraded" to "var(--cap-degraded)", "none" to "var(--cap-none)")
+    val capColor = mapOf("ok" to "var(--fg-ok)", "degraded" to "var(--fg-warn)", "none" to "var(--fg-bad)")
     return capabilities.joinToString("\n") { c ->
-        val col = capColor[c.status] ?: "var(--fg-muted)"
+        val col = capColor[c.status] ?: "var(--dim)"
         """<tr><th>${esc(c.name(strings))}</th><td><span style="color:$col">●</span> ${esc(c.note(strings))}</td></tr>"""
     }
 }

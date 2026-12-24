@@ -29,7 +29,7 @@ internal fun backupCardHtml(
 $compRow
 <label for="bk-pw">${esc(strings.get("install.backup.passphrase.placeholder"))}</label>
 <input type="password" id="bk-pw">
-<label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--backup-plain-warn)"><input type="checkbox" id="bk-plain"> ${esc(strings.get("install.backup.plaintext_zip"))}</label>
+<label style="display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--fg-bad)"><input type="checkbox" id="bk-plain"> ${esc(strings.get("install.backup.plaintext_zip"))}</label>
 <button class="pbtn" onclick="doBackup(this)">⭳ ${esc(strings.get("install.backup.download"))}</button>
 </div>
 <hr style="border:0;border-top:1px solid var(--install-rule);margin:14px 0">
