@@ -267,7 +267,7 @@
     adoptStatus(body);
     var haChanged = haConnectionChanged(previousUrl, previousAuth, key === "ha_url" || key === "ha_token");
     renderWhenIdle();
-    var pending = !expose && !partial && document.querySelector("#cfg-" + key + " .apply-pending-status,#cfg-" + key + " .renderer-pending-status");
+    var pending = !expose && !partial && document.querySelector("#cfg-" + key + " .apply-pending-status,#cfg-" + key + " .renderer-pending-status,#cfg-" + key + " .ha-area-picker .hd-area-note:not([hidden])");
     if (pending) cfg.announce(pending.textContent);
     refreshDependents([id], haChanged);
   }

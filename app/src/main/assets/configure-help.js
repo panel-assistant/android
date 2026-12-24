@@ -179,7 +179,7 @@
     document.addEventListener("click", function (event) {
       if (helpPinned && !helpPop.contains(event.target)) closeHelp();
     });
-    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) (helpPinned ? dismissHelp : closeHelp)(); });
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) (helpPop.contains(document.activeElement) ? dismissHelp : closeHelp)(); });
     window.addEventListener("scroll", function () { if (helpAnchor && !helpAnchor.isConnected) closeHelp(); else placeHelp(); }, { passive: true });
     window.addEventListener("resize", placeHelp);
   }

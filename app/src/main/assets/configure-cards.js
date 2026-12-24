@@ -47,7 +47,7 @@
     var tokenInput = document.querySelector("#cfg-ha_token input");
     if (tokenInput) tokenInput.value = "";
     cfg.haOauthButton.disabled = true;
-    setHaOauthStatus(cfg.i18nText("configure.oauth.starting", "Starting sign-in…"), false);
+    setHaOauthStatus(cfg.i18nText("configure.oauth.starting", "Starting sign-in…"));
     cfg.haOauthAuthorizationUrl = "";
     cfg.haOauthTargetUrl = "";
     cfg.haOauthLinks.hidden = true;
@@ -75,13 +75,13 @@
       var openLink = cfg.haOauthLinks.querySelector("a");
       openLink.href = authorizationUrl;
       cfg.haOauthLinks.hidden = false;
-      setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."), false);
+      setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."));
       if (signInWindow && !signInWindow.closed) signInWindow.location.replace(authorizationUrl);
     }).catch(function (error) {
       if (signInWindow && !signInWindow.closed) signInWindow.close();
       setHaOauthStatus(error && error.localizedMessage
         ? error.localizedMessage
-        : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."), false);
+        : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."));
     }).then(function () { syncHaOAuthAvailability(); });
   }
 
@@ -102,26 +102,35 @@
       : cfg.i18nText("configure.oauth.not_configured", "Not configured");
   }
 
-  function setHaOauthStatus(text, connected) {
+  // A sign-in step: shown on the row and announced.
+  function setHaOauthStatus(text) {
     if (!cfg.haOauthStatus) return;
-    if (cfg.haOauthStatus.textContent !== text) cfg.haOauthStatus.textContent = text;   // a rewrite would be announced again
-    cfg.haOauthStatus.classList.toggle("connected", connected === true);
+    cfg.haOauthStatus.textContent = text;
+    cfg.haOauthStatus.classList.remove("connected");
+    cfg.announce(text);
   }
 
   function renderHaConnectionStatus() {
-    setHaOauthStatus(haConnectionStatusText(), cfg.haUserStatus.phase === "connected");
+    if (!cfg.haOauthStatus) return;
+    cfg.haOauthStatus.textContent = haConnectionStatusText();
+    cfg.haOauthStatus.classList.toggle("connected", cfg.haUserStatus.phase === "connected");
   }
 
-  var haUserStatusWatch = null;
+  var haUserStatusWatch = null, haReportedText = "";
   function loadHaUserStatus() {
     // An opaque sidebar cannot hear the LAN callback's BroadcastChannel. Follow the panel's
     // existing setup family instead; configured/oauth flags alone cannot identify a user switch.
     if (cfg.EMBEDDED) {
       if (!haUserStatusWatch) haUserStatusWatch = window.PaneldTransport.subscribe("setup", function (body, state) {
         var status = state === "known" && body && body["ha.oauth.status"];
-        if (!status) status = { phase: cfg.haAuth.configured ? "unavailable" : "not_configured" };
-        cfg.haUserStatus = status;
+        cfg.haUserStatus = status || { phase: cfg.haAuth.configured ? "unavailable" : "not_configured" };
         renderHaConnectionStatus();
+        // A sign-in finished in another tab shows only here; the panel's first report is not news.
+        if (status) {
+          var text = haConnectionStatusText();
+          if (status.phase === "connected" && haReportedText && haReportedText !== text) cfg.announce(text);
+          haReportedText = text;
+        }
         if (state === "known") cfg.reloadSchemaForHaLanguage();
       });
       return;
@@ -157,7 +166,7 @@
     });
     cfg.haOauthButton.addEventListener("click", startHaOAuth);
     cfg.haOauthStatus = cfg.el("div", {
-      class: "ha-oauth-status", role: "status",
+      class: "ha-oauth-status",
       text: haConnectionStatusText()
     });
     renderHaConnectionStatus();
@@ -167,8 +176,8 @@
     var copyButton = cfg.el("button", { class: "pbtn", type: "button", text: cfg.i18nText("configure.oauth.copy_link", "Copy link") });
     copyButton.addEventListener("click", function () {
       copyText(cfg.haOauthAuthorizationUrl).then(function () {
-        setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."), false);
-      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link."), false); });
+        setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."));
+      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link.")); });
     });
     cfg.haOauthLinks = cfg.el("div", { class: "ha-oauth-links" }, [openLink, copyButton]);
     cfg.haOauthLinks.hidden = !cfg.haOauthAuthorizationUrl;
@@ -1279,7 +1288,7 @@
         document.getElementById("cfg-msg").textContent = cfg.i18nText("configure.oauth.configured", "Home Assistant configured.");
       } else {
         cfg.haOauthTargetUrl = "";
-        setHaOauthStatus(cfg.i18nText("configure.oauth.not_completed", "Sign-in was not completed. Start again."), false);
+        setHaOauthStatus(cfg.i18nText("configure.oauth.not_completed", "Sign-in was not completed. Start again."));
         syncHaOAuthAvailability();
       }
   }

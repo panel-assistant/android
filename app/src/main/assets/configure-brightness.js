@@ -567,7 +567,7 @@
 
   // What the chart is, then its newest readings, which the canvas only paints.
   function autoBrightnessChartLabel() {
-    var label = cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range");
+    var label = cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range").replace(/[.。]$/, "");   // some translations end with a full stop
     var points = normalizedChartPoints();
     if (!points.length) return label + ". " + cfg.i18nText("configure.brightness.history_none", "No ambient-light history yet");
     var latest = points.reduce(function (a, b) { return b.minute > a.minute ? b : a; });

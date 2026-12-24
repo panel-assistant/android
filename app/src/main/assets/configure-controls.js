@@ -608,7 +608,7 @@
         cur.selected = true;
         areaSelect.appendChild(cur);
       }
-      var areaNote = cfg.el("small", { class: "hd-area-note", role: "status", hidden: "hidden" });
+      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden" });
       var areaTouched = false;
       var areaHa = "";
       var areaQueried = false;

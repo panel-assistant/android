@@ -39,7 +39,6 @@
     else cardRoot.appendChild(card);
   }
   placeCard();
-  [state, evidence].forEach(function (line) { line.setAttribute("role", "status"); });
   // Every reading comes through here; only a changed line is written, so only a change is announced.
   function say(line, text) { if (line.textContent !== text) line.textContent = text; }
 
@@ -110,7 +109,12 @@
     cardSizeInvalid = false;
   }
   function show(d) {
-    if (d) { render(d); changed(); return; }
+    if (d) {
+      render(d); changed();
+      // Live only once the first reading is written, so opening the page announces nothing.
+      [state, evidence].forEach(function (line) { line.setAttribute("role", "status"); });
+      return;
+    }
     say(state, label("status_unavailable", "Proximity status is unavailable"));
     start.disabled = reset.disabled = true;
     cardSizeInvalid = true;
