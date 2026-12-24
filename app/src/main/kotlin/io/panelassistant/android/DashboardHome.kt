@@ -60,18 +60,19 @@ internal class DashboardHome(
     private var provisionalEpoch: Long? = null
 
     /** A route the page is at or was sent to. A dashboard's root also stands for the view its frontend opens there by
-     *  itself, often seconds after connecting. It does that once: the next view is someone's choice. */
-    private class Place(val route: String) {
-        private var firstView: String? = null
-
+     *  itself, often seconds after connecting. It does that once: the next view is someone's choice. Where the
+     *  page says it is, is read without an ending such as `?kiosk=1`, so routes that differ only there share it. */
+    private class Place(val route: String, val firstView: FirstView = FirstView()) {
         /** Whether a page at [observed] is here. That can be how the first view shows itself, so it is remembered. */
         fun isAt(observed: String): Boolean {
-            if (listOfNotNull(route, firstView).any { HomeDashboardLaunchCache.sameDashboardRoute(observed, it) }) return true
-            if (firstView != null || !HomeDashboardLaunchCache.isViewOf(observed, route)) return false
-            firstView = observed
+            if (listOfNotNull(route, firstView.path).any { HomeDashboardLaunchCache.sameDashboardRoute(observed, it) }) return true
+            if (firstView.path != null || !HomeDashboardLaunchCache.isViewOf(observed, route)) return false
+            firstView.path = observed
             return true
         }
     }
+
+    private class FirstView { var path: String? = null }
 
     // Where the page is, then each corrected home it was sent to since, in order: it can still say it is at any of
     // them. Anywhere else is someone moving it, which outranks a pending correction.
@@ -326,7 +327,8 @@ internal class DashboardHome(
     private fun moveTo(path: String) {
         if (page.surface == null || page.authLatched) return
         if (!sameTarget(path, places.lastOrNull()?.route)) {
-            places = places + (places.find { sameTarget(path, it.route) } ?: Place(path))
+            val known = places.find { HomeDashboardLaunchCache.sameDashboardRoute(path, it.route) }
+            places = places + Place(path, known?.firstView ?: FirstView())
         }
         onItsWay = true
         val move = ++moves

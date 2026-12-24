@@ -349,6 +349,31 @@ class DashboardHomeAnswerTest {
         assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
     }
 
+    /** The same dashboard with another ending is one dashboard to the page, which opens its first view only once. */
+    @Test fun aViewOpenedOnAHomeWhoseEndingChangedIsKept() {
+        val sent = rig.liveBus()
+        homeChangesTo("/lovelace?kiosk=1").answered("/lovelace?kiosk=1")
+        pageMovesTo("/lovelace?kiosk=1")
+        pageMovesTo("/lovelace/0?kiosk=1")
+        SystemClock.advanceSensorTest(60_000)
+        val question = homeChangesTo("/attic")
+        pageMovesTo("/lovelace/2")
+        question.answered("/attic")
+
+        assertEquals("the new ending is sent", 1, sent.count { "kiosk=1" in it })
+        assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
+    }
+
+    @Test fun aViewOpenedWhileTheEndingOfHomeChangesIsKept() {
+        val sent = rig.liveBus()
+        homeChangesTo("/lovelace?kiosk=1").answered("/lovelace?kiosk=1")
+        val question = homeChangesTo("/attic")
+        pageMovesTo("/lovelace/2")
+        question.answered("/attic")
+
+        assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
+    }
+
     @Test fun aViewOpenedOnAHomeLeftTwiceIsKept() {
         for (home in listOf("/garden", "/attic", "/garden", "/attic")) homeChangesTo(home).answered(home)
         pageMovesTo("/garden")
