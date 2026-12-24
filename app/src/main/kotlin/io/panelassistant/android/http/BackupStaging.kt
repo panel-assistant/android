@@ -90,8 +90,8 @@ internal fun encryptedBackupArtifact(
 
 /**
  * The largest restore body [usableBytes] has room for. The received bundle and its decrypted copy are each the
- * body's size. Extracted entries are compressed in it, so the margin is what they can grow to: the Companion
- * files, the largest set extracted at once. The third share is left for what the restore writes when it applies.
+ * body's size. Extracted entries are compressed in it, so the margin is what the largest set of them, the
+ * Companion files, can grow to. The third share is left for what the restore writes when it applies.
  * A body of unknown size keeps the wider fixed reserve.
  */
 internal fun restoreBodyStagingLimit(usableBytes: Long, sizeDeclared: Boolean): Long {

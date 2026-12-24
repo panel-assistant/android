@@ -38,7 +38,7 @@ internal class PanelStorageUsage(
         val emmc = runCatching { emmcCollector.snapshot() }.getOrNull()
         try {
             measurePanelStorage(context, measuredAtMs, emmc)
-                .copy(maxAppUpdateBytes = runCatching(maxAppUpdateBytes).getOrNull())
+                .copy(maxAppUpdateBytes = maxAppUpdateBytes())
         } catch (_: RuntimeException) {
             // Credential storage or package metadata may be unavailable during startup.
             StorageUsageSample(measuredAtMs, null, null, emptyMap(), emmc)

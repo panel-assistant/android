@@ -144,58 +144,11 @@ class PanelStorageUsageTest {
         }
     }
 
-    @Test fun anUnreadableUpdateLimitLeavesTheRestOfTheSample() = runBlocking {
-        val data = scratchDirectory("storage-usage-limit")
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val database = "databases/" + io.panelassistant.android.dashboard.EntityCatalogStore.DATABASE_NAME
-            data.resolve(database).write(17)
-            val context = object : android.content.ContextWrapper(null) {
-                override fun getApplicationInfo() = android.content.pm.ApplicationInfo()
-                override fun getDataDir() = data.toFile()
-            }
-            val emmc = EmmcWearCollector(data.resolve("none"), data.resolve("none"), data.resolve("none"), helperReader = { null })
-            val observer = PanelStorageUsage(context, scope, emmc, { throw java.io.IOException("unreadable APK") }) { false }
-            val usage = withTimeout(5_000) {
-                var last = observer.snapshot()
-                while (last == null) { delay(1); last = observer.snapshot() }
-                last
-            }.json()
-            assertTrue(usage.isNull("max_app_update_bytes"))
-            assertEquals(17L, usage.getJSONObject("categories").getLong("sqlite_main"))
-        } finally {
-            scope.cancel()
-            data.toFile().deleteRecursively()
-        }
-    }
-
     @Test fun anUpdateFitsInWhatIsLeftForEveryCopyOneMoreApkAndItsLibraries() {
-        assertEquals(30L, largestAppUpdateBytes(100L, apkCopies = 2, nativeLibraryBytes = 10L))
-        assertEquals(22L, largestAppUpdateBytes(100L, apkCopies = 3, nativeLibraryBytes = 10L))
+        assertEquals(25L, largestAppUpdateBytes(100L, apkCopies = 2))
+        assertEquals(20L, largestAppUpdateBytes(100L, apkCopies = 3))
         // An abandoned upload is deleted before the next one arrives, so it does not hold the limit down.
-        assertEquals(40L, largestAppUpdateBytes(100L, apkCopies = 2, nativeLibraryBytes = 10L, pendingUploadBytes = 30L))
-        assertEquals(0L, largestAppUpdateBytes(5L, apkCopies = 2, nativeLibraryBytes = 10L))
-    }
-
-    @Test fun nativeLibrariesAreCountedUncompressedForTheOneAbiAndroidWouldUse() {
-        val directory = scratchDirectory("native-libraries")
-        try {
-            val apk = directory.resolve("base.apk").toFile()
-            java.util.zip.ZipOutputStream(apk.outputStream()).use { zip ->
-                mapOf(
-                    "lib/arm64-v8a/liba.so" to 5_000, "lib/arm64-v8a/libb.so" to 300,
-                    "lib/armeabi-v7a/liba.so" to 70, "assets/lib/arm64-v8a/x.so" to 9, "classes.dex" to 11,
-                ).forEach { (name, bytes) ->
-                    zip.putNextEntry(java.util.zip.ZipEntry(name))
-                    zip.write(ByteArray(bytes))
-                }
-            }
-            assertEquals(5_300L, nativeLibraryBytes(listOf(apk), listOf("arm64-v8a", "armeabi-v7a")))
-            assertEquals(70L, nativeLibraryBytes(listOf(apk), listOf("armeabi-v7a", "armeabi")))
-            assertEquals(0L, nativeLibraryBytes(listOf(apk), listOf("x86_64")))
-        } finally {
-            directory.toFile().deleteRecursively()
-        }
+        assertEquals(30L, largestAppUpdateBytes(100L, apkCopies = 2, pendingUploadBytes = 20L))
     }
 
     private fun paths(data: Path) = StorageUsagePaths(

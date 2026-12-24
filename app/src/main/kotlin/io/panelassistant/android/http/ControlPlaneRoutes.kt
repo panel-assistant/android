@@ -14,7 +14,6 @@ import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.device.WebViewPolicy
-import io.panelassistant.android.storage.largestAppUpdateBytes
 import io.panelassistant.android.util.GenericWebViewCandidate
 import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
@@ -322,11 +321,11 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
  * so this asks for the fewest copies any package could need here and leaves its native libraries out. An
  * unknown allocatable size refuses nothing.
  */
-private fun mayInstall(dependencies: ApkUploadRouteDependencies, declaredBytes: Long, staged: File): Boolean {
-    val allocatable = dependencies.allocatableBytes(staged) ?: return true
+private suspend fun mayInstall(dependencies: ApkUploadRouteDependencies, declaredBytes: Long, staged: File): Boolean = withContext(Dispatchers.IO) {
+    val allocatable = dependencies.allocatableBytes(staged) ?: return@withContext true
     val onlyHelper = dependencies.rootAvailable() && !dependencies.directSuAvailable() && !dependencies.confirmOtherUpload()
     val route = if (onlyHelper) AppInstaller.InstallRoute.DAEMON else AppInstaller.InstallRoute.SU
-    return declaredBytes <= largestAppUpdateBytes(allocatable, checkNotNull(route.apkCopies))
+    declaredBytes <= allocatable / (checkNotNull(route.apkCopies) + 1)
 }
 
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */

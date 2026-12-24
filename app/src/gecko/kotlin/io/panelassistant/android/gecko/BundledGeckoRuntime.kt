@@ -143,7 +143,8 @@ internal class GeckoRuntimePrefsSync(
     private var applying = false
     private val waiters = mutableListOf<() -> Unit>()
 
-    /** A file that cannot be written (a full disk) must not keep the dashboard from starting: [syncLive] then pushes the pref. */
+    /** A file that cannot be written (a full disk) must not keep the dashboard from starting: [syncLive] then pushes the
+     * allowlist. Without an earlier file the other prefs keep GeckoView's defaults until the next start. */
     fun prepareForStart(configFile: File, allowlist: String) {
         val written = writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
         synchronized(this) {

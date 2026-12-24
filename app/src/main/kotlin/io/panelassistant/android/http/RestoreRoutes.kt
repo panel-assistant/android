@@ -561,7 +561,7 @@ internal class RestoreRoutes(
             InstallProgress.finishOnFailure(applyTicket, job)
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
         } catch (error: Exception) {
-            // Every step above only stages; the job is what applies. So a disk that fills here changed nothing.
+            // Only the job applies what was staged above, so a disk that fills here changed none of the settings.
             if (transferredToJob || !error.isStorageFull()) throw error
             refuseForStorage(call)
         } finally {

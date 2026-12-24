@@ -3,6 +3,7 @@ package io.panelassistant.android.util
 import android.system.ErrnoException
 import android.system.OsConstants
 import java.io.IOException
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,5 +26,6 @@ class StorageFullTest {
         assertTrue(IllegalStateException("staging", failedWrite(DISK_FULL_ERRNO)).isStorageFull())
         assertFalse(failedWrite(OTHER_ERRNO).isStorageFull())
         assertFalse(IOException("write failed: ENOSPC (No space left on device)").isStorageFull())
+        assertEquals("no_space", AppInstaller.failureCause(failedWrite(DISK_FULL_ERRNO), responded = true))
     }
 }

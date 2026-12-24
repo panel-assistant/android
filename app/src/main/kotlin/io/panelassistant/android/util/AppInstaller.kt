@@ -122,8 +122,13 @@ object AppInstaller {
             }
         withStagedFiles { staged ->
             staged.stage(apk)
-            if (download(url, apk, downloadLimit) != DownloadResult.Succeeded)
-                return@withStagedFiles retryable("download failed", "install-download-failed", component)
+            when (download(url, apk, downloadLimit)) {
+                DownloadResult.Succeeded -> Unit
+                DownloadResult.DiskFull -> return@withStagedFiles retryable(
+                    "insufficient storage (no free space)", "install-insufficient-storage", component,
+                )
+                else -> return@withStagedFiles retryable("download failed", "install-download-failed", component)
+            }
             val why = verifyApk(context, apk.absolutePath, pin)
             if (why != null) {
                 Log.w(TAG, "refused install: $why")
@@ -961,7 +966,7 @@ object AppInstaller {
     }
 
     /** Why a transfer threw: name resolution, connecting, a stall, the byte ceiling, or anything else. */
-    internal fun failureCause(error: Exception, responded: Boolean): String = when (error) {
+    internal fun failureCause(error: Exception, responded: Boolean): String = if (error.isStorageFull()) "no_space" else when (error) {
         is ByteLimitExceeded -> "too_large"
         is java.net.SocketTimeoutException -> "timed_out"
         is java.net.UnknownHostException -> "unresolved"
