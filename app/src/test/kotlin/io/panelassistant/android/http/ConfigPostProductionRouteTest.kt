@@ -593,7 +593,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.OK, imported.status, imported.bodyAsText())
                 assertEquals("applied", JSONObject(imported.bodyAsText()).getString("status"))
                 assertEquals("Imported panel", config.friendlyName)
-                assertEquals(false, config.haExposed("touch_sound", true))
+                assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                 observations.snapCache.set(observedHardware)
                     val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
                 assertEquals(1, revisions.length())
@@ -601,7 +601,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
                 assertEquals("partial", JSONObject(restored.bodyAsText()).getString("status"))
                 assertEquals("Contract panel", config.friendlyName)
-                assertEquals(true, config.haExposed("touch_sound", false))
+                assertEquals(true, config.haExposed("touch_sound"))
                 assertEquals("private-test-value", config.haToken)
                 assertEquals(2, JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).length())
             }
@@ -857,7 +857,7 @@ class ConfigPostProductionRouteTest {
                     val unavailable = configResult.getString("detail")
                     assertTrue(unavailable.contains("voice_enabled"), unavailable)
                     assertTrue(unavailable.contains("network_adb"), unavailable)
-                    assertEquals(false, config.haExposed("touch_sound", true))
+                    assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)
                 }

@@ -242,7 +242,7 @@ internal class PanelStateCore(
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
         channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
-            if (!config.haExposed("auto_sleep_activity", false)) return@channel noReading(NoReadingReason.NOT_SHARED)
+            if (!config.haExposed("auto_sleep_activity")) return@channel noReading(NoReadingReason.NOT_SHARED)
             val snapshot = autoSleepActivity()
             if (!config.autoSleep) noReading(NoReadingReason.TURNED_OFF)
             else if (!snapshot.policyHealthy) noReading(NoReadingReason.NOT_READY)
@@ -281,37 +281,36 @@ internal class PanelStateCore(
         val waiting = noReading(NoReadingReason.WAITING)
         val notShared = noReading(NoReadingReason.NOT_SHARED)
         channel("illuminance") {
-            if (config.haExposed("illuminance", true)) lastIlluminance?.let { known(it.toString()) } ?: waiting
+            if (config.haExposed("illuminance")) lastIlluminance?.let { known(it.toString()) } ?: waiting
             else notShared
         }
         channel("room_noise_level") {
             if (!microphoneOffered()) Observation.Unavailable
-            else if (!config.roomNoiseSensor || !config.haExposed("room_noise_level", true)) notShared
+            else if (!config.roomNoiseSensor || !config.haExposed("room_noise_level")) notShared
             else lastRoomNoise?.let { known(it.toString()) } ?: waiting
         }
         channel("proximity") {
-            if (!config.haExposed("proximity", true)) notShared
+            if (!config.haExposed("proximity")) notShared
             else if (learnedProximityEligible()) proximityPublication.near?.let { known(if (it) "ON" else "OFF") } ?: waiting
             else waiting
         }
         channel("proximity_level") {
-            if (!config.haExposed("proximity_level", true)) notShared
+            if (!config.haExposed("proximity_level")) notShared
             else if (learnedProximityEligible()) proximityPublication.level?.let { known(it.toString()) } ?: waiting
             else waiting
         }
         channel("temperature") {
-            if (config.haExposed("temperature", true)) {
+            if (config.haExposed("temperature")) {
                 lastTemperature?.let { known(String.format(java.util.Locale.US, "%.1f", it)) } ?: waiting
             } else notShared
         }
         channel("humidity") {
-            if (config.haExposed("humidity", true)) lastHumidity?.let { known(Math.round(it).toString()) } ?: waiting
+            if (config.haExposed("humidity")) lastHumidity?.let { known(Math.round(it).toString()) } ?: waiting
             else notShared
         }
 
         for (key in diagKeys()) channel(key) {
-            val exposedByDefault = requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
-            val exposed = config.haExposed(key, exposedByDefault)
+            val exposed = config.haExposed(key)
             val observation = diagnosticObservation(exposed, if (exposed) diagValue(key) else null) {
                 diagNoReadingReason(key)
             }

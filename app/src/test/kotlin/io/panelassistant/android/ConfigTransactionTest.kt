@@ -1280,7 +1280,7 @@ class ConfigTransactionTest {
 
         assertTrue(config.wakeOnWave)
         SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-            assertTrue(config.haExposed(key, false))
+            assertTrue(config.haExposed(key))
         }
         assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
     }
@@ -1291,7 +1291,7 @@ class ConfigTransactionTest {
         freshConfig.migrateLiveStore()
         assertFalse(freshConfig.wakeOnWave)
         SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-            assertFalse(freshConfig.haExposed(key, false))
+            assertFalse(freshConfig.haExposed(key))
         }
 
         val explicit = fakePreferences(initial = mapOf(
@@ -1302,7 +1302,7 @@ class ConfigTransactionTest {
         val explicitConfig = Config(explicit.instance)
         explicitConfig.migrateLiveStore()
         assertFalse(explicitConfig.wakeOnWave)
-        assertFalse(explicitConfig.haExposed("auto_sleep", true))
+        assertFalse(explicitConfig.prefs.getBoolean("ha_expose_auto_sleep", true))
     }
 
     /**

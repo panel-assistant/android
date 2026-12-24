@@ -17,8 +17,8 @@ internal object ConfigUpgradeBackup {
     fun snapshot(config: Config, filesDir: File): Boolean = runCatching {
         val values = LinkedHashMap<String, String>()
         SettingsRegistry.settable().forEach { spec -> values[spec.key] = config.getRaw(spec) }
-        SettingsRegistry.persistedExposureDefaults().forEach { (key, default) ->
-            values[key] = config.haExposed(key.removePrefix(SettingsRegistry.HA_EXPOSE_PREFIX), default).toString()
+        SettingsRegistry.haCapable().forEach { spec ->
+            values[SettingsRegistry.exposureKey(spec)] = config.haExposed(spec.key).toString()
         }
         RevisionStore(filesDir).snapshot { id ->
             ConfigBundle.fromValues(
