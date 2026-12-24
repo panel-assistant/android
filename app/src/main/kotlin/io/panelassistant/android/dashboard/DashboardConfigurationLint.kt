@@ -1212,7 +1212,7 @@ object DashboardConfigurationLint {
             "absence here is correct and they need nothing."
 
     private const val TEMPLATE_SELECTOR_RECOMMENDATION =
-        "Replace the template with rules by entity, domain, area or label, or pin only the entities the template returns."
+        "Use entity, domain, area or label rules, or pin only the entities the template returns."
 
     private const val MAX_PATTERN_LENGTH = 160
     private const val MAX_SUMMARY_LENGTH = 240
