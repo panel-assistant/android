@@ -119,6 +119,7 @@ val appVersion = Properties().apply { file("version.properties").inputStream().u
 val debugVersionName = "1.1.0"
 val debugVersionCode = 1
 val debugAssetsDirectory = layout.buildDirectory.dir("debug-assets")
+val releaseAssetsDirectory = layout.buildDirectory.dir("release-assets")
 
 android {
     namespace = "io.panelassistant.android"
@@ -197,10 +198,10 @@ android {
 
     sourceSets {
         // Lint fingerprints assets too. Debug uses the same assets with stable OpenAPI metadata;
-        // release keeps the original published contract. Keep debug's directory a normal source
-        // directory because lint excludes generated asset directories from its inputs.
+        // release keeps the original published contract. Keep both directories normal source
+        // directories because lint excludes generated asset directories from its inputs.
         getByName("main").assets.setSrcDirs(emptyList<String>())
-        getByName("release").assets.srcDir("src/main/assets")
+        getByName("release").assets.srcDir(releaseAssetsDirectory.get().asFile)
         getByName("debug").assets.srcDir(debugAssetsDirectory.get().asFile)
         // Exactly one of these declares bundledDashboardEngine: GeckoView's, or the mainline's none.
         if (geckoRenderer) {
@@ -572,9 +573,19 @@ val verifyOpenApiVersion = tasks.register("verifyOpenApiVersion") {
 }
 tasks.named("preBuild") { dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion) }
 
-val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
+/** The assets an APK carries. The profile editor under vendor/ is here only for Panel Assistant to copy. */
+fun Sync.fromPackagedAssets() {
     dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion)
-    from("src/main/assets")
+    from("src/main/assets") { exclude("vendor/**") }
+}
+val prepareReleaseAssets = tasks.register<Sync>("prepareReleaseAssets") {
+    fromPackagedAssets()
+    into(releaseAssetsDirectory)
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(prepareReleaseAssets) }
+
+val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
+    fromPackagedAssets()
     into(debugAssetsDirectory)
     val openApi = debugAssetsDirectory.get().file("openapi.json").asFile
     val versionName = debugVersionName
@@ -688,9 +699,6 @@ val unitTestRuntimeReadFiles = listOf(
     "../tools/test/fixtures/adb-transition-wire.json", // NetworkAdbProjectionTransitionTest; shared with the Configure browser tests
     "../tools/test/fixtures/dashboard-path-parity.json",
     "../tools/test/fixtures/info-fixture.html",
-    "../tools/profile-editor/package.json", // ProfileUiSourceTest reads these three, never builds the bundle
-    "../tools/profile-editor/package-lock.json",
-    "../tools/profile-editor/build.mjs",
 )
 // Build outputs written into the assets directory by the native compile tasks above. Tests compare
 // their names only, never their bytes, so a recompiled binary must not invalidate the test task.

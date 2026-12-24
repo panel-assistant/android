@@ -196,7 +196,7 @@ jobs:
 
       # This Node runs the two checks below and the unit tests' Node contract scripts (app/src/test/js);
       # the APK builds never call it.
-      - name: Set up Node.js for the embedded profile editor
+      - name: Set up Node.js for the profile editor bundle
         if: matrix.checks || matrix.apks == 'no'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -204,14 +204,14 @@ jobs:
           cache: npm
           cache-dependency-path: tools/profile-editor/package-lock.json
 
-      - name: Verify the embedded profile editor and runtime inventory
+      # The bundle Panel Assistant copies from this repository; the APK does not carry it.
+      - name: Verify the profile editor bundle
         if: matrix.checks
         working-directory: tools/profile-editor
         run: |
           npm ci --ignore-scripts --audit=false --fund=false
           npm run check
           npm test
-          npm run sbom
 
       - name: Test the log-shipping receiver
         if: matrix.checks
@@ -399,6 +399,10 @@ jobs:
           grep -Fxq 'assets/hapaneld-helper-arm' <<<"$release_files"
           grep -Fxq 'assets/cdprelay-arm64' <<<"$release_files"
           grep -Fxq 'assets/cdprelay-arm' <<<"$release_files"
+          if grep -Fq 'assets/vendor/' <<<"$release_files"; then
+            echo 'Release APK unexpectedly contains the profile editor, which only Panel Assistant uses.' >&2
+            exit 1
+          fi
           if grep -Fq 'lib/x86_64/' <<<"$release_files"; then
             echo 'Release APK unexpectedly contains emulator-only x86_64 native code.' >&2
             exit 1
