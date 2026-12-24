@@ -82,7 +82,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
                 textSize = 22f
             })
             addView(TextView(this@GuardDbMaintenanceActivity).apply {
-                setText(R.string.guard_db_intro)
+                setText(R.string.guard_db_do_not_restart)
                 textSize = 15f
                 setPadding(0, dp(12), 0, dp(12))
             })

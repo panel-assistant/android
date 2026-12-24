@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import org.json.JSONObject
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -51,7 +52,7 @@ internal class ProximityWizardCoordinator(
                     return false
                 }
                 if (!runCatching(launch).getOrDefault(false)) {
-                    cancel(null, "Could not show setup on the panel. Your previous calibration is unchanged.")
+                    cancel(null, ProximityCalibrationRuntime.NOT_SHOWN_MESSAGE)
                     releaseDisplay(displayOwner)
                     return false
                 }

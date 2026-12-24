@@ -118,7 +118,8 @@ internal class VoiceConversation(
     @Synchronized
     fun close() = publish(null)
 
-    private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() + leaveAfterMs(card.reply)))
+    private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() +
+        if (card.phase == Phase.FAILED && card.reply.isNullOrBlank()) FAILED_HINT_MS else leaveAfterMs(card.reply)))
 
     private fun publish(card: Card?) {
         shown = card
@@ -139,6 +140,9 @@ internal class VoiceConversation(
          * minute is about 20), because the card is read from across the room.
          */
         const val READ_MS_PER_CHAR = 60L
+
+        /** A failed exchange with no reply shows a two-sentence hint in its place: time to read that. */
+        const val FAILED_HINT_MS = 10_000L
 
         /** A long answer leaves after this; it was spoken in full, and the card must not linger. */
         const val LEAVE_MAX_MS = 15_000L

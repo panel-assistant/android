@@ -1375,20 +1375,22 @@ class DashboardActivity private constructor(
             entityGate.showWaitingForEntityFilterAnswer()
             return
         }
-        if (entityGate.holdsRenderer(config)) {
-            entityGate.showWaitingForEntityBootstrap()
-            return
-        }
-        val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
+        // Ahead of the entity hold: a web viewer too old for the dashboard cannot filter either, and no button on
+        // the hold screen could help.
         if (secureBridgeAdmission(DashboardEngine.features) == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
             statusScreens.showBlockedAdmissionScreen(
                 getString(R.string.web_viewer_too_old_title),
-                getString(R.string.web_viewer_too_old_detail),
+                getString(R.string.web_viewer_update_detail),
                 AdmissionOutcome.BRIDGE_UNAVAILABLE,
                 heroWord = getString(R.string.notice_hero_ancient_webview),
             )
             return
         }
+        if (entityGate.holdsRenderer(config)) {
+            entityGate.showWaitingForEntityBootstrap()
+            return
+        }
+        val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
         if (compatibilityReadyUrl == url) {
             home.resolve(config)
             return
@@ -1453,7 +1455,7 @@ class DashboardActivity private constructor(
                     // the ceiling cadence rather than never.
                     is DashboardV2ProbeResult.Unverifiable -> statusScreens.showBlockedAdmissionScreen(
                         getString(R.string.ha_version_unverifiable),
-                        getString(R.string.ha_version_unverifiable_detail, blocked.version?.let { " (“$it”)" }.orEmpty()),
+                        getString(R.string.ha_version_not_recognised_detail, blocked.version?.let { " (“$it”)" }.orEmpty()),
                         AdmissionOutcome.VERSION_UNVERIFIABLE,
                     )
                     // Two different situations, kept as separate outcomes so a diagnostic surface can
@@ -1640,7 +1642,7 @@ class DashboardActivity private constructor(
             // A newer live HOME resolution disagrees with the set still bound by the last hello.
             // The changed launch path wakes transport. Re-admit on the normal bounded retry.
             showDashboardBlocked(getString(R.string.dashboard_list_unavailable),
-                getString(R.string.dashboard_list_unavailable_detail), AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
+                getString(R.string.dashboard_list_not_read_detail), AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
             return
         }
         if (entityGate.holdsRenderer(config)) {
@@ -1717,7 +1719,7 @@ class DashboardActivity private constructor(
             if (e is ExternalV2BridgeUnavailable) {
                 showDashboardBlocked(
                     getString(R.string.home_assistant_could_not_open),
-                    getString(R.string.home_assistant_could_not_open_detail),
+                    getString(R.string.home_assistant_viewer_could_not_open_detail),
                     AdmissionOutcome.BRIDGE_ATTACH_FAILED,
                 )
                 return

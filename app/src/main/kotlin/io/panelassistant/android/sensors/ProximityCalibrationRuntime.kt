@@ -633,9 +633,11 @@ internal class ProximityCalibrationRuntime(
         if (!view.active) return
         val reason = when {
             now < startedAt || now - startedAt >= SESSION_TIMEOUT_MS -> ProximityCalibrationEngine.TIMED_OUT_MESSAGE
-            now < browserAt || now - browserAt > BROWSER_LEASE_MS -> "The setup browser disconnected. Your previous calibration is unchanged."
-            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> "Could not show setup on the panel. Your previous calibration is unchanged."
-            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> "The panel setup screen closed. Your previous calibration is unchanged."
+            now < browserAt || now - browserAt > BROWSER_LEASE_MS ->
+                "Setup stopped because the page that started it closed or lost its connection to the panel. Your previous settings are unchanged. Start setup again and keep that page open until it finishes."
+            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> NOT_SHOWN_MESSAGE
+            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS ->
+                "The setup screen on the panel closed or stopped responding before setup finished. Your previous settings are unchanged. Start setup again and keep that screen open until it finishes."
             view.stage == ProximityCalibrationEngine.Stage.INTRO && !(sourceProven && view.available) &&
                 now - startedAt >= NO_READING_TIMEOUT_MS -> NO_READING_MESSAGE
             else -> null
@@ -889,6 +891,7 @@ internal class ProximityCalibrationRuntime(
         private const val ADOPT_FRACTION = .1f
         const val LEGACY_STORAGE_VERSION = 1001
         const val SESSION_TIMEOUT_MS = 300_000L
+        const val NOT_SHOWN_MESSAGE = "The setup screen did not open on the panel. Your previous settings are unchanged. Start setup again; if it still does not open, restart the panel."
         const val BROWSER_LEASE_MS = 30_000L
         const val LOCAL_VISIBILITY_MS = 5_000L
         const val LAUNCH_TIMEOUT_MS = 15_000L

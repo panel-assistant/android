@@ -151,7 +151,7 @@ internal class DashboardLoader(
         true
     } catch (error: ExternalV2BridgeUnavailable) {
         Log.e(TAG, "secure V2 listener attachment failed", error)
-        host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_stopped_loading_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
+        host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_lost_by_viewer_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
         false
     }
 
@@ -207,7 +207,7 @@ internal class DashboardLoader(
             .onSuccess { pacer.loadStarted() }
             .onFailure {
                 Log.e(TAG, "secure V2 document rotation failed", it)
-                host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_stopped_loading_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
+                host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_lost_by_viewer_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
             }
     }
 
@@ -250,7 +250,7 @@ internal class DashboardLoader(
     fun loadFailed(surface: DashboardSurface, generation: Long, description: String) {
         if (!page.current(generation, surface)) return
         page.pull?.isRefreshing = false
-        mainFrameFailed(description.replace("<", "&lt;"))
+        mainFrameFailed(description)
     }
 
     /** A main-frame HTTP error only logs; recovery is the handshake watchdog's job (no `connected` will
@@ -368,7 +368,7 @@ internal class DashboardLoader(
     override fun handshakeTimedOut(): Boolean = bridge.handshakeTimedOut()
 
     override fun blockHandshakeMissed() =
-        host.block(R.string.home_assistant_unresponsive, R.string.home_assistant_unresponsive_detail, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED)
+        host.block(R.string.home_assistant_unresponsive, R.string.home_assistant_did_not_start_detail, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED)
 
     override fun recoveryStarting() { screens.announceDeliberateRestart(RECONNECT_RELOAD_REASON) }
 

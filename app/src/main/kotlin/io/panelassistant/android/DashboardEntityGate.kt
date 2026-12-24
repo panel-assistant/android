@@ -631,7 +631,6 @@ internal class DashboardEntityGate(
 
     private fun localizedEntityFilterHoldDetail(hold: EntityFilterNativeHold): String = when (hold.error) {
         "invalid_configuration" -> activity.getString(R.string.entity_filter_invalid_config)
-        "document_start_unsupported" -> activity.getString(R.string.entity_filter_webview_too_old)
         "document_start_install" -> activity.getString(R.string.entity_filter_setup_failed)
         else -> hold.detail
     }
@@ -691,7 +690,7 @@ internal class DashboardEntityGate(
             // The happy wait needs an honesty rung of its own: watched live, a stuck first scan held this screen
             // for many minutes with no acknowledgement, indistinguishable from a hang. Text only.
             main.postDelayed({
-                if (!page.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_taking_longer, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
+                if (!page.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_slow_detail, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
             }, BOOTSTRAP_HOLD_HONESTY_MS)
         }
         armEntityHoldDeadline(kind, serverTarget)
