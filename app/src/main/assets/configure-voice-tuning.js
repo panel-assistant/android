@@ -420,7 +420,11 @@
     if (w.stopped || w.writing) return;
     var run = applyTrial(w, value);
     w.writing = run;
-    try { await run; } finally { if (w.writing === run) w.writing = null; }
+    sourceTry.disabled = true;
+    try { await run; } finally {
+      if (w.writing === run) w.writing = null;
+      sourceTry.disabled = false;
+    }
   }
 
   // Stops the pending trial after the write in hand and waits for it, so cfg.values holds what the panel holds.
@@ -432,7 +436,6 @@
 
   async function applyTrial(w, value) {
     recordSource();
-    sourceTry.disabled = true;
     // The panel reopens its microphone on another route only once nothing holds the old one.
     await stopAll();
     if (w.stopped) return;
@@ -459,7 +462,6 @@
     await new Promise(function (done) { setTimeout(done, SOURCE_SETTLE_MS); });
     if (wizard !== w || w.stopped) return;
     w.trying = value;
-    sourceTry.disabled = false;
     if (await act("level", w)) await act("wake_test", w);
     if (wizard !== w || w.stopped) return;
     nextButton.hidden = false;
