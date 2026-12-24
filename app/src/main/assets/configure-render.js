@@ -137,6 +137,7 @@
   function shouldRenderRow(f) {
     // Panel Assistant's pipelines and stop word are shown read only beside its wake words (configure-cards.js).
     if ((f.key === "voice_pipelines" || f.key === "voice_stop_word") && cfg.voiceCentral) return false;
+    if (f.key === cfg.linkedKey) return true;
     if ((f.key === "auto_brightness_minimum_percent" || f.key === "auto_brightness_maximum_percent" || f.key === "auto_brightness_response_percent") && cfg.values.auto_brightness !== "true") return false;
     // The touch delay applies to presence Off, and to Home Assistant device as its fallback.
     if (f.key === "auto_sleep_touch_delay_seconds" && cfg.values.presence_mode !== "off" &&
@@ -290,6 +291,7 @@
   }
 
   function renderNow() {
+    cfg.revealHashTarget(); // may change the view and clear the filter, so before anything reads them
     var root = document.getElementById("cfg-groups");
     var proximityCard = document.querySelector("#cfg-proximity-learning");
     var groups = [];
@@ -336,7 +338,6 @@
     cfg.haOauthButton = null; cfg.haOauthStatus = null; cfg.haOauthLinks = null;
     var shown = 0, total = 0, explained = 0, desiredCards = [];
     var terms = cfg.filterTerms();
-    cfg.revealHashTarget();
     // Basic includes the available prerequisites of its blocked settings, in schema order. Keep this
     // independent of cards: a prerequisite may live in another group or have prerequisites of its own.
     var basicKeys = Object.create(null);
@@ -376,7 +377,7 @@
       var advancedRows = rows.length - basicRows;
       // Basic includes blocking prerequisites and offers the remaining advanced rows. A filter searches
       // every row whatever the view.
-      var revealed = !cfg.advanced && !terms.length && basicRows > 0 && cfg.revealedGroups[g] === true;
+      var revealed = !cfg.advanced && !terms.length && cfg.revealedGroups[g] === true;
       var visibleFields = terms.length ? rows.filter(function (f) { return cfg.fieldMatchesFilter(f, terms); })
         : cfg.advanced || revealed ? rows
         : rows.filter(function (f) { return basicKeys[f.key]; });
@@ -476,7 +477,7 @@
           cfg.el("div", { class: "fctl" }, [btn, st]),
         ]));
       }
-      if (!cfg.advanced && !terms.length && basicRows && advancedRows) card.appendChild(cfg.advancedRevealButton(g, revealed, advancedRows));
+      if (!cfg.advanced && !terms.length && (basicRows || revealed) && advancedRows) card.appendChild(cfg.advancedRevealButton(g, revealed, advancedRows));
       desiredCards.push(card);
     });
     var countNode = document.getElementById("cfg-count");
