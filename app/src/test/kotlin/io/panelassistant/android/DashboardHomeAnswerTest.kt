@@ -55,6 +55,7 @@ class DashboardHomeAnswerTest {
         rig.admitted("/lovelace")
         rig.aimedAt("/lovelace")
         rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/lovelace/0") // the frontend opens a dashboard's first view by itself, once it has connected
         page.calls.clear()
     }
 
@@ -218,13 +219,40 @@ class DashboardHomeAnswerTest {
     @Test fun anIdleReturnToTheOldHomeLeavesTheAnswerToMoveThePage() {
         val sent = rig.liveBus()
         val question = homeChangesTo("/garden")
-        address = "$HA/lovelace/2"
+        pageMovesTo("/lovelace/2")
         rig.config.edit { putInt("dashboard_idle_return_min", 1) }
         rig.untouchedFor(minutes = 10)
         rig.idleCheck()
+        pageMovesTo("/lovelace")
+        pageMovesTo("/lovelace/0")
         question.answered("/garden")
 
         assertEquals("home as shown, then the new home", listOf("lovelace", "garden"), sent.map { if ("garden" in it) "garden" else "lovelace" })
+    }
+
+    /** Refused while the move is still being checked: the page saying so is not loaded over either. */
+    @Test fun aLoginRefusedRightAfterTheMoveIsNotLoadedOver() {
+        rig.withoutPhoneSignIn()
+        rig.setCover("dark", { true })
+        homeChangesTo("/garden").answered("/garden")
+        rig.refuseLogin()
+        address = "about:blank"
+
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** With the connection lost, a page is not trusted to say who moved it; what it repeats once back is. */
+    @Test fun aViewOpenedWhileDisconnectedCountsOnceThePageIsBack() {
+        val sent = rig.liveBus()
+        val question = homeChangesTo("/garden")
+        rig.phase = RendererPhase.LOADING
+        pageMovesTo("/lovelace/2")
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/lovelace/2")
+        question.answered("/garden")
+
+        assertEquals(emptyList<String>(), sent)
     }
 
     @Test fun aPageStillLoadingIsSentToTheNewHomeByALoad() {
@@ -377,6 +405,110 @@ class DashboardHomeAnswerTest {
         asked().answered("/attic")
 
         assertEquals(listOf("attic"), loads)
+    }
+
+    /** With a filter Home Assistant manages, the page is built some time after the remembered home was chosen for it. */
+    @Test fun aPageBuiltLaterOnTheRememberedHomeMovesToADifferentOne() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        page.calls.clear()
+        asked().answered("/attic")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** Every cold launch: the page connects, its frontend opens the first view, and only then comes the answer. */
+    @Test fun aLaunchThatSettledOnItsFirstViewStillMoves() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        pageMovesTo("/garden")
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/garden/0")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals("the page is sent to the new home", listOf(true), sent.map { "attic" in it })
+    }
+
+    @Test fun aViewOpenedAfterTheFirstOneIsKept() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        pageMovesTo("/garden/0") // before it connects, as when it is quick
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/garden/2")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    /** Home Assistant sent the panel somewhere while it had no page; the page built opens there, not on home. */
+    @Test fun aNavigationTheBuildOpensOnIsKept() {
+        launchedOnGardenWithNoPage()
+        BuiltinDashboard.navPath = "other"
+        rig.built(page, "/garden")
+        asked().answered("/attic")
+
+        assertEquals(listOf("other"), loads)
+    }
+
+    @Test fun aNavigationThePageBuiltAtOnceOpensOnIsKept() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.phase = RendererPhase.NONE
+        rig.buildsAtOnce = page
+        page.calls.clear()
+        BuiltinDashboard.navPath = "other"
+        rig.launchesWithNoPage()
+        asked().answered("/attic")
+
+        assertEquals(listOf("other"), loads)
+    }
+
+    /** The recovery's fresh load opens a navigation that was waiting; the answer it asked for does not take it back. */
+    @Test fun aNavigationTheRecoveryOpensOnIsKept() {
+        rig.phase = RendererPhase.NONE
+        rig.pacer.loadStarted()
+        repeat(600) { if (loads.size < 2) SystemClock.advanceSensorTest(1_000) }
+        BuiltinDashboard.navPath = "other"
+        repeat(600) { if (loads.size < 3) SystemClock.advanceSensorTest(1_000) }
+        asked().answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("reload", "reload", "other"), loads)
+    }
+
+    /** Home Assistant refused the login: that page stays until someone asks again, and then opens the new home. */
+    @Test fun aRefusedLoginIsNotLoadedOverByTheAnswer() {
+        rig.withoutPhoneSignIn()
+        rig.setCover("dark", { true })
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        rig.refuseLogin()
+        page.calls.clear()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), loads)
+        assertEquals("/attic", rig.home)
+    }
+
+    /** A notification card's link is someone's choice, even to a view the frontend could have opened by itself. */
+    @Test fun aLinkFollowedBeforeTheFirstViewOpensIsKept() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        rig.phase = RendererPhase.CONNECTED
+        rig.homeChoice.linkFollowed("/garden/lights")
+        pageMovesTo("/garden/lights")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    private fun launchedOnGardenWithNoPage() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.phase = RendererPhase.NONE
+        rig.launchesWithNoPage()
+        assertEquals("the build waits for its filter", "/garden", rig.buildingAt)
+        page.calls.clear()
     }
 
     /** The recovery's fresh load goes to the home known then; the answer behind it still moves the page. */

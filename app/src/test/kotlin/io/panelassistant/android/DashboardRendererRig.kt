@@ -57,6 +57,12 @@ internal class DashboardRendererRig(
     val blocked = mutableListOf<AdmissionOutcome>()
     /** The page a build puts up there and then, as on a panel whose filter Home Assistant does not manage. */
     var buildsAtOnce: DashboardSurface? = null
+
+    /** The activity's build has its surface: [surface] is the page now, and opens on [path] or the navigation waiting. */
+    fun built(surface: DashboardSurface, path: String) {
+        web = surface
+        loader.loadFirst(surface, config, path)
+    }
     private val recordPost: (Runnable, Long) -> Unit = { tick, _ -> posted += tick }
     /** What the activity stands over its page, built by its own factory. */
     val pageCovers: DashboardCovers get() = get("covers") as DashboardCovers
@@ -182,9 +188,7 @@ internal class DashboardRendererRig(
         setHome("host", object : DashboardHome.Host by host {
             override fun block(title: Int, detail: Int, outcome: AdmissionOutcome) { blocked += outcome }
             override fun build(config: Config, path: String) {
-                web = buildsAtOnce ?: return host.build(config, path)
-                homeChoice.pageChosen()
-                homeChoice.aimedAt(path)
+                built(buildsAtOnce ?: return host.build(config, path), path)
             }
         })
         set("loader", factory("createLoader"))
@@ -283,7 +287,7 @@ internal class DashboardRendererRig(
     }
 
     /** The dashboard route the app last sent the page to. */
-    fun aimedAt(path: String) = homeChoice.aimedAt(path)
+    fun aimedAt(path: String) = homeChoice.sentTo(path)
 
     /** Where "home" goes now, or null while it is not known. */
     val home: String? get() = homeChoice.path(config)

@@ -68,7 +68,6 @@ internal class DashboardLoader(
         // A reload accepted after this page is chosen keeps its own relaunch.
         val observedReloads = BuiltinDashboard.reloadRequests()
         val target = targetUrl(config, homePath)
-        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         surface.loadUrl(target)
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
@@ -95,9 +94,7 @@ internal class DashboardLoader(
         // Unresolved here means the credential or home setting has just changed; its rebuild loads the new home.
         val homePath = home.path(config) ?: return
         if (!rotate(w, config, page.generation)) return
-        home.pageChosen()
         val target = targetUrl(config, homePath)
-        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         w.loadUrl(target)
         pacer.loadStarted()
@@ -138,13 +135,14 @@ internal class DashboardLoader(
         host.build(readConfig())
     }
 
-    /** The URL to show: a pending navigate path (consumed — one-shot, so crash rebuilds and
+    /** The URL to load now: a pending navigate path (consumed — one-shot, so crash rebuilds and
      *  interstitial recoveries return to home rather than replaying a stale navigate), else the
-     *  resolved home dashboard [homePath]. */
-    private fun targetUrl(config: Config, homePath: String): String = ExternalAuthProtocol.dashboardUrl(
-        config.haEffectiveUrl,
-        BuiltinDashboard.consumeNavPath() ?: homePath,
-    )
+     *  resolved home dashboard [homePath]. The home is told which of them the page is sent to. */
+    private fun targetUrl(config: Config, homePath: String): String {
+        val path = BuiltinDashboard.consumeNavPath() ?: homePath
+        home.sentTo(path)
+        return ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, path)
+    }
 
     private fun rotate(view: DashboardSurface, config: Config, generation: Long): Boolean = try {
         bridge.openDocumentForNavigation(view, config, generation)
@@ -409,7 +407,7 @@ internal class DashboardLoader(
             loadHome()
             // A failed bus rotation already replaced the page with a blocked screen; resolving now would
             // build a renderer over it.
-            if (page.surface != null) home.resolveBehindLoad(config)
+            if (page.surface != null) home.resolve(config)
         }
         // No renderer means a native screen took over and owns its own recovery.
         if (page.surface == null) return
