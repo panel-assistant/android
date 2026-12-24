@@ -151,9 +151,9 @@
     }
     if (reply.outcome !== "applied") {
       var body = reply.result, reason = body && typeof body === "object" ? body.error : (typeof body === "string" ? body : "");
-      // A lost or timed-out frame settles as failed with no body.
-      if (!body) throw new Error(L("unreachable"));
-      var known = "refused_" + body.code;
+      // A lost or timed-out frame settles as failed with no body; a refusal without one is still an answer.
+      if (!body && reply.outcome !== "refused") throw new Error(L("unreachable"));
+      var known = "refused_" + (body && body.code);
       throw new Error(S[known] ? L(known) : L("refused", { reason: reason || reply.code || reply.outcome }));
     }
     // The reply leaves the last command out (only the GET family carries it), so keep the one already shown.

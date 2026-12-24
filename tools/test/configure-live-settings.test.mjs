@@ -370,6 +370,14 @@ for (const engine of engines) {
     assert.equal(await checked(h.p, 'dashboard_fullscreen'), 'true', 'the stored value stays');
   });
 
+  engineTest(`${engine.name}: a stored change whose entity-learning step failed is not called unsaved`, async (t) => {
+    const h = await open(engine, t, { onPost: async (form) => ({ status: 500, body: { ok: false, status: 'saved-partial', applied: [...form.keys()], pending: [], rejected: ['dashboard_entity_learning_effect'], message: 'Settings were saved, but these post-commit effects failed: dashboard_entity_learning_effect.' } }) });
+    await toggle(h.p, 'dashboard_fullscreen').click();
+    await until('the note on the row', async () => (await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').count()) === 1);
+    assert.match(await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').textContent(), /^Saved, but /);
+    assert.equal(await checked(h.p, 'dashboard_fullscreen'), 'true', 'the stored value stays');
+  });
+
   engineTest(`${engine.name}: a refused change puts the panel's value back and says why`, async (t) => {
     const h = await open(engine, t, { onPost: async () => ({ status: 400, body: { ok: false, message: 'Fullscreen is not available on this panel' } }) });
     await toggle(h.p, 'dashboard_fullscreen').click();

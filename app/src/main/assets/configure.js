@@ -190,13 +190,14 @@
     return cfg.i18nText("configure.save.unconfirmed", "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.");
   }
 
-  // One request sends one change, so a partial save that lists only the renderer as failed did store it.
-  function onlyRendererFailed(body) {
-    return body.status === "saved-partial" && Array.isArray(body.rejected) && body.rejected.join() === "renderer";
+  // One request sends one change, so a partial save that lists only a follow-up step as failed did store it.
+  function onlyEffectFailed(body) {
+    return body.status === "saved-partial" && Array.isArray(body.rejected) &&
+      /^(renderer|\w+_effect)$/.test(body.rejected.join());
   }
 
   function refusal(reply, body) {
-    if (onlyRendererFailed(body)) return cfg.i18nText("configure.save.partial", "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.");
+    if (onlyEffectFailed(body)) return cfg.i18nText("configure.save.partial", "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.");
     if (body.status === "commit-failed" || body.status === "saved-partial" || typeof reply.result === "string" && reply.result.trim() === "configuration commit failed") {
       return cfg.i18nText("configure.save.not_applied", "Not saved. The panel could not make this change. Try again; if it keeps failing, open an issue and attach the Diagnostics dump from the Dashboard tab.");
     }
@@ -249,7 +250,7 @@
     hold.flight = false;
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     // A dashboard choice still waiting for the renderer is stored, but listed only as pending.
-    var partial = onlyRendererFailed(body) && (body.applied || []).concat(body.pending || []).indexOf(id) >= 0;
+    var partial = onlyEffectFailed(body) && (body.applied || []).concat(body.pending || []).indexOf(id) >= 0;
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {

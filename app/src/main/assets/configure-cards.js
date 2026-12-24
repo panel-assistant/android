@@ -96,7 +96,7 @@
         : cfg.i18nText("configure.oauth.connected", "Connected");
     }
     if (cfg.haUserStatus.phase === "rejected") return cfg.i18nText("configure.oauth.rejected", "Sign-in rejected — reconnect to Home Assistant");
-    if (cfg.haUserStatus.phase === "unavailable") {
+    if (cfg.haUserStatus.phase === "unavailable" && cfg.haAuth.configured) {
       return cfg.i18nText("configure.oauth.status_unavailable", "{method}. The sign-in could not be checked just now. Reload this page to check again.", {
         method: cfg.haAuth.oauth ? cfg.i18nText("configure.oauth.method_oauth", "OAuth configured") : cfg.i18nText("configure.oauth.method_token", "Long-lived token configured")
       });
@@ -280,7 +280,7 @@
         var body = r.result && typeof r.result === "object" ? r.result : {};
         if (r.outcome !== "applied") {
           var refused = new Error("join");
-          refused.status = body.status;
+          refused.status = body.status || (r.outcome === "refused" ? r.code : "");
           throw refused;
         }
         return body;
