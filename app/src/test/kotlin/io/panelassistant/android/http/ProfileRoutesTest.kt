@@ -491,7 +491,7 @@ class ProfileRoutesTest {
         val latentBody = JSONObject(latent.bodyAsText())
         assertEquals("profile-activation-abort-persist-failed", latentBody.getString("error"))
         assertTrue(latentBody.getBoolean("activation_pending"))
-        assertTrue(latentBody.getString("message").contains("remains pending"))
+        assertTrue(latentBody.getString("message").contains("could not cancel the switch"))
         assertEquals(3, aborts)
     }
 
@@ -511,7 +511,7 @@ class ProfileRoutesTest {
         )
         assertEquals("profile-activation-abort-persist-failed", latent?.error)
         assertFalse(latent!!.abortPersisted)
-        assertTrue(latent.message.contains("remains pending"))
+        assertTrue(latent.message.contains("could not cancel the switch"))
     }
 
     @Test

@@ -109,10 +109,16 @@ class ProfileYamlSecurityTest {
         }
     }
 
+    @Test fun `a source holding only an empty document says the profile is empty`() {
+        for (raw in listOf("", "---", "null")) {
+            assertEquals(raw, listOf("profile-source-empty"), ProfileYaml.parse(raw).issues.map { it.presentation?.code })
+        }
+    }
+
     @Test fun `controlled parser and validator outcomes carry additive stable presentation metadata`() {
         val wrongType = ProfileYaml.parse(ProfileYaml.serialize(testProfileDocument()).replace("schema: 2", "schema: wrong"))
-        val parserIssue = requireNotNull(wrongType.issues.firstOrNull { it.message == "Expected a 32-bit integer." })
-        assertEquals("Expected a 32-bit integer.", parserIssue.message)
+        val parserIssue = requireNotNull(wrongType.issues.firstOrNull { it.message == "Use a whole number, without quotes or units. Very large numbers are not accepted." })
+        assertEquals("Use a whole number, without quotes or units. Very large numbers are not accepted.", parserIssue.message)
         assertEquals("expected-integer", parserIssue.presentation?.code)
         assertEquals(emptyMap<String, String>(), parserIssue.presentation?.params)
 

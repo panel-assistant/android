@@ -250,7 +250,7 @@ class RuntimeProfileRegistry internal constructor(
             return settleManagedImport(receipt)
         }
         if (!admit() || !restartAllowed() || !runCatching(requestRestart).getOrDefault(false)) {
-            if (!abortPendingActivation("Managed profile restart was not admitted.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
+            if (!abortPendingActivation("This panel could not restart to switch profiles, so it kept the profile it was using. To change it, choose a profile for this panel under Your panels.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
             return managedStatus()
         }
         return managedStatus()
@@ -322,7 +322,7 @@ class RuntimeProfileRegistry internal constructor(
         if (document == null || issues.any { it.severity == ProfileIssueSeverity.ERROR }) return ProfileMutation.Rejected(statusLocked(), issues)
         val ref = ProfileRef(document.id, hash)
         if (superseded == null && !settleBeforeLocalImport(listOf(ref))) {
-            return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            return rejected("$", "This panel could not save the profile, so it is still using the same one as before. Try again.", "profile-store-failed")
         }
         if (entries[ref] == null) {
             val rawBytes = rawYaml.toByteArray(Charsets.UTF_8).size.toLong()
@@ -331,12 +331,12 @@ class RuntimeProfileRegistry internal constructor(
             val reclaimable = superseded.orEmpty()
             val quotaIssue = when {
                 catalog.importedDiskCount - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS ->
-                    "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS} revisions." to ProfilePresentation(
+                    "This profile was not saved because the panel already holds ${ProfileMetadata.MAX_IMPORTED_REVISIONS} imported profiles, the most it can keep. Choose one that is already on the panel." to ProfilePresentation(
                         "imported-catalog-revision-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_REVISIONS.toString()),
                     )
                 catalog.importedDiskCountById.getOrDefault(document.id, 0) - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID ->
-                    "Profile '${document.id}' is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID} revisions." to ProfilePresentation(
+                    "This version was not saved because the panel already holds ${ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID} versions of profile '${document.id}', the most it can keep. Choose one that is already on the panel." to ProfilePresentation(
                         "imported-profile-revision-limit",
                         mapOf(
                             "id" to document.id,
@@ -344,7 +344,7 @@ class RuntimeProfileRegistry internal constructor(
                         ),
                     )
                 catalog.importedDiskBytes - reclaimable.sumOf { it.length() } > ProfileMetadata.MAX_IMPORTED_BYTES - rawBytes ->
-                    "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_BYTES} bytes." to ProfilePresentation(
+                    "This profile was not saved because the panel has no room for more imported profiles. Choose one that is already on the panel. Limit: ${ProfileMetadata.MAX_IMPORTED_BYTES} bytes" to ProfilePresentation(
                         "imported-catalog-byte-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_BYTES.toString()),
                     )
@@ -354,8 +354,8 @@ class RuntimeProfileRegistry internal constructor(
             // Reserve the optimistic-concurrency revision before touching disk. A crash or write failure
             // may conservatively make clients refresh, but can no longer change the catalog while leaving
             // its revision unchanged.
-            if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
-            if (!store.writeImported(ref, rawYaml)) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            if (!bumpCatalogRevision()) return rejected("catalog_revision", "This panel could not save a change to its profiles, so the change was not made. Try again.", "catalog-reservation-failed")
+            if (!store.writeImported(ref, rawYaml)) return rejected("$", "This panel could not save the profile, so it is still using the same one as before. Try again.", "profile-store-failed")
             if (superseded.isNullOrEmpty()) reload() else reload(ref)
         }
         return ProfileMutation.Success(
@@ -566,7 +566,7 @@ class RuntimeProfileRegistry internal constructor(
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
         if (selection is ProfileSelection.Pinned) {
-            val entry = entries[selection.ref] ?: return rejected("selection", "Profile revision does not exist.", "profile-revision-not-found")
+            val entry = entries[selection.ref] ?: return rejected("selection", "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels.", "profile-revision-not-found")
             if (!entry.compatible) return ProfileMutation.Rejected(
                 statusLocked(),
                 entry.issues.ifEmpty {
@@ -586,7 +586,7 @@ class RuntimeProfileRegistry internal constructor(
         }
         val state = readActivation()
         if (state.phase == ProfileActivationPhase.PENDING || state.phase == ProfileActivationPhase.APPLYING) {
-            return rejected("activation", "A profile activation is already in progress.", "activation-in-progress")
+            return rejected("activation", "This panel is already switching profiles, so this request changed nothing. Wait for the switch to finish, then try again.", "activation-in-progress")
         }
         val current = readSelection()
         if (selection == current) return ProfileMutation.Success(
@@ -615,7 +615,7 @@ class RuntimeProfileRegistry internal constructor(
                 KEY_PRESENTATION_CODE to "activation-pending",
                 *if (managed != null) arrayOf(KEY_MANAGED to managed.stored()) else emptyArray(),
                 KEY_CATALOG_REVISION to catalogRevision() + 1,
-            )) return rejected("activation", "Could not persist the staged selection.", "selection-persist-failed")
+            )) return rejected("activation", "This panel could not save the profile change, so it is still using the same profile. Try again.", "selection-persist-failed")
         return ProfileMutation.Success(
             statusLocked(),
             true,
@@ -636,7 +636,7 @@ class RuntimeProfileRegistry internal constructor(
     override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
-        val entry = entries[ref] ?: return rejected("profile", "Profile revision does not exist.", "profile-revision-not-found")
+        val entry = entries[ref] ?: return rejected("profile", "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels.", "profile-revision-not-found")
         if (entry.origin != ProfileOrigin.IMPORTED) return rejected("profile", "Bundled profile revisions cannot be deleted.", "bundled-profile-delete-forbidden")
         val state = readActivation()
         val referenced = listOfNotNull(readSelection(), state.previous, state.desired, readLastKnownGood())
@@ -646,7 +646,7 @@ class RuntimeProfileRegistry internal constructor(
         val file = store.importedFile(ref)
         // As with import, advance the CAS token first. A failed delete can cause only a harmless extra
         // refresh; a successful delete can never be published under the old catalog revision.
-        if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
+        if (!bumpCatalogRevision()) return rejected("catalog_revision", "This panel could not save a change to its profiles, so the change was not made. Try again.", "catalog-reservation-failed")
         if (!store.deleteImmutable(file)) {
             reload()
             return rejected("profile", "Could not durably delete the imported revision.", "profile-delete-failed")
@@ -705,7 +705,12 @@ class RuntimeProfileRegistry internal constructor(
                 val rollback = compatibleRollbackTarget(state.previous, excluding = failed)
                 val persisted = persistRollback(
                     rollback,
-                    "Previous activation did not report healthy; rolled back to ${describe(rollback)}.",
+                    when (rollback) {
+                        ProfileSelection.Auto ->
+                            "This panel restarted before its new profile was confirmed as working, so it went back to choosing one automatically. To use the new profile, choose it for this panel under Your panels."
+                        is ProfileSelection.Pinned ->
+                            "This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: ${describe(rollback)}"
+                    },
                     rollbackPresentation("activation-rolled-back-unhealthy", rollback),
                 )
                 val issue = if (persisted) {
@@ -960,7 +965,7 @@ class RuntimeProfileRegistry internal constructor(
         }
         val activation = readActivation()
         if (activation.phase == ProfileActivationPhase.PENDING || activation.phase == ProfileActivationPhase.APPLYING) {
-            issues += profileIssue(ProfileIssueSeverity.ERROR, "profiles.activation", "A profile activation is already in progress.", "activation-in-progress")
+            issues += profileIssue(ProfileIssueSeverity.ERROR, "profiles.activation", "This panel is already switching profiles, so this request changed nothing. Wait for the switch to finish, then try again.", "activation-in-progress")
         }
         return ProfileBackupRestorePlan(
             status = status,
@@ -1149,7 +1154,7 @@ class RuntimeProfileRegistry internal constructor(
         val rollback = compatibleRollbackTarget(preferred, excluding = excluding)
         val persisted = persistRollback(
             rollback,
-            "Selected profile could not be resolved; rolled back.",
+            "This panel could not switch to the chosen profile, so it is using a different one. To change it, choose a profile for this panel under Your panels.",
             ProfilePresentation("activation-rolled-back-unresolved"),
         )
         return resolved(
@@ -1174,7 +1179,7 @@ class RuntimeProfileRegistry internal constructor(
         val keepLkg = lkg?.takeIf { resolveSelection(it).entry != null }
         val persisted = persistRollback(
             rollback,
-            "Active profile became incompatible after a core change; restored the last known good selection.",
+            "This panel can no longer use the profile chosen for it, so it is using a different one. To change it, choose a profile for this panel under Your panels.",
             ProfilePresentation("activation-rolled-back-incompatible"),
             LastKnownGoodRollbackMutation.Set(keepLkg),
         )
@@ -1306,8 +1311,8 @@ class RuntimeProfileRegistry internal constructor(
     private fun repinIssue(retired: ProfileSelection.Pinned, successor: StoredProfile) = ProfileIssue(
         ProfileIssueSeverity.WARNING,
         "selection",
-        "Pinned profile '${retired.ref.id}' revision ${retired.ref.revision.take(12)} was retired by this release; " +
-            "following its current bundled revision ${successor.ref.revision.take(12)}.",
+        "Pinned profile '${retired.ref.id}' revision ${retired.ref.revision.take(12)} is not included in this version of Panel Assistant; " +
+            "its replacement is bundled revision ${successor.ref.revision.take(12)}.",
         ProfilePresentation(
             "pinned-revision-retired",
             mapOf(
@@ -1637,7 +1642,7 @@ class RuntimeProfileRegistry internal constructor(
     private fun activationDeviceMismatch(path: String): ProfileIssue = profileIssue(
         ProfileIssueSeverity.ERROR,
         path,
-        "Profile does not match this device's immutable build identity.",
+        "This profile's match rules do not fit this panel, so the panel cannot use it. Choose another profile, or correct the rules in a custom one.",
         "activation-device-mismatch",
     )
 
@@ -1652,7 +1657,7 @@ class RuntimeProfileRegistry internal constructor(
                 ProfileIssue(
                     ProfileIssueSeverity.ERROR,
                     "input.evdev_buttons[$index].grab",
-                    "Imported profiles cannot exclusively grab a touchscreen input device.",
+                    "This button reads an input device that looks like the touchscreen, and grab: true could stop touch working. Set grab to false, or use the button's own input device.",
                     ProfilePresentation("activation-touchscreen-grab-forbidden"),
                 )
             } else {
@@ -1752,7 +1757,7 @@ class RuntimeProfileRegistry internal constructor(
 
     private fun bumpCatalogRevision(): Boolean = preferences.put(KEY_CATALOG_REVISION to catalogRevision() + 1)
 
-    private fun staleCatalog() = rejected("catalog_revision", "Catalog changed; reload and retry with the current revision.", "catalog-stale")
+    private fun staleCatalog() = rejected("catalog_revision", "This panel's profile information changed since it was last read, so this request changed nothing. Select Refresh, then try again.", "catalog-stale")
 
     private fun rejected(path: String, message: String, presentationCode: String) =
         rejected(path, message, ProfilePresentation(presentationCode))

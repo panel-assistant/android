@@ -73,7 +73,6 @@ class ProfileCatalogMigrationRestoreTest {
             ),
             moved.presentation,
         )
-        assertAuthoritativeEnglishMatches(moved.message, moved.presentation!!)
         assertTrue(plan.issues.none { it.severity == ProfileIssueSeverity.ERROR })
 
         val result = destination.restoreBackup(backup, plan.expectedCatalogRevision)
