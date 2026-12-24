@@ -7,6 +7,8 @@ static size_t fail_guard_upload_write_remaining;
 static int idle_io_probe_active;
 static int fail_next_fchmod;
 static int fail_custody_dir_fsync;
+static int pause_after_custody_dir_fsync;
+static int allow_one_custody_dir_fsync;
 static const char *fail_custody_dir_fsync_when_absent;
 static unsigned idle_fchmod_calls;
 static unsigned idle_chmod_calls;
@@ -46,14 +48,28 @@ int __wrap_chmod(const char *path, mode_t mode) {
 int __real_fsync(int fd);
 int __wrap_fsync(int fd) {
     if (idle_io_probe_active) idle_fsync_calls++;
-    if (fail_custody_dir_fsync || fail_custody_dir_fsync_when_absent) {
+    if (pause_after_custody_dir_fsync || allow_one_custody_dir_fsync ||
+        fail_custody_dir_fsync || fail_custody_dir_fsync_when_absent) {
         struct stat fd_st, dir_st;
         if (fstat(fd, &fd_st) == 0 && stat(CUSTODY, &dir_st) == 0 &&
-            fd_st.st_dev == dir_st.st_dev && fd_st.st_ino == dir_st.st_ino &&
-            (fail_custody_dir_fsync ||
-             access(fail_custody_dir_fsync_when_absent, F_OK) != 0)) {
-            errno = EIO;
-            return -1;
+            fd_st.st_dev == dir_st.st_dev && fd_st.st_ino == dir_st.st_ino) {
+            if (pause_after_custody_dir_fsync) {
+                pause_after_custody_dir_fsync = 0;
+                int rc = __real_fsync(fd);
+                if (rc != 0) _exit(3);
+                raise(SIGSTOP);
+                fail_custody_dir_fsync = 1;
+                return rc;
+            }
+            if (allow_one_custody_dir_fsync) {
+                allow_one_custody_dir_fsync = 0;
+                return __real_fsync(fd);
+            }
+            if (fail_custody_dir_fsync ||
+                access(fail_custody_dir_fsync_when_absent, F_OK) != 0) {
+                errno = EIO;
+                return -1;
+            }
         }
     }
     return __real_fsync(fd);
@@ -1113,6 +1129,156 @@ static void test_cross_process_empty_sync_durability(void) {
     idle_io_probe_active = 0;
     CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
         "idle tick stays quiet after replacement abort recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 7. Mode repair in open_guard_dir() must hold flock(dir, LOCK_EX) before syncing and
+    // touching the shared pending flag, so the supervisor cannot unlink journal.v1 and fail
+    // fsync while a worker is paused between repair fsync and clearing pending.
+    reach_retiring_orphan_journal();
+    guard_maintenance_set_supervisor_owner();
+    CHECK(chmod(CUSTODY, 0755) == 0, "set drifted mode before concurrent repair race check\n");
+    int race_pipe[2];
+    CHECK(pipe(race_pipe) == 0, "create repair race reply pipe\n");
+    pid_t repair_worker = fork();
+    CHECK(repair_worker >= 0, "fork worker for mode-repair lock ordering check\n");
+    if (repair_worker == 0) {
+        close(race_pipe[0]);
+        char local_reply[256];
+        pause_after_custody_dir_fsync = 1;
+        dispatch_once("GUARDSTATUS", local_reply, sizeof local_reply);
+        (void)write_all(race_pipe[1], local_reply, strlen(local_reply));
+        close(race_pipe[1]);
+        _exit(0);
+    }
+    close(race_pipe[1]);
+    CHECK(waitpid(repair_worker, &status, WUNTRACED) == repair_worker && WIFSTOPPED(status),
+        "repair worker stopped right after repair fsync(dir)\n");
+    int probe_dir = open(CUSTODY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    CHECK(probe_dir >= 0, "open custody dir to probe flock during repair\n");
+    errno = 0;
+    int probe_locked = probe_dir >= 0 ? flock(probe_dir, LOCK_EX | LOCK_NB) : -1;
+    int probe_err = errno;
+    if (probe_dir >= 0) close(probe_dir);
+    CHECK(probe_locked != 0 && (probe_err == EWOULDBLOCK || probe_err == EAGAIN),
+        "open_guard_dir holds flock(LOCK_EX) during mode repair (flock_rc=%d errno=%d)\n",
+        probe_locked, probe_err);
+    if (probe_locked == 0) {
+        /* Reproduces the unlocked repair window: supervisor unlinks journal under EIO
+         * while worker is paused before clearing pending. */
+        fail_custody_dir_fsync = 1;
+        (void)guard_maintenance_supervisor_tick();
+        fail_custody_dir_fsync = 0;
+    }
+    CHECK(kill(repair_worker, SIGCONT) == 0, "resume repair worker\n");
+    guard_read_all_to_eof(race_pipe[0], reply, sizeof reply);
+    close(race_pipe[0]);
+    CHECK(waitpid(repair_worker, &status, 0) == repair_worker &&
+          WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "repair worker finished cleanly\n");
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "worker refuses false EMPTY when EIO hits after mode repair (got '%s')\n", reply);
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1,
+        "supervisor still holds while EIO persists after repair race check\n");
+    fail_custody_dir_fsync = 0;
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "worker reports EMPTY once EIO lifts after repair race check (got '%s')\n", reply);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle tick after repair race recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle tick stays quiet after repair race recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 8. Reverse ordering: supervisor unlinks journal.v1 and fails fsync(dir) first (pending=1),
+    // mode drifts to 0755, worker's mode-repair fsync succeeds once then EIO resumes before
+    // retirement check; worker must preserve pending=1 and still refuse EMPTY.
+    reach_retiring_orphan_journal();
+    guard_maintenance_set_supervisor_owner();
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1 &&
+          access(CUSTODY "/journal.v1", F_OK) != 0,
+        "supervisor unlinks orphan journal and fails fsync before drifted-mode worker check\n");
+    fail_custody_dir_fsync = 0;
+    CHECK(chmod(CUSTODY, 0755) == 0, "drift mode after supervisor failed journal fsync\n");
+    int rev_pipe[2];
+    CHECK(pipe(rev_pipe) == 0, "create reverse-order worker pipe\n");
+    pid_t rev_worker = fork();
+    CHECK(rev_worker >= 0, "fork worker for preserved-pending mode repair check\n");
+    if (rev_worker == 0) {
+        close(rev_pipe[0]);
+        char local_reply[256];
+        allow_one_custody_dir_fsync = 1;
+        fail_custody_dir_fsync = 1;
+        dispatch_once("GUARDSTATUS", local_reply, sizeof local_reply);
+        (void)write_all(rev_pipe[1], local_reply, strlen(local_reply));
+        close(rev_pipe[1]);
+        _exit(0);
+    }
+    close(rev_pipe[1]);
+    guard_read_all_to_eof(rev_pipe[0], reply, sizeof reply);
+    close(rev_pipe[0]);
+    CHECK(waitpid(rev_worker, &status, 0) == rev_worker &&
+          WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+          strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "worker preserves pending sync across mode repair when prior unlink failed (got '%s')\n",
+        reply);
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "worker recovers EMPTY after reverse-order repair check (got '%s')\n", reply);
+
+    // 9. Failed atomic_write_at() on an empty directory (creates and unlinks .draft.v1.tmp
+    // without fsync(dir)) must leave empty-dir sync pending so GUARDSTATUS refuses false EMPTY.
+    setup();
+    guard_maintenance_set_supervisor_owner();
+    int prep_pipe[2];
+    CHECK(pipe(prep_pipe) == 0, "create failed-prepare reply pipe\n");
+    pid_t prep_worker = fork();
+    CHECK(prep_worker >= 0, "fork worker for failed GUARDPREPARE check\n");
+    if (prep_worker == 0) {
+        close(prep_pipe[0]);
+        char prep_cmd[512], local_reply[256];
+        guard_test_set_supervised(1);
+        prepare_command(prep_cmd);
+        guard_test_set_fault(GUARD_TEST_FAULT_DRAFT_FILE_SYNC);
+        dispatch_once(prep_cmd, local_reply, sizeof local_reply);
+        guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+        (void)write_all(prep_pipe[1], local_reply, strlen(local_reply));
+        close(prep_pipe[1]);
+        _exit(0);
+    }
+    close(prep_pipe[1]);
+    guard_read_all_to_eof(prep_pipe[0], reply, sizeof reply);
+    close(prep_pipe[0]);
+    CHECK(waitpid(prep_worker, &status, 0) == prep_worker &&
+          WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+          strcmp(reply, "ERR IO draft\n") == 0 &&
+          access(CUSTODY "/.draft.v1.tmp", F_OK) != 0 &&
+          access(CUSTODY "/draft.v1", F_OK) != 0,
+        "failed GUARDPREPARE unlinks temp draft without leaving draft.v1 (got '%s')\n", reply);
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_supervisor_tick() == -1,
+        "supervisor refuses idle EMPTY after worker's unsynced failed atomic_write_at\n");
+    fail_custody_dir_fsync = 0;
+    run_forked_worker_status(1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "forked worker refuses false EMPTY after unsynced failed atomic_write_at (got '%s')\n",
+        reply);
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "forked worker reports EMPTY once failed atomic_write_at dir sync succeeds (got '%s')\n",
+        reply);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle tick after failed atomic_write_at recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle tick stays quiet after failed atomic_write_at recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
         idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
 }
 

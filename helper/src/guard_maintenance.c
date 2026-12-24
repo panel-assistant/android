@@ -195,6 +195,15 @@ int open_guard_dir(void) {
         if (dir >= 0) close(dir);
         return -1;
     }
+    if (flock(dir, LOCK_EX) != 0) {
+        close(dir);
+        return -1;
+    }
+    if (fstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
+        close(dir);
+        return -1;
+    }
+    if (created) guard_empty_sync_mark_pending();
     if ((st.st_mode & 07777) != 0700) {
         int was_pending = atomic_exchange(guard_empty_sync_slot(), 1);
         if (fchmod(dir, 0700) != 0 || fsync(dir) != 0) {
@@ -202,10 +211,6 @@ int open_guard_dir(void) {
             return -1;
         }
         if (!was_pending) atomic_store(guard_empty_sync_slot(), 0);
-    }
-    if (flock(dir, LOCK_EX) != 0) {
-        close(dir);
-        return -1;
     }
     return dir;
 }
@@ -755,6 +760,7 @@ static int atomic_write_at(
     enum guard_test_fault rename_fault,
     enum guard_test_fault dir_fault
 ) {
+    guard_empty_sync_mark_pending();
     if (remove_fixed_nondir(dir, temporary) != 0) return -1;
     int fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
@@ -824,6 +830,7 @@ int store_replacement_at(int dir, const guard_replacement *replacement) {
             : (replacement->phase == GUARD_REPLACEMENT_BACKUP_DURABLE
                 ? GUARD_TEST_FAULT_REPLACEMENT_BACKUP_TMP_SYNCED
                 : GUARD_TEST_FAULT_REPLACEMENT_SWAPPED_TMP_SYNCED));
+    guard_empty_sync_mark_pending();
     if (remove_fixed_nondir(dir, GUARD_REPLACEMENT_TMP) != 0) return GUARD_PUBLISH_FAILED;
     int fd = openat(dir, GUARD_REPLACEMENT_TMP,
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -1258,6 +1265,7 @@ static int stream_into_artifact(
     conn_ctx *ctx, int dir, const char *upload, const char *final,
     uint64_t bytes, const char *expected_sha
 ) {
+    guard_empty_sync_mark_pending();
     if (check_space(bytes) != 0 || remove_fixed_nondir(dir, upload) != 0) return -1;
     int output = openat(dir, upload, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (output < 0) return -1;
@@ -1470,6 +1478,7 @@ static int copy_baseline(int custody, int source, const guard_plan *plan) {
     if (existing < 0) return -1;
     if (existing == 1)
         return hash_regular_at(custody, GUARD_BASELINE, plan->baseline_bytes, plan->baseline_sha);
+    guard_empty_sync_mark_pending();
     if (remove_fixed_nondir(custody, GUARD_BASELINE_TMP) != 0) return -1;
     int output = openat(custody, GUARD_BASELINE_TMP,
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
@@ -1516,6 +1525,7 @@ static int copy_exact_to_custody(int custody, int source, const char *temporary,
     int existing = known_file_present(custody, final);
     if (existing < 0) return -1;
     if (existing == 1) return hash_regular_at(custody, final, bytes, sha);
+    guard_empty_sync_mark_pending();
     if (check_space(bytes) != 0 || remove_fixed_nondir(custody, temporary) != 0 ||
         lseek(source, 0, SEEK_SET) < 0) return -1;
     int output = openat(custody, temporary,
@@ -5341,6 +5351,7 @@ int replacement_old_caller_exact(const guard_replacement *replacement) {
 
 int acquire_owner_lock(int dir) {
     if (guard_owner_fd >= 0) return 0;
+    guard_empty_sync_mark_pending();
     int fd = openat(dir, GUARD_OWNER_LOCK,
         O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
@@ -5596,10 +5607,14 @@ int guard_maintenance_reconcile_stale_replacement(void) {
         goto done;
     }
     if (!stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) goto done;
-    if (!TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK) &&
-        unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
-        !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0)
-        result = 1;
+    if (!TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK)) {
+        guard_empty_sync_mark_pending();
+        if (unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
+            !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0) {
+            guard_empty_sync_clear_durable();
+            result = 1;
+        }
+    }
 done:
     if (dir >= 0) close(dir);
     if (parent >= 0) close(parent);

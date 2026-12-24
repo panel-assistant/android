@@ -580,9 +580,13 @@ int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir) {
             replacement.new_sha, replacement.new_dev, replacement.new_ino);
     if (clean_pre) {
         if (!stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) return -1;
-        return !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK) &&
-            unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
-            !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0 ? 0 : -1;
+        if (TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK)) return -1;
+        guard_empty_sync_mark_pending();
+        if (unlinkat(dir, GUARD_REPLACEMENT, 0) != 0 ||
+            TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) || fsync(dir) != 0)
+            return -1;
+        guard_empty_sync_clear_durable();
+        return 0;
     }
     return guard_reconcile_prior_boot_stale_at(parent, dir, &replacement, &journal, boot);
 }
