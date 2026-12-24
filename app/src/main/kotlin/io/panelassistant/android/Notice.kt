@@ -852,7 +852,6 @@ internal fun showReloadCard(activity: android.app.Activity, previous: View?, rea
     decor.addView(notice.view, android.widget.FrameLayout.LayoutParams(
         notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
     ).apply { setMargins(margin, margin, margin, margin) })
-    notice.announce()
     notice.view.postDelayed({ decor.removeView(notice.view) }, RELOAD_NOTICE_MAX_MS)
     return notice.view
 }

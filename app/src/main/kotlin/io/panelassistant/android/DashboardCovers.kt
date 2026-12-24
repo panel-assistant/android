@@ -60,6 +60,8 @@ internal class DashboardCovers(
         }
         if (phase != RendererPhase.RECONNECTING) reconnectingSinceMs = 0L
         if (phase != RendererPhase.RECONNECTING && phase != RendererPhase.AUTH_LATCHED) webCover.hide()
+        // The next outage, or a login just refused, is news again; one more failed retry is not.
+        if (phase == RendererPhase.CONNECTED || event == RendererEvent.LOGIN_REFUSED) webCover.said = null
     }
 
     fun screenChanged(awake: Boolean) {
@@ -110,6 +112,7 @@ internal class DashboardCovers(
             shown && pacer.screenAwake -> holdFrame() // a dark screen has no picture to hold
             !holdingFrame -> addCover(newLoadingScreen(activity, readConfig()))
         }
+        loading?.retrying = pacer.retryPolicy.consecutiveMisses > 0
     }
 
     private fun addCover(cover: DashboardCover) {

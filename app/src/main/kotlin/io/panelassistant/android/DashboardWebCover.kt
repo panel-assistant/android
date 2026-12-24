@@ -36,6 +36,8 @@ internal class DashboardWebCover(
 ) {
     private var cover: StatusSurface? = null
     private var hero: TextView? = null
+    /** What a cover last had read out. It outlives [hide]: every failed retry takes the cover down and puts it up again. */
+    var said: String? = null
     private var sinceMs = 0L
     private val tick = object : Runnable {
         override fun run() {
@@ -51,7 +53,6 @@ internal class DashboardWebCover(
      */
     fun show(container: ViewGroup?, dark: Boolean, fill: (StatusSurface) -> Unit) {
         container ?: return
-        val said = cover?.notice?.announced
         hide()
         val next = StatusSurface(activity, dark)
         // A status screen, not a see-through layer: touches stop here rather than reaching the page behind.
@@ -59,8 +60,9 @@ internal class DashboardWebCover(
         fill(next)
         container.addView(next.root, 1, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         cover = next
-        next.notice.announced = said // every failed retry draws this cover again
+        next.notice.announced = said
         next.notice.announce()
+        said = next.notice.announced
     }
 
     /** Count [view] up from [fromMs] (elapsed-realtime) once a second while the cover shows it and the screen is lit. */

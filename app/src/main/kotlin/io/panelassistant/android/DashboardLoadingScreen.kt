@@ -26,6 +26,8 @@ import kotlin.math.roundToInt
 internal abstract class DashboardCover(context: Context) : FrameLayout(context) {
     private val timeout = Runnable { dismiss() }
     private var revealing = false
+    /** This load repeats one that never connected, so what it says has been read out already. */
+    var retrying = false
 
     init {
         isClickable = true
@@ -113,7 +115,7 @@ internal class DashboardLoadingScreen(activity: Activity, config: Config) : Dash
     private val footer = label().apply { setText(R.string.dashboard_powered_by) }
     private val slow = Runnable {
         advice.visibility = VISIBLE
-        advice.announceForAccessibility(advice.text)
+        if (!retrying) advice.announceForAccessibility(advice.text)
     }
 
     init {
