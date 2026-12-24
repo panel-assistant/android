@@ -57,7 +57,7 @@ function english(key, values) {
 
 async function loadBuildwatch({ translations = {}, locale = 'en', helper = true, dirty = false, pathname = '/' } = {}) {
   const source = await readFile(asset, 'utf8');
-  const ids = Object.fromEntries(['verbar', 'halifebar', 'halifecell', 'hanetbar', 'hanetcell'].map((id) => [id, node(id)]));
+  const ids = Object.fromEntries(['verbar', 'halifebar', 'halifecell', 'hanetbar', 'hanetcell', 'verbar-said', 'halifebar-said', 'hanetbar-said'].map((id) => [id, node(id)]));
   const bodyAttributes = { 'data-build': 'build-a' };
   const calls = [];
   const ticks = [];
@@ -146,6 +146,26 @@ test('lifecycle copy uses the closed key set, keeps glyphs decorative, and clear
     assert.equal(rig.ids.halifebar.style.display, 'none');
     assert.equal(rig.ids.halifecell.textContent, '');
   }
+});
+
+test('a status bar is announced once per change, not on every health reading', async () => {
+  const rig = await loadBuildwatch({ dirty: true });
+  const heard = [];
+  for (const id of ['verbar-said', 'halifebar-said', 'hanetbar-said']) {
+    Object.defineProperty(rig.ids[id], 'textContent', { set(value) { heard.push(value); } });
+  }
+  const outage = 'ha=shutting_down ha_reason=core_update ha_expected_ms=60000';
+  await rig.poll(`${outage} ha_elapsed_ms=1000`);
+  await rig.poll(`${outage} ha_elapsed_ms=11000`);
+  assert.deepEqual(heard.splice(0), ['Home Assistant is shutting down — controls may be temporarily unavailable. Home Assistant Core update'], 'the running estimate is not repeated');
+  await rig.poll('ha=normal ha_net=warning ha_resp=healthy ha_net_p95=25 ha_net_n=30 ha_net_miss=1');
+  await rig.poll('ha=normal ha_net=warning ha_resp=healthy ha_net_p95=31 ha_net_n=30 ha_net_miss=2');
+  assert.equal(heard.length, 2, JSON.stringify(heard));
+  assert.equal(heard.shift(), '', 'the lifecycle message is withdrawn with its bar');
+  assert.match(heard.shift(), /^Probes to Home Assistant are going missing/);
+  await rig.poll('ha=normal build=build-b');
+  await rig.poll('ha=normal build=build-b');
+  assert.deepEqual(heard, ['', 'A newer Panel Assistant is installed']);
 });
 
 test('network row selects every severity and responsiveness matrix key', async () => {

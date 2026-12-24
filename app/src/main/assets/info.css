@@ -81,6 +81,9 @@ body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--bg
 .topbar{position:sticky;top:0;z-index:20;background:var(--bg);box-shadow:0 6px 14px -10px var(--shadow);margin-bottom:16px}
 .topbar .nav{margin-bottom:0;padding-bottom:2px}
 /* component:end */
+/* Tabbing backwards scrolls a control clear of the bars that stick over the page, not underneath them. */
+.wrap :is(a,button,input,select,textarea,summary,[tabindex]):not(.topbar *){scroll-margin-top:var(--topbar-h,91px)}
+.wrap .entity-search-row~* :is(a,button,input,select,textarea,summary,[tabindex]){scroll-margin-top:calc(var(--topbar-h,91px) + 8.5rem)}
 .hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap}
 /* No header element ever word-wraps — the brand, the panel-switcher (its "· name" + dropdown) and the
    Open in HA / Reveal buttons stay on one line (they collapse/hide on narrow screens instead). */
@@ -182,6 +185,7 @@ canvas{width:100%;display:block;background:var(--chart-bg);border:1px solid var(
 .leg{font-size:.72rem;color:var(--ok-dim);margin-bottom:6px}
 /* The keys keep the chart's own dark background, which its line colours are made for. */
 .leg>span{background:var(--chart-bg)}
+.leg i{display:inline-block;width:16px;vertical-align:middle}   /* a sample of the line as the chart draws it */
 /* sub-heading + data table (column headers) so an in-card table reads as its own thing */
 .sub{margin:14px 0 2px;padding-top:10px;border-top:1px solid var(--divider);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent2)}
 .dt th{font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:var(--icon);font-weight:600;width:auto;border-bottom:2px solid var(--border)}
@@ -244,7 +248,7 @@ input:disabled,select:disabled{background:var(--disabled-bg);color:var(--disable
    remote action retains a comfortable touch target. */
 .ctlrow{display:flex;gap:8px;flex-wrap:wrap}
 .ctlrow-secondary{margin-top:8px}
-.ctlrow.collapsed .lbl{display:none}
+.ctlrow.collapsed .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}   /* out of sight, but still the button's name */
 @media (max-width:600px){.ctlrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.ctlrow .pbtn{box-sizing:border-box;min-height:48px;margin-left:0!important;text-align:center}.ctlrow .lbl{display:inline}.ctlrow .pbtn.ctl-wide{grid-column:1/-1}}
 /* component:begin */
 /* Notice row: every advisory on these pages, one line the height of the old strip. Severity is the pill
@@ -267,8 +271,8 @@ input:disabled,select:disabled{background:var(--disabled-bg);color:var(--disable
 /* component:end */
 /* Screenshot hygiene: blur sensitive identity/network values by default; "Reveal" or focusing the field
    un-blurs. NOT access control — the value is still in the page source. Works on <span> and <input>. */
-.secret{filter:blur(5px);transition:filter .12s;cursor:pointer}   /* click to reveal just that one */
-body.revealed .secret,.secret:focus,.secret.shown{filter:none;cursor:auto}
+.secret{filter:blur(5px);transition:filter .12s;cursor:pointer}   /* click or tab to it to reveal just that one */
+body.revealed .secret,.secret:focus-visible,.secret.shown{filter:none;cursor:auto}   /* :focus would keep a clicked value readable after a second click */
 /* On <input> filter:blur would blur the field's border too — blur only the TEXT via a transparent colour
    + a blurred text-shadow (input text colour is var(--text)), leaving the outline crisp. */
 input.secret{filter:none;color:transparent;text-shadow:0 0 6px var(--text)}

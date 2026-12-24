@@ -135,12 +135,14 @@
   function countdown() {
     if (countTimer !== null) window.clearTimeout(countTimer);
     countTimer = null;
-    var count = shadow.getElementById('notification-count'), owned = presentation && presentation.hold;
-    if (!owned || owned.deadline === null) { count.hidden = true; count.textContent = ''; return; }
+    var count = shadow.getElementById('notification-count'), told = shadow.getElementById('notification-time-left'), owned = presentation && presentation.hold;
+    if (!owned || owned.deadline === null) { count.hidden = true; count.textContent = told.textContent = told.hold = ''; return; }
     var left = Math.max(0, owned.deadline - performance.now()), s = Math.ceil(left / 1000);
     var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = function (n) { return (n < 10 ? '0' : '') + n; };
     count.textContent = (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
     count.hidden = false;
+    // Dismiss is described by the time left when its card appeared, not by a figure that changes every second.
+    if (told.hold !== owned) { told.hold = owned; told.textContent = count.textContent; }
     if (left > 0) countTimer = window.setTimeout(countdown, left - (s - 1) * 1000 + 20);
   }
   // The native Notice's language (Notice.kt): the card is inverted against the dashboard behind it, edged
@@ -176,6 +178,12 @@
     shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
     shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
     shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
+    // The sender describes no picture, so it is named as the notification's own.
+    shadow.getElementById('notification-image').alt = label('reminder', 'Notification');
+    // These words are in the panel's language, which can differ from the dashboard's.
+    ['#notification-pill', '#notification-image', '#notification-close', '#notification-dismiss .lbl'].forEach(function (part) {
+      shadow.querySelector(part).lang = label('lang', 'en');
+    });
   }
   function backdropDark() {
     var themes = root && root.hass && root.hass.themes;
@@ -597,7 +605,7 @@
       '<div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
       '<div class="actions" id="notification-actions"><span id="notification-buttons"></span>' +
       '<button type="button" id="notification-close"><span class="lbl"></span></button>' +
-      '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
+      '<button type="button" id="notification-dismiss" aria-describedby="notification-time-left"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div><span id="notification-time-left" hidden></span></section>';
     shadow.getElementById('notification-close').addEventListener('click', close);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });

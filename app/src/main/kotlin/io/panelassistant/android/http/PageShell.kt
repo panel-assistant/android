@@ -125,6 +125,7 @@ $topBar
 $switcher<div id="halifebar" class="notice" style="display:none"></div>
 <div id="hanetbar" class="notice" style="display:none"></div>
 $versionNotice
+<div class="sr-only"><p id="halifebar-said" role="status"></p><p id="hanetbar-said" role="status"></p><p id="verbar-said" role="status"></p></div>
 $body
 $extraScripts<script src="assets/power-safety.js"></script>
 <script src="assets/buildwatch.js"></script>

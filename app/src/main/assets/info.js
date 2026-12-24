@@ -100,14 +100,15 @@ function draw(){
  [25,50,75].forEach(function(p){var y=H-p/100*H;
   x.strokeStyle=cssToken('chart-grid');x.beginPath();x.moveTo(0,y);x.lineTo(W,y);x.stroke();
   x.fillStyle=cssToken('chart-bg');x.fillRect(0,y-7,26,14);x.fillStyle=cssToken('chart-label');x.fillText(p+'%',2,y);});
- function line(a,col){
+ function line(a,col,dash){
   if(a.length<2)return;
-  x.strokeStyle=col;x.lineWidth=2;x.beginPath();
+  x.strokeStyle=col;x.lineWidth=2;x.setLineDash(dash);x.beginPath();
   var n=a.length,sx=W/(MAX-1);
   for(var i=0;i<n;i++){var px=W-(n-1-i)*sx,py=H-(a[i]/100)*H;i?x.lineTo(px,py):x.moveTo(px,py);}
-  x.stroke();
+  x.stroke();x.setLineDash([]);
  }
- line(gpuH,cssToken('chart-gpu'));line(ramH,cssToken('chart-ram'));line(cpuH,cssToken('chart-cpu'));
+ // The dashes tell the lines apart without colour; the key under the chart shows the same ones.
+ line(gpuH,cssToken('chart-gpu'),[3,4]);line(ramH,cssToken('chart-ram'),[10,5]);line(cpuH,cssToken('chart-cpu'),[]);
 }
 function drawResp(hist){
  var c=document.getElementById('respchart'),x=c.getContext('2d'),W=c.width,H=c.height;
@@ -509,12 +510,14 @@ function inspApply(d){
  cardSizeSourceReady('inspect');
 }
 async function insp(){try{var d=(await PT.request('inspect')).result;inspApply(d);}catch(e){}}
-function inspStart(){var hint=document.getElementById('insthint');
+// The hint is a live region only once its buttons are used: every page load fills it with a long instruction.
+function inspStart(){var hint=document.getElementById('insthint');if(hint)hint.setAttribute('role','status');
  PT.request('inspect.start').then(function(reply){
   if(reply.outcome!=='applied')throw new Error(reply.code||reply.outcome);
   inspApply(reply.result);
  }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.start_failed','Could not start the relay.');});}
-function inspStop(){PT.request('inspect.stop').then(function(r){return r.result;}).then(inspApply).catch(function(){});}
+function inspStop(){var hint=document.getElementById('insthint');if(hint)hint.setAttribute('role','status');
+ PT.request('inspect.stop').then(function(r){return r.result;}).then(inspApply).catch(function(){});}
 
 // Send to the developer (Capabilities card): the first press says what is sent and who reads it, the second
 // sends. The panel uploads the report itself (support_report) and answers the reference, or an error that
@@ -602,8 +605,10 @@ function refreshScreenshot(card){
  var generation=++state.generation;im.dataset.refreshing='1';
  PT.request('screenshot',{t:Date.now()}).then(function(r){if(r.outcome!=='applied')throw new Error('capture failed');
   return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true);})
- .then(function(){if(generation===state.generation)im.dataset.refreshing='0';})
- .catch(function(){im.dataset.refreshing='0';});
+ .catch(function(){return false;})
+ .then(function(updated){if(generation!==state.generation)return;im.dataset.refreshing='0';
+  // With no earlier picture to keep, say so instead of shimmering for ever.
+  if(!updated&&!sc.classList.contains('loaded'))sc.classList.add('failed');});
 }
 function showAndRefreshScreenshot(card,cachedUrl){
  var im=card&&card.querySelector('img');if(!im)return;

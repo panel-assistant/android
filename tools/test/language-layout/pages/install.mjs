@@ -129,7 +129,7 @@ function warnings(s, b) {
   // adHocWarnings(inlineRepair = true): Companion internal URL needing repair, with the inline repair button.
   const companion = noticeRow(s, 'action_needed', s.t('dashboard.banner.companion_url.title'),
     `${s.t('dashboard.banner.companion_url.summary_many', { count: 2 })} <i>"Missing 'Host' header"</i>. ${s.t('dashboard.banner.companion_url.explanation')}`,
-    `<button class="pbtn" onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" class="muted"></span>`);
+    `<button class="pbtn" onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" class="muted" role="status"></span>`);
   // installWarning(WEBVIEW_OLD) → webviewOldNotice(manageInstall = false)
   const webview = noticeRow(s, 'action_needed', s.t('dashboard.banner.webview_old.title'),
     `(Chromium 95.0.4638.74) ${s.t('dashboard.banner.webview_old.explanation')} ${s.t('dashboard.banner.webview_old.target', { version: 120 })}.`,

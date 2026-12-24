@@ -68,7 +68,8 @@ internal class TameRoutes(
                 )
             } else {
                 call.respondText(
-                    "<!doctype html><base href=\"/\"><meta charset=utf-8><meta http-equiv=refresh content='2;url=${esc(returnTo)}'>" +
+                    resultPageHead(strings.requestedLocale, strings.get("install.tame.result.applying_recommended_progress")) +
+                        "<meta http-equiv=refresh content='2;url=${esc(returnTo)}'>" +
                         "<body style='font-family:system-ui;background:${PanelTokens.Page.BACKGROUND};color:${PanelTokens.Page.TEXT};padding:20px'>" +
                         esc(strings.get("install.tame.result.applying_recommended_progress")) + "</body>",
                     ContentType.Text.Html,
@@ -131,7 +132,8 @@ internal class TameRoutes(
             )
         } else {
             call.respondText(
-                "<!doctype html><base href=\"/\"><meta charset=utf-8><meta http-equiv=refresh content='2;url=${esc(returnTo)}'>" +
+                resultPageHead(strings.requestedLocale, result) +
+                    "<meta http-equiv=refresh content='2;url=${esc(returnTo)}'>" +
                     "<body style='font-family:system-ui;background:${PanelTokens.Page.BACKGROUND};color:${PanelTokens.Page.TEXT};padding:20px'>" +
                     esc(result) + "</body>",
                 ContentType.Text.Html,
