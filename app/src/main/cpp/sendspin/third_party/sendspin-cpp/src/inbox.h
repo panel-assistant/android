@@ -24,6 +24,8 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -195,6 +197,27 @@ public:
         return n;
     }
 
+    /// @brief Blocks the main loop until something was queued or wake() was called since the last
+    /// wait, or for at most `timeout_ms`.
+    ///
+    /// Waits on its own flag, not on the topic bits: a drain may leave a bit set on purpose (stream
+    /// params behind a held END), and waiting on the bits would then spin. Built for an Android API
+    /// below 30, as here, the timed wait uses the wall clock, so a clock stepped back can lengthen
+    /// it. Correctness therefore rests on the signal; the timeout only recovers a *_CLEARED event
+    /// the full ring dropped.
+    void wait(uint32_t timeout_ms) {
+        std::unique_lock<std::mutex> lock(this->mutex_);
+        this->work_ready_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                                   [this] { return this->signalled_; });
+        this->signalled_ = false;
+    }
+
+    /// @brief Ends the current wait(), or the next one if none is running. Any thread.
+    void wake() {
+        std::lock_guard<std::mutex> lock(this->mutex_);
+        this->signal_locked();
+    }
+
     /// @brief Discards all pending ring events
     void reset_events() {
         std::lock_guard<std::mutex> lock(this->mutex_);
@@ -207,6 +230,13 @@ private:
     /// @brief Sets `bit` in the dirty-topic mask. Caller must hold `mutex_`
     void set_bit_locked(uint32_t bit) {
         this->pending_.fetch_or(bit, std::memory_order_release);
+        this->signal_locked();
+    }
+
+    /// @brief Ends the main loop's wait(). Caller must hold `mutex_`
+    void signal_locked() {
+        this->signalled_ = true;
+        this->work_ready_.notify_one();
     }
 
     /// @brief Clears `bit` in the dirty-topic mask. Caller must hold `mutex_`
@@ -232,6 +262,7 @@ private:
 
     // Struct fields
     std::mutex mutex_;
+    std::condition_variable work_ready_;
     std::array<InboxEvent, EVENT_CAPACITY> events_{};
 
     // size_t fields
@@ -243,6 +274,9 @@ private:
     // copy-pasted bind() reusing a bit, which would otherwise drop wakeups intermittently.
     uint32_t claimed_bits_{INBOX_TOPIC_EVENTS};
     std::atomic<uint32_t> pending_{0};
+
+    // 8-bit fields
+    bool signalled_{false};  // Work or a wake() since the last wait(). Guarded by mutex_
 };
 
 /// @brief Pushes a lifecycle event, logging a drop if the ring is full
