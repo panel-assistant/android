@@ -74,7 +74,7 @@ test('Entities re-reads its lists when the family rows change and not otherwise'
     }
     const written = await page.evaluate(() => window.__spoken);
     assert.deepEqual(written.map(([live]) => live), ['off', 'off'], 'a background read after a sort is not announced, and a repeated failure is not rewritten');
-    assert.match(written[1][1], /Entity list unavailable/);
+    assert.match(written[1][1], /This list could not be loaded/);
 
     await page.evaluate(() => { window.__listStatus = 0; });
     await page.locator('[data-table="suggested"] th button').click();

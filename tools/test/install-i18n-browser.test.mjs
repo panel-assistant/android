@@ -67,6 +67,7 @@ async function presentationCases() {
   return Object.entries(codes).map(([code, keys]) => {
     const names = new Set(keys.flatMap(key => catalogue[key].placeholders.map(name => name.slice(1, -1))));
     if (code === 'operation-working') names.add('owner');
+    if (code === 'install-helper-unreachable') names.add('component');
     if (code.startsWith('status-storage-')) {
       for (const name of ['usable_bytes', 'total_bytes', 'used_percent', 'database_bytes', 'wal_bytes']) names.add(name);
     }

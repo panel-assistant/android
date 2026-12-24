@@ -76,7 +76,7 @@
   var POWER_PRESENTATION_STATE = Object.freeze({'status-power-at-risk':'at_risk','status-power-caution':'caution','status-power-unknown':'unknown'});
   function closedToken(table, value) {
     var raw = String(value == null ? '' : value), key = table[raw];
-    return key && localized(key) ? t(key, raw) : raw;
+    return key ? t(key, raw) : raw;
   }
   // InstallPresentation admits every parameter by name on the server; only the link target is checked
   // again here, where it becomes an href.
