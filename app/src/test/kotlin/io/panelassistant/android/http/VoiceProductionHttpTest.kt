@@ -223,7 +223,7 @@ class VoiceProductionHttpTest {
         engineAccepts = false
         val rejected = client.post("/api/v1/voice/wake-words") { setBody(importBody()) }
         assertEquals(HttpStatusCode.UnprocessableEntity, rejected.status)
-        assertEquals("""{"error":"the model was not accepted by the wake-word engine"}""", rejected.bodyAsText())
+        assertEquals("""{"error":"the model was not accepted by the wake-word engine","code":"files"}""", rejected.bodyAsText())
         assertEquals(0, changed)
     }
 
