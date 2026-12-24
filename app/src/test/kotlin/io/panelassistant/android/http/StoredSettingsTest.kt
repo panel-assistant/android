@@ -231,18 +231,15 @@ class StoredSettingsTest {
     }
 
     /**
-     * A rollback gives back every value but two: a restored Area counts as the owner's, the safe reading of a
-     * revision that does not say who chose it, and a panel's own "wave does nothing" becomes "follow All panels".
-     * It also stores the defaults the panel had only followed, and counts one more change of auto-sleep.
+     * A rollback gives back every value but one: a restored Area counts as the owner's, the safe reading of a
+     * revision that does not say who chose it. It also stores the defaults the panel had only followed, and
+     * counts one more change of auto-sleep. The stored Wake on wave row, which only the upgrade reads, keeps the
+     * import's value: the panel's wave is in its gesture choices.
      */
     @Test fun rolling_back_an_import_gives_the_panel_its_own_settings_again() {
         val area = "device_local_ha_area_user_override" to "boolean 0 -> boolean 1"
-        val wave = "gesture_overrides" to "string {\"wave\":\"none\"} -> string {}"
-        val expected = mapOf(
-            "schema-14" to mapOf(area),
-            "schema-17" to mapOf(area, wave),
-            "v1.0.1" to mapOf(area, wave),
-        )
+        val unread = "wake_on_wave" to "boolean 1 -> boolean 0"
+        val expected = mapOf("schema-14" to mapOf(area, unread), "schema-17" to mapOf(area), "v1.0.1" to mapOf(area))
         val changes = expected.mapValues { (version, _) ->
             StoredSettingsPanel(store(version)).use { panel ->
                 panel.upgrade()

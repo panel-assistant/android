@@ -294,6 +294,15 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("dashboard_zoom", 120)
     }
 
+    /** A restore stores the panel's own gestures without writing the wave switch, which shows them. */
+    @Test fun ownGestureChoicesReachTheWaveSwitchWithoutWaitingForAPass() {
+        val rig = started()
+        val session = Session(rig)
+        rig.config.setRaw(requireNotNull(SettingsRegistry.spec("gesture_overrides")), """{"wave":"event"}""")
+        rig.core.publishConfigurationChanges(setOf("gesture_overrides"))
+        session.value("wake_on_wave", true)
+    }
+
     /** The select shows the owner's choice; an Ambient flip changes only the scheme it resolves to. */
     @Test fun anAmbientFlipLeavesTheSelectOnAmbient() {
         val rig = started { it.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_theme")), "Ambient") }
