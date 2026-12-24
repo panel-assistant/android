@@ -183,6 +183,7 @@ class StoredSettingsTest {
             // Longer than the 16 KiB any other text setting may hold, in the order the panel saves it.
             "dashboard_entity_overrides" to (1..1_200).map { "+sensor.example_reading_$it" }.sorted().joinToString("\n"),
             "voice_wake_words" to "[\"hey_jarvis\"]", "voice_pipelines" to "{\"hey_jarvis\":\"example-pipeline\"}",
+            "voice_require_speech" to "[\"hey_jarvis\"]",
         )
         // A certificate must be a real one, and the owner's own switches are never in an export.
         val left = SettingsRegistry.ownerOnlyKeys + "ha_trusted_certificates"

@@ -11173,6 +11173,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Una parola di attivazione selezionata attiva il pannello solo se in quel momento il pannello sente anche qualcuno parlare.\n\n**Selezionane una** se il pannello si attiva da solo in una stanza silenziosa. Non evita le attivazioni causate da un televisore o da una conversazione, e a volte il pannello potrebbe ignorarti.\n\nSono elencate solo le parole di attivazione con cui questo controllo funziona bene."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Attiva solo se qualcuno parla"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignora una parola di attivazione se nessuno sta parlando."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Soglia del rilevatore della parola di attivazione, applicata come scostamento al punteggio limite del modello.\n\n- **Bassa** richiede una corrispondenza più netta: meno attivazioni false, ma più rischio di perdere un richiamo debole o lontano.\n- **Normale** non applica scostamenti.\n- **Alta** rileva più facilmente: si attiva prima, ma più falsi positivi.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

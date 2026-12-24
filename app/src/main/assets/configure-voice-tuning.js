@@ -487,6 +487,8 @@
     if (wizard.falseWakes > 0) return { value: "low", why: L("review_low") };
     if (wake.peak == null || wake.cutoff == null) return { value: current, why: null };
     if (wake.fired >= 3) return { value: current, why: L("review_ok") };
+    // Met its cutoff yet never fired: the panel held it because it heard no speech, which sensitivity does not change.
+    if (!wake.fired && wake.peak >= wake.cutoff) return { value: current, why: null };
     if (wake.peak >= wake.cutoff - 0.12) return { value: "high", why: L("review_high") };
     return { value: current, why: L("review_far") };
   }

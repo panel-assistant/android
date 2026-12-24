@@ -36798,6 +36798,50 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.voice_require_speech.help": {
+      "text": "A ticked wake word wakes the panel only if the panel also hears someone speaking at that moment.\n\n**Tick one** if the panel wakes by itself in a quiet room. This does not stop wakes set off by a television or a conversation, and the panel may occasionally ignore you.\n\nOnly the wake words this check works well with are listed.",
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "surface": "settings",
+      "context": "Configure > Voice > Require speech to wake: supporting help for the voice_require_speech setting, a list of wake words to tick. The check is the panel listening for any human voice when it thinks it heard the wake word.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_require_speech.label"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 435,
+      "hardMaxChars": 560
+    },
+    "settings.voice_require_speech.label": {
+      "text": "Require speech to wake",
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "surface": "settings",
+      "context": "Configure > Voice: label for the voice_require_speech setting, a list of wake words to tick. A ticked word wakes the panel only while someone is speaking.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_require_speech.summary",
+        "settings.voice_require_speech.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 35
+    },
+    "settings.voice_require_speech.summary": {
+      "text": "Ignore a wake word heard while nobody speaks.",
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "surface": "settings",
+      "context": "Configure > Voice: one-line summary shown under the voice_require_speech setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_require_speech.label",
+        "settings.voice_require_speech.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
     "settings.voice_sensitivity.help": {
       "text": "Wake-word detector threshold, applied as an offset to the model's cutoff score.\n\n- **Low** requires a clearer match: fewer false wakes, more likely to miss a quiet or distant call.\n- **Normal** applies no offset.\n- **High** matches more readily: faster to wake, more false triggers.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

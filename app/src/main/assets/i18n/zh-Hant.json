@@ -12113,6 +12113,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "勾選的喚醒詞只有在面板同時聽到有人說話時才會喚醒面板。\n\n如果面板在安靜的房間裡自行喚醒，請**勾選一個**。這無法阻止電視或交談引起的喚醒，面板偶爾也可能忽略你。\n\n此處僅列出適合此項檢查的喚醒詞。"
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "需有人說話才喚醒"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "忽略無人說話時聽到的喚醒詞。"
+    },
     "settings.voice_sensitivity.help": {
       "text": "喚醒詞偵測的門檻，以偏移量調整模型的臨界分數。\n\n- **低**：需要較明確的比對結果。誤喚醒較少，但較安靜或較遠的呼叫更容易漏掉。\n- **一般**：不調整門檻。\n- **高**：更容易符合條件，喚醒較快，但誤觸發較多。",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

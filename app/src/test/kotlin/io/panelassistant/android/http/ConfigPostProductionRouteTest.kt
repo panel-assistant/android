@@ -1467,6 +1467,7 @@ class ConfigPostProductionRouteTest {
                 "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
+                "voice_require_speech" to "[\"hey_jarvis\"]",
                 "voice_mic_gain_db" to "6",
                 "camera_enabled" to "true",
                 "camera_resolution" to "1080p",

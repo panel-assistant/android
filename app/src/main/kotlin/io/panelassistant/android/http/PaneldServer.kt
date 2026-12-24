@@ -754,6 +754,7 @@ class PaneldServer internal constructor(
                             ?: io.panelassistant.android.audio.MicrophoneStatus(liveCapabilities(management.caps).microphone),
                         effective.wakeWords, effective.pipelines, config.voiceAudioSource,
                         config.voiceSensitivity, config.voiceMicGainDb, effective.stopWord,
+                        config.voiceRequireSpeech.sorted().joinToString(","),
                     )
                 },
                 emmcWear = storageUsage.snapshot()?.emmc,

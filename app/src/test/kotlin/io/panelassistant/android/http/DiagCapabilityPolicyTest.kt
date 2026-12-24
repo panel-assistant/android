@@ -468,10 +468,11 @@ class DiagCapabilityPolicyTest {
             sensitivity = "default",
             micGainDb = 6,
             stopWord = false,
+            requireSpeech = "hey_jarvis,okay_nabu",
         )
         assertTrue(line, line.startsWith("[voice] enabled=true microphone=unproven check=no_audio muted=false "))
         assertTrue(line, line.contains("detail=\"read returned 0\" wake_words=[\"okay_nabu\"] pipelines=- "))
-        assertTrue(line, line.endsWith("source=voice_recognition sensitivity=default gain_db=6 stop_word=false route=- aec=- rebuilds=-"))
+        assertTrue(line, line.endsWith("source=voice_recognition sensitivity=default gain_db=6 stop_word=false require_speech=hey_jarvis,okay_nabu route=- aec=- rebuilds=-"))
     }
 
     @Test fun theVoiceLineSaysWhichRouteThePanelCapturesThrough() {
@@ -482,7 +483,7 @@ class DiagCapabilityPolicyTest {
                 io.panelassistant.android.audio.MicrophonePresence.PROVEN,
                 route = io.panelassistant.android.audio.CaptureRouteReport(requested, active, rebuilds = 2),
             ),
-            wakeWords = "", pipelines = "", audioSource = "", sensitivity = "", micGainDb = 0, stopWord = false,
+            wakeWords = "", pipelines = "", audioSource = "", sensitivity = "", micGainDb = 0, stopWord = false, requireSpeech = "",
         )
         val open = line(
             io.panelassistant.android.audio.ActiveCapture(

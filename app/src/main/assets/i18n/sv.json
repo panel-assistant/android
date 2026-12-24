@@ -12113,6 +12113,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Ett markerat väckningsord väcker panelen bara om panelen samtidigt hör någon tala.\n\n**Markera ett** om panelen vaknar av sig själv i ett tyst rum. Det hindrar inte att en tv eller ett samtal väcker panelen, och panelen kan ibland ignorera dig.\n\nBara de väckningsord som kontrollen fungerar bra med visas."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Kräv tal för väckning"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignorera ett väckningsord som hörs när ingen talar."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Väckningsordsdetektorns tröskelvärde, justerat uppåt eller nedåt från modellens gränspoäng.\n\n- **Låg** kräver en tydligare träff. Det ger färre felaktiga väckningar men kan missa svagt tal eller tal på avstånd.\n- **Normal** ändrar inte gränspoängen.\n- **Hög** godtar träffar lättare. Det ger snabbare väckning men fler felaktiga aktiveringar.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

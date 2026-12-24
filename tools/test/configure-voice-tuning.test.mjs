@@ -261,6 +261,21 @@ for (const engine of engines) {
     assert.equal(h.voice.unmarked, 0);
   });
 
+  test(`${engine.name}: a wake word held for want of speech is not blamed on sensitivity`, async (t) => {
+    const { p, h } = await open(t);
+    await p.click('#voice-tuning-start');
+    await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+    await eventually('the panel starts the wake word test', async () => h.voice.test !== null || 'not started');
+    // It met its cutoff, yet the panel never woke: High would only let more noise match.
+    h.voice.lastTest = { ...h.voice.test, peak: 0.99, cutoff: 0.97, fired: 0, state: 'done', remaining_ms: 0 };
+    h.voice.test = null; h.voice.session = h.voice.level ? h.voice.session : null;
+    await eventually('the test ran out, so the owner may go on', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+    await p.click('#voice-tuning-next');
+    await p.click('#voice-tuning-skip');
+    await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
+    assert.match(await text(p, 'voice-tuning-progress'), /Wake word sensitivity: Normal/);
+  });
+
   test(`${engine.name}: cancelling the wizard puts back the audio source it tried`, async (t) => {
     const { p, h } = await open(t);
     await p.click('#voice-tuning-start');

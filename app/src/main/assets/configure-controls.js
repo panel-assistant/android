@@ -337,7 +337,8 @@
     // Wake-word picker: a checkbox per wake word the panel holds (the bundled ones and any imported).
     // Degrades to the raw JSON textarea while the list is unavailable. The import has its own row below
     // it (voiceWakeWordImportRow), across the whole card.
-    if (f.picker === "voice_wake_words") {
+    // The require-speech picker is the same list, cut to the wake words the panel's speech check may hold.
+    if (f.picker === "voice_wake_words" || f.picker === "voice_require_speech") {
       if (cfg.voiceWakeWordsCatalog === null) cfg.loadVoiceWakeWords();
       var wakeWrap = cfg.el("div", { class: "voice-wake-words-picker" });
       if (!Array.isArray(cfg.voiceWakeWordsCatalog)) {
@@ -353,7 +354,7 @@
       } catch (e) { activeWakeWords = []; }
       cfg.voiceWakeWordsCatalog.forEach(function (word) {
         var id = word && word.id ? String(word.id) : "";
-        if (!id) return;
+        if (!id || (f.picker === "voice_require_speech" && !word.speech_check)) return;
         var box = cfg.el("input", { type: "checkbox" });
         box.checked = activeWakeWords.indexOf(id) >= 0;
         box.addEventListener("change", function () {
