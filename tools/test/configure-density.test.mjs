@@ -100,6 +100,7 @@ for (const engine of engines) {
     assert.equal(await help.isVisible(), true, 'clicking pins the help open when the pointer leaves');
     await p.keyboard.press('Escape');
     assert.equal(await help.isVisible(), false, 'Escape still closes the pinned help');
+    assert.equal(await button.evaluate((node) => node === document.activeElement), true, 'and the keyboard is back on its button');
     assert.deepEqual(h.posts, [], 'viewing help sends nothing');
   });
 

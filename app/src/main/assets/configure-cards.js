@@ -104,7 +104,7 @@
 
   function setHaOauthStatus(text, connected) {
     if (!cfg.haOauthStatus) return;
-    cfg.haOauthStatus.textContent = text;
+    if (cfg.haOauthStatus.textContent !== text) cfg.haOauthStatus.textContent = text;   // a rewrite would be announced again
     cfg.haOauthStatus.classList.toggle("connected", connected === true);
   }
 
@@ -157,7 +157,7 @@
     });
     cfg.haOauthButton.addEventListener("click", startHaOAuth);
     cfg.haOauthStatus = cfg.el("div", {
-      class: "ha-oauth-status",
+      class: "ha-oauth-status", role: "status",
       text: haConnectionStatusText()
     });
     renderHaConnectionStatus();
@@ -431,7 +431,7 @@
       return status ? cfg.el("div", { class: "frow frow-action voice-wake-word-download" }, [cfg.el("div", { class: "flabel" }, [title, status])]) : null;
     }
     var picked = offered.find(function (d) { return d.id === cfg.voiceWakeWordDownloadPick; }) || offered[0];
-    var select = cfg.el("select", { class: "voice-wake-word-download-pick" });
+    var select = cfg.el("select", { class: "voice-wake-word-download-pick", "aria-label": title.textContent });
     offered.forEach(function (d) {
       var op = cfg.el("option", { value: d.id, text: String(d.wake_word || d.id) });
       if (d.id === picked.id) op.selected = true;
@@ -469,6 +469,7 @@
   function downloadVoiceWakeWord(entry) {
     cfg.voiceWakeWordDownloading = true;
     cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.downloading", "Downloading {wake_word}…", { wake_word: String(entry.wake_word || entry.id) });
+    cfg.announce(cfg.voiceWakeWordDownloadStatus);
     cfg.render();
     window.PaneldTransport.request("voice.wake_words.set", { download: entry.id }).then(function (r) {
       cfg.voiceWakeWordDownloading = false;
@@ -476,11 +477,13 @@
       cfg.voiceWakeWordDownloadStatus = r.outcome === "applied"
         ? cfg.i18nText("configure.voice.download_done", "Downloaded {wake_word}.", { wake_word: String(body.wake_word || body.id || "") })
         : cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: String(body.error || "") });
+      cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
       cfg.voiceWakeWordDownloading = false;
       cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: "" });
+      cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.render();
     });
   }
@@ -489,7 +492,7 @@
   // manifest and .tflite model are picked together, and the panel checks them with its own engine
   // before offering the word. The way to train one is one tap away.
   function voiceWakeWordImportRow() {
-    var filesInput = cfg.el("input", { type: "file", multiple: "", accept: ".json,.tflite,application/json" });
+    var filesInput = cfg.el("input", { type: "file", multiple: "", accept: ".json,.tflite,application/json", "aria-label": cfg.i18nText("configure.voice.import_wake_word", "Import trained wake word") });
     var importButton = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.import_button", "Import") });
     importButton.addEventListener("click", function () {
       var files = Array.prototype.slice.call(filesInput.files || []);
@@ -497,6 +500,7 @@
       var manifestFile = files.find(function (file) { return /\.json$/i.test(file.name); });
       if (!manifestFile || !modelFile) {
         cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_choose_files", "Choose the .json manifest and the .tflite model first.");
+        cfg.announce(cfg.voiceWakeWordImportStatus);
         cfg.render();
         return;
       }
@@ -532,10 +536,12 @@
       cfg.voiceWakeWordImportStatus = result.ok
         ? cfg.i18nText("configure.voice.import_done", "Imported {wake_word}.", { wake_word: String(result.body.wake_word || result.body.id || "") })
         : cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: String(result.body.error || "") });
+      cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
       cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: "" });
+      cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.render();
     });
   }
@@ -827,6 +833,10 @@
   var GESTURE_TRIGGERS = ["edge_top", "edge_left", "edge_right", "two_left", "two_right", "two_up", "two_down",
     "two_double_tap", "hold_top_left", "hold_top_right", "hold_bottom_left", "hold_bottom_right", "wave"];
 
+  function gesturesUnavailableText() {
+    return cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.");
+  }
+
   function loadGestures() {
     if (cfg.gesturesCatalog !== null) return;
     var request = ++cfg.gesturesRequest;
@@ -840,6 +850,7 @@
     }).catch(function () {
       if (request !== cfg.gesturesRequest) return;
       cfg.gesturesCatalog = false;
+      cfg.announce(gesturesUnavailableText());
       cfg.render();
     });
   }
@@ -1100,7 +1111,7 @@
       var fleet = r.result.fleet && typeof r.result.fleet === "object" ? r.result.fleet[trigger] : null;
       return fleet;
     }).catch(function () {
-      if (request === cfg.gesturesRequest) cfg.gesturesCatalog = false;
+      if (request === cfg.gesturesRequest) { cfg.gesturesCatalog = false; cfg.announce(gesturesUnavailableText()); }
       return null;
     }).then(add);
   }
@@ -1168,7 +1179,7 @@
       summaryLanguage: f.labelLanguage
     }));
     if (cfg.gesturesCatalog === false) {
-      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
+      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: gesturesUnavailableText() });
       var setLabel = setRow.querySelector(".flabel");
       setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
     }

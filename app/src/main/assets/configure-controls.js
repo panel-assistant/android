@@ -13,9 +13,9 @@
       "aria-controls": listId, "aria-haspopup": "listbox",
       placeholder: options.placeholder, autocomplete: "off", maxlength: options.maxLength || 255
     });
-    var list = cfg.el("div", { id: listId, class: "ha-entity-listbox", role: "listbox" });
+    var list = cfg.el("div", { id: listId, class: "ha-entity-listbox", role: "listbox", "aria-label": options.label });
     list.hidden = true;
-    var note = cfg.el("small", { class: "picker-note", text: options.messages.initial });
+    var note = cfg.el("small", { class: "picker-note", role: "status", text: options.messages.initial });
     var picker = cfg.el("div", { class: "ha-entity-picker" }, [input, note]);
     var sourceItems = options.items || [];
     var sourceRequest = 0, sourceTimer = null;
@@ -341,7 +341,7 @@
       if (cfg.voiceWakeWordsCatalog === null) cfg.loadVoiceWakeWords();
       var wakeWrap = cfg.el("div", { class: "voice-wake-words-picker" });
       if (!Array.isArray(cfg.voiceWakeWordsCatalog)) {
-        var wakeRaw = cfg.el("textarea", { class: "voice-wake-words-raw", rows: "2", text: v == null ? "" : v });
+        var wakeRaw = cfg.el("textarea", { class: "voice-wake-words-raw", rows: "2", "aria-label": f.label, text: v == null ? "" : v });
         wakeRaw.addEventListener("input", function () { cfg.values[f.key] = wakeRaw.value; cfg.localChange(f.key); });
         wakeWrap.appendChild(wakeRaw);
         return wakeWrap;
@@ -388,7 +388,7 @@
         document.activeElement.getAttribute("data-field-key") === f.key ? document.activeElement : null;
       if (cfg.voicePipelinesCatalog === null || cfg.voicePipelinesCatalog === false || activeRawTextarea) {
         var pipelinesRaw = cfg.el("textarea", {
-          class: "voice-pipelines-raw", rows: "2", "data-field-key": f.key, text: v == null ? "" : v,
+          class: "voice-pipelines-raw", rows: "2", "aria-label": f.label, "data-field-key": f.key, text: v == null ? "" : v,
         });
         // `input`, not `change`: `change` only fires on blur, so a catalogue response landing mid-
         // keystroke previously re-rendered with whatever was last blurred, discarding anything typed
@@ -424,8 +424,9 @@
       configuredWakeWords.forEach(function (word) {
         var pipelineRow = cfg.el("div", { class: "voice-pipeline-row", style: "display:flex;align-items:center;gap:8px;margin-bottom:6px" });
         var known = Array.isArray(cfg.voiceWakeWordsCatalog) && cfg.voiceWakeWordsCatalog.filter(function (w) { return w && w.id === word; })[0];
-        pipelineRow.appendChild(cfg.el("span", { class: "voice-pipeline-label", style: "flex:0 0 auto", text: known && known.wake_word ? String(known.wake_word) : word }));
-        var pipelineSelect = cfg.el("select", { style: "flex:1 1 auto;min-width:0;max-width:100%" });
+        var wakeWordName = known && known.wake_word ? String(known.wake_word) : word;
+        pipelineRow.appendChild(cfg.el("span", { class: "voice-pipeline-label", style: "flex:0 0 auto", text: wakeWordName }));
+        var pipelineSelect = cfg.el("select", { "aria-label": f.label + ": " + wakeWordName, style: "flex:1 1 auto;min-width:0;max-width:100%" });
         pipelineSelect.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.voice.preferred_pipeline", "Preferred pipeline") }));
         var retainedPipelineId = pipelineMapping[word];
         var matchedRetained = false;
@@ -475,7 +476,7 @@
     // option, so it can finally be edited on the panel.
     if (f.picker === "ha_dashboard") {
       var currentDashboard = v == null ? "" : v;
-      var dashboardSelect = cfg.el("select", { class: "pkgsel" });
+      var dashboardSelect = cfg.el("select", { class: "pkgsel", "aria-label": f.label });
       var autoText = !cfg.homeDashboardQueried ? cfg.i18nText("configure.dashboard.auto_list_unavailable", "Auto — dashboard list unavailable")
         : (cfg.homeDashboardDefault.explicit
           ? cfg.i18nText("configure.dashboard.auto_account_default", "Auto — follow this account’s default")
@@ -607,7 +608,7 @@
         cur.selected = true;
         areaSelect.appendChild(cur);
       }
-      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden" });
+      var areaNote = cfg.el("small", { class: "hd-area-note", role: "status", hidden: "hidden" });
       var areaTouched = false;
       var areaHa = "";
       var areaQueried = false;
@@ -737,13 +738,13 @@
   function pip(f) {
     if (!f.ha) return null;
     var on = cfg.expose[f.key] !== false;
-    var btn = cfg.el("button", { class: "pip", type: "button" });
+    // The name stays the same in both states; aria-pressed says which one it is.
+    var btn = cfg.el("button", { class: "pip", type: "button", "aria-label": f.label + ": " + cfg.i18nText("configure.exposure.exposed", "Exposed to Home Assistant") });
     function render() {
       btn.classList.toggle("on", on);
       btn.innerHTML = on ? ICON_LINK : ICON_UNLINK;
       btn.title = on ? cfg.i18nText("configure.exposure.hide_title", "Exposed to Home Assistant — click to hide")
                      : cfg.i18nText("configure.exposure.expose_title", "Hidden from Home Assistant — click to expose");
-      btn.setAttribute("aria-label", on ? cfg.i18nText("configure.exposure.exposed", "Exposed to Home Assistant") : cfg.i18nText("configure.exposure.hidden", "Hidden from Home Assistant"));
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     }
     btn.addEventListener("click", function () { on = !on; cfg.expose[f.key] = on; render(); cfg.localChange(f.key, true); });

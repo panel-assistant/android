@@ -118,6 +118,12 @@
     helpPop.classList.remove("open");
     if (typeof helpPop.hidePopover === "function") { try { helpPop.hidePopover(); } catch (_) {} }
   }
+  // Closing takes the focus out of the help, back to the button that opened it.
+  function dismissHelp() {
+    var anchor = helpAnchor;
+    closeHelp();
+    if (anchor && anchor.isConnected) { try { anchor.focus({ preventScroll: true }); } catch (_) { anchor.focus(); } }
+  }
   function openHelp(button, f, pin) {
     if (!helpPop) return;
     if (helpAnchor === button && pin && helpPinned) { closeHelp(); return; }
@@ -167,17 +173,13 @@
     return button;
   }
   if (helpPop && document.addEventListener) {
-    document.getElementById("cfg-help-close").addEventListener("click", function () {
-      var anchor = helpAnchor;
-      closeHelp();
-      if (anchor && anchor.isConnected) { try { anchor.focus({ preventScroll: true }); } catch (_) { anchor.focus(); } }
-    });
+    document.getElementById("cfg-help-close").addEventListener("click", dismissHelp);
     helpPop.addEventListener("mouseenter", function () { if (helpHoverTimer) clearTimeout(helpHoverTimer); });
     helpPop.addEventListener("mouseleave", function () { if (!helpPinned) closeHelp(); });
     document.addEventListener("click", function (event) {
       if (helpPinned && !helpPop.contains(event.target)) closeHelp();
     });
-    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) closeHelp(); });
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) (helpPinned ? dismissHelp : closeHelp)(); });
     window.addEventListener("scroll", function () { if (helpAnchor && !helpAnchor.isConnected) closeHelp(); else placeHelp(); }, { passive: true });
     window.addEventListener("resize", placeHelp);
   }

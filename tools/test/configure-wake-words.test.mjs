@@ -85,6 +85,7 @@ browserTest('Configure offers the wake words as checkboxes and imports a trained
   ]);
   await page.locator('.voice-wake-word-import button').click();
   await assert.doesNotReject(page.locator('.voice-wake-word-import-status', { hasText: 'Imported Hey Panel.' }).waitFor());
+  await page.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Imported Hey Panel.');   // announced
   assert.deepEqual(imported, { name: 'hey_panel.tflite', manifest: '{"wake_word":"Hey Panel"}', model: 'AQID' });
 });
 

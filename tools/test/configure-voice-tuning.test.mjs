@@ -253,6 +253,7 @@ for (const engine of engines) {
     const suggested = await text(p, 'voice-tuning-progress');
     assert.match(suggested, /Microphone gain: \+20 dB/);
     assert.match(suggested, /Wake word sensitivity: High/);
+    await eventually('the suggestions announced', async () => /Microphone gain: \+20 dB/.test(await text(p, 'cfg-msg')) || await text(p, 'cfg-msg'));
     assert.equal(h.writes.length, 0, 'nothing is written before Save');
     await p.click('#voice-tuning-save');
     await eventually('the suggestion is saved', async () => (await text(p, 'voice-tuning-status')) === 'Saved.' || await text(p, 'voice-tuning-status'));
