@@ -94,7 +94,7 @@ for (const engine of engines) {
   engineTest(`${engine.name}: while off the menu offers the three windows and the card says nothing`, async (t) => {
     const { page, posts } = await open(t, { launcher: engine.type, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
     assert.deepEqual(await options(page), ['Off', 'For 1 hour', 'For 1 day', 'For 7 days']);
-    assert.equal(await voice(page).getByText(/Keeping the sound/).count(), 0);
+    assert.equal(await voice(page).getByText(/the sound of each wake word/).count(), 0);
     const before = Date.now();
     await page.locator('#cfg-voice_wake_clips_until select').selectOption('1d');
     await page.waitForFunction(() => true);
@@ -109,7 +109,7 @@ for (const engine of engines) {
     const until = Date.now() + 3_600_000;
     const { page, posts, relayed } = await open(t, { launcher: engine.type, until, clips: { available: true, until, collecting: false, queued: 25, max: 25, paused: 'queue_full', last_handover: null } });
     assert.deepEqual(await options(page), ['On', 'Stop now', 'For 1 hour from now', 'For 1 day from now', 'For 7 days from now']);
-    await voice(page).getByText(/Keeping the sound of each wake until/).waitFor();
+    await voice(page).getByText(/the sound of each wake word that starts a conversation is saved/).waitFor();
     await voice(page).getByText('25 clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.').waitFor();
     await page.locator('#cfg-voice_wake_clips_until').getByText(/^On until /).waitFor();
     await voice(page).getByText(/25 waiting on this panel\. Play, download or delete clips on this panel's Configure page in Panel Assistant\./).waitFor();
@@ -137,7 +137,7 @@ for (const engine of engines) {
     }
     await toggle.click({ force: true });
     await toggle.press('Enter');
-    await voice(page).getByText(/Keeping the sound of each wake until/).waitFor();
+    await voice(page).getByText(/the sound of each wake word that starts a conversation is saved/).waitFor();
     assert.equal(await voice(page).getByRole('button', { name: 'Stop', exact: true }).count(), 0, 'no Stop the panel would refuse');
     await page.waitForTimeout(600);
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
@@ -147,7 +147,7 @@ for (const engine of engines) {
   engineTest(`${engine.name}: opened from another device in Basic, the notice that clips are kept says where to stop them`, async (t) => {
     const until = Date.now() + 3_600_000;
     const { page, posts } = await open(t, { launcher: engine.type, locked: true, advanced: false, until, clips: { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null } });
-    const notice = voice(page).locator('[role="status"]').filter({ hasText: /Keeping the sound of each wake until/ });
+    const notice = voice(page).locator('[role="status"]').filter({ hasText: /the sound of each wake word that starts a conversation is saved/ });
     await notice.getByText(ELSEWHERE, { exact: true }).waitFor();
     assert.equal(await page.locator('#cfg-voice_wake_clips_until').isVisible(), false, 'the setting\'s own row is Advanced');
     assert.equal(await voice(page).getByRole('button', { name: 'Stop', exact: true }).count(), 0);

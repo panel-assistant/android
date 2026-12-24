@@ -32,10 +32,10 @@
     result_query_answer: "Result: answered.",
     result_replied: "Result: replied.",
     result_no_reply: "Result: no reply.",
-    result_error: "x",
-    result_no_words: "x",
-    result_not_connected: "x",
-    result_not_played: "x",
+    result_error: "Result: the command could not be completed. Try again; if it keeps failing, check the Assist pipeline in Home Assistant. Code: {code}",
+    result_no_words: "Result: no words were recognised. Speak closer to the panel, or select Tune the microphone.",
+    result_not_connected: "Result: Panel Assistant was not connected, so the command was not sent. Check in Home Assistant that it is connected to this panel, then try again.",
+    result_not_played: "Result: the reply was stopped or could not be played on this panel. If you did not stop it, check the panel's volume and try again.",
     result_no_intent_match: "Result: not understood.",
     step_quiet: "Step 1 of 4: the room",
     step_quiet_text: "Stay quiet for a few seconds so the panel can hear the room.",
@@ -67,14 +67,14 @@
     cancel: "Cancel",
     saved: "Saved.",
     cancelled: "Cancelled. The settings are as they were.",
-    refused: "x",
-    refused_muted: "x",
-    refused_page_recording: "x",
-    refused_other_session: "x",
-    refused_not_listening: "x",
-    unreachable: "x",
-    save_failed: "x",
-    restore_failed: "x"
+    refused: "The panel could not start that. Wait a few seconds, then try again. Details: {reason}",
+    refused_muted: "The microphone is muted, so it cannot be measured. Unmute it, then try again.",
+    refused_page_recording: "A dashboard page is using the microphone. Stop using it there, then try again.",
+    refused_other_session: "This panel's microphone is being tuned from another browser or tab. Finish or cancel it there, then try again.",
+    refused_not_listening: "The panel is not listening for a wake word, so there is nothing to test. Check that one is chosen under Wake words, then try again.",
+    unreachable: "No answer came from the panel. Check that it is on and connected, then try again.",
+    save_failed: "Not every suggested setting was saved. Select Save to try again, or Cancel to go back to the settings you had. Details: {reason}",
+    restore_failed: "Some settings could not be put back as they were. Select Cancel to try again. Details: {reason}"
   };
   function L(key, values) { return cfg.i18nText("configure.voice.tuning." + key, S[key], values); }
 

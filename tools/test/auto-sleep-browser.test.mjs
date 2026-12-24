@@ -344,11 +344,9 @@ browserTest('Auto-sleep card stays continuously painted across unrelated startup
     });
   });
 
-  homeDashboards.resolve(json({
-    queried: true, items: [{ path: 'overview', title: 'Overview', group: 'dashboard' }],
-    default: { explicit: true, path: 'overview' },
-  }));
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('#cfg-home_dashboard option')).some((option) => option.textContent.includes('Overview')));
+  // A failed list adds its note above Auto-sleep, so the page has to correct the scroll position.
+  homeDashboards.resolve(json({}, 503));
+  await page.getByText('The list of dashboards could not be read from Home Assistant.').waitFor();
   await page.waitForTimeout(150);
   brightnessStatus.resolve(json({
     available: true, state: 'enabled', sourceAvailable: true, entityId: source, latestLux: 42, sourceRevision: revision,
@@ -923,7 +921,7 @@ browserTest('Auto-sleep retains chart geometry and swaps a refreshed source snap
   assert.equal(await page.locator('.auto-sleep-track').nth(1).getAttribute('title'), 'Click to include this source');
 
   await page.getByRole('button', { name: '6h' }).click();
-  await page.getByText('History request failed (HTTP not_commandable).').waitFor();
+  await page.getByText('The panel refused to show this activity history. Auto-sleep is not affected. Reload this page to try again. Code: not_commandable').waitFor();
   assert.equal(await page.locator('.auto-sleep-lane.source').count(), 20);
   assert.equal(requestedHistoryHours.at(-1), '6');
   assert.equal(await page.getByRole('button', { name: '24h' }).getAttribute('aria-pressed'), 'true');
@@ -1590,7 +1588,7 @@ browserTest('Auto-sleep keeps a period that could not be read and the chart befo
   await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
   await page.locator('.auto-sleep-lane.source').first().waitFor();
   await page.getByRole('button', { name: '48h' }).click();
-  const reason = page.getByText('Home Assistant returned more activity history rows than the replay safety bound allows.');
+  const reason = page.getByText('There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.');
   await reason.waitFor();
   await page.locator('#auto-sleep-chart[aria-busy=false]').waitFor();
   const snapshot = await page.locator('.auto-sleep-chart-snapshot').elementHandle();
@@ -1781,7 +1779,7 @@ for (const engine of ['Chromium', 'WebKit']) {
       // A check that fails, or that the panel answers without having reached Home Assistant, says nothing about the Area.
       for (failedCheck of [() => json({}, 503), () => json({ eligible: false, phase: 'auth_failed', area_name: '' })]) {
         await checkArea();
-        await page.locator('#auto-sleep-prerequisite-status').getByText(failedCheck().status === 503 ? /^Could not check/ : /^Reconnect Home Assistant/).waitFor();
+        await page.locator('#auto-sleep-prerequisite-status').getByText(failedCheck().status === 503 ? /^This page could not get this panel’s Home Assistant Area/ : /^Home Assistant refused this panel’s sign-in/).waitFor();
         await painted(page);
         assert.doesNotMatch(await summary.textContent(), /Office/);
         assert.doesNotMatch(await page.locator('#auto-sleep-summary-announcement').textContent(), /Office/);
@@ -1817,7 +1815,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     const help = page.locator('#auto-sleep-prerequisite-status');
     await help.getByText(/^Auto-sleep is using/).waitFor();
     await page.locator('#auto-sleep-chosen select').selectOption(sensor.entity_id);
-    await help.getByText(/^Could not check/).waitFor();
+    await help.getByText(/^This page could not get this panel’s Home Assistant Area/).waitFor();
     // The panel reports no Area until the chosen sensors are live, and nothing here looks again on its own behalf.
     await page.getByText('Desk history').first().waitFor();
 
@@ -1848,7 +1846,7 @@ for (const engine of ['Chromium', 'WebKit']) {
 
     answer = () => json({}, 503);
     await checkArea();
-    await help.getByText(/^Could not check/).waitFor();
+    await help.getByText(/^This page could not get this panel’s Home Assistant Area/).waitFor();
     // Long enough for the status retry already waiting to run.
     await page.waitForTimeout(2_500);
     assert.doesNotMatch(await summary.textContent(), /Office/);

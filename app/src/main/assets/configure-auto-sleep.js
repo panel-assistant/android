@@ -423,14 +423,18 @@
   // What a draw shows. A read, or a save, that changes none of it draws nothing, so the list, the pop-up menu
   // and keyboard focus stay as the owner has them. stream_live shows only through the status line.
   function roomLightsShown() {
-    return JSON.stringify([cfg.autoSleepRoomLights, roomLightsStatus(cfg.autoSleepRoomLights || {}), cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving],
+    return JSON.stringify([cfg.autoSleepRoomLights, cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving],
       function (key, value) { return key === "stream_live" ? undefined : value; });
   }
 
   function rerenderRoomLights() {
     if (cfg.heldByPress && cfg.heldByPress(rerenderRoomLights)) return;
     var box = document.getElementById("auto-sleep-lights");
-    if (box && box.roomLightsShown !== roomLightsShown()) renderRoomLights(box);
+    if (!box) return;
+    if (box.roomLightsShown !== roomLightsShown()) { renderRoomLights(box); return; }
+    // The status line can change with the connection alone.
+    var status = box.querySelector(".auto-sleep-lights-status");
+    if (status) setRoomLightsStatus(status, cfg.autoSleepRoomLights);
   }
 
   function invalidateRoomLights() {
@@ -500,6 +504,12 @@
     });
   }
 
+  function setRoomLightsStatus(node, data) {
+    var text = roomLightsStatus(data);
+    if (node.textContent !== text) node.textContent = text;
+    node.hidden = !text;
+  }
+
   function roomLightsStatus(data) {
     var lights = Array.isArray(data.lights) ? data.lights : [];
     var counted = lights.filter(function (row) { return row.included; });
@@ -531,8 +541,9 @@
     }
     var busy = !!cfg.autoSleepRoomLightsSaving;
     var noArea = cfg.i18nText("configure.auto_sleep.sensors_no_area", "No area");
-    var status = roomLightsStatus(data);
-    if (status) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: status }));
+    var status = cfg.el("div", { class: "autobright-message auto-sleep-lights-status", role: "status" });
+    setRoomLightsStatus(status, data);
+    box.appendChild(status);
     var chosen = Array.isArray(data.chosen) ? data.chosen : [];
     var chosenIds = chosen.map(function (row) { return row.entity_id; });
     var list = cfg.el("ul", { class: "auto-sleep-chosen-list" });

@@ -2454,7 +2454,7 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
   assert.equal(await source.inputValue(), 'automatic', 'a refused source shows the panel’s source again');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
-  await page.locator('#auto-sleep-summary').getByText('Phase: Source unavailable').waitFor();
+  await page.locator('#auto-sleep-summary').getByText('Phase: Unavailable').waitFor();
 });
 
 for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
