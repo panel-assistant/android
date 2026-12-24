@@ -191,6 +191,18 @@ class PanelAssistantStateReporterTest {
         assertNull(h.reporter.next(10, TOKEN, 0))
     }
 
+    @Test fun onePassReadsTheChannelShapeOnce() {
+        var reads = 0
+        val h = Harness()
+        h.bound = h.reporter.bindShape { reads++; PanelAssistantChannelShape(h.keys.toList()) }
+        h.synced()
+        h.sink("relay1", "ON")
+        reads = 0
+        assertFalse(h.reporter.descriptorsChanged())
+        assertEquals(true, observation(h.next(10), "relay1").getBoolean("value"))
+        assertEquals(1, reads)
+    }
+
     @Test fun aRetiredBridgeGenerationCannotOverwriteTheLiveObservation() {
         val h = Harness().synced()
         val retired = h.bound
@@ -232,7 +244,7 @@ class PanelAssistantStateReporterTest {
 
         fun sink(channel: String, payload: String) = bound(channel, Observation.Known(payload))
 
-        fun open() = reporter.open(reporter.descriptors())
+        fun open() = reporter.open(reporter.offer().descriptors)
 
         fun next(id: Long, now: Long = 0): JSONObject {
             val text = reporter.next(id, TOKEN, now)

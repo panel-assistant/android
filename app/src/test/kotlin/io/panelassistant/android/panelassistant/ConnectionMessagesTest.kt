@@ -428,7 +428,7 @@ class ConnectionMessagesTest {
     private fun state(add: (String, String?) -> Unit) {
         val reporter = PanelAssistantStateReporter(log = {})
         val sink = reporter.bind { listOf("relay1", "storage_health", "illuminance", "gesture") }
-        reporter.open(reporter.descriptors(), unknownGranted = true)
+        reporter.open(reporter.offer().descriptors, unknownGranted = true)
         sink("storage_health", StateConverger.Observation.Known("healthy", """{"quick_check":"ok"}"""))
         sink("illuminance", StateConverger.Observation.NoReading(StateConverger.NoReadingReason.WAITING))
         fun next(id: Long) = reporter.next(id, SESSION, 0).also { reporter.onResult(PanelAssistantReportResult.Acknowledged(id, emptyMap()), 0) }
