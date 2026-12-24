@@ -28,7 +28,10 @@ internal data class GuardDbSettingsAuthority(
     }
 }
 
-internal class GuardDbSettingsAuthorityStore(private val directory: File) {
+internal class GuardDbSettingsAuthorityStore(
+    private val directory: File,
+    private val syncDirectory: (File) -> Boolean = ::syncGuardDbSettingsAuthorityDirectory,
+) {
     private val authority = File(directory, "guard-db-settings-authority-v2")
     private val pending = File(directory, ".guard-db-settings-authority-v2.pending")
 
@@ -76,17 +79,17 @@ internal class GuardDbSettingsAuthorityStore(private val directory: File) {
             stat.st_uid == Process.myUid() && stat.st_gid == Process.myUid() &&
             (stat.st_mode and 0x1ff) == 0x180
     }.getOrDefault(false)
-
-    private fun syncDirectory(value: File): Boolean = runCatching {
-        val fd = Os.open(value.absolutePath, OsConstants.O_RDONLY, 0)
-        try {
-            Os.fsync(fd)
-        } finally {
-            Os.close(fd)
-        }
-        true
-    }.getOrDefault(false)
 }
+
+private fun syncGuardDbSettingsAuthorityDirectory(directory: File): Boolean = runCatching {
+    val fd = Os.open(directory.absolutePath, OsConstants.O_RDONLY, 0)
+    try {
+        Os.fsync(fd)
+    } finally {
+        Os.close(fd)
+    }
+    true
+}.getOrDefault(false)
 
 internal fun guardDbSettingsAuthorityStore(context: Context): GuardDbSettingsAuthorityStore =
     GuardDbSettingsAuthorityStore(context.filesDir)
