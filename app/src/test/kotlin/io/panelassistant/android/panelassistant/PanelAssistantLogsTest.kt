@@ -1107,6 +1107,33 @@ class PanelAssistantLogsTest {
         } finally { restarted.close(); directory.deleteRecursively() }
     }
 
+    @Test fun floorsTheStorageRefusedAreSavedAtTheNextRegularSave() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-refused-floors").toFile()
+        var fail = false
+        try {
+            PanelLogSpool(directory) { if (fail) throw IOException("storage full") }.apply {
+                authority("owner"); policy(mapOf("app" to 5))
+                fail = true; assertFalse(narrow(mapOf("app" to 6)))
+                assertEquals(mapOf("app" to 5), afterPowerCut(directory).grant)
+                fail = false; save(connected = true)
+            }
+            assertEquals(mapOf("app" to 6), afterPowerCut(directory).grant)
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun aNewLossAloneIsNotWorthAWrite() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-new-loss").toFile()
+        var syncs = 0
+        try {
+            PanelLogSpool(directory) { syncs++ }.apply {
+                authority("owner"); policy(mapOf("app" to 5))
+                val before = syncs
+                append(emptyList(), invalid = 1); save(connected = true); save(connected = true)
+                assertEquals(before, syncs)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun floorsThatMayHaveReachedTheFileAreWrittenOverWhenTheyAreTakenBack() {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-floors").toFile()
         var fail = false
