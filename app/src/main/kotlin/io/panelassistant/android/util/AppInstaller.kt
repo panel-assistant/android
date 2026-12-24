@@ -601,7 +601,8 @@ object AppInstaller {
             presentation = AppInstaller.presentation("install-durable-rejection", component),
         )
         is InstallOutcome.Retryable -> if (presentation != null) this else copy(
-            presentation = AppInstaller.presentation("install-retryable-failure", component),
+            presentation = if (noSpace) noSpace(component)
+                else AppInstaller.presentation("install-retryable-failure", component),
         )
     }
 
@@ -618,7 +619,7 @@ object AppInstaller {
         val message = "install failed: ${output.take(120)}"
         val status = PM_FAILURE.matchEntire(output)?.groupValues?.get(1)
         return if (status != null && status in DURABLE_PM_FAILURES) InstallOutcome.Rejected(message)
-        else InstallOutcome.Retryable(message)
+        else InstallOutcome.Retryable(message, noSpace = status == "INSTALL_FAILED_INSUFFICIENT_STORAGE")
     }
 
     /** A missing `su`/`pm` reply is not proof that the package mutation never happened. */

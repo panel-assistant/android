@@ -544,7 +544,10 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
             "Failure [INSTALL_FAILED_INTERNAL_ERROR: Previous release named Success]",
         )
         for (reply in failures) {
-            assertEquals(InstallOutcome.Retryable("install failed: $reply"), AppInstaller.classifyPmInstallReply(reply))
+            assertEquals(
+                InstallOutcome.Retryable("install failed: $reply", noSpace = "STORAGE" in reply),
+                AppInstaller.classifyPmInstallReply(reply),
+            )
         }
     }
 
