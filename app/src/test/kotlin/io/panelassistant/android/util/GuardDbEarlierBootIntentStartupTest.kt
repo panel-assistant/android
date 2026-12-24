@@ -2,9 +2,15 @@ package io.panelassistant.android.util
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.test.mock.MockPackageManager
+import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.dashboard.DatabaseRestoreGuardBinding
+import io.panelassistant.android.dashboard.DatabaseRestoreResult
+import io.panelassistant.android.dashboard.DatabaseRestoreTransaction
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.guardDbOrdinaryHandoffDue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +30,7 @@ import java.util.concurrent.TimeUnit
  * receipt and prepared-proof stores, the startup gate, and the service's ordinary-successor handoff test.
  * An INTENT never reached helper custody, and the mounted commit and cancel actions accept only later states
  * (GuardDbMaintenanceServerRoutesTest), so an INTENT that is not settled here keeps the panel off its dashboard.
+ * One case is the fresh process after a finished run instead, in the same boot.
  */
 class GuardDbEarlierBootIntentStartupTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -161,6 +168,85 @@ class GuardDbEarlierBootIntentStartupTest {
             assertTrue(record.readBytes().contentEquals(bytes))
             assertTrue(pending.readBytes().contentEquals(foreign))
         }
+    }
+
+    /**
+     * The helper finished and version A is installed again. This start may lift the fence only when the installed
+     * APK, the database restore receipt and the prepared proof all belong to the run that raised it.
+     */
+    @Test fun `a finalized run hands over to an ordinary process only when everything on disk belongs to it`() {
+        val otherSession = "9".repeat(64)
+        fun start(
+            case: String,
+            ordinary: Boolean,
+            installedApk: String = "version A",
+            restoreSession: String = session,
+            proofSession: String = session,
+        ) {
+            val directory = temporary.newFolder()
+            val apk = File(directory, "base.apk").apply { writeText("version A") }
+            val versionA = BuildConfig.VERSION_CODE.toLong()
+            val armed = intent.copy(
+                state = GuardDbSentinelState.ARMED, bootNonce = thisBoot,
+                aSha256 = BundledHelperShellFixtures.sha256(apk), aVersionCode = versionA, bVersionCode = versionA + 1,
+            )
+            val proof = prepared.copy(
+                session = proofSession, bootNonce = thisBoot,
+                aSha256 = armed.aSha256, aVersionCode = versionA, bVersionCode = versionA + 1,
+            )
+            apk.writeText(installedApk)
+            fun receipts() = GuardDbSentinelStore(directory, syncDirectory = { true }, validateMarker = { it.isFile })
+            fun proofs() = GuardDbPreparedArmStore(directory, syncDirectory = { true }, validateFile = { it.isFile })
+            assertTrue(case, receipts().write(armed.copy(state = GuardDbSentinelState.INTENT)))
+            assertTrue(case, proofs().write(proof))
+            assertTrue(case, receipts().promoteBaselineReady(session) && receipts().promoteArmed(session))
+            val database = File(directory, EntityCatalogStore.DATABASE_NAME).apply { writeText("schema15") }
+            val recovery = File(directory, "recovery").apply { writeText("schema14") }
+            val restored = DatabaseRestoreTransaction(database, DatabaseRestoreGuardBinding(restoreSession, 16L))
+                .restore(recovery, sourceSchema = 15, stagedSchema = 14, checkpoint = { true })
+            assertTrue(case, restored is DatabaseRestoreResult.Restored)
+            GuardDbProcessAdmission.update(receipts().load())
+            val context = object : ContextWrapper(null) {
+                override fun getApplicationContext(): Context = this
+                override fun getApplicationInfo() = ApplicationInfo().apply { sourceDir = apk.path }
+                override fun getDatabasePath(name: String) = File(directory, name)
+            }
+            val finalized = GuardDbMaintenanceProtocol.Status(
+                generation = 20L,
+                phase = GuardDbMaintenanceProtocol.Phase.FINALIZED,
+                session = session,
+                bootNonce = thisBoot,
+                role = GuardDbMaintenanceProtocol.Role.A,
+                apkSha256 = armed.aSha256,
+                versionCode = versionA,
+                schema = 14,
+                baselineAppStateCount = 37L,
+                error = null,
+                outcome = GuardDbMaintenanceProtocol.Outcome.CANARY_PASSED,
+                overallDeadlineElapsedMs = 1_800_000L,
+                forwardDeadlineElapsedMs = 1_320_000L,
+            )
+
+            val left = GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
+                context, receipts(), proofs(), thisBoot,
+                reacquireStatus = { GuardDbMaintenanceClient.StatusProbe.Valid(finalized) },
+            )
+
+            assertEquals("$case: startup leaves maintenance", ordinary, left)
+            assertEquals("$case: ordinary process is due", ordinary,
+                guardDbOrdinaryHandoffDue(receipts().load(), GuardDbProcessAdmission.current()))
+            assertEquals(case, if (ordinary) GuardDbSentinelLoad.Absent else GuardDbSentinelLoad.Valid(armed), receipts().load())
+            assertEquals(case, if (ordinary) GuardDbPreparedArmLoad.Absent else GuardDbPreparedArmLoad.Valid(proof), proofs().load())
+            // The restore receipt settles before the proof is judged, so a foreign proof says nothing about it.
+            if (proofSession == session) {
+                assertEquals("$case: restore receipt remains", !ordinary, DatabaseRestoreTransaction(database).hasRestoreEvidence())
+            }
+        }
+
+        start("everything belongs to the finished run", ordinary = true)
+        start("the installed APK is not the finalized A", ordinary = false, installedApk = "another build")
+        start("the restore receipt belongs to another run", ordinary = false, restoreSession = otherSession)
+        start("the prepared proof belongs to another run", ordinary = false, proofSession = otherSession)
     }
 
     @Test fun `an INTENT whose proof write was killed mid-write hands over to an ordinary process`() {
