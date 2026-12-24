@@ -123,7 +123,7 @@ private class VoiceNotice(private val activity: Activity, decor: ViewGroup) {
         hero.text = card.heard?.let { activity.getString(R.string.voice_heard, it) }
         hero.visibility = if (card.heard.isNullOrBlank()) View.GONE else View.VISIBLE
         val reply = card.reply?.takeIf(String::isNotBlank)
-            ?: if (card.phase == VoiceConversation.Phase.FAILED) activity.getString(R.string.voice_failed_hint) else null
+            ?: if (card.unanswered) activity.getString(R.string.voice_failed_hint) else null
         line.text = reply
         line.visibility = if (reply == null) View.GONE else View.VISIBLE
         track.view.visibility = if (card.failed) View.GONE else View.VISIBLE

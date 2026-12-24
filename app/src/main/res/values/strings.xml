@@ -125,7 +125,7 @@
     <string name="entity_filter_setup_failed">The panel could not set up the entity filtering this time.</string>
     <string name="too_many_flagged_entities">Nothing is wrong with Home Assistant. Too many entities were flagged to review on the panel. Open entity settings to simplify the dashboard, or tap Disable entity filter.</string>
     <string name="entity_scan_auth_rejected">Home Assistant rejected this panel’s sign-in when the panel asked which entities to show. The dashboard has not been opened. Configure opens this panel’s settings, where Home Assistant connection holds the sign-in; the dashboard returns on its own once it works.</string>
-    <string name="entity_scan_unfinished_detail">The scan of your entities did not finish. The panel keeps trying, and opens the dashboard without the filter within two minutes. If this keeps coming back, check that Home Assistant is running and that this panel is on the network.</string>
+    <string name="entity_scan_unfinished_detail">The scan of your entities did not finish. The panel keeps trying. Within two minutes it stops waiting and tries to open the dashboard without the filter. If this keeps coming back, check that Home Assistant is running and that this panel is on the network.</string>
     <string name="entity_scan_preparing_detail">Home Assistant will open when the first filtered entity set is ready.</string>
     <string name="entity_learning_reload_notice">Once Home Assistant opens, it may reload a few times while the panel learns. That is expected.</string>
     <string name="entity_scan_slow_detail">This is taking longer than %1$d seconds, and the panel is still working on it. If the scan does not finish soon, the dashboard opens without the filter.</string>

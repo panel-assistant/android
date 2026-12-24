@@ -70,7 +70,7 @@ class StorageHealthRuntimeSurfaceTest {
         assertEquals("a full panel with a large file is still full", storage, critical(42L * mib, 8_000L * mib, 99.0, 200L * mib))
         assertEquals("a large file with room to spare", databaseFile, critical(4_000L * mib, 8_000L * mib, 50.0, 200L * mib))
         assertEquals("a large file with free space unknown", databaseFile, critical(0L, 0L, null, 200L * mib))
-        assertEquals("a lost reading does not blame the file", storage, critical(0L, 0L, null, 0L))
+        assertEquals("a lost reading blames neither", StorageHealthNotificationDecision.KeepExisting, critical(0L, 0L, null, 0L))
 
         for (kind in StorageDatabaseFailureKind.entries) {
             assertEquals(storage, storageHealthNotificationDecision(

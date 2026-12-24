@@ -22,17 +22,22 @@ internal fun storageHealthNotificationDecision(
     StorageHealthSeverity.UNCHECKED -> StorageHealthNotificationDecision.KeepExisting
     StorageHealthSeverity.HEALTHY,
     StorageHealthSeverity.WARNING -> StorageHealthNotificationDecision.Cancel
-    StorageHealthSeverity.CRITICAL -> StorageHealthNotificationDecision.Show(databaseFileOnly = databaseFileOnly(snapshot))
+    StorageHealthSeverity.CRITICAL -> {
+        val bands = StorageHealthThresholds.DEFAULT
+        val fileTooLarge = snapshot.walBytes > bands.criticalWalBytesClear
+        when {
+            // Critical only because the free-space reading was lost: nothing new is known, so the notice stands.
+            snapshot.totalBytes <= 0L && !fileTooLarge -> StorageHealthNotificationDecision.KeepExisting
+            else -> StorageHealthNotificationDecision.Show(databaseFileOnly = fileTooLarge && !storageFull(snapshot, bands))
+        }
+    }
     StorageHealthSeverity.DATABASE_FAILURE -> StorageHealthNotificationDecision.Show(databaseFileOnly = false)
 }
 
 /** The clear bands, not the entry ones: a critical state holds until every signal is back past its clear band. */
-private fun databaseFileOnly(snapshot: StorageHealthSnapshot): Boolean {
-    val bands = StorageHealthThresholds.DEFAULT
-    val storageFull = snapshot.totalBytes > 0L &&
+private fun storageFull(snapshot: StorageHealthSnapshot, bands: StorageHealthThresholds): Boolean =
+    snapshot.totalBytes > 0L &&
         (snapshot.usableBytes < bands.criticalFreeBytesClear || (snapshot.usedPercent ?: 0.0) > bands.criticalUsedPercentClear)
-    return !storageFull && snapshot.walBytes > bands.criticalWalBytesClear
-}
 
 internal enum class StorageHealthObservationQuality { COMPLETE, FAILED, INCOMPLETE }
 

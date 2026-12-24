@@ -1327,6 +1327,14 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
         assertEquals("a hint stands in for the missing answer, with time to read it",
             VoiceConversation.FAILED_HINT_MS, conversation.card?.leaveAtMs)
+
+        conversation.begin()
+        conversation.event(VoiceTurnEvent.Transcript("open the door"))
+        conversation.event(VoiceTurnEvent.Play("http://ha.invalid/reply.mp3", continueConversation = false))
+        conversation.state(VoiceState.ERROR)
+        assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
+        assertEquals("an answer came back, so the card must not say none did", false, conversation.card?.unanswered)
+        assertEquals(VoiceConversation.LEAVE_MIN_MS, conversation.card?.leaveAtMs)
     }
 
     /** Panel Assistant's end of the voice link, played from the test thread as the session loop plays it. */
