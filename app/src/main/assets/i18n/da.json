@@ -4838,6 +4838,16 @@
       "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
       "state": "english-fallback"
     },
+    "dashboard.notification.live": {
+      "text": "Live",
+      "sourceHash": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.not_live": {
+      "text": "Not live",
+      "sourceHash": "2d2b572a55ffac29798b1f3c2cf79c345f28d06f170e9f0d6d1df88390e16733",
+      "state": "english-fallback"
+    },
     "dashboard.notification.reminder": {
       "text": "Notifikation",
       "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",

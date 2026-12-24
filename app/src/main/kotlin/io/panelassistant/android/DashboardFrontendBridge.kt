@@ -107,6 +107,8 @@ internal class DashboardFrontendBridge(
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
+        /** A notification card is showing its camera, so the screen stays on. */
+        fun onNotificationLive(live: Boolean) {}
         fun openConfigScreen()
         /** Whether the page being answered was built to hand its Assist button to the panel. */
         fun nativeAssist(): Boolean = false
@@ -649,6 +651,8 @@ internal class DashboardFrontendBridge(
                     navigate(it, replace = false)
                 }
             }
+            is HaPaneldV2Protocol.Incoming.NotificationLive ->
+                if (notificationAttachment != null) setNotificationLive(incoming.live)
             is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
                 Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
             is HaPaneldV2Protocol.Incoming.Launch -> {
@@ -696,7 +700,20 @@ internal class DashboardFrontendBridge(
         host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.clear()", null)
     }
 
+    private var notificationLive = false
+    private val endNotificationLive = Runnable { setNotificationLive(false) }
+
+    /** The card ends its own live time; the limit here is for a page that can no longer say so. */
+    private fun setNotificationLive(live: Boolean) {
+        main.removeCallbacks(endNotificationLive)
+        if (live) main.postDelayed(endNotificationLive, NOTIFICATION_LIVE_LIMIT_MS)
+        if (live == notificationLive) return
+        notificationLive = live
+        host.onNotificationLive(live)
+    }
+
     private fun retireNotifications() {
+        setNotificationLive(false)
         host.onNotificationActions(null)
         notificationAdmission.revokeAll()
         PanelNotificationRuntime.detach(notificationAttachment)
@@ -833,5 +850,6 @@ internal class DashboardFrontendBridge(
         const val TAG = DashboardActivity.TAG
         const val V2_MISSING_RELOAD_LIMIT = 2           // live-compatible HA but no V2 envelope after one retry
         const val EXTERNAL_APP_V2 = "externalAppV2"
+        const val NOTIFICATION_LIVE_LIMIT_MS = 130_000L // past the card's own two minutes (LIVE_MS in notifications.js)
     }
 }

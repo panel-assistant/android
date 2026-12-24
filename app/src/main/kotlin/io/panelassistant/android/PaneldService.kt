@@ -777,6 +777,7 @@ class PaneldService internal constructor(
             controls.reassertFeedback()
             diagnostics.sensors.prepare()
             PanelNotificationRuntime.wake = gestures::wake
+            PanelNotificationRuntime.holdAwake = displayPower::holdAutomaticSleep
             approvalPrompt = ApprovalPrompt(
                 LocalApprovalBroker.instance,
                 wake = { displayPower.screen.ensureOn() },
@@ -1068,6 +1069,7 @@ class PaneldService internal constructor(
     override fun onDestroy() {
         teardownBoundary.markStopping()
         PanelNotificationRuntime.wake = {}
+        PanelNotificationRuntime.holdAwake = {}
         if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         deviceName.cancel()
         controls.closeUsbDebuggingFeedback()

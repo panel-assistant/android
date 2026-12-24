@@ -799,6 +799,26 @@ class AutoSleepControllerTest {
         h.await { h.status().getString("reason") == "source_active" }
     }
 
+    /** A sleep refused while a card plays a camera is not tried again by itself; see ServiceDisplay.holdAutomaticSleep. */
+    @Test fun aSleepThatCameDueWhileACardWasWatchedFollowsOnceItEnds() = Harness().use { h ->
+        val request = h.start()
+        h.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+        h.await { h.status().getString("phase") == "live" }
+        h.screen.automaticSleepHeld = true
+        h.now.set(15 * MINUTE)
+        h.controller.advanceToForTest(h.now.get())
+        h.await { h.status().getString("reason") == "lease_expired" || !h.screen.isIntendedOff() }
+        assertFalse("the picture is being watched", h.screen.isIntendedOff())
+
+        h.screen.automaticSleepHeld = false
+        h.controller.noteScreenWoken()
+        h.await { h.controller.activitySnapshot().holdingAwake }
+        assertFalse("the ordinary delay starts now", h.screen.isIntendedOff())
+        h.now.set(30 * MINUTE)
+        h.controller.advanceToForTest(h.now.get())
+        h.await { h.screen.isIntendedOff() }
+    }
+
     @Test fun rawTouchBeforeTapCallbackTrainsExactlyOnce() = Harness().use { h ->
         val epoch = h.sleepAutomatically()
         h.controller.noteTouchForTest(h.now.get(), epoch.generation)

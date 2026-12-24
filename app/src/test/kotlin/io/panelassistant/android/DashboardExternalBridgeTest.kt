@@ -523,6 +523,13 @@ class HaPaneldV2ProtocolTest {
             assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
     }
 
+    @Test fun `a card says plainly whether it is playing a camera`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationLive","payload":$payload}""")
+        for (live in listOf(true, false)) assertEquals(HaPaneldV2Protocol.Incoming.NotificationLive(live), parse("""{"live":$live}"""))
+        for (payload in listOf("{}", """{"live":"true"}""", """{"live":1}""", "null"))
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
     @Test fun `notification readiness requires typed supported renderer version`() {
         for (ready in listOf(true, false)) {
             assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),

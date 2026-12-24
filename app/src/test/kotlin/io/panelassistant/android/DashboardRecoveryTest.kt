@@ -300,6 +300,36 @@ class DashboardRecoveryTest {
         assertEquals(output, 0, code)
     }
 
+    /** A doorbell's card starts its camera with the wake it caused: slow or stalled, that must not reload the dashboard. */
+    @Test fun `a notification card's camera is never a reason to reload the dashboard`() {
+        Node.assumeAvailable()
+        val harness =
+            """
+            global.window=globalThis;
+            global.innerWidth=800;
+            global.innerHeight=600;
+            global.getComputedStyle=video=>video.style;
+            const makeRoot=(videos=[],elements=[])=>({querySelectorAll(selector){return selector==='video'?videos:elements;}});
+            const makeVideo=()=>({currentTime:0,mozPaintedFrames:1,isConnected:true,ended:false,paused:false,autoplay:true,
+              style:{display:'block',visibility:'visible',opacity:'1'},srcObject:{getVideoTracks(){return [{readyState:'live'}];}},
+              getBoundingClientRect(){return {width:320,height:180,top:0,left:0,bottom:180,right:320};},play(){}});
+            const expect=(actual,want,label)=>{if(actual!==want)throw Error(label+': got '+actual+', want '+want);};
+            const player=video=>({localName:'ha-web-rtc-player',shadowRoot:makeRoot([video])});
+            const card=makeVideo(), dashboard=makeVideo();
+            const surface={localName:'panel-assistant-notification-surface',shadowRoot:makeRoot([],[player(card)])};
+            const sample=()=>(${FrozenMediaScript.sample(1)});
+            document=makeRoot([],[surface]);
+            expect(${WakeMediaRecoveryScript.arm(7)},0,'the card alone');
+            sample(); card.mozPaintedFrames=2; sample();
+            expect(sample(),0,'the card stopped painting');
+            document=makeRoot([],[surface,player(dashboard)]);
+            expect(${WakeMediaRecoveryScript.arm(8)},1,'a camera on the dashboard is still checked');
+            expect(${WakeMediaRecoveryScript.inspect(8)},1,'and still found stalled');
+            """.trimIndent()
+        val (code, output) = Node.run(stdin = harness)
+        assertEquals(output, 0, code)
+    }
+
     @Test fun `exact wake media scripts classify and sample nested dashboard video`() {
         Node.assumeAvailable()
         val arm = WakeMediaRecoveryScript.arm(7)

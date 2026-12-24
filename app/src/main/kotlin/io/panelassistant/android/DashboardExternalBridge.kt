@@ -352,6 +352,8 @@ internal object HaPaneldV2Protocol {
         data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
         /** A held card left before it was ever on screen. */
         data class NotificationUnseen(val id: String) : Incoming
+        /** A held card started or stopped playing a camera. */
+        data class NotificationLive(val live: Boolean) : Incoming
         data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
@@ -395,6 +397,8 @@ internal object HaPaneldV2Protocol {
             "notificationUnseen" -> envelope.optJSONObject("payload")?.opt("id")
                 ?.let { PanelNotification.plain(it, 128) }?.let(Incoming::NotificationUnseen)
                 ?: Incoming.Malformed("invalid-notification-unseen")
+            "notificationLive" -> (envelope.optJSONObject("payload")?.opt("live") as? Boolean)
+                ?.let(Incoming::NotificationLive) ?: Incoming.Malformed("invalid-notification-live")
             "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
                 ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified

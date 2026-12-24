@@ -283,6 +283,12 @@ class ScreenController(
         synchronized(visibleHolds) { visibleHolds.remove(owner) }
     }
 
+    /**
+     * True while something on the screen is worth watching: automatic sleep is refused. Unlike [acquireVisibleHold]
+     * it never lights the screen, and a screen off somebody asks for still works.
+     */
+    @Volatile var automaticSleepHeld = false
+
     fun isOn(): Boolean = power.isInteractive()
 
     /** Whether the last screen state ha-paneld set was a deliberate off (vs. never-asked / woken). */
@@ -526,7 +532,7 @@ class ScreenController(
     private fun sleepInternal(automatic: Boolean): SleepOutcome {
         var androidSleepRefusal: String? = null
         var helperRefusedOff = false
-        if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
+        if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && (intendedOff || automaticSleepHeld))) return SleepOutcome.REFUSED
         // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
         // Live vendor-app updates (e.g. Shelly Stargate 2.8.5 -> 2.8.6 without reboot) can change the
         // safe screen-off route while the service stays alive; re-evaluate before acting.

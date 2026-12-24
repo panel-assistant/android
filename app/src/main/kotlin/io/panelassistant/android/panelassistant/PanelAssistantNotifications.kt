@@ -23,6 +23,8 @@ internal data class PanelNotification(
     val prominence: String = "passive",
     /** A root-relative path on the HA the dashboard is signed in to; never a URL. */
     val image: String? = null,
+    /** The camera entity the card plays live. */
+    val camera: String? = null,
     /** Companion-style buttons; their card stays until one is tapped, it is dismissed or [timeout] passes. */
     val actions: List<Action> = emptyList(),
     /** Seconds the card is held, when the sender bounded it. */
@@ -34,6 +36,7 @@ internal data class PanelNotification(
         message?.let { put("message", it) }
         title?.let { put("title", it) }
         image?.let { put("image", it) }
+        camera?.let { put("camera", it) }
         if (actions.isNotEmpty()) put("actions", JSONArray(actions.map { action ->
             JSONObject().put("action", action.action).put("title", action.title).apply { action.uri?.let { put("uri", it) } }
         }))
@@ -41,6 +44,8 @@ internal data class PanelNotification(
     }
 
     companion object {
+        private val CAMERA = Regex("camera\\.[a-z0-9_]{1,248}")
+
         /** Same rule as Panel Assistant: one leading slash, no authority, backslash, space or control. */
         fun sameHaPath(path: String): Boolean =
             path.length > 1 && path.toByteArray(Charsets.UTF_8).size <= 2048 && path.startsWith("/") &&
@@ -72,7 +77,7 @@ internal data class PanelNotification(
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {
             value ?: return null
             if (value.toString().toByteArray(Charsets.UTF_8).size > 16 * 1024 ||
-                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image", "actions", "timeout") }) return null
+                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image", "camera", "actions", "timeout") }) return null
             if (commandId.isEmpty() || commandId.length > 128 || value.opt("id") != commandId) return null
             fun boundedText(key: String, maxBytes: Int): String? = (value.opt(key) as? String)?.takeIf {
                 it.toByteArray(Charsets.UTF_8).size <= maxBytes &&
@@ -83,9 +88,10 @@ internal data class PanelNotification(
             val prominence = if (value.has("prominence")) value.opt("prominence") as? String ?: return null else "passive"
             if (prominence !in setOf("passive", "active", "time-sensitive", "critical")) return null
             val image = if (value.has("image")) (value.opt("image") as? String)?.takeIf(::sameHaPath) ?: return null else null
+            val camera = if (value.has("camera")) (value.opt("camera") as? String)?.takeIf(CAMERA::matches) ?: return null else null
             val actions = if (value.has("actions")) actions(value.opt("actions")) ?: return null else emptyList()
             val timeout = if (value.has("timeout")) (value.opt("timeout") as? Int)?.takeIf { it in 1..86_400 } ?: return null else null
-            return PanelNotification(commandId, message, title, prominence, image, actions, timeout)
+            return PanelNotification(commandId, message, title, prominence, image, camera, actions, timeout)
         }
     }
 }
