@@ -4,22 +4,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
- * Append and sync before publishing a mutation. The last incomplete journal line is recoverable.
+ * The queue of records waiting for Panel Assistant. It lives in memory; [directory] holds a copy for a restart, which
+ * changes only when the owner or the grant does, or when [PanelAssistantLogs] asks. Nothing is written per record,
+ * batch or acknowledgement, because each forced write wears the panel's flash. A process that ends without a save
+ * loses what it had not sent. A write that fails keeps the queue working and is made good by the next one.
  * Not thread-safe: [PanelAssistantLogs] calls it only under its spool lock.
  */
 internal class PanelLogSpool(
     private val directory: File? = null,
-    /** Makes a journal write durable; tests pass a slow one to prove that capture does not wait on it. */
+    /** Makes a write durable; tests pass a slow one to prove that capture does not wait on it. */
     private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
 ) {
-    /** One captured record waiting for its group commit, and whether a session was open when it was captured. */
+    /** One captured record waiting to be admitted, and whether a session was open when it was captured. */
     class Admission(val record: JSONObject, val live: Boolean)
     private data class Entry(val id: Long, val record: JSONObject, val bytes: Int, var live: Boolean)
     private val entries = ArrayDeque<Entry>()
@@ -27,70 +28,79 @@ internal class PanelLogSpool(
     private var nextId = 1L
     private var backfillAt = 0L
     private val journal get() = File(requireNotNull(directory), "journal")
-    var healthy = true
-        private set
+    /** The records, and the owner and grant, that the file holds. */
+    private var savedIds = emptySet<Long>()
+    private var savedPolicy = "" to emptyMap<String, Int>()
+    /** The file may end in part of a line, or be unreadable, so the next save replaces it. */
+    private var damaged = false
+    /** Records with a lower id had already been queued at the previous [save]. */
+    private var savePoint = 0L
     val stream: String get() = metadata.getString("stream")
     val grant: Map<String, Int> get() = metadata.getJSONObject("grant").let { obj -> obj.keys().asSequence().associateWith { obj.getInt(it) } }
     val hasPending: Boolean get() = metadata.optJSONObject("pending") != null
 
     init {
-        if (directory != null) try {
-            if (!directory.isDirectory && !directory.mkdirs()) throw IOException("spool directory unavailable")
-            File(directory, "compact").delete()
-            if (journal.exists()) {
-                val bytes = journal.readBytes() // bounded by FILE_LIMIT
-                var start = 0
-                while (start < bytes.size) {
-                    var end = start
-                    while (end < bytes.size && bytes[end] != NEWLINE) end++
-                    if (end == bytes.size) { RandomAccessFile(journal, "rw").use { it.setLength(start.toLong()) }; break }
-                    apply(JSONObject(String(bytes, start, end - start, Charsets.UTF_8)))
-                    start = end + 1
+        if (directory != null) {
+            try {
+                if (!directory.isDirectory) directory.mkdirs()
+                File(directory, "compact").delete()
+                if (journal.exists()) {
+                    val lines = String(journal.readBytes(), Charsets.UTF_8).split('\n') // bounded by FILE_LIMIT
+                    damaged = lines.last().isNotEmpty() // cut short by a power loss
+                    lines.dropLast(1).forEach { apply(JSONObject(it)) }
                 }
-                // 1.1.0-rc1 kept tags as captured. Ids and sequence stay, so a selected batch is still the same batch.
-                entries.forEach { it.record.put("tag", PanelAssistantLogs.sendableTag(it.record.getString("tag"))) }
+            } catch (_: Exception) {
+                damaged = true // what was read before the fault is kept
             }
-        } catch (_: Exception) { healthy = false }
+            // 1.1.0-rc1 kept tags as captured.
+            entries.forEach { it.record.put("tag", PanelAssistantLogs.sendableTag(it.record.optString("tag"))) }
+            // Sequences used since the save are unknown here, so what was saved is sent on a new stream.
+            metadata = renewed()
+        }
+        savedIds = ids()
+        savedPolicy = policy()
     }
 
-    fun authority(key: String): Boolean {
-        if (metadata.getString("authority") == key) return healthy
-        return commit(fresh(key), entries.map { it.id })
+    /** Another owner's records and grant go at once, from memory and from the file. */
+    fun authority(key: String) {
+        if (metadata.getString("authority") == key) return
+        commit(fresh(key), entries.map { it.id })
+        savePolicy()
     }
 
-    fun policy(sources: Map<String, Int>): Boolean {
+    fun policy(sources: Map<String, Int>) {
         val removed = entries.filter { it.record.getInt("priority") < (sources[it.record.getString("source")] ?: Int.MAX_VALUE) }.map { it.id }
         val next = copyMeta().put("grant", JSONObject(sources))
         // A tightened policy cancels a pending batch before selecting any replay.
         if (sources.isEmpty() || removed.any { id -> pendingIds().contains(id) }) next.remove("pending")
         if (sources.isEmpty()) { next.put("dropped", 0L); next.put("overflow", 0L) }
-        return commit(next, removed)
+        commit(next, removed)
+        savePolicy()
     }
 
     /**
      * A live change of floors in the session (protocol section 25.3), unlike [policy]'s replacement at hello:
      * the selected batch stays exactly as sent, so its acknowledgement still clears it and nothing it holds is
      * selected again under a new sequence. Queued records below the new floors are removed.
+     * False when the file does not hold the new floors, which apply all the same.
      */
     fun narrow(sources: Map<String, Int>): Boolean {
         val selected = pendingIds().toSet()
         val removed = entries.filter {
             it.id !in selected && it.record.getInt("priority") < (sources[it.record.getString("source")] ?: Int.MAX_VALUE)
         }.map { it.id }
-        return commit(copyMeta().put("grant", JSONObject(sources)), removed)
+        commit(copyMeta().put("grant", JSONObject(sources)), removed)
+        return savePolicy()
     }
 
     fun disconnected() { entries.forEach { it.live = false }; backfillAt = 0L }
 
-    fun append(record: JSONObject, live: Boolean): Boolean = append(listOf(Admission(record, live)))
-
     /**
-     * Admit [admissions] in order with one journal write and one sync. Each is admitted exactly as a single
-     * append would be: the oldest unselected records make room, and a record that cannot fit is refused.
+     * Admit [admissions] in order: the oldest unselected records make room, and a record that cannot fit is refused.
      * [invalid] malformed records and [lost] records refused before reaching the spool are counted too.
      */
-    fun append(admissions: List<Admission>, invalid: Int = 0, lost: Long = 0): Boolean {
-        if (admissions.isEmpty() && invalid == 0 && lost == 0L) return true
+    fun append(admissions: List<Admission>, invalid: Int = 0, lost: Long = 0) {
+        if (admissions.isEmpty() && invalid == 0 && lost == 0L) return
         val protected = pendingIds().toSet()
         val resident = ArrayDeque(entries.map { it.id to it.bytes })
         var bytes = resident.sumOf { it.second }
@@ -114,7 +124,7 @@ internal class PanelLogSpool(
             resident.addLast(id++ to size)
             bytes += size
         }
-        // A record admitted and evicted within this group never reaches the journal.
+        // A record admitted and evicted within this group is never queued.
         val evictedNew = remove.filter { it >= nextId }.toSet()
         val additions = JSONArray()
         val liveAdded = mutableListOf<Boolean>()
@@ -125,13 +135,10 @@ internal class PanelLogSpool(
         }
         val meta = copyMeta().put("overflow", metadata.getLong("overflow") + overflow)
             .put("dropped", metadata.getLong("dropped") + invalid)
-        return commit(meta, remove.filter { it !in evictedNew }, additions.takeIf { it.length() > 0 }, liveAdded)
+        commit(meta, remove.filter { it !in evictedNew }, additions.takeIf { it.length() > 0 }, liveAdded)
     }
 
-    fun invalid(): Boolean = append(emptyList(), invalid = 1)
-
     fun select(now: Long): JSONObject? {
-        if (!healthy) return null
         metadata.optJSONObject("pending")?.let { return batch(it) }
         val live = entries.any { it.live }
         if (!live && now < backfillAt) return null
@@ -145,12 +152,12 @@ internal class PanelLogSpool(
         if (selected.length() == 0 && metadata.getLong("dropped") == 0L && metadata.getLong("overflow") == 0L) return null
         if (metadata.getLong("sequence") > MAX_SEQUENCE) {
             // Every earlier selected batch is acknowledged here. Queued events keep their timestamps.
-            if (!commit(copyMeta().put("stream", newStream()).put("sequence", 1L))) return null
+            commit(copyMeta().put("stream", newStream()).put("sequence", 1L))
             return null // renegotiate this stream at the next hello
         }
         val pending = JSONObject().put("ids", selected).put("sequence", metadata.getLong("sequence"))
             .put("dropped", metadata.getLong("dropped")).put("overflow", metadata.getLong("overflow"))
-        if (!commit(copyMeta().put("pending", pending).put("sequence", metadata.getLong("sequence") + 1))) return null
+        commit(copyMeta().put("pending", pending).put("sequence", metadata.getLong("sequence") + 1))
         if (!live) backfillAt = now + 1_000
         return batch(pending)
     }
@@ -162,8 +169,26 @@ internal class PanelLogSpool(
         val next = copyMeta().put("dropped", metadata.getLong("dropped") - pending.getLong("dropped"))
             .put("overflow", metadata.getLong("overflow") - pending.getLong("overflow"))
         next.remove("pending")
-        return commit(next, pendingIds())
+        commit(next, pendingIds())
+        return true
     }
+
+    /** Whether the file is sound but holds only records that have been delivered or dropped. */
+    val savedDelivered: Boolean get() = savedIds.isNotEmpty() && !damaged && entries.none { it.id in savedIds }
+
+    /**
+     * The regular save. While [connected], only records that were already waiting at the previous one count: a panel
+     * whose records are delivered as they come writes nothing.
+     */
+    fun save(connected: Boolean) {
+        val added = entries.filter { it.id !in savedIds }
+        val waiting = added.any { !connected || it.id < savePoint }
+        savePoint = nextId
+        if (waiting) write(added) else savePolicy()
+    }
+
+    /** Bring the file up to date with the owner, the grant and what has gone, but add no record. True when it is. */
+    fun savePolicy(): Boolean = write(emptyList())
 
     fun nextDeadline(now: Long): Long? = if (entries.isNotEmpty() && entries.none { it.live } && backfillAt > now) backfillAt else null
     private fun pendingIds(): List<Long> = metadata.optJSONObject("pending")?.getJSONArray("ids")?.let { ids -> (0 until ids.length()).map { ids.getLong(it) } }.orEmpty()
@@ -173,34 +198,42 @@ internal class PanelLogSpool(
         .put("dropped", pending.getLong("dropped") + pending.getLong("overflow"))
         .put("drops", JSONObject().put("spool_overflow", pending.getLong("overflow")))
 
-    private fun commit(meta: JSONObject, remove: List<Long> = emptyList(), add: JSONArray? = null, live: List<Boolean> = emptyList()): Boolean {
-        if (!healthy) return false
-        val operation = JSONObject().put("meta", meta).put("remove", JSONArray(remove)).apply { if (add != null) put("add", add) }
-        try {
-            if (directory != null) {
-                val encoded = (operation.toString() + "\n").toByteArray(Charsets.UTF_8)
-                if (journal.length() + encoded.size > FILE_LIMIT) compact()
-                if (journal.length() + encoded.size > FILE_LIMIT) throw IOException("spool journal budget exceeded")
-                FileOutputStream(journal, true).use { it.write(encoded); sync(it) }
-            }
-            apply(operation, live)
-            return true
+    private fun ids(): Set<Long> = entries.mapTo(HashSet()) { it.id }
+    private fun policy() = metadata.getString("authority") to grant
+    /** The queue's state for a process that cannot know which sequences this one used. */
+    private fun renewed() = fresh(metadata.optString("authority")).put("grant", metadata.optJSONObject("grant") ?: JSONObject())
+        .put("dropped", metadata.optLong("dropped")).put("overflow", metadata.optLong("overflow"))
+
+    private fun commit(meta: JSONObject, remove: List<Long> = emptyList(), add: JSONArray? = null, live: List<Boolean> = emptyList()) =
+        apply(operation(meta, remove, add), live)
+
+    private fun operation(meta: JSONObject, remove: Collection<Long>, add: JSONArray?) =
+        JSONObject().put("meta", meta).put("remove", JSONArray(remove)).apply { if (add != null) put("add", add) }
+
+    /** One write, and one sync, however much changed. False when the file could not be brought up to date. */
+    private fun write(added: List<Entry>): Boolean {
+        val held = entries.filter { it.id in savedIds }
+        if (directory == null || (added.isEmpty() && held.size == savedIds.size && savedPolicy == policy())) return true
+        return try {
+            val line = encode(savedIds - held.map { it.id }.toSet(), added)
+            if (damaged || held.isEmpty() || journal.length() + line.size > FILE_LIMIT) {
+                val temporary = File(directory, "compact")
+                FileOutputStream(temporary).use { it.write(encode(emptySet(), held + added)); sync(it) }
+                Files.move(temporary.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else FileOutputStream(journal, true).use { it.write(line); sync(it) }
+            savedIds = (held + added).mapTo(HashSet()) { it.id }
+            savedPolicy = policy()
+            damaged = false
+            true
         } catch (_: Exception) {
-            // Do not publish an admission or delete an unacknowledged batch after failed persistence.
-            healthy = false
-            return false
+            damaged = true
+            false
         }
     }
 
-    private fun compact() {
-        val snapshot = JSONObject().put("meta", metadata).put("remove", JSONArray())
-            .put("add", JSONArray(entries.map { JSONObject().put("id", it.id).put("record", it.record) }))
-        val encoded = (snapshot.toString() + "\n").toByteArray(Charsets.UTF_8)
-        if (encoded.size > FILE_LIMIT) throw IOException("spool snapshot budget exceeded")
-        val temporary = File(requireNotNull(directory), "compact")
-        FileOutputStream(temporary).use { it.write(encoded); sync(it) }
-        Files.move(temporary.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    }
+    private fun encode(gone: Set<Long>, added: List<Entry>): ByteArray =
+        (operation(renewed(), gone, JSONArray(added.map { JSONObject().put("id", it.id).put("record", it.record) })).toString() + "\n")
+            .toByteArray(Charsets.UTF_8)
 
     private fun apply(operation: JSONObject, live: List<Boolean> = emptyList()) {
         metadata = operation.getJSONObject("meta")
@@ -217,7 +250,7 @@ internal class PanelLogSpool(
 
     companion object {
         // Hard storage and memory bound (always enforced at any rate): <= 2 MiB resident payload, <= 8,192 records,
-        // <= 4 MiB journal (<= 8 MiB temporary peak during atomic compaction), protected pending batch, newest records
+        // <= 4 MiB journal (<= 8 MiB temporary peak while it is replaced), protected pending batch, newest records
         // kept and every eviction reported in spool_overflow.
         //
         // Zero-overflow retention envelope: covers 90-120 minute outages on a healthy panel under the default policy
@@ -225,12 +258,11 @@ internal class PanelLogSpool(
         // quiet diagnostic VERBOSE/VERBOSE (0.08-1.31 MiB, 414-5,863 records / 90 min; 0.11-1.75 MiB / 2 h) once
         // repeated outage reconnect/route-proof logs are suppressed. Excludes multi-hour collector delivery stalls
         // (>2 h) and unbounded third-party or OS DEBUG/VERBOSE storms, where eviction + spool_overflow is the bound
-        // operating as designed. The journal holds one snapshot (payload plus ~30 B framing/record, <= ~2.25 MiB)
-        // and leaves ~1.75 MiB of appends between compactions.
+        // operating as designed. A replaced journal holds the queue (payload plus ~30 B framing/record, <= ~2.25 MiB)
+        // and leaves ~1.75 MiB for later saves.
         const val PAYLOAD_BYTES = 2_097_152
         const val COUNT_LIMIT = 8_192
         private const val FILE_LIMIT = 4_194_304L
-        private const val NEWLINE = '\n'.code.toByte()
         private const val MAX_SEQUENCE = 9_007_199_254_740_991L
         private fun newStream(): String = UUID.randomUUID().toString().replace("-", "")
         private fun fresh(authority: String) = JSONObject().put("authority", authority).put("stream", newStream())

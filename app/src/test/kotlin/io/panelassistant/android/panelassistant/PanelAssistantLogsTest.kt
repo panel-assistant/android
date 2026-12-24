@@ -445,7 +445,14 @@ class PanelAssistantLogsTest {
             runCurrent()
             assertEquals(listOf("failed", "failed"), connection.answers.map { it.getString("outcome") })
             assertEquals(null, PanelAssistantSharedSettingsStore.of(config).applied())
-        } finally { fixture.close(); directory.delete(); preserved.deleteRecursively() }
+            assertTrue(directory.delete() && preserved.renameTo(directory))
+            connection.apply("s3", applyArgs("rev-new", 2, JSONObject().put("app", 6)))
+            runCurrent()
+            assertEquals("applied", connection.answers.last().getString("outcome"))
+            fixture.emit(line("W", "below the new floor"), line("E", "allowed"))
+            assertEquals(listOf("allowed"), connection.reports.single().messages())
+            assertEquals(mapOf("app" to 6), afterPowerCut(directory).grant)
+        } finally { fixture.close(); directory.deleteRecursively(); preserved.deleteRecursively() }
     }
 
     @Test fun sharedSettingsWithTheLiveSourcesRestartNothingAndDropNothing() = runTest {
@@ -565,8 +572,8 @@ class PanelAssistantLogsTest {
     }
 
     /** 1.1.0-rc1 kept a tag as captured, so its unsent batch would be refused by the same Panel Assistant for ever. */
-    @Test fun aTagWithAControlCharacterKeptByAnOlderAppIsDeliveredAfterTheUpdate() = runTest {
-        val directory = java.nio.file.Files.createTempDirectory("panel-logs-old-tag").toFile()
+    @Test fun aQueueSavedByAnOlderAppIsDeliveredAfterTheUpdateWithItsTagsCleaned() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-old").toFile()
         val first = Connection(JSONObject().put("app", 5), reliable = true)
         val fixture = Fixture(this, first, spoolDirectory = directory)
         try {
@@ -576,28 +583,27 @@ class PanelAssistantLogsTest {
             runCurrent()
             fixture.emit(line("E", "queued"))
         } finally { fixture.close() }
+        // The older app saved the stream, the sequences used on it and the batch in flight.
         val journal = java.io.File(directory, "journal")
-        journal.writeText(journal.readText().replace("\"tag\":\"Example\"", "\"tag\":\"Vendor\\tHAL\\u0001x\""))
+        val saved = JSONObject(journal.readLines().last())
+        val used = "0".repeat(32)
+        saved.getJSONObject("meta").put("stream", used).put("sequence", 8)
+            .put("pending", JSONObject().put("ids", JSONArray(listOf(1))).put("sequence", 7).put("dropped", 0).put("overflow", 0))
+        journal.writeText(saved.toString().replace("\"tag\":\"Example\"", "\"tag\":\"Vendor\\tHAL\\u0001x\"") + "\n")
         val second = Connection(JSONObject().put("app", 5), reliable = true)
         val updated = Fixture(this, second, spoolDirectory = directory)
         try {
             updated.start()
-            val replay = second.reports.single()
-            second.ack(replay)
-            runCurrent()
-            val queued = second.reports.last()
-            assertEquals(listOf(listOf("selected"), listOf("queued")), second.reports.map { it.messages() })
-            assertEquals(listOf(first.reports.single().getLong("sequence"), 2L), second.reports.map { it.getLong("sequence") })
-            for (report in listOf(replay, queued)) {
-                assertEquals("Vendor HAL x", report.getJSONArray("records").getJSONObject(0).getString("tag"))
-            }
-            second.ack(queued)
-            runCurrent()
-        } finally { updated.close() }
-        try { assertNull("both batches are acknowledged", PanelLogSpool(directory).select(Long.MAX_VALUE)) } finally { directory.deleteRecursively() }
+            val report = second.reports.single()
+            assertEquals(listOf("selected", "queued"), report.messages())
+            assertFalse("sequences used on the old stream would be taken for repeats", report.getString("stream") == used)
+            assertEquals(setOf("Vendor HAL x"), report.getJSONArray("records").let { records ->
+                (0 until records.length()).map { records.getJSONObject(it).getString("tag") }.toSet()
+            })
+        } finally { updated.close(); directory.deleteRecursively() }
     }
 
-    @Test fun durablePendingAndOfflineCaptureSurviveAWholeLogsCallerRestart() = runTest {
+    @Test fun undeliveredRecordsSurviveACleanRestartAndAreSentOnce() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs").toFile()
         val first = Connection(JSONObject().put("app", 5), reliable = true)
         val fixture = Fixture(this, first, spoolDirectory = directory)
@@ -609,21 +615,16 @@ class PanelAssistantLogsTest {
             first.inbound.close(IOException("Core stopped"))
             runCurrent()
             fixture.emit(line("E", "offline process marker"))
-            assertFalse(directory.walkTopDown().filter { it.isFile }.any { it.readText().contains("never-persist-this") })
         } finally { fixture.close() }
+        assertFalse(directory.walkTopDown().filter { it.isFile }.any { it.readText().contains("never-persist-this") })
         val second = Connection(JSONObject().put("app", 5), reliable = true)
         val restarted = Fixture(this, second, spoolDirectory = directory)
         try {
             restarted.start()
-            assertEquals("durable selected batch must be replayed", 1, second.reports.size)
             val replay = second.reports.single()
-            assertEquals(original!!.getString("stream"), replay.getString("stream"))
-            assertEquals(original!!.getLong("sequence"), replay.getLong("sequence"))
-            assertEquals(original!!.getJSONArray("records").toString(), replay.getJSONArray("records").toString())
+            assertEquals(original!!.messages() + "offline process marker", replay.messages())
+            assertFalse("a restart cannot know which sequences were used", original!!.getString("stream") == replay.getString("stream"))
             second.ack(replay)
-            runCurrent()
-            assertEquals(listOf("offline process marker"), second.reports.last().messages())
-            second.ack(second.reports.last())
             runCurrent()
         } finally { restarted.close() }
         val third = Connection(JSONObject().put("app", 5), reliable = true)
@@ -632,8 +633,77 @@ class PanelAssistantLogsTest {
             again.start()
             assertTrue("acknowledged batches stay removed after restart", third.reports.isEmpty())
             again.emit(line("W", "new event"))
-            assertEquals(3, third.reports.single().getLong("sequence"))
+            assertEquals(listOf("new event"), third.reports.single().messages())
         } finally { again.close(); directory.deleteRecursively() }
+    }
+
+    /** Each forced write wears the panel's flash, so a panel whose records are being delivered makes none. */
+    @Test fun aConnectedPanelWritesNothingWhileItsRecordsAreDelivered() = runTest {
+        val syncs = java.util.concurrent.atomic.AtomicInteger()
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-connected").toFile()
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, connection, spoolDirectory = directory, spoolSync = { syncs.incrementAndGet() })
+        try {
+            fixture.start()
+            val before = syncs.get()
+            advanceTimeBy(10_000) // so a record is on its way each time the regular save looks
+            repeat(120) { index ->
+                fixture.emit(line("W", "event $index"))
+                advanceTimeBy(10_000)
+                connection.ack(connection.reports.last())
+                advanceTimeBy(5_000)
+                runCurrent()
+            }
+            assertEquals((0 until 120).map { "event $it" }, connection.reports.flatMap { it.messages() })
+            assertEquals("30 minutes of delivered records", before, syncs.get())
+        } finally { fixture.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun anOutageIsSavedEveryFiveMinutesAndClearedOnceDelivered() = runTest {
+        val syncs = java.util.concurrent.atomic.AtomicInteger()
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-outage").toFile()
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory, spoolSync = { syncs.incrementAndGet() })
+        try {
+            fixture.start()
+            first.inbound.close(IOException("Core stopped")); runCurrent()
+            val before = syncs.get()
+            for (minute in 1..12) {
+                fixture.emit(line("W", "minute $minute"))
+                advanceTimeBy(60_000); runCurrent()
+            }
+            assertTrue("one write in five minutes: ${syncs.get() - before}", syncs.get() - before in 1..3)
+            val kept = afterPowerCut(directory).drain()
+            assertTrue("a power cut loses at most five minutes: $kept", kept.size >= 7)
+            assertEquals((1..kept.size).map { "minute $it" }, kept)
+
+            val saved = syncs.get()
+            fixture.enqueueConnection(second); fixture.nudge(); runCurrent()
+            repeat(5) {
+                while (second.reports.size > second.acked) { second.ack(second.reports[second.acked]); runCurrent() }
+                advanceTimeBy(1_000); runCurrent()
+            }
+            assertEquals((1..12).map { "minute $it" }, second.reports.flatMap { it.messages() })
+            assertEquals("the delivered records are cleared with one write", saved + 1, syncs.get())
+            assertEquals(emptyList<String>(), afterPowerCut(directory).drain())
+        } finally { fixture.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun recordsPanelAssistantCannotDeliverAreSavedWhileConnected() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-refused").toFile()
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, connection, spoolDirectory = directory)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "the collector is down"))
+            repeat(610) {
+                if (connection.reports.size > connection.acked) { connection.acked = connection.reports.size; connection.reject(connection.reports.last()) }
+                runCurrent(); advanceTimeBy(1_000); runCurrent()
+            }
+            assertEquals(1, connection.hellos.size)
+            assertEquals(listOf("the collector is down"), afterPowerCut(directory).drain())
+        } finally { fixture.close(); directory.deleteRecursively() }
     }
 
     @Test fun reliableWrongEchoAndErrorsRetainTheExactSelectedBatch() = runTest {
@@ -691,10 +761,11 @@ class PanelAssistantLogsTest {
         try {
             narrowed.start()
             assertEquals(listOf("allowed error"), second.reports.single().messages())
-            assertEquals(2, second.reports.single().getLong("sequence"))
+            assertEquals(listOf("allowed error"), afterPowerCut(directory).drain())
             narrowed.sender.authority(CREDENTIAL.copy(refreshToken = "different-owner"))
             assertFalse("old policy must not survive an authority change", narrowed.sender.hello().getString("stream") == first.hello.getJSONObject("logs").getString("stream"))
             assertEquals(null, narrowed.sender.next(50, 1_000, "new session"))
+            assertEquals("nor its records on disk", emptyList<String>(), afterPowerCut(directory).drain())
         } finally { narrowed.close(); directory.deleteRecursively() }
     }
 
@@ -702,8 +773,6 @@ class PanelAssistantLogsTest {
     private class Stall(scope: TestScope, sources: JSONObject) {
         val directory: java.io.File = java.nio.file.Files.createTempDirectory("panel-logs-stall").toFile()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
-        /** Milliseconds every writer sync takes, for a disk that is slow rather than stalled. */
-        @Volatile var slowMs = 0L
         val stalled = CountDownLatch(1)
         val release = CountDownLatch(1)
         val writerSyncs = java.util.concurrent.atomic.AtomicInteger()
@@ -714,7 +783,6 @@ class PanelAssistantLogsTest {
             if (Thread.currentThread().name == "panel-log-spool") {
                 writerSyncs.incrementAndGet()
                 if (armed.compareAndSet(true, false)) { stalled.countDown(); release.await(10, TimeUnit.SECONDS) }
-                if (slowMs > 0) Thread.sleep(slowMs)
             }
             if (Thread.currentThread().name == "control" && controlArmed.compareAndSet(true, false)) {
                 stalled.countDown(); release.await(10, TimeUnit.SECONDS)
@@ -722,6 +790,13 @@ class PanelAssistantLogsTest {
             out.fd.sync()
         })
         private val testScope = scope
+        /** Hold the writer in a save, which writes what was already waiting at the one before. */
+        fun holdWriter(waiting: String) {
+            armed.set(true)
+            fixture.emit(line("W", waiting), settle = false)
+            repeat(2) { fixture.sender.save() }
+            assertTrue("the writer must reach the stalled sync", stalled.await(5, TimeUnit.SECONDS))
+        }
         fun delivered() = connection.reports.flatMap { it.messages() }
         fun overflow() = connection.reports.sumOf { it.optJSONObject("drops")?.optLong("spool_overflow") ?: 0L }
         /** Run the transport loop, acknowledging each report once, until [done] or 10 s. */
@@ -739,7 +814,7 @@ class PanelAssistantLogsTest {
     /**
      * A spool write that stalls on disk holds up neither capture thread, its own or the other, nor the
      * transport loop; an acknowledgement taken meanwhile is applied before the next selection, and what was
-     * captured meanwhile is written in order, as one group, once the stall ends.
+     * captured meanwhile is queued in order once the stall ends.
      */
     @Test fun aStalledSpoolWriteBlocksNeitherCaptureNorTheSender() = runTest {
         val rig = Stall(this, JSONObject().put("app", 5).put("system", 5))
@@ -751,10 +826,8 @@ class PanelAssistantLogsTest {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (connection.reports.isEmpty() && System.nanoTime() < deadline) { runCurrent(); Thread.sleep(5) }
             val first = connection.reports.single()
-            rig.armed.set(true)
             // Unsettled: the transport loop stays idle, so the stall is the writer's own.
-            fixture.emit(line("W", "written during the stall"), settle = false)
-            assertTrue("the writer must reach the stalled sync", rig.stalled.await(5, TimeUnit.SECONDS))
+            rig.holdWriter("written during the stall")
             val before = rig.writerSyncs.get()
             // The batch in flight is acknowledged while the writer holds the spool.
             connection.ack(first)
@@ -770,7 +843,6 @@ class PanelAssistantLogsTest {
                 assertTrue("the sender must not wait for the stalled write", answer.isSuccess)
                 assertEquals("nothing is selectable while the writer holds the spool", null, answer.getOrNull())
             } finally { sender.shutdownNow() }
-            assertEquals("staged records wait for the group commit", before, rig.writerSyncs.get())
             rig.release.countDown()
             rig.settle { rig.delivered().size >= 102 }
             assertEquals(
@@ -778,7 +850,7 @@ class PanelAssistantLogsTest {
                 rig.delivered(),
             )
             assertEquals("the acknowledged batch is not sent again", first.getLong("sequence") + 1, connection.reports[1].getLong("sequence"))
-            assertTrue("one group, not one sync per record: ${rig.writerSyncs.get() - before}", rig.writerSyncs.get() - before <= 1)
+            assertTrue("nothing more than clearing what was saved: ${rig.writerSyncs.get() - before}", rig.writerSyncs.get() - before <= 1)
         } finally { rig.close() }
     }
 
@@ -789,9 +861,7 @@ class PanelAssistantLogsTest {
         try {
             rig.fixture.start()
             val lease = rig.fixture.sender.lease()
-            rig.armed.set(true)
-            rig.fixture.emit(line("W", "written during the stall"), settle = false)
-            assertTrue(rig.stalled.await(5, TimeUnit.SECONDS))
+            rig.holdWriter("written during the stall")
             val regrant = pool.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
             Thread.sleep(100)
             val sender = pool.submit<Boolean> {
@@ -870,13 +940,12 @@ class PanelAssistantLogsTest {
         }
         try {
             rig.fixture.start()
-            rig.slowMs = 30
             producer.start()
             Thread.sleep(300)
             val control = java.util.concurrent.Executors.newSingleThreadExecutor()
             try {
-                // It writes what was staged when it was called (a bounded backlog on this deliberately slow disk),
-                // so the bound is generous; held behind the writer, it would wait as long as the capture runs.
+                // It queues what was staged when it was called; held behind the writer, it would wait as long as
+                // the capture runs.
                 val disconnected = control.submit { rig.fixture.sender.disconnect() }
                 val answer = runCatching { disconnected.get(5, TimeUnit.SECONDS) }
                 assertTrue("disconnect waited for the capture to stop", answer.isSuccess && producing.get())
@@ -889,9 +958,7 @@ class PanelAssistantLogsTest {
         val rig = Stall(this, JSONObject().put("app", 5))
         try {
             rig.fixture.start()
-            rig.armed.set(true)
-            rig.fixture.emit(line("W", "first"), settle = false)
-            assertTrue(rig.stalled.await(5, TimeUnit.SECONDS))
+            rig.holdWriter("first")
             // About 2.1 MB staged: more than the 2 MiB staging bound.
             rig.fixture.emit(*(1..300).map { line("W", "$it:" + "x".repeat(7_000)) }.toTypedArray(), timeoutSeconds = 10, settle = false)
             rig.release.countDown()
@@ -902,15 +969,34 @@ class PanelAssistantLogsTest {
         } finally { rig.close() }
     }
 
-    @Test fun aRecordCutShortByAPowerLossIsRemovedBeforeAnythingIsAppended() {
-        val directory = java.nio.file.Files.createTempDirectory("panel-logs-torn").toFile()
+    @Test fun aDamagedFileCostsOnlyWhatFollowsTheDamageAndIsReplacedByTheNextSave() {
+        for (damage in listOf("{\"meta\":", "\u0000\u0000\u0000\n", "\u0000\u0000\n{\"meta\":{}}\n")) {
+            val directory = java.nio.file.Files.createTempDirectory("panel-logs-torn").toFile()
+            try {
+                PanelLogSpool(directory).apply {
+                    authority("owner"); policy(mapOf("app" to 5)); append(listOf(record("before"))); save(connected = false)
+                }
+                java.io.File(directory, "journal").appendText(damage)
+                PanelLogSpool(directory).apply {
+                    assertEquals(mapOf("app" to 5), grant)
+                    append(listOf(record("after"))); save(connected = false)
+                }
+                PanelLogSpool(directory).apply { authority("owner"); assertEquals(listOf("before", "after"), drain()) }
+            } finally { directory.deleteRecursively() }
+        }
+    }
+
+    @Test fun aSaveThatFailsHalfWayLeavesNothingTwice() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-half").toFile()
+        var fail = false
         try {
-            PanelLogSpool(directory).authority("owner")
-            val journal = java.io.File(directory, "journal")
-            val whole = journal.readText()
-            journal.appendText("{\"meta\":")
-            assertTrue(PanelLogSpool(directory).healthy)
-            assertEquals(whole, journal.readText())
+            PanelLogSpool(directory) { if (fail) throw IOException("no space") }.apply {
+                authority("owner"); append(listOf(record("first"))); save(connected = false)
+                append(listOf(record("second")))
+                fail = true; save(connected = false)
+                fail = false; save(connected = false)
+            }
+            PanelLogSpool(directory).apply { authority("owner"); assertEquals(listOf("first", "second"), drain()) }
         } finally { directory.deleteRecursively() }
     }
 
@@ -947,68 +1033,58 @@ class PanelAssistantLogsTest {
         val restored = Fixture(this, second, spoolDirectory = directory)
         try {
             restored.start()
-            assertEquals("protected pending must be present", 1, second.reports.size)
-            assertEquals(original!!.getJSONArray("records").toString(), second.reports.single().getJSONArray("records").toString())
-            second.ack(second.reports.single()); runCurrent()
-            assertEquals("retained backfill follows acknowledged pending", 2, second.reports.size)
-            val overflow = second.reports.last()
-            assertTrue("evicted events are observable", overflow.getJSONObject("drops").getLong("spool_overflow") > 0)
-            assertEquals(overflow.getLong("dropped"), overflow.getJSONObject("drops").getLong("spool_overflow"))
-            assertTrue(overflow.messages().first().substringBefore(':').toInt() > 1)
+            while (second.reports.size > second.acked) {
+                second.ack(second.reports[second.acked]); runCurrent()
+                advanceTimeBy(1_000); runCurrent()
+            }
+            val delivered = second.reports.flatMap { it.messages() }
+            assertEquals("the protected batch comes first", original!!.messages(), delivered.take(1))
+            assertTrue("the oldest records made room", delivered[1].substringBefore(':').toInt() > 1)
+            val overflow = second.reports.sumOf { it.getJSONObject("drops").getLong("spool_overflow") }
+            assertTrue("evicted events are observable", overflow > 0)
+            assertEquals("every record is delivered or counted", 301L, delivered.size + overflow)
         } finally { restored.close(); directory.deleteRecursively() }
     }
 
-    @Test fun failedJournalWriteDoesNotAdmitCaptureOrDeleteUnacknowledgedRecords() = runTest {
+    @Test fun storageThatRefusesWritesCostsNoRecordAndTheNextSaveCatchesUp() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-io").toFile()
         val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
         val first = Connection(JSONObject().put("app", 5), reliable = true)
         val fixture = Fixture(this, first, spoolDirectory = directory)
+        assertTrue(directory.renameTo(preserved))
+        directory.writeText("storage unavailable")
         try {
-            fixture.start(); fixture.emit(line("W", "durable before failure"))
-            assertTrue(directory.renameTo(preserved))
-            directory.writeText("storage temporarily unavailable")
-            fixture.emit(line("W", "must not claim durable admission"))
+            // The grant itself cannot be saved, and capture starts all the same.
+            fixture.start()
+            fixture.emit(line("W", "sent"))
             first.ack(first.reports.single()); runCurrent()
-            assertFalse("failed persistence withdraws reliable offer", fixture.sender.hello().has("reliable"))
-        } finally {
-            fixture.close()
-            directory.delete()
-            assertTrue(preserved.renameTo(directory))
-        }
-        val second = Connection(JSONObject().put("app", 5), reliable = true)
-        val recovered = Fixture(this, second, spoolDirectory = directory)
-        try {
-            recovered.start()
-            assertEquals(listOf("durable before failure"), second.reports.single().messages())
-            second.ack(second.reports.single()); runCurrent()
-            assertEquals("failed capture never became durable", 1, second.reports.size)
-        } finally { recovered.close(); directory.deleteRecursively() }
+            assertEquals(1, fixture.sender.hello().optInt("reliable"))
+            first.inbound.close(IOException("Core stopped")); runCurrent()
+            fixture.emit(line("W", "waiting"))
+            advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent()
+            assertTrue(directory.delete() && preserved.renameTo(directory))
+            advanceTimeBy(PanelAssistantLogs.SAVE_MS); runCurrent()
+            afterPowerCut(directory).let {
+                assertEquals(mapOf("app" to 5), it.grant)
+                assertEquals(listOf("waiting"), it.drain())
+            }
+        } finally { fixture.close(); directory.deleteRecursively(); preserved.deleteRecursively() }
     }
 
-    @Test fun failedSpoolFallsBackToSessionOwnedLegacyCaptureWithoutLosingDurableCustody() = runTest {
-        val directory = java.nio.file.Files.createTempDirectory("panel-logs-legacy-recovery").toFile()
-        val preserved = java.io.File(directory.parentFile, directory.name + "-preserved")
+    @Test fun aPanelAssistantWithoutReliableBatchesGetsOnlyWhatItsOwnSessionCaptures() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-legacy").toFile()
         val first = Connection(JSONObject().put("app", 5), reliable = true)
         val second = Connection(JSONObject().put("app", 5))
         val third = Connection(JSONObject().put("app", 5))
         val fixture = Fixture(this, first, second, third, spoolDirectory = directory)
         try {
             fixture.start()
-            fixture.emit(line("W", "durable before failure"))
-            assertTrue(directory.renameTo(preserved))
-            directory.writeText("temporarily unavailable")
-            fixture.emit(line("W", "cannot be persisted"))
-            assertFalse("a failed journal withdraws its reliable offer", fixture.sender.hello().has("reliable"))
-            assertTrue(directory.delete())
-            assertTrue(preserved.renameTo(directory))
-            first.ack(first.reports.single()); runCurrent()
-            fixture.emit(line("W", "failed reliable session must not become volatile"))
-            assertEquals(1, first.reports.size)
-            first.inbound.close(IOException("reconnect after storage recovery"))
+            fixture.emit(line("W", "queued for a reliable session"))
+            first.inbound.close(IOException("downgraded"))
             runCurrent(); advanceTimeBy(1_000); runCurrent()
-            assertFalse("the reconnect negotiates legacy logs", second.hello.getJSONObject("logs").has("reliable"))
-            fixture.emit(line("W", "é".repeat(4_097)), line("W", "live legacy event after recovery"))
-            assertEquals(listOf("live legacy event after recovery"), second.reports.flatMap { it.messages() })
+            assertTrue(second.reports.isEmpty())
+            fixture.emit(line("W", "é".repeat(4_097)), line("W", "live legacy event"))
+            assertEquals(listOf("live legacy event"), second.reports.flatMap { it.messages() })
             assertEquals("invalid legacy capture remains observable", 1, second.reports.single().getInt("dropped"))
             second.ack(second.reports.single()); runCurrent()
             second.inbound.close(IOException("legacy disconnect")); runCurrent()
@@ -1016,16 +1092,7 @@ class PanelAssistantLogsTest {
             advanceTimeBy(1_000); runCurrent()
             fixture.emit(line("W", "third session live event"))
             assertEquals(listOf("third session live event"), third.reports.flatMap { it.messages() })
-        } finally {
-            fixture.close()
-            if (preserved.exists()) { directory.delete(); assertTrue(preserved.renameTo(directory)) }
-        }
-        val reliable = Connection(JSONObject().put("app", 5), reliable = true)
-        val restarted = Fixture(this, reliable, spoolDirectory = directory)
-        try {
-            restarted.start()
-            assertEquals("failed ACK and legacy fallback retain durable custody", listOf("durable before failure"), reliable.reports.single().messages())
-        } finally { restarted.close(); directory.deleteRecursively() }
+        } finally { fixture.close(); directory.deleteRecursively() }
     }
 
     /**
@@ -1078,6 +1145,7 @@ class PanelAssistantLogsTest {
             }
             val journal = java.io.File(directory, "journal")
             assertTrue("journal must stay within 4 MiB FILE_LIMIT: ${journal.length()}", journal.length() <= 4_194_304L)
+            assertTrue("the outage is saved as it goes", afterPowerCut(directory).drain().size >= 85 * 85)
             // Restore connectivity and nudge immediately so ACK_TIMEOUT_MS does not elapse before draining.
             captureLogs = false
             fixture.enqueueConnection(second)
@@ -1181,6 +1249,22 @@ class PanelAssistantLogsTest {
             assertEquals("spool must remain healthy after storm drain", 1, fixture.sender.hello().optInt("reliable"))
         } finally { fixture.close(); directory.deleteRecursively() }
     }
+
+    private fun record(message: String) = PanelLogSpool.Admission(JSONObject().put("source", "app").put("priority", 5)
+        .put("tag", "Example").put("message", message), live = false)
+
+    /** The queue of a process started now without the last one having closed. */
+    private fun afterPowerCut(directory: java.io.File): PanelLogSpool {
+        val copy = java.nio.file.Files.createTempDirectory("panel-logs-power-cut").toFile()
+        try {
+            directory.copyRecursively(copy, overwrite = true)
+            return PanelLogSpool(copy)
+        } finally { copy.deleteRecursively() }
+    }
+
+    private fun PanelLogSpool.drain(): List<String> = generateSequence {
+        select(Long.MAX_VALUE)?.also { acknowledge(it.getString("stream"), it.getLong("sequence")) }
+    }.flatMap { it.messages() }.toList()
 
     private class Fixture(
         private val scope: TestScope,
