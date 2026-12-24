@@ -1,6 +1,8 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.config.Validation
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.persistence.StateMutation
 import io.panelassistant.android.persistence.StateNamespacePersistence
@@ -143,6 +145,24 @@ class ClonedDeviceIdentityTest {
 
     @Test fun aPanelThatCanReadNeitherValueStillGetsAWellFormedSuffix() {
         assertEquals("panel", panelIdSuffix(androidId = "", deviceUid = ""))
+    }
+
+    /** A panel whose own id the registry refuses cannot restore its own backup. */
+    @Test fun aGeneratedPanelIdIsOneTheRegistryAccepts() {
+        val spec = SettingsRegistry.spec("panel_id")!!
+        val long = "Wall panel beside the back door ".repeat(4)
+        val generated = mapOf(
+            "example_panel" to generatedPanelId("Example Panel", "PX30", "1111"),
+            "px30_evb_1111" to generatedPanelId("PX30 EVB", "PX30 EVB", "1111"),
+            "ha_paneld_panel_1111" to generatedPanelId(null, "—", "1111"),
+            "wall_panel_beside_the_back_door_wall_panel_beside_the_back_door" to generatedPanelId(long, "PX30", "1111"),
+            "wall_panel_beside_the_back_door_wall_panel_beside_the_back_1111" to generatedPanelId(null, long, "1111"),
+            "a".repeat(62) to generatedPanelId("a".repeat(62) + " b", "PX30", "1111"),
+        )
+        generated.forEach { (expected, actual) ->
+            assertEquals(expected, actual)
+            assertEquals(Validation.Ok(expected), SettingValue.validate(spec, actual))
+        }
     }
 
     // --- helpers -----------------------------------------------------------------------------------
