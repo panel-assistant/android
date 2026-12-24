@@ -59,6 +59,8 @@ internal data class DatabaseCompatibilityObservation(
     val recoveries: List<RecoveryDatabaseObservation>,
     val retainedStateFiles: List<File> = emptyList(),
     val recoveryInventoryComplete: Boolean = true,
+    /** The database was put aside as damaged, and the config vault holds settings to fill a new one from. */
+    val settingsInVault: Boolean = false,
 )
 
 /** Whether a missing canonical database is sufficient proof of a legitimate fresh install. */
@@ -110,7 +112,10 @@ internal object DatabaseCompatibility {
                 DatabaseCompatibilityDecision.Refuse(
                     DatabaseCompatibilityRefusal.RECOVERY_INVENTORY_UNREADABLE,
                 )
-            } else if (observation.recoveries.isNotEmpty() || observation.retainedStateFiles.isNotEmpty()) {
+            } else if (
+                (observation.recoveries.isNotEmpty() && !observation.settingsInVault) ||
+                observation.retainedStateFiles.isNotEmpty()
+            ) {
                 DatabaseCompatibilityDecision.Refuse(
                     DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY,
                 )

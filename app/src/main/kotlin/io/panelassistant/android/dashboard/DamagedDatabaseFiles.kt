@@ -9,9 +9,12 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 /**
- * Keeps a database that SQLite reports as corrupt, where Android would delete it: the file becomes
- * `<name>.damaged-<n>`, with its log files beside it. Nothing here deletes or replaces a file, and no kept set is ever
- * removed by the app.
+ * Keeps a database that SQLite reports as corrupt, where Android would delete it, until its settings are safe.
+ *
+ * The file becomes `<name>.damaged-<n>`, with its log files beside it. [saveSettings] copies its settings to where a new
+ * database is filled from, and the main file then gets `.saved` behind its name. The next start that can read the new
+ * database deletes the set. Panels have little storage, so only the newest set is kept: one whose settings could not be
+ * read becomes `.unread`, for someone to read by hand, and stays until another database is damaged.
  *
  * Only for a start that has no connection to the database yet. One would go on saving into the renamed file.
  *
@@ -20,66 +23,118 @@ import java.nio.file.LinkOption
  */
 internal class DamagedDatabaseFiles(
     private val target: File,
+    /** False when the file does not give its settings. Throws when the storage refuses the copy. */
+    private val saveSettings: (File) -> Boolean,
+    /** Puts the whole of the new database on storage. */
+    private val checkpoint: (File) -> Boolean,
     private val files: DurableFiles = DeviceFiles,
     private val report: (Throwable) -> Unit = {},
 ) {
     private val directory = checkNotNull(target.absoluteFile.parentFile)
-    private val kept = Regex("^" + Regex.escape("${target.name}.damaged-") + "(\\d+)(.*)$")
+    private val name = Regex("^" + Regex.escape("${target.name}.damaged-") + "(\\d{1,9})(.*)$")
+
+    /** One file of a set; [rest] is what follows the number. */
+    private class Kept(val file: File, val number: Int, val rest: String)
 
     /**
      * What this start finds, with a corrupt database out of the way. When the storage refuses a step, that is
      * [report]ed and this start is refused, unless a newer database is already in place: one may only be created once
-     * it is certain that no old log can come back beside it. The next start finishes the move.
+     * the settings are copied, and once it is certain that no old log can come back beside it. The next start goes on.
      */
     fun observeKeepingDamage(
         observe: () -> DatabaseCompatibilityObservation,
     ): DatabaseCompatibilityObservation {
-        val settled = attempt { entries().filter { it.name.endsWith(MOVING) && kept.matches(it.name) }.forEach(::finish) }
-        val found = observe()
+        val settled = attempt { kept().filter { it.rest == MOVING }.forEach(::finish) }
+        var found = observe()
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
-        return when {
-            !settled && found.primary == PrimaryDatabaseObservation.Missing ->
-                found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
-            settled && corrupt && attempt(::setAside) -> observe()
-            else -> found
+        if (settled && corrupt && attempt(::setAside)) found = observe()
+        attempt(::deleteOlderSets)
+        if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt(::copySettings))) {
+            return found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
         }
+        if (found.primary is PrimaryDatabaseObservation.Readable) attempt(::retireSet)
+        return found
     }
 
+    /** Whether a damaged database is what a start without a database is missing. */
+    fun present(): Boolean = newestSet() != null
+
     private fun setAside() {
-        val last = entries().mapNotNull { kept.matchEntire(it.name)?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 0
+        val last = kept().maxOfOrNull { it.number } ?: 0
         val moving = File(directory, "${target.name}.damaged-${last + 1}$MOVING")
         rename(target, moving)
         // The log files may only follow a main file that is certain to have moved.
         files.syncDirectory(directory)
-        finish(moving)
+        finish(Kept(moving, last + 1, MOVING))
     }
 
     /** With a main file in place again, the log files beside it are its own, and only the name is left to finish. */
-    private fun finish(moving: File) {
-        val set = File(directory, moving.name.removeSuffix(MOVING))
+    private fun finish(moving: Kept) {
+        val set = File(directory, moving.file.name.removeSuffix(MOVING))
         if (!exists(target)) {
             LOG_SUFFIXES.map { File(target.path + it) to File(set.path + it) }
                 .filter { (log, _) -> exists(log) }
                 .forEach { (log, beside) -> rename(log, beside) }
         }
         files.syncDirectory(directory)
-        rename(moving, set)
+        rename(moving.file, set)
         files.syncDirectory(directory)
-        Log.w("DamagedDatabaseFiles", "kept a damaged database as ${set.name}")
+        Log.w(TAG, "kept a damaged database as ${set.name}")
+    }
+
+    private fun copySettings() {
+        val set = newestSet()?.takeIf { it.rest.isEmpty() } ?: return
+        if (!saveSettings(set.file)) return
+        rename(set.file, File(set.file.path + SAVED))
+        files.syncDirectory(directory)
+        Log.w(TAG, "copied the settings out of ${set.file.name}")
+    }
+
+    /** Whatever an older set held was copied, or found unreadable, before the newer database was created. */
+    private fun deleteOlderSets() {
+        val all = kept()
+        if (all.any { it.rest == MOVING }) return
+        val newest = all.maxOfOrNull { it.number }
+        delete(all.filter { it.number != newest })
+    }
+
+    /** From here on the new database holds newer settings than the set, which may never fill another one. */
+    private fun retireSet() {
+        val set = newestSet() ?: return
+        if (!checkpoint(target)) return
+        files.syncDirectory(directory)
+        if (set.rest == SAVED) delete(kept().filter { it.number == set.number }) else rename(set.file, File(set.file.path + UNREAD))
+    }
+
+    /** The main file goes last: it is what tells the next start to finish an interrupted deletion. */
+    private fun delete(unused: List<Kept>) = unused.sortedBy { !it.rest.startsWith("-") }.forEach {
+        if (!files.delete(it.file)) throw IOException("could not delete ${it.file.name}")
+        Log.w(TAG, "deleted ${it.file.name}")
+    }
+
+    /** The set a missing database went to; none once a new database was read. */
+    private fun newestSet(): Kept? = kept().filter { it.rest.isEmpty() || it.rest == SAVED }.maxByOrNull { it.number }
+
+    private fun kept(): List<Kept> {
+        if (!exists(directory)) return emptyList()
+        return (directory.listFiles() ?: throw IOException("cannot list the databases")).mapNotNull { file ->
+            name.matchEntire(file.name)?.destructured?.let { (number, rest) -> Kept(file, number.toInt(), rest) }
+        }
     }
 
     private fun rename(from: File, to: File) {
         if (exists(to) || !files.atomicRename(from, to)) throw IOException("could not rename ${from.name} to ${to.name}")
     }
 
-    private fun entries(): List<File> = directory.listFiles()?.toList() ?: throw IOException("cannot list the databases")
-
     private fun exists(file: File) = !Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     private fun attempt(step: () -> Unit): Boolean = runCatching(step).onFailure(report).isSuccess
 
     private companion object {
+        const val TAG = "DamagedDatabaseFiles"
         const val MOVING = ".moving"
+        const val SAVED = ".saved"
+        const val UNREAD = ".unread"
         val LOG_SUFFIXES = listOf("-wal", "-shm", "-journal")
     }
 }

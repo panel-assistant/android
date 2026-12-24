@@ -13,6 +13,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.persistence.StateBackupPolicy
+import io.panelassistant.android.persistence.decodeStateValue
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.util.DeviceFiles
@@ -301,15 +303,23 @@ internal object EntityCatalogStorePreOpen {
             if (resumed is DatabaseRestoreResult.Hold) {
                 throw DatabaseRestoreHoldException(resumed.reason)
             }
-            val mayMove = resumed is DatabaseRestoreResult.Absent && target.path !in clearedToOpen &&
-                !guardDbSessionPresent(context)
-            val observation = if (mayMove) {
-                DamagedDatabaseFiles(target) {
-                    StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it)
-                }.observeKeepingDamage { DatabaseCompatibility.observe(context, boundary) }
-            } else {
-                DatabaseCompatibility.observe(context, boundary)
-            }
+            val unattended = resumed is DatabaseRestoreResult.Absent && !guardDbSessionPresent(context)
+            val damaged = DamagedDatabaseFiles(
+                target,
+                saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
+                checkpoint = ::checkpointDatabaseFile,
+            ) { StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it) }
+            fun withVault(found: DatabaseCompatibilityObservation) = if (
+                found.primary == PrimaryDatabaseObservation.Missing && unattended && damaged.present() &&
+                ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null
+            ) found.copy(settingsInVault = true) else found
+            val observation = withVault(
+                if (unattended && target.path !in clearedToOpen) {
+                    damaged.observeKeepingDamage { DatabaseCompatibility.observe(context, boundary) }
+                } else {
+                    DatabaseCompatibility.observe(context, boundary)
+                },
+            )
             (observation.primary as? PrimaryDatabaseObservation.Unreadable)?.let { unreadable ->
                 val failure = SQLException(unreadable.detail ?: "database observation unreadable")
                 retainDatabaseFailure("database-version-read", failure)
@@ -320,7 +330,7 @@ internal object EntityCatalogStorePreOpen {
                 observation,
                 checkpoint = ::checkpointDatabaseFile,
                 vaultConfig = { database -> vaultConfiguration(context, database) },
-                revalidateObservation = { DatabaseCompatibility.observe(context, boundary) },
+                revalidateObservation = { withVault(DatabaseCompatibility.observe(context, boundary)) },
                 stageRecovery = { recovery -> stageValidatedRecovery(recovery, context.cacheDir) },
                 restoreTransaction = restore,
             )
@@ -332,6 +342,13 @@ internal object EntityCatalogStorePreOpen {
             throw failure
         }
     }
+
+    /** The rows of a database nobody has open. Only reads: Android's default handler would delete a corrupt file. */
+    private fun readAppStateRows(database: File): List<ConfigVault.StateRow> = SQLiteDatabase.openDatabase(
+        database.path,
+        null,
+        SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+    ) { }.use { db -> readAppStateRows(db) }
 
     /** Every `app_state` row as the vault and the backup archive store it. */
     internal fun readAppStateRows(db: SQLiteDatabase): List<ConfigVault.StateRow> = db.rawQuery(
@@ -363,13 +380,8 @@ internal object EntityCatalogStorePreOpen {
      */
     private fun vaultConfiguration(context: Context, database: File) {
         if (!database.isFile) return
-        val rows = runCatching {
-            SQLiteDatabase.openDatabase(
-                database.path,
-                null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-            ).use { db -> readAppStateRows(db) }
-        }.onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
+        val rows = runCatching { readAppStateRows(database) }
+            .onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
 
         vaultGeneration(context.filesDir, rows, System.currentTimeMillis())
     }
@@ -388,6 +400,36 @@ internal object EntityCatalogStorePreOpen {
             .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
             .getOrElse { return null }
         return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
+    }
+
+    private fun saveSettingsOf(damaged: File, filesDir: File): Boolean {
+        val rows = runCatching { readAppStateRows(damaged) }.getOrNull() ?: return false
+        return saveDamagedSettings(filesDir, rows, System.currentTimeMillis())
+    }
+
+    /**
+     * Makes the rows of a damaged database the newest vault generation, which fills the new database. False when one of
+     * them cannot be used, or when they name no Home Assistant and the vault already holds something better. Throws
+     * when the storage refuses the copy, because a database created now would be filled with older settings.
+     */
+    internal fun saveDamagedSettings(
+        filesDir: File,
+        rows: List<ConfigVault.StateRow>,
+        now: Long,
+        files: DurableFiles = DeviceFiles,
+    ): Boolean {
+        if (rows.any { runCatching { decodeStateValue(it.type, it.valueText) }.isFailure }) return false
+        val lasting = rows.filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
+        val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
+        val newest = ConfigVault.newestValid(vaultDir)
+        val connected = lasting.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
+        if (lasting.isEmpty() || (!connected && newest != null)) return false
+        // The same storage may refuse to read a profile. The files stay where they are, so the last copy will do.
+        val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
+            .getOrElse { newest?.profiles.orEmpty() }
+        ConfigVault.write(vaultDir, ConfigVault.Export(lasting, profiles), now, files = files)
+            ?: throw IOException("could not copy the settings of a damaged database")
+        return ConfigVault.newestValid(vaultDir)?.rows?.toSet() == lasting.toSet()
     }
 
     /** Imported device profiles, which live outside the database, as the vault carries them. */

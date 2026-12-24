@@ -85,12 +85,10 @@ class DamagedDatabaseTest {
         assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
     }
 
-    @Test fun theLogOfADamagedDatabaseIsKeptWithIt() {
+    @Test fun aSaveThatIsStillInTheLogOfADamagedDatabaseComesBackToo() {
         val pages = configuredPanel(powerCut = true) { store -> assertTrue(save(store, "saved into the log")) }
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
-        val log = wal.readBytes()
-        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
-        assertArrayEquals(log, File(database.path + ".damaged-1-wal").readBytes())
+        assertStartsAgainWith(SETTINGS + (URL to "saved into the log"))
     }
 
     @Test fun aDamagedDatabaseStaysWhereItIsWhileGuardMayBeWorkingOnIt() {
@@ -132,22 +130,56 @@ class DamagedDatabaseTest {
         assertArrayEquals("the file is unchanged", before, database.readBytes())
     }
 
-    @Test fun aDamagedHistoryPageMeansTheSameAlthoughEverySettingCanStillBeRead() {
+    @Test fun aDamagedHistoryPageCostsOnlyTheHistory() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
-        assertEquals("every setting can still be read", SETTINGS, settingsInTheFile())
-        // Loses: every setting, for a few damaged minutes of light history. The kept file still holds them all.
-        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+        // Loses: the history.
+        assertStartsAgainWith(SETTINGS)
+        EntityCatalogStore(context).use { store ->
+            assertTrue(store.ambientHistory("room", "panel", 0).isEmpty())
+        }
     }
 
-    /** An upgraded panel has a snapshot beside its database. */
-    @Test fun aDamagedSettingsPageBesideASnapshotIsKeptUnderANewNameAndEveryStartIsRefused() {
+    /** An upgraded panel has a snapshot beside its database, and a missing database beside one is refused. */
+    @Test fun aDamagedHistoryPageBesideASnapshotCostsOnlyTheHistoryToo() {
+        val pages = configuredPanel()
+        snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertStartsAgainWith(SETTINGS)
+        assertTrue(snapshot.exists())
+    }
+
+    /** An upgrade also writes the settings to the vault, so a panel with a snapshot has both. */
+    @Test fun aDamagedSettingsPageBesideASnapshotStartsWithTheSettingsOfTheLastUpgrade() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        // Loses: the history, and every setting saved since the upgrade.
+        assertKeptUnderANewNameAnd(Start("fresh", SETTINGS))
+        assertEquals(Start(OPENED, SETTINGS), startApp())
+        assertEquals("only the newest damaged file stays", listOf("ha-paneld.db.damaged-1.unread"), damagedMainFiles())
+    }
+
+    @Test fun aDamagedSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
         val pages = configuredPanel()
         snapshotFromTheLastUpgrade()
         damagePage(pages, pages.middleLeafOf("app_state"))
         // Loses: the whole panel, although the snapshot holds the settings as they were at the upgrade.
         assertKeptUnderANewNameAnd(Start("refused PRIMARY_MISSING_WITH_RECOVERY", null))
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+    }
+
+    @Test fun aSecondDamagedDatabaseGivesItsSettingsAndNoSetIsLeft() {
+        var pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertEquals(Start("fresh", SETTINGS), startApp())
+        // Damaged again before the start that would have deleted the first set.
+        pages = configuredPanel { store -> assertTrue(save(store, "saved in the second")) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertStartsAgainWith(SETTINGS + (URL to "saved in the second"))
     }
 
     @Test fun aGarbledSettingsIndexIsRefusedAtEveryStartAndTheFileIsKept() {
@@ -297,7 +329,7 @@ class DamagedDatabaseTest {
             assertTrue(save(settings, "saved afterwards"))
             assertTrue(database.exists())
         }
-        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+        assertStartsAgainWith(SETTINGS + (URL to "saved afterwards"))
     }
 
     @Test fun savingOntoADamagedSettingsPageWhileRunningDeletesTheDatabase() {
@@ -356,6 +388,16 @@ class DamagedDatabaseTest {
         assertEquals(start, startApp())
         assertArrayEquals(before, File(database.path + ".damaged-1").readBytes())
     }
+
+    /** The first start fills a new database with [settings]; the next one finds it whole and deletes the damaged file. */
+    private fun assertStartsAgainWith(settings: Map<String, String>) {
+        assertEquals(Start("fresh", settings), startApp())
+        assertEquals("until the new database is known to work", 1, damagedMainFiles().size)
+        assertEquals(Start(OPENED, settings), startApp())
+        assertTrue("${fileBytes().keys}", fileBytes().keys.none { ".damaged-" in it })
+    }
+
+    private fun damagedMainFiles() = fileBytes().keys.filter { ".damaged-" in it && !it.contains(Regex("-(wal|shm|journal)$")) }
 
     private fun fileBytes() = checkNotNull(database.parentFile?.listFiles()).associate { it.name to it.readBytes() }
 

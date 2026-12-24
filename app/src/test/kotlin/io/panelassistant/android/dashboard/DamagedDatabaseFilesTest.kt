@@ -4,13 +4,17 @@ import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A start that finds a corrupt database keeps every byte of it, and hands its log files to no other database. */
+/**
+ * A start that finds a corrupt database keeps it until its settings are copied, hands its log files to no other
+ * database, and leaves at most one set behind. `VAULT` stands for the place a new database is filled from.
+ */
 class DamagedDatabaseFilesTest {
     private val directory = scratchDirectory("damaged-database").toFile()
 
@@ -18,30 +22,36 @@ class DamagedDatabaseFilesTest {
         directory.deleteRecursively()
     }
 
-    @Test fun `a corrupt database is kept with its log files and the start finds none`() {
+    @Test fun `a corrupt database gives its settings and is kept with its log files until a new one can be read`() {
         lay(DAMAGED)
         assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
-        assertEquals(keptAs(1), contents(directory))
+        assertEquals(keptAs(1, ".saved") + VAULTED, contents(directory))
+
+        lay(NEW)
+        assertEquals(PrimaryDatabaseObservation.Readable(14), start(directory).primary)
+        assertEquals(NEW + VAULTED, contents(directory))
     }
 
-    @Test fun `a power cut at any step loses nothing and the next start finishes the move`() {
+    @Test fun `a power cut at any step loses nothing and the next start finishes`() {
         PowerCut(prepare = { lay(DAMAGED, it) }) { root, files -> start(root, files) }.afterEveryStep { next ->
             assertEquals(PrimaryDatabaseObservation.Missing, start(next.root).primary)
-            assertEquals(keptAs(1), contents(next.root))
+            assertEquals(keptAs(1, ".saved") + VAULTED, contents(next.root))
         }
     }
 
-    /** A new database could be created as soon as a start finds none, so no old log may come back after that. */
-    @Test fun `a refused step loses nothing and that start is refused until the move is certain`() {
+    /** A new database could be created as soon as a start finds none: with older settings, or beside an old log. */
+    @Test fun `a refused step loses nothing and that start is refused until the settings are copied`() {
         val unfinished = DAMAGED.mapKeys { (name, _) -> if (name == NAME) "$NAME.damaged-1.moving" else name }
-        for (found in listOf(DAMAGED, unfinished)) {
+        for (found in listOf(DAMAGED, unfinished, keptAs(1))) {
             PowerCut(prepare = { lay(found, it) }) { root, files -> start(root, files) }.whenEveryStepIsRefused { next ->
-                assertEquals(DAMAGED.values.sorted(), contents(next.root).values.sorted())
+                val left = contents(next.root)
+                assertEquals(DAMAGED.values.sorted(), left.filterKeys { it.startsWith(NAME) }.values.sorted())
                 if (next.returned?.getOrThrow()?.primary == PrimaryDatabaseObservation.Missing) {
-                    assertTrue(contents(next.root).keys.none { it == NAME || it.startsWith("$NAME-") })
+                    assertTrue(left.keys.none { it == NAME || it.startsWith("$NAME-") })
+                    assertEquals(VAULTED.values.single(), left[VAULT])
                 }
                 assertEquals(PrimaryDatabaseObservation.Missing, start(next.root).primary)
-                assertEquals(keptAs(1), contents(next.root))
+                assertEquals(keptAs(1, ".saved") + VAULTED, contents(next.root))
             }
         }
     }
@@ -49,18 +59,72 @@ class DamagedDatabaseFilesTest {
     /** Storage may reorder changes that were not synced, which the power cuts above do not show. */
     @Test fun `each part of the move is on storage before the next one starts`() {
         val order = PowerCut(prepare = { lay(DAMAGED, it) }) { root, files -> start(root, files) }.steps()
+            .filter { it.startsWith("Rename") || it.startsWith("SyncDirectory") }
             .map { if (it.startsWith("Rename")) it.substringAfter("to=").removeSuffix(")") else "sync" }
         val logs = order.filter { it.startsWith("$NAME.damaged-1-") }
         assertEquals(3, logs.size)
-        assertEquals(listOf("$NAME.damaged-1.moving", "sync") + logs + listOf("sync", "$NAME.damaged-1", "sync"), order)
+        assertEquals(
+            listOf("$NAME.damaged-1.moving", "sync") + logs +
+                listOf("sync", "$NAME.damaged-1", "sync", VAULT, "sync", "$NAME.damaged-1.saved", "sync"),
+            order,
+        )
     }
 
-    @Test fun `a second damaged database gets the next number and the first set is unchanged`() {
-        lay(keptAs(1) + DAMAGED.mapValues { (_, content) -> content.replace("old", "second") })
+    @Test fun `a second damaged database replaces the first set`() {
+        for (older in listOf("", ".saved", ".unread")) {
+            lay(keptAs(1, older) + second(DAMAGED))
+            start(directory)
+            assertEquals(second(keptAs(2, ".saved") + VAULTED), contents(directory))
+            clean()
+            directory.mkdirs()
+        }
+    }
+
+    /** The older set may be the only one that still holds settings, until the newer one is certain to be kept. */
+    @Test fun `the first set stays while the second cannot be put aside`() {
+        lay(keptAs(1) + second(DAMAGED))
+        val stuck = object : DurableFiles by DeviceFiles {
+            override fun atomicRename(source: File, target: File) =
+                target.name != "$NAME.damaged-2" && DeviceFiles.atomicRename(source, target)
+        }
+        assertTrue(start(directory, stuck).primary is PrimaryDatabaseObservation.Unreadable)
+        assertEquals(keptAs(1), contents(directory).filterKeys { "damaged-1" in it })
+    }
+
+    /** Months later its settings are old, so they may not fill another new database. */
+    @Test fun `a set that does not give its settings stays but is not asked again once a new database works`() {
+        val unusable = DAMAGED + (NAME to "corrupt unusable")
+        lay(unusable)
+        assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
+        assertEquals(unusable.values.sorted(), contents(directory).values.sorted())
+
+        lay(NEW)
         start(directory)
-        assertEquals(
-            keptAs(1) + keptAs(2).mapValues { (_, content) -> content.replace("old", "second") }, contents(directory),
-        )
+        assertEquals("corrupt unusable", contents(directory)["$NAME.damaged-1.unread"])
+
+        lay(mapOf("$NAME.damaged-1.unread" to "corrupt but readable after all"))
+        NEW.keys.forEach { File(directory, it).delete() }
+        assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
+        assertTrue(VAULT !in contents(directory))
+    }
+
+    @Test fun `a set is not deleted before the new database is on storage`() {
+        lay(keptAs(1, ".saved") + NEW)
+        start(directory, checkpoint = { false })
+        assertEquals(keptAs(1, ".saved") + NEW, contents(directory))
+    }
+
+    @Test fun `a power cut or a refused step while a set is deleted leaves the rest to the next start`() {
+        val writer = PowerCut(prepare = { lay(keptAs(1, ".saved") + NEW, it) }) { root, files -> start(root, files) }
+        val finishes = { root: File ->
+            assertEquals(PrimaryDatabaseObservation.Readable(14), start(root).primary)
+            assertEquals(NEW, contents(root))
+        }
+        writer.afterEveryStep { finishes(it.root) }
+        writer.whenEveryStepIsRefused {
+            assertEquals(PrimaryDatabaseObservation.Readable(14), it.returned?.getOrThrow()?.primary)
+            finishes(it.root)
+        }
     }
 
     /** Without its own marker a finished set is closed: the log below belongs to a later database. */
@@ -73,25 +137,21 @@ class DamagedDatabaseFilesTest {
 
     /** An older version of the app can create a database while a move is unfinished. */
     @Test fun `a new database keeps its own log when an unfinished move is completed`() {
-        lay(mapOf("$NAME.damaged-1.moving" to "corrupt old database", NAME to "healthy", "$NAME-wal" to "its log"))
+        lay(mapOf("$NAME.damaged-1.moving" to "corrupt old database") + NEW)
         assertEquals(PrimaryDatabaseObservation.Readable(14), start(directory).primary)
-        assertEquals(
-            mapOf("$NAME.damaged-1" to "corrupt old database", NAME to "healthy", "$NAME-wal" to "its log"),
-            contents(directory),
-        )
+        assertEquals(mapOf("$NAME.damaged-1.unread" to "corrupt old database") + NEW, contents(directory))
     }
 
     /** Two unfinished moves at once could not tell whose log files are left. */
     @Test fun `no second move begins while an earlier one cannot be finished`() {
-        val files = mapOf("$NAME.damaged-1.moving" to "corrupt old database") +
-            DAMAGED.mapValues { (_, content) -> content.replace("old", "second") }
+        val files = mapOf("$NAME.damaged-1.moving" to "corrupt old database") + second(DAMAGED)
         lay(files)
         val stuck = object : DurableFiles by DeviceFiles {
             override fun atomicRename(source: File, target: File) =
                 source.name != "$NAME.damaged-1.moving" && DeviceFiles.atomicRename(source, target)
         }
         val reported = mutableListOf<Throwable>()
-        assertTrue(start(directory, stuck, reported::add).primary is PrimaryDatabaseObservation.Unreadable)
+        assertTrue(start(directory, stuck, report = reported::add).primary is PrimaryDatabaseObservation.Unreadable)
         assertEquals(files, contents(directory))
         assertEquals(1, reported.size)
     }
@@ -105,10 +165,16 @@ class DamagedDatabaseFilesTest {
     private fun start(
         root: File,
         files: DurableFiles = DeviceFiles,
+        checkpoint: (File) -> Boolean = { true },
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
-        return DamagedDatabaseFiles(target, files, report).observeKeepingDamage {
+        val saveSettings = { damaged: File ->
+            val content = damaged.readText()
+            if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
+            "unusable" !in content
+        }
+        return DamagedDatabaseFiles(target, saveSettings, checkpoint, files, report).observeKeepingDamage {
             observeDatabaseCompatibility(target) { file ->
                 val content = file.readText()
                 DatabaseFileInspection(14, content == "healthy", reportedCorrupt = content.startsWith("corrupt"))
@@ -123,12 +189,18 @@ class DamagedDatabaseFilesTest {
 
     private companion object {
         const val NAME = "ha-paneld.db"
+        const val VAULT = "vault"
         val DAMAGED = mapOf(
             NAME to "corrupt old database",
             "$NAME-wal" to "old log",
             "$NAME-shm" to "old index",
             "$NAME-journal" to "old journal",
         )
-        fun keptAs(number: Int) = DAMAGED.mapKeys { (name, _) -> name.replace(NAME, "$NAME.damaged-$number") }
+        val VAULTED = mapOf(VAULT to "settings of corrupt old database")
+        val NEW = mapOf(NAME to "healthy", "$NAME-wal" to "its log")
+        fun keptAs(number: Int, rest: String = "") = DAMAGED.mapKeys { (name, _) ->
+            if (name == NAME) "$NAME.damaged-$number$rest" else name.replace(NAME, "$NAME.damaged-$number")
+        }
+        fun second(files: Map<String, String>) = files.mapValues { (_, content) -> content.replace("old", "second") }
     }
 }
