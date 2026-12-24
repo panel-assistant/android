@@ -267,6 +267,92 @@ class DashboardHomeAnswerTest {
         assertEquals(listOf("garden"), loads)
     }
 
+    /** Only the first view is the old home settling: the next one is someone's choice, and ends the move. */
+    @Test fun aViewOpenedOnTheOldHomeOnceItSettledIsKept() {
+        rig.aimedAt("/lovelace")
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/lovelace/0")
+        pageMovesTo("/lovelace/2")
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals("not loaded over", emptyList<String>(), loads)
+
+        rig.pace("reload", "test")
+        assertEquals("and a reload is one", listOf("reload"), loads)
+    }
+
+    /** The home changes again while the page is still on its way: nothing opens the one in between any more. */
+    @Test fun aHomeChangedAgainOnTheWayIsNotOpenedMeanwhile() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        SystemClock.advanceSensorTest(10_000)
+        assertEquals("not by the check of the first move", emptyList<String>(), loads)
+        rig.pace("reload", "test")
+        assertEquals("nor by a reload", listOf("reload"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the old home once more, reloaded: still not someone's choice
+        again.answered("/attic")
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** Changed to a setting that comes to the same home: the page has yet to reach it, so it is still moved. */
+    @Test fun aHomeChangedToTheSameOneOnTheWayIsStillReached() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.pace("reload", "test")
+        page.calls.clear()
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("garden"), loads)
+    }
+
+    @Test fun aHomeReachedBeforeItIsNamedAgainIsLeftAlone() {
+        val sent = rig.liveBus()
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        pageMovesTo("/garden")
+        pageMovesTo("/garden/0")
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals("the one navigation of the first move", 1, sent.size)
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** Moved twice in a row, the page may still say it is at either of the places it is leaving. */
+    @Test fun placesLeftOnTheWayDoNotEndTheSecondMove() {
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/attic").answered("/attic")
+        pageMovesTo("/lovelace/0")
+        pageMovesTo("/garden")
+        pageMovesTo("/garden/0")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** The dashboard button or an idle return goes to the home in between, the only one known until the answer. */
+    @Test fun goingHomeBetweenTwoChangesDoesNotEndTheMove() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the reload got there first, so the page never left
+        again.answered("/attic")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    @Test fun eachMoveGetsItsOwnTenSeconds() {
+        homeChangesTo("/garden").answered("/garden")
+        SystemClock.advanceSensorTest(7_000)
+        homeChangesTo("/attic").answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        SystemClock.advanceSensorTest(5_000)
+        assertEquals("the first move's check is over", emptyList<String>(), loads)
+        SystemClock.advanceSensorTest(5_000)
+        assertEquals(listOf("garden"), loads)
+    }
+
     @Test fun aReloadAfterSomeoneLeftTheMovingPageKeepsTheirs() {
         homeChangesTo("/garden").answered("/garden")
         pageMovesTo("/other/0")
