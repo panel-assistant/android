@@ -43,7 +43,16 @@ object AppInstaller {
     private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
         runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
-    internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
+    /** [apkCopies]: how many copies of an uploaded APK exist at once while this route installs it. */
+    internal enum class InstallRoute(val apkCopies: Int?) {
+        /** The upload, streamed into Android's own session copy. */
+        SU(2),
+        /** The upload, the root helper's stage, and Android's session copy. */
+        DAEMON(3),
+        /** The upload and Android's session copy. */
+        CONFIRMED(2),
+        NONE(null),
+    }
 
     // Pinned signers (public certificate fingerprints — NOT secrets).
     /** This app's own pin: what a self-update candidate must match. */

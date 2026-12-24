@@ -54,6 +54,10 @@ import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.storage.PanelStorageUsage
+import io.panelassistant.android.storage.allocatableBytes
+import io.panelassistant.android.storage.largestAppUpdateBytes
+import io.panelassistant.android.storage.nativeLibraryBytes
+import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.UpdateChecker
@@ -711,7 +715,26 @@ class PaneldServer internal constructor(
     }
 
 
-    private val storageUsage = PanelStorageUsage(appContext, scope) { stopping }
+    private val storageUsage = PanelStorageUsage(appContext, scope, maxAppUpdateBytes = ::maxAppUpdateBytes) { stopping }
+
+    /** The installed app's libraries stand in for the next build's, which are not known before it is sent. */
+    private val installedNativeLibraryBytes by lazy {
+        val app = appContext.applicationInfo
+        nativeLibraryBytes(
+            (listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()).map(::File), android.os.Build.SUPPORTED_ABIS.toList(),
+        )
+    }
+
+    /** The largest build of this app its current install route has room for; null when that is unknown. */
+    private fun maxAppUpdateBytes(): Long? {
+        val management = managementObservations.snapStaleOk()
+        val copies = AppInstaller.selectInstallRoute(
+            management.privilege.directSuReady, management.privilege.helperRootReady, management.confirmedSelfUpdate,
+        ).apkCopies ?: return null
+        val pending = pendingApks.pendingBytes()
+        val allocatable = allocatableBytes(appContext, appContext.cacheDir) ?: return null
+        return largestAppUpdateBytes(allocatable, copies, installedNativeLibraryBytes, pending)
+    }
     private val screenshots = ScreenshotCache(appContext.filesDir)
 
     // ---- dashboard snapshot (probe results) + hydration ---------------------------------------------

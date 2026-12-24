@@ -14,6 +14,7 @@ import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.storage.largestAppUpdateBytes
 import io.panelassistant.android.util.GenericWebViewCandidate
 import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
@@ -108,6 +109,8 @@ internal data class ApkUploadRouteDependencies(
     val confirmOtherUpload: () -> Boolean = { false },
     val maxBytes: Long = PaneldServer.MAX_APK_UPLOAD_BYTES,
     val usableSpace: (File) -> Long = { staged -> staged.parentFile?.usableSpace ?: 0L },
+    /** What Android may still allocate on that volume, or null when it does not say. */
+    val allocatableBytes: (File) -> Long? = { null },
     val receiveBody: (InputStream, OutputStream, Long) -> Long = { input, output, maxBytes ->
         DeadlineBoundedBody.copy(input, output, maxBytes, APK_UPLOAD_RECEIPT_DEADLINE_MS)
     },
@@ -313,6 +316,18 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
     return minOf(maxPayloadBytes, usableBytes)
 }
 
+/**
+ * Whether Android could install an upload of [declaredBytes] once it is staged. The package is not known yet,
+ * so this asks for the fewest copies any package could need here and leaves its native libraries out. An
+ * unknown allocatable size refuses nothing.
+ */
+private fun mayInstall(dependencies: ApkUploadRouteDependencies, declaredBytes: Long, staged: File): Boolean {
+    val allocatable = dependencies.allocatableBytes(staged) ?: return true
+    val onlyHelper = dependencies.rootAvailable() && !dependencies.directSuAvailable() && !dependencies.confirmOtherUpload()
+    val route = if (onlyHelper) AppInstaller.InstallRoute.DAEMON else AppInstaller.InstallRoute.SU
+    return declaredBytes <= largestAppUpdateBytes(allocatable, checkNotNull(route.apkCopies))
+}
+
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
 internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencies) {
     post("/play") { handlePlay(call, dependencies) }
@@ -432,7 +447,8 @@ internal suspend fun stageInspect(
         }
         stagedFile = staged
         val stagingLimit = uploadStagingLimit(dependencies.usableSpace(staged), dependencies.maxBytes)
-        if (stagingLimit == 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
+        if (stagingLimit == 0L || (declaredBytes != null &&
+                (declaredBytes > stagingLimit || !mayInstall(dependencies, declaredBytes, staged)))) {
             return refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
         }
         when (val written = writeBytes(staged, stagingLimit)) {
