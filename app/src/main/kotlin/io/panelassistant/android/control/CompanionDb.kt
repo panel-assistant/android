@@ -244,6 +244,7 @@ object CompanionDb {
     // opening the live file normally could create root-owned WAL/SHM files in the Companion's data.
     // Compare both copies before querying: a concurrent change fails this best-effort observation,
     // rather than falling back to stale main-file rows. This is not an atomic backup of a live writer.
+    // synchronous=OFF: sqlite checkpoints the copy as it closes, and a copy about to be deleted need not reach storage.
     // The no-WAL path stays immutable for older SQLite versions without a -readonly flag.
     private fun readServersOutput(pkg: String, root: RootShell): String? {
         val db = "${'$'}hapaneld_cdir/$DB_REL"
@@ -255,7 +256,7 @@ object CompanionDb {
             """cp "$db-wal" "${'$'}hapaneld_cdb_dir/HomeAssistantDB-wal" && """ +
             """cmp "$db" "${'$'}hapaneld_cdb_dir/HomeAssistantDB" >&2 && """ +
             """cmp "$db-wal" "${'$'}hapaneld_cdb_dir/HomeAssistantDB-wal" >&2 && """ +
-            """sqlite3 "${'$'}hapaneld_cdb_dir/HomeAssistantDB" "$DUMP_SQL"; """ +
+            """sqlite3 "${'$'}hapaneld_cdb_dir/HomeAssistantDB" "PRAGMA synchronous=OFF; $DUMP_SQL"; """ +
             """) else sqlite3 "file:$db?immutable=1" "$DUMP_SQL"; fi"""
         return root.runOutput(
             inDataDir(
