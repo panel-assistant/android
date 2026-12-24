@@ -29,17 +29,19 @@ internal fun proveExactARefusalUnderB(
     context: Context,
     prepared: GuardDbPreparedArm,
     staging: GuardDbAppStaging,
+    inspectStaged: (File) -> GuardDbCandidateInspection? = { inspectGuardDbCandidate(context, it) },
+    readInstalled: () -> Pair<String, Long>? = { installedGuardDbIdentity(context) },
 ): GuardDbExactARefusalProof? {
     val manifest = prepared.exactManifest(staging) ?: return null
     val a = manifest.a
     val b = manifest.b
-    val inspectedA = inspectGuardDbCandidate(context, a.file) ?: return null
+    val inspectedA = inspectStaged(a.file) ?: return null
     if (inspectedA.bytes != a.bytes || inspectedA.sha256 != a.sha256 ||
         inspectedA.versionCode != a.versionCode || inspectedA.signerSha256 != manifest.signerSha256 ||
         inspectedA.contractMinimum != a.contractMinimum || inspectedA.contractMaximum != a.contractMaximum ||
         inspectedA.expectedSchema != a.expectedSchema
     ) return null
-    val installedBefore = installedGuardDbIdentity(context) ?: return null
+    val installedBefore = readInstalled() ?: return null
     if (installedBefore.first != b.sha256 || installedBefore.second != b.versionCode) return null
     val databaseDirectory = context.getDatabasePath("ha-paneld.db").parentFile ?: return null
     val inventoryBefore = exactDatabaseInventory(databaseDirectory) ?: return null
@@ -49,7 +51,7 @@ internal fun proveExactARefusalUnderB(
         DatabaseOwnerState.PACKAGE_PRESENT,
     )
     val inventoryAfter = exactDatabaseInventory(databaseDirectory) ?: return null
-    val installedAfter = installedGuardDbIdentity(context) ?: return null
+    val installedAfter = readInstalled() ?: return null
     if (inventoryAfter != inventoryBefore || installedAfter != installedBefore) return null
     if ((decision as? DatabaseCompatibilityDecision.Refuse)?.reason !=
         DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE
