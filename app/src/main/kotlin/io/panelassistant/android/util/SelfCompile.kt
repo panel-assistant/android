@@ -6,6 +6,7 @@ import android.util.Log
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.platform.DaemonLongResult
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.concurrent.thread
 
 /**
@@ -22,8 +23,8 @@ internal class SelfCompile(
     private val installedAtMs: () -> Long,
     private val quiet: () -> Boolean,
     private val dataBytes: () -> Pair<Long, Long>?,
-    /** Starts the compile without waiting for it, or null when this panel has no root route now. */
-    private val route: () -> (() -> Unit)?,
+    /** This panel's root route, or null when it has none now. */
+    private val route: () -> CompileRoute?,
 ) {
     constructor(context: Context, quiet: () -> Boolean) : this(
         File(context.noBackupFilesDir, "self-compile"),
@@ -40,10 +41,17 @@ internal class SelfCompile(
             Log.i(TAG, "app code not compiled for this update: storage is short")
             return
         }
-        val start = route() ?: return
-        // Recorded first, and required: one attempt per update, even if the process ends during it.
-        if (runCatching { attempted.writeText("$installed") }.isSuccess) start()
+        // Asked again at the last moment, because an update may have begun. Recorded before the compile, and
+        // required: one attempt per update, even if the process ends or the power fails during it.
+        route()?.invoke { quiet() && record(installed) }
     }
+
+    private fun record(installed: Long): Boolean = runCatching {
+        FileOutputStream(attempted).use {
+            it.write("$installed".toByteArray())
+            it.fd.sync()
+        }
+    }.isSuccess
 
     /** Leaves Android's low-storage reserve (10% of /data, at most 500 MiB) and the compile's working space. */
     private fun hasRoom(): Boolean {
@@ -67,28 +75,40 @@ internal class SelfCompile(
 
         /**
          * A helper that knows the command, else su. Neither holds up the app: a service stop must not wait out
-         * the compile, and su runs it in the background because root commands queue behind each other.
+         * the compile, and su leaves it in the background because root commands queue behind each other.
          */
-        private fun rootRoute(packageName: String): (() -> Unit)? {
-            val helper = (HelperClient.identityStatus() as? HelperIdentityStatus.Compatible)?.identity
-            return when {
-                helper != null && helper.protocolMinor >= 24 -> {
-                    {
-                        thread(name = "self-compile", isDaemon = true) {
-                            val reply = HelperClient.sendLong("COMPILE SELF", HELPER_TIMEOUT_MS)
-                            val done = (reply as? DaemonLongResult.Reply)?.value == "OK"
-                            Log.i(TAG, if (done) "app code compiled for this update" else "app code compile did not finish: $reply")
-                        }
-                    }
+        private fun rootRoute(packageName: String): CompileRoute? = compileRoute(
+            (HelperClient.identityStatus() as? HelperIdentityStatus.Compatible)?.identity?.protocolMinor,
+            Su::observedUsable,
+            viaHelper = { mayStart ->
+                thread(name = "self-compile", isDaemon = true) {
+                    val reply = HelperClient.sendLong("COMPILE SELF", HELPER_TIMEOUT_MS, mayStart)
+                    val done = (reply as? DaemonLongResult.Reply)?.value == "OK"
+                    Log.i(TAG, if (done) "app code compiled for this update" else "app code compile did not finish: $reply")
                 }
-                Su.observedUsable() -> {
-                    {
-                        val started = Su.run("cmd package compile -m speed-profile $packageName >/dev/null 2>&1 &")
-                        Log.i(TAG, "app code compile through su ${if (started) "started" else "refused"} for this update")
-                    }
+            },
+            viaSu = { mayStart ->
+                if (mayStart()) {
+                    // A one-shot: the shared root shell cannot take a command that ends in `&`.
+                    val started = Su.runSingleAttempt("nohup cmd package compile -m speed-profile $packageName >/dev/null 2>&1 &")
+                    Log.i(TAG, "app code compile through su ${if (started) "started" else "refused"} for this update")
                 }
-                else -> null
-            }
-        }
+            },
+        )
     }
+}
+
+/** Starts the compile without waiting for it, if the check it is given still allows that at the last moment. */
+internal typealias CompileRoute = (mayStart: () -> Boolean) -> Unit
+
+/** The helper when it knows the command (protocol 1.24): an older one would answer ERR and spend the attempt. */
+internal fun compileRoute(
+    helperMinor: Int?,
+    suUsable: () -> Boolean,
+    viaHelper: CompileRoute,
+    viaSu: CompileRoute,
+): CompileRoute? = when {
+    helperMinor != null && helperMinor >= 24 -> viaHelper
+    suUsable() -> viaSu
+    else -> null
 }
