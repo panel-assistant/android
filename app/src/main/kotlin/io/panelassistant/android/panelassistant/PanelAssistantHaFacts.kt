@@ -226,6 +226,13 @@ internal object PanelAssistantHaFactsStore {
     @Volatile private var statedSession: String? = null
 
     /**
+     * A list of panels pushed on its own, with the stored record it replaces the list of. Never saved: it changes
+     * whenever any panel's address does, and each save wears every other panel's flash. A restart falls back to the
+     * list in the record until the next hello.
+     */
+    @Volatile private var pushedPanels: Pair<String, Any>? = null
+
+    /**
      * Whether the stored facts were stated since the app started, so a write to Home Assistant may act on them.
      * Facts kept from before serve reads only: Home Assistant may have changed while the panel was off.
      */
@@ -237,10 +244,18 @@ internal object PanelAssistantHaFactsStore {
     fun removeListener(listener: (Set<String>) -> Unit) { listeners -= listener }
 
     fun read(config: Config, nowMs: Long = System.currentTimeMillis()): PanelAssistantHaFacts? = runCatching {
-        val stored = JSONObject(config.panelAssistantHaFactsRecord())
-        if (stored.optString("owner") != HaConnectionRoutes.ownerKey(config)) return null
-        PanelAssistantHaFactsProtocol.facts(stored.getJSONObject("ha"), nowMs)
+        current(config)?.let { PanelAssistantHaFactsProtocol.facts(it, nowMs) }
     }.getOrNull()
+
+    /** The sections in force for the present account, null when none are stored for it. */
+    private fun current(config: Config): JSONObject? {
+        val record = config.panelAssistantHaFactsRecord()
+        val stored = runCatching { JSONObject(record) }.getOrNull() ?: return null
+        if (stored.optString("owner") != HaConnectionRoutes.ownerKey(config)) return null
+        val sections = stored.optJSONObject("ha") ?: return null
+        pushedPanels?.let { (of, panels) -> if (of == record) sections.put(PanelAssistantHaFactsProtocol.PANELS, panels) }
+        return sections
+    }
 
     /**
      * A bound hello states the whole set: a section it leaves out is forgotten. Listeners hear every section it
@@ -254,7 +269,7 @@ internal object PanelAssistantHaFactsStore {
             val record = record(config, sections)
             // Only a set that is actually stored belongs to this session and counts as stated since the start.
             config.commitPanelAssistantHaFacts(record).also { stored ->
-                if (stored) { statedSession = session; statedRecord = record }
+                if (stored) { statedSession = session; statedRecord = record; pushedPanels = null }
             }
         }
         if (committed) notify(sections.keys)
@@ -264,20 +279,23 @@ internal object PanelAssistantHaFactsStore {
     /**
      * A push states only the sections that changed; the others are kept. Only onto the set the hello of [session]
      * stored, and only while [admit] holds at the commit: a push from an ended or replaced session, however long it
-     * waited, changes nothing. Returns the sections it stored.
+     * waited, changes nothing. Returns the sections it took.
      */
     fun merge(config: Config, ha: JSONObject?, session: String, admit: () -> Boolean): Set<String> {
         val update = PanelAssistantHaFactsProtocol.sections(ha)
         if (update.isEmpty()) return emptySet()
         val committed = config.synchronizedTransaction {
             if (statedSession != session || !admit()) return@synchronizedTransaction false
-            val owner = HaConnectionRoutes.ownerKey(config)
-            val previous = runCatching { JSONObject(config.panelAssistantHaFactsRecord()) }.getOrNull()
-                ?.takeIf { it.optString("owner") == owner }?.optJSONObject("ha")
-                ?: return@synchronizedTransaction false
+            val previous = current(config) ?: return@synchronizedTransaction false
+            update.values.singleOrNull()?.takeIf { PanelAssistantHaFactsProtocol.PANELS in update }?.let { panels ->
+                pushedPanels = config.panelAssistantHaFactsRecord() to panels
+                return@synchronizedTransaction true
+            }
             val merged = PanelAssistantHaFactsProtocol.sections(previous).toMutableMap().apply { putAll(update) }
             val record = record(config, merged)
-            config.commitPanelAssistantHaFacts(record).also { stored -> if (stored) statedRecord = record }
+            config.commitPanelAssistantHaFacts(record).also { stored ->
+                if (stored) { statedRecord = record; pushedPanels = null }
+            }
         }
         if (!committed) return emptySet()
         notify(update.keys)
