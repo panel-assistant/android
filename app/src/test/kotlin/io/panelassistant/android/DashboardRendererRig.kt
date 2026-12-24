@@ -37,7 +37,7 @@ internal class DashboardRendererRig(
     /** The activity's own scope; by default nothing launched on it ever runs. */
     activityScope: CoroutineScope = CoroutineScope(java.util.concurrent.Executor {}.asCoroutineDispatcher()),
     /** Let the entity gate show the setup-question screen, recording its actions and the settings it opens. */
-    setupQuestion: Boolean = false,
+    var setupQuestion: Boolean = false,
 ) : AutoCloseable {
     /** The setup-question screen's actions as last painted, and every settings path the gate opened. */
     var question: List<Pair<Int, () -> Unit>>? = null

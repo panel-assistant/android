@@ -384,9 +384,13 @@ class DashboardActivity private constructor(
         override fun onAdmissionRetryDue() {
             if (!page.held || page.authLatched) return
             Log.i(TAG, "renderer admission auto-retry firing")
-            // A provisional cached dashboard is already rendering: retry the live resolution behind it
-            // without invalidating what the user is watching. Everything else keeps the original
-            // clear-and-rebuild retry.
+            // A page on screen stays: only a home Home Assistant has yet to confirm is asked about again, behind it.
+            // One changed in the settings since is not held for them, and is asked about when the change is taken up.
+            if (page.surface != null) {
+                if (home.held(activityConfig)?.confirmed == false) home.resolve(activityConfig)
+                return
+            }
+            // No page yet: a remembered home is built from at once; everything else is cleared and built again.
             if (home.provisional) {
                 buildAndLoad(activityConfig)
             } else {
