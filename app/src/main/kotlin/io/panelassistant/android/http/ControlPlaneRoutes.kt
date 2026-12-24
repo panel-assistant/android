@@ -305,8 +305,8 @@ internal suspend fun receiveBoundedBody(
 
 /**
  * Bytes a staged upload may occupy, or 0 to refuse. Admission is the upload's **actual** staging
- * requirement: the body is bounded by whichever of [maxPayloadBytes] and [usableBytes] is smaller, and
- * nothing beyond it is reserved, because a fixed surplus only ever refused uploads that would have
+ * requirement: the body is bounded by whichever of [maxPayloadBytes] and [usableBytes], what the panel can
+ * both store and install, is smaller, and nothing beyond it is reserved, because a fixed surplus only ever refused uploads that would have
  * installed. The caller refuses a declared length exceeding this ceiling before writing; a body that
  * outgrows it mid-stream is refused by the stream bound; and space exhausted during the write is
  * reported by the write itself rather than pre-judged here.
@@ -317,15 +317,15 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
 }
 
 /**
- * Whether Android could install an upload of [declaredBytes] once it is staged. The package is not known yet,
- * so this asks for the fewest copies any package could need here and leaves its native libraries out. An
- * unknown allocatable size refuses nothing.
+ * The largest upload Android could still install once it is staged, or null when Android does not say. The package
+ * is not known yet, so this asks for the fewest copies any package could need here and leaves its native libraries
+ * out.
  */
-private suspend fun mayInstall(dependencies: ApkUploadRouteDependencies, declaredBytes: Long, staged: File): Boolean = withContext(Dispatchers.IO) {
-    val allocatable = dependencies.allocatableBytes(staged) ?: return@withContext true
+private suspend fun installRoom(dependencies: ApkUploadRouteDependencies, staged: File): Long? = withContext(Dispatchers.IO) {
+    val allocatable = dependencies.allocatableBytes(staged) ?: return@withContext null
     val onlyHelper = dependencies.rootAvailable() && !dependencies.directSuAvailable() && !dependencies.confirmOtherUpload()
     val route = if (onlyHelper) AppInstaller.InstallRoute.DAEMON else AppInstaller.InstallRoute.SU
-    declaredBytes <= allocatable / (checkNotNull(route.apkCopies) + 1)
+    allocatable / (checkNotNull(route.apkCopies) + 1)
 }
 
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
@@ -442,13 +442,15 @@ internal suspend fun stageInspect(
     var tokenAnswered = false
     var stagedFile: File? = null
     try {
-        val staged = runCatching { dependencies.createStagingFile() }.getOrElse {
-            return refused(HttpStatusCode.InternalServerError, "upload-staging-failed")
+        val staged = runCatching { dependencies.createStagingFile() }.getOrElse { error ->
+            return if (error.isStorageFull()) refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
+            else refused(HttpStatusCode.InternalServerError, "upload-staging-failed")
         }
         stagedFile = staged
-        val stagingLimit = uploadStagingLimit(dependencies.usableSpace(staged), dependencies.maxBytes)
-        if (stagingLimit == 0L || (declaredBytes != null &&
-                (declaredBytes > stagingLimit || !mayInstall(dependencies, declaredBytes, staged)))) {
+        // One ceiling for every source, so a body that declares no length is held to the install's room as well.
+        val room = minOf(dependencies.usableSpace(staged), installRoom(dependencies, staged) ?: Long.MAX_VALUE)
+        val stagingLimit = uploadStagingLimit(room, dependencies.maxBytes)
+        if (stagingLimit == 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
             return refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
         }
         when (val written = writeBytes(staged, stagingLimit)) {
