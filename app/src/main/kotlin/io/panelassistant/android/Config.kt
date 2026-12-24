@@ -228,9 +228,7 @@ class Config private constructor(
     private fun defaultPanelId(): String {
         val resolver = requireNotNull(contentResolver) { "Android settings unavailable" }
         val name = Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)
-        // A meaningful, non-generic device name → use it; else model + a short id suffix.
-        return if (!name.isNullOrBlank() && !name.equals(Build.MODEL, ignoreCase = true)) slug(name)
-        else slug(Build.MODEL) + "_" + defaultPanelIdSuffix()
+        return generatedPanelId(name, Build.MODEL, defaultPanelIdSuffix())
     }
 
     /** The disambiguating suffix a generated panel id carries when the device name is generic. */
@@ -2181,8 +2179,6 @@ class Config private constructor(
         edit { putBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", on) }
     }
 
-    private fun slug(s: String): String = panelIdSlug(s).ifEmpty { "ha_paneld_panel" }
-
     companion object {
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
@@ -2281,3 +2277,14 @@ internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): S
  */
 internal fun panelIdSuffix(androidId: String, deviceUid: String): String =
     deviceUid.takeLast(4).ifBlank { androidId.takeLast(4).ifBlank { "panel" } }
+
+/**
+ * The id a panel gets when nobody chose one: a meaningful device name, else the model and [suffix]. It keeps
+ * within the length the registry accepts, or the panel's own backup would be refused on restore.
+ */
+internal fun generatedPanelId(deviceName: String?, model: String, suffix: String): String {
+    fun slug(raw: String, room: Int) = panelIdSlug(raw).take(room).trimEnd('_').ifEmpty { "ha_paneld_panel" }
+    return if (!deviceName.isNullOrBlank() && !deviceName.equals(model, ignoreCase = true)) {
+        slug(deviceName, SettingsRegistry.MAX_PANEL_ID_CHARS)
+    } else slug(model, SettingsRegistry.MAX_PANEL_ID_CHARS - suffix.length - 1) + "_" + suffix
+}
