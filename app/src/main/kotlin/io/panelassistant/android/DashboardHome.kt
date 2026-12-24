@@ -59,18 +59,31 @@ internal class DashboardHome(
     private var navigationEpoch = 0L
     private var provisionalEpoch: Long? = null
 
-    // Full dashboard route the app itself last sent the page to, then the one the page reported. Frontend-observed
-    // navigation away from it is the user moving, and outranks a pending cache correction.
-    private var aimedRoute: String? = null
+    /** A route the page is at or was sent to. A dashboard's root also stands for the view its frontend opens there by
+     *  itself, often seconds after connecting. It does that once: the next view is someone's choice. */
+    private class Place(val route: String) {
+        private var firstView: String? = null
 
-    /** A move to a corrected home, until the page reports reaching it or someone takes it elsewhere. Meanwhile the
-     *  page can still say it is somewhere it has [left]. Once the home changes again, [to] is no longer [wanted]. */
-    private class Move(val to: String, val left: MutableList<String>, val wanted: Boolean = true)
-    private var move: Move? = null
+        /** Whether a page at [observed] is here. That can be how the first view shows itself, so it is remembered. */
+        fun isAt(observed: String): Boolean {
+            if (listOfNotNull(route, firstView).any { HomeDashboardLaunchCache.sameDashboardRoute(observed, it) }) return true
+            if (firstView != null || !HomeDashboardLaunchCache.isViewOf(observed, route)) return false
+            firstView = observed
+            return true
+        }
+    }
 
-    /** The corrected home the page is on its way to. A reload repeats the page on screen, so one made meanwhile has
-     *  to open this instead or it brings the old home back. */
-    val movingTo: String? get() = move?.takeIf { it.wanted }?.to
+    // Where the page is, then each corrected home it was sent to since, in order: it can still say it is at any of
+    // them. Anywhere else is someone moving it, which outranks a pending correction.
+    private var places = emptyList<Place>()
+
+    /** The page was sent to a corrected home and has not got there, nor has anyone taken it elsewhere. */
+    private var onItsWay = false
+    private var moves = 0
+
+    /** The corrected home the page is on its way to, unless home is being asked for again. A reload repeats the page
+     *  on screen, so one made meanwhile has to open this instead or it brings the old home back. */
+    val movingTo: String? get() = lastPath?.takeIf { onItsWay && provisionalEpoch == null }
 
     // Idle return-to-home: after N minutes with no touch (configurable, 0 = off), navigate the frontend
     // back to the home dashboard via the bus — cheaper than a reload, bounds history growth from casual
@@ -109,7 +122,6 @@ internal class DashboardHome(
         checkingOwner = null
         resolution = null
         provisionalEpoch = null
-        move = move?.let { Move(it.to, it.left, wanted = false) }
         attempts.invalidate()
         if (resetRetry) retry.reset()
     }
@@ -279,12 +291,11 @@ internal class DashboardHome(
         provisionalEpoch = null
         when {
             shownPath == null || page.surface == null -> host.build(currentConfig, answer.path)
-            // A page still on its way when the home changed again is not on the one it was sent to, so it is moved
-            // even when that is the answer.
-            move?.wanted == false || HomeDashboardLaunchCache.refreshOutcome(shownPath, answer) ==
+            // A page still on its way is not on the home it was sent to, so it is moved even when that is the answer.
+            onItsWay || HomeDashboardLaunchCache.refreshOutcome(shownPath, answer) ==
                 HomeDashboardLaunchCache.RefreshOutcome.CORRECTED -> {
-                // A navigation chosen AFTER the provisional page (Home Assistant navigate, idle return,
-                // pull-to-refresh target, a relaunch load) outranks the correction: the resolved
+                // A navigation chosen AFTER the provisional page (Home Assistant navigate, a link, the
+                // person at the panel) outranks the correction: the resolved
                 // value is already stored for every later navigation, but the page the user is
                 // looking at is not yanked back.
                 if (navigationEpoch != askedAt) {
@@ -314,16 +325,21 @@ internal class DashboardHome(
      *  A refused login keeps its page: whoever asks for another try then opens the corrected home. */
     private fun moveTo(path: String) {
         if (page.surface == null || page.authLatched) return
-        val started = Move(path, left = (move?.let { it.left + it.to } ?: listOfNotNull(aimedRoute)).toMutableList())
-        move = started
+        if (!sameTarget(path, places.lastOrNull()?.route)) {
+            places = places + (places.find { sameTarget(path, it.route) } ?: Place(path))
+        }
+        onItsWay = true
+        val move = ++moves
         if (page.connected) {
             navigate(path)
             val generation = page.generation
             main.postDelayed(
                 {
                     if (!page.held || page.authLatched) return@postDelayed
-                    if (!page.current(generation, page.surface) || move !== started) return@postDelayed
-                    if (!HomeDashboardLaunchCache.correctionConverged(pathOf(page.surface?.getUrl()), path)) {
+                    if (!page.current(generation, page.surface) || move != moves || !onItsWay) return@postDelayed
+                    if (HomeDashboardLaunchCache.correctionConverged(pathOf(page.surface?.getUrl()), path)) {
+                        if (page.connected) endMove() // a page still loading only says where it is going
+                    } else if (movingTo != null) {
                         Log.w(TAG, "home dashboard correction unverified after bus navigate — loading the corrected target")
                         host.loadAfresh()
                     }
@@ -352,8 +368,8 @@ internal class DashboardHome(
         } else {
             navigationEpoch++
         }
-        if (!sameTarget(path, move?.to)) move = null
-        aimedRoute = path
+        if (!sameTarget(path, places.lastOrNull()?.route)) places = listOf(Place(path))
+        onItsWay = onItsWay && sameTarget(path, lastPath)
     }
 
     private fun sameTarget(path: String, other: String?) =
@@ -371,7 +387,8 @@ internal class DashboardHome(
 
     /** The page is about to go back in its history. */
     fun wentBack() {
-        takenElsewhere()
+        navigationEpoch++
+        endMove()
         idleReturnLatch.otherNavigation()
     }
 
@@ -379,55 +396,40 @@ internal class DashboardHome(
     fun pageHistory(url: String) {
         idleReturnLatch.pageAt(url)
         pageWentTo(url)
-        move?.let { if (HomeDashboardLaunchCache.correctionConverged(pathOf(url), it.to)) move = null }
+        val at = pathOf(url)?.let(::placeOf) ?: return
+        if (at < 0) return
+        // The bus takes the page through its places in order. A load cancels what the bus had yet to do, so there
+        // the page is at this place and nowhere after it.
+        places = if (page.connected) places.drop(at) else listOf(places[at])
+        if (places.size == 1 && sameTarget(places[0].route, lastPath)) onItsWay = false
     }
 
-    /** The page is at, or on its way to, [url]: anywhere the app did not send it is someone's choice. */
+    /** The page is at, or on its way to, [url]: anywhere the app did not send it is someone's choice. An address that
+     *  cannot be read is not: over-counting would cancel legitimate corrections. */
     fun pageWentTo(url: String) {
-        if (isForeign(url)) takenElsewhere()
+        val observed = pathOf(url) ?: return
+        if (places.isEmpty() || placeOf(observed) >= 0) return
+        // Once the frontend has connected, the page belongs to the user: ANY route change is their choice,
+        // including a view change inside the same dashboard (/alpha/view-1 -> /alpha/view-2), which a root-only
+        // comparison silently allowed a delayed correction to overrule. Before that the page is still OUR load
+        // settling, on a view or by a server redirect, so only a different dashboard root counts. Counting either
+        // would have every launch cancel its own correction.
+        val sameRoot = io.panelassistant.android.util.DashboardPath.let { it.firstSegment(observed) == it.firstSegment(places.last().route) }
+        if (!page.connected && sameRoot) return
+        navigationEpoch++
+        places = listOf(Place(observed))
+        onItsWay = false
     }
 
-    private fun takenElsewhere() {
-        navigationEpoch++
-        move = null
+    /** The page is taken to be where it was last sent. */
+    private fun endMove() {
+        places = places.takeLast(1)
+        onItsWay = false
     }
+
+    private fun placeOf(observed: String) = places.indexOfFirst { it.isAt(observed) }
 
     private fun pathOf(url: String?): String? = runCatching { android.net.Uri.parse(url).path }.getOrNull()
-
-    /** True when a frontend-observed location is somewhere the app did not send the page — i.e. genuine
-     *  user/SPA navigation. An unparseable location is deliberately NOT treated as foreign: over-counting
-     *  would cancel legitimate corrections. */
-    private fun isForeign(url: String): Boolean {
-        val observed = pathOf(url) ?: return false
-        val claimed = aimedRoute ?: return false
-        if (HomeDashboardLaunchCache.sameDashboardRoute(observed, claimed)) return false
-        // A page being left can still report where it is, or open its own first view, after the move was sent. Only
-        // that one view: the next is someone's choice.
-        move?.left?.let { left ->
-            val at = left.indexOfFirst {
-                HomeDashboardLaunchCache.sameDashboardRoute(observed, it) || HomeDashboardLaunchCache.isViewOf(observed, it)
-            }
-            if (at >= 0) {
-                left[at] = observed
-                return false
-            }
-        }
-        val opensFirstView = HomeDashboardLaunchCache.isViewOf(observed, claimed)
-        // Once the frontend has connected, the page belongs to the user: ANY route change is their
-        // choice, including a view change inside the same dashboard (/alpha/view-1 -> /alpha/view-2),
-        // which a root-only comparison silently allowed a delayed correction to overrule. The one
-        // exception is a dashboard's root, which the frontend leaves for its first view by itself, often
-        // seconds after connecting. Before the first connection the page is still OUR load settling — that
-        // first view, or a server redirect — so only a different dashboard root counts. Counting either
-        // would have every launch cancel its own correction.
-        val foreign = if (page.connected) {
-            !opensFirstView
-        } else {
-            io.panelassistant.android.util.DashboardPath.let { it.firstSegment(observed) != it.firstSegment(claimed) }
-        }
-        if (foreign || opensFirstView) aimedRoute = observed
-        return foreign
-    }
 
     /** Any touch, and the screen waking, restarts the idle clock. */
     fun touched() { lastTouchAt = SystemClock.elapsedRealtime() }
