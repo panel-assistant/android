@@ -459,6 +459,18 @@ class DashboardHomeAnswerTest {
         assertEquals(listOf("attic"), loads)
     }
 
+    @Test fun goingHomeBeforeTheSameHomeIsNamedAgainStillReachesIt() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the reload got there first, so the page never left
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("garden"), loads)
+    }
+
     @Test fun eachMoveGetsItsOwnTenSeconds() {
         homeChangesTo("/garden").answered("/garden")
         SystemClock.advanceSensorTest(7_000)
