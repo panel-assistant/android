@@ -37,7 +37,7 @@ internal data class PanelAssistantLightsResult(
         const val MODE_CHOSEN = "chosen"
         private val DIGEST = Regex("^[0-9a-f]{32}$")
         private val ENTITY = Regex("^light\\.[a-z0-9_]+$")
-        private const val MAX_LIGHTS = 1_024
+        const val MAX_LIGHTS = 1_024
         private const val MAX_TEXT = 256
 
         /**
