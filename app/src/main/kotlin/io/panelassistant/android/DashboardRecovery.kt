@@ -175,6 +175,58 @@ internal object WakeMediaRecoveryScript {
         """.trimIndent()
 }
 
+/**
+ * Tells the dashboard it is hidden, or shown again, whatever the engine says. Camera cards close their
+ * stream when the page hides, most from a timer up to a minute later; but a page the engine hides loses its
+ * timers, in GeckoView at once and in newer WebViews after a minute, while a WebRTC stream plays on. So the
+ * page is told first, and hidden and frozen once its cards have closed. Until it is told otherwise it does
+ * not hear the engine's own changes: a second "hidden" would start the cards' timers again.
+ *
+ * An MJPEG image has no such clean-up, so it is closed here. Home Assistant gives it a new address every five
+ * minutes, dark or not; while closed the image only remembers it, and opens the latest one on wake.
+ */
+internal object DarkPageScript {
+    private const val STATE = "__haPanelDark"
+
+    val HIDE =
+        """
+        (()=>{try{
+          if(window.$STATE)return;
+          const dark=window.$STATE={images:[],swallow:event=>{if(event.isTrusted)event.stopImmediatePropagation();}};
+          const visit=root=>{
+            root.querySelectorAll('img').forEach(image=>{
+              if(!/\/camera_proxy_stream\/|\bmjpe?g\b/i.test(image.src))return;
+              let address=image.src;
+              image.removeAttribute('src');
+              Object.defineProperty(image,'src',{configurable:true,get:()=>address,set:value=>{address=value;}});
+              dark.images.push(image);
+            });
+            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot)visit(element.shadowRoot);});
+          };
+          visit(document);
+          window.addEventListener('visibilitychange',dark.swallow,true);
+          Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+          Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});
+          document.dispatchEvent(new Event('visibilitychange',{bubbles:true}));
+        }catch(_){}})()
+        """.trimIndent()
+
+    /** Still hidden by the engine, the page hears it is shown from the engine itself a moment later. */
+    val SHOW =
+        """
+        (()=>{
+          const dark=window.$STATE;
+          if(!dark)return;
+          delete window.$STATE;
+          window.removeEventListener('visibilitychange',dark.swallow,true);
+          delete document.hidden;
+          delete document.visibilityState;
+          dark.images.forEach(image=>{const address=image.src;delete image.src;image.src=address;});
+          if(!document.hidden)document.dispatchEvent(new Event('visibilitychange',{bubbles:true}));
+        })()
+        """.trimIndent()
+}
+
 internal fun javascriptIntResult(result: String?): Int? =
     result?.trim()?.removeSurrounding("\"")?.toIntOrNull()
 

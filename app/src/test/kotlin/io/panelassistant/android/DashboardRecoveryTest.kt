@@ -428,6 +428,84 @@ class DashboardRecoveryTest {
         assertEquals(output, 0, code)
     }
 
+    /**
+     * What a camera card hears over a dark spell: hidden once, whenever the engine really hides the page, then
+     * shown once. And what its MJPEG images do, which stream for as long as they have an address.
+     */
+    @Test fun `the page hears one hide and one show and its camera images close between them`() {
+        Node.assumeAvailable()
+        val harness =
+            """
+            global.window=globalThis;
+            const heard=[],opened=[],engine={hidden:false},engineEvent={};
+            let first=[]; // the window's capturing listeners, which run before any of the page's on the document
+            window.addEventListener=(type,listener,capture)=>{if(type!=='visibilitychange'||!capture)throw Error(type);first.push(listener);};
+            window.removeEventListener=(type,listener)=>{first=first.filter(other=>other!==listener);};
+            class Document{
+              get hidden(){return engine.hidden;}
+              get visibilityState(){return engine.hidden?'hidden':'visible';}
+              dispatchEvent(event){
+                let stopped=false;
+                first.forEach(listener=>listener({isTrusted:event===engineEvent,stopImmediatePropagation(){stopped=true;}}));
+                if(!stopped)heard.push(document.visibilityState);
+              }
+            }
+            const engineHides=hidden=>{engine.hidden=hidden;document.dispatchEvent(engineEvent);};
+            class Image{
+              constructor(src){this.src=src;}
+              get src(){return this.address;}
+              set src(value){this.address=value;opened.push(value);}
+              removeAttribute(name){if(name!=='src')throw Error(name);this.address='';}
+            }
+            const page=(images=[],elements=[])=>selector=>selector==='img'?images:elements;
+            const hide=()=>{${'$'}HIDE;};
+            const show=()=>{${'$'}SHOW;};
+            const expect=(list,want,label)=>{const got=JSON.stringify(list.splice(0));if(got!==JSON.stringify(want))throw Error(label+': '+got);};
+            const stream='http://ha:8123/api/camera_proxy_stream/camera.door?token=';
+            const camera=new Image(stream+1);
+            const relay=new Image('http://ha:1984/api/stream.mjpeg?src=yard');
+            const still=new Image('http://ha:8123/api/camera_proxy/camera.door?token=1');
+            global.document=new Document();
+            document.querySelectorAll=page([relay,still],[{shadowRoot:{querySelectorAll:page([],[{shadowRoot:{querySelectorAll:page([camera])}}])}}]);
+            opened.length=0;
+
+            show();
+            expect(heard,[],'a wake with nothing hidden');
+            hide();
+            expect(heard,['hidden'],'told it is hidden while the engine still shows it');
+            hide();
+            engineHides(true);
+            expect(heard,[],'the engine hiding it later, and a second screen-off');
+            if(camera.address!==''||relay.address!=='')throw Error('a camera stream stayed open');
+            if(!still.address)throw Error('a still picture was closed');
+            camera.src=stream+2;
+            camera.src=stream+3;
+            expect(opened,[],'new addresses in the dark');
+            if(camera.src!==stream+3)throw Error('the page does not read back what it set: '+camera.src);
+
+            show();
+            expect(heard,[],'the engine has not shown it yet');
+            engineHides(false);
+            expect(heard,['visible'],'the engine shows it');
+            expect(opened,['http://ha:1984/api/stream.mjpeg?src=yard',stream+3],'images on wake');
+
+            hide();
+            engineHides(true);
+            engineHides(false);
+            expect(heard,['hidden'],'the engine shows it before the page is told');
+            show();
+            expect(heard,['visible'],'then it is told');
+            opened.length=0;
+            camera.src=stream+4;
+            expect(opened,[stream+4],'the page owns its image again');
+            engineHides(true);
+            expect(heard,['hidden'],'and hears the engine again');
+            """.trimIndent()
+                .replace("${'$'}HIDE", DarkPageScript.HIDE).replace("${'$'}SHOW", DarkPageScript.SHOW)
+        val (code, output) = Node.run(stdin = harness)
+        assertEquals(output, 0, code)
+    }
+
     @Test fun `dashboard navigation stays on the configured authority`() {
         assertTrue(dashboardNavigationAllowed("https://ha.example", "https://HA.EXAMPLE/lovelace/0"))
         assertTrue(dashboardNavigationAllowed("http://ha.example", "https://ha.example/lovelace/0"))

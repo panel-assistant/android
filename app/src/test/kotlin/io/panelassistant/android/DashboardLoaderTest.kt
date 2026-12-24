@@ -111,8 +111,8 @@ class DashboardLoaderTest {
         rig.loader.loadFirst(page, rig.config, "lovelace")
 
         assertEquals(listOf("loadData"), page.calls)
-        SystemClock.advanceSensorTest(60_000)
-        assertEquals(listOf("loadData", "onPause", "pauseTimers"), page.calls)
+        SystemClock.advanceSensorTest(30_000 + DashboardRendererPacer.CARD_CLOSE_MS)
+        assertEquals(listOf("loadData", "evaluateJavascript", "onPause", "pauseTimers"), page.calls)
     }
 
     @Test fun aFirstLoadAnswersTheReloadsAskedForBeforeIt() {
