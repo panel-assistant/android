@@ -942,6 +942,31 @@ browserTest('Install Restore confirms show preflight refusals after a fresh prev
   }
 });
 
+browserTest('Install says when a downloaded backup is incomplete, and names what a refused backup is missing', async (t) => {
+  let incomplete = true;
+  const { page } = await rig(t, {
+    html: '<input id="bk-pw" value="secret"><button id="backup" onclick="doBackup(this)"></button><input id="rs-pw"><input id="rs-file" type="file" onchange="restorePick(this)"><div id="rs-preview"></div><div id="bk-msg"></div>',
+    route(request, response, url) {
+      const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); return true; };
+      if (url.pathname === '/api/v1/install/status') return send(200, { running: false, presentation: { code: incomplete ? 'backup-ready-state-unavailable' : 'backup-ready', params: {} } });
+      if (url.pathname === '/api/v1/restore') { request.resume(); return send(422, { ok: false, error: 'raw', errors: ['panel_id: expected text'], presentation: { code: 'restore-config-invalid', params: {} } }); }
+      if (url.pathname !== '/api/v1/backup') return false;
+      response.writeHead(200, { 'content-type': 'application/octet-stream' }); response.end('sealed'); return true;
+    },
+  });
+  await page.click('#backup');
+  await page.waitForFunction(() => /LOC:backup-ready-state-unavailable:/.test(document.getElementById('bk-msg').textContent));
+  assert.match(await page.locator('#bk-msg').textContent(), /^Backup downloaded/);
+  incomplete = false;
+  const status = page.waitForResponse(/install\/status/);
+  await page.click('#backup');
+  await status;
+  assert.match(await page.locator('#bk-msg').textContent(), /keep the passphrase\.$/);
+  await page.locator('#rs-file').setInputFiles({ name: 'panel.hpb', mimeType: 'application/octet-stream', buffer: Buffer.from('backup') });
+  await page.waitForFunction(() => /LOC:restore-config-invalid:/.test(document.getElementById('rs-preview').textContent));
+  assert.equal(await page.locator('#rs-preview [lang="en"]').textContent(), 'panel_id: expected text');
+});
+
 browserTest('Install power-safety alerts localize repair and acknowledgement states', async (t) => {
   const source = await readFile(powerAsset, 'utf8');
   const strings = {

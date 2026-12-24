@@ -352,18 +352,17 @@ object HealthAudit {
             walBytes?.let { put("wal_bytes", it.toString()) }
         }
         val limits = StorageHealthThresholds.DEFAULT
-        // Pressure holds until every measure is back inside its clear limit; with free space and percent used
-        // there already (or not measurable), only the database's own log is left.
-        fun databaseLogOnly(freeClear: Long, usedClear: Double) =
-            (usableBytes == null || usableBytes >= freeClear) && (usedPercent == null || usedPercent <= usedClear)
+        // Pressure holds until every measure is back inside its clear limit: here only the database's own log is not.
+        fun databaseLogOnly(freeClear: Long, usedClear: Double, walClear: Long) =
+            walBytes != null && walBytes > walClear && (usableBytes == null || usableBytes >= freeClear) && (usedPercent == null || usedPercent <= usedClear)
         return when (severity) {
             StorageHealthSeverity.WARNING -> InstallPresentation.create(
-                if (databaseLogOnly(limits.warningFreeBytesClear, limits.warningUsedPercentClear)) "status-storage-database-large"
+                if (databaseLogOnly(limits.warningFreeBytesClear, limits.warningUsedPercentClear, limits.warningWalBytesClear)) "status-storage-database-large"
                 else "status-storage-warning",
                 metrics,
             )
             StorageHealthSeverity.CRITICAL -> InstallPresentation.create(
-                if (databaseLogOnly(limits.criticalFreeBytesClear, limits.criticalUsedPercentClear)) "status-storage-database-large"
+                if (databaseLogOnly(limits.criticalFreeBytesClear, limits.criticalUsedPercentClear, limits.criticalWalBytesClear)) "status-storage-database-large"
                 else "status-storage-critical",
                 metrics,
             )

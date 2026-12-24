@@ -30,7 +30,7 @@ class InstallI18nProjectionTest {
             assertEquals("real catalogue text for $key", translation, strings.getString(key))
             assertEquals("real catalogue provenance for $key", "de", languages.getString(key))
         }
-        assertEquals("de", languages.getString("runtime.ha_time.title"))
+        assertEquals("de", languages.getString("runtime.mdns.attempts.one"))
     }
 
     @Test fun `Install projection preserves raw compatibility tokens for non-localized records`() {

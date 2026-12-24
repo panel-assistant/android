@@ -302,8 +302,8 @@ class PaneldServerBackupRestoreRoutesTest {
                 assertEquals(listOf("network_adb", "silence_boot_chime"), (0 until body.getJSONArray("config_skipped").length()).map {
                     body.getJSONArray("config_skipped").getString(it)
                 })
-                assertTrue(body.getJSONArray("config_warnings").toString().contains("network_adb"))
-                assertTrue(body.getJSONArray("config_warnings").toString().contains("silence_boot_chime"))
+                assertTrue(body.getJSONArray("config_warnings").toString().contains("Network ADB:"))
+                assertEquals(2, body.getJSONArray("config_warnings").length())
                 assertEquals("contract-panel", fixture.config.panelId)
                 assertTrue(fixture.config.haArea.isEmpty())
                 assertEquals(false, InstallProgress.running)
