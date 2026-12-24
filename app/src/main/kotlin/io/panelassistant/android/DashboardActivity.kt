@@ -1129,10 +1129,12 @@ class DashboardActivity private constructor(
     }
 
     /** This dashboard's own gesture primitives, run on the main thread whichever thread asks. */
-    private val gesturePage = object : PanelGestureDispatcher.Page {
+    private val gesturePage = createGesturePage()
+    private fun createGesturePage(): PanelGestureDispatcher.Page = object : PanelGestureDispatcher.Page {
         override fun back() { main.post { if (!page.destroyed) goBackInHistory() } }
         override fun defaultDashboard() { main.post { gestureNavigate(home.path(activityConfig)) } }
-        override fun reload() { main.post { if (!page.destroyed) pacer.reload("gesture") } }
+        // A wave can ask while the on-panel sign-in is up: a reload would clear a half-typed password.
+        override fun reload() { main.post { if (!page.destroyed && !page.signInShown) pacer.reload("gesture") } }
         override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
         override fun settings() {
             main.post {
