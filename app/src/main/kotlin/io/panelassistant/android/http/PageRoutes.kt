@@ -224,7 +224,7 @@ internal fun Route.entitiesPageRoute(
 ) = ops {
     if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@ops
     served("/entities", name = "page.entities") {
-        if (localEditsBlocked()) return@served call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
+        val managed = localEditsBlocked()
         val strings = requestStrings(call)
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
@@ -238,8 +238,9 @@ internal fun Route.entitiesPageRoute(
                 .distinct().sorted().joinToString(", "),
         )
         call.respondText(
-            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled()), strings, call.embedMode()),
+            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled(), managed), strings, call.embedMode()),
             ContentType.Text.Html,
+            if (managed) HttpStatusCode.Gone else HttpStatusCode.OK,
         )
     }
 }

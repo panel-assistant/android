@@ -71,7 +71,7 @@ await ids['entity-sync'].fire('click');
 await settle();
 const result = () => ids['entity-action-result'].textContent;
 assert.ok(result().includes(failureMessage), 'accepted scan dropped its status-read diagnostic');
-assert.ok(result().startsWith('Scan is still running'), 'an unobserved scan was reported finished: ' + result());
+assert.ok(result().startsWith('The panel has not reported how this scan ended'), 'an unobserved scan was reported finished: ' + result());
 assert.deepEqual(posts, ['api/v1/dashboard/entities/sync']);
 
 // A failure shown before the scan is not this scan's outcome: the panel still reports the earlier error and
@@ -79,20 +79,26 @@ assert.deepEqual(posts, ['api/v1/dashboard/entities/sync']);
 status = {...status, state:'degraded', error:'previous scan failure'};
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan is still running') && result().includes(failureMessage), 'an earlier failure was reported as this scan\'s: ' + result());
+assert.ok(result().startsWith('The panel has not reported how this scan ended') && result().includes(failureMessage), 'an earlier failure was reported as this scan\'s: ' + result());
 assert.ok(!result().includes('previous scan failure'), 'an earlier failure was reported as this scan\'s: ' + result());
 
 // A scan the panel reports running and then failing with the same error as before did fail again.
 onScan = () => { const running = {...status, sync_running:true}; return response(running, 202); };
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan finished with an error') && result().includes('previous scan failure'), 'a repeated failure was not reported: ' + result());
+assert.ok(result().startsWith('The scan did not finish') && result().includes('previous scan failure'), 'a repeated failure was not reported: ' + result());
 
 // The same when the start's answer could not carry the status: the scan is seen running on the panel first.
 onScan = () => { runningReads = 1; return response(failureBody, 202); };
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan finished with an error') && result().includes('previous scan failure'), 'a failure after the scan was seen running was not reported: ' + result());
+assert.ok(result().startsWith('The scan did not finish') && result().includes('previous scan failure'), 'a failure after the scan was seen running was not reported: ' + result());
+
+// A failure keeps its cause even while safety checks are waiting, which the panel reports as 'blocked'.
+status = {...status, state:'blocked', automatic_activation_blocked:true, blocking_issue_count:1, error:'Home Assistant credential rejected', problem:'authentication'};
+await ids['entity-sync'].fire('click');
+await settle();
+assert.ok(result().startsWith("Home Assistant did not accept this panel's sign-in"), 'a rejected sign-in was not named: ' + result());
 window.PaneldTransport.close();
 console.log('entity accepted scan failure cases passed');
 process.exit(0);

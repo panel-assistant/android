@@ -93,7 +93,7 @@ export default {
     <div id="entity-action-result" class="entity-action-result muted" role="status" aria-live="polite"></div>
     <fieldset class="entity-policy"><legend>${s.t('entities.policy.legend')}</legend>
       <label><input type="checkbox" id="entity-auto-static"> ${s.t('entities.policy.static')}</label>
-      <label><input type="checkbox" id="entity-auto-runtime"> ${owned(s, 'entities.policy.runtime', ['hass.states'])}</label>
+      <label><input type="checkbox" id="entity-auto-runtime"> ${s.t('entities.policy.runtime')}</label>
       <p class="muted">${s.t('entities.policy.note')}</p>
     </fieldset>
   </div>

@@ -380,7 +380,7 @@ object DashboardConfigurationLint {
                 if (rule.requiresRegistry && !registryMetadataComplete) {
                     findings += Finding(
                         IssueType.UNBOUNDED_SELECTOR, view, source, effectiveSignature,
-                        "Entity selector requires incomplete registry metadata", null, SELECTOR_ENTITY_LIMIT,
+                        "The panel could not confirm which entities match this rule's area, floor or label", null, SELECTOR_ENTITY_LIMIT,
                         presentationCode = PresentationCode.SELECTOR_REGISTRY_INCOMPLETE,
                     )
                     continue
@@ -402,7 +402,7 @@ object DashboardConfigurationLint {
                 findings += Finding(
                     IssueType.UNBOUNDED_SELECTOR, view, source,
                     if (area == null) "area-card-missing-area" else "area-card-incomplete-registry",
-                    if (area == null) "Area card has no static area ID" else "Area card registry metadata is incomplete",
+                    if (area == null) "Area card has no static area ID" else "The panel could not confirm which entities belong to this card's area",
                     null, SELECTOR_ENTITY_LIMIT,
                     presentationCode = if (area == null) {
                         PresentationCode.AREA_MISSING_ID
@@ -449,7 +449,7 @@ object DashboardConfigurationLint {
                 if (!registryMetadataComplete) {
                     findings += Finding(
                         IssueType.UNBOUNDED_SELECTOR, view, source, "map-card-incomplete-registry",
-                        "Map person locations require complete zone registry metadata",
+                        "The panel could not confirm the full list of zones for the people on this map",
                         null, SELECTOR_ENTITY_LIMIT,
                         presentationCode = PresentationCode.MAP_ZONE_REGISTRY_INCOMPLETE,
                     )
@@ -728,6 +728,33 @@ object DashboardConfigurationLint {
         return RegistryRequirements(entities, areas, devices, floors, labels)
     }
 
+    private fun codeReason(code: PresentationCode?): String? = when (code) {
+        PresentationCode.SELECTOR_REGISTRY_INCOMPLETE,
+        PresentationCode.AREA_REGISTRY_INCOMPLETE,
+        PresentationCode.MAP_ZONE_REGISTRY_INCOMPLETE ->
+            "The details the panel read from Home Assistant were missing or incomplete. Entities this card needs may be missing until a scan can read them all."
+        else -> null
+    }
+
+    /** The next step where the check's type alone would name an edit this card does not have. */
+    private fun codeRecommendation(code: PresentationCode?): String? = when (code) {
+        PresentationCode.SELECTOR_REGISTRY_INCOMPLETE,
+        PresentationCode.AREA_REGISTRY_INCOMPLETE,
+        PresentationCode.MAP_ZONE_REGISTRY_INCOMPLETE ->
+            "Select Scan dashboard now to try again. If this check stays, allow it and pin any entity a card is missing."
+        PresentationCode.AUTO_ENTITIES_SEED_ROW_DYNAMIC,
+        PresentationCode.AUTO_ENTITIES_TYPED_ROW_DYNAMIC,
+        PresentationCode.AUTO_ENTITIES_OPTIONS_DYNAMIC,
+        PresentationCode.AUTO_ENTITIES_OPTIONS_JAVASCRIPT ->
+            "Remove templates, JavaScript and custom row types from the rows this card adds. Otherwise, allow this check and pin the entities the card shows."
+        PresentationCode.AREA_MISSING_ID -> "Choose a fixed area in the Area card's settings."
+        PresentationCode.MAP_DYNAMIC_ENUMERATION ->
+            "List the entities the map should show, and remove show_all and geo_location_sources from the card."
+        PresentationCode.DASHBOARD_STRATEGY, PresentationCode.AREA_BROAD, PresentationCode.MAP_ZONES_BROAD ->
+            "If you allow this check, pin the entities behind any card that is missing or incomplete on this panel."
+        else -> null
+    }
+
     private fun group(findings: FindingAccumulator, boundedSourceLocations: Collection<String>): List<Issue> =
         findings.retainedGroups().map { grouped ->
             val first = grouped.first
@@ -743,13 +770,13 @@ object DashboardConfigurationLint {
                 ruleSummary = first.summary,
                 candidateCount = first.candidateCount,
                 limit = first.limit,
-                reason = first.reason ?: when (first.type) {
+                reason = first.reason ?: codeReason(first.presentationCode) ?: when (first.type) {
                     IssueType.UNBOUNDED_SELECTOR ->
-                        "The selector has no structural bound that can be converted into a safe subscription set."
+                        "The panel cannot tell from the dashboard configuration which entities will be needed here."
                     IssueType.BROAD_SELECTOR ->
                         "The structural candidate set exceeds the per-selector subscription safety limit. Dynamic filters, sorting, and display limits cannot safely reduce it."
                     IssueType.SELECTOR_BUDGET ->
-                        "The combined bounded selectors exceed the dashboard subscription safety limit."
+                        "Together, the rules and cards on this dashboard match more entities than the panel accepts for one dashboard."
                     IssueType.DIAGNOSTIC_LIMIT ->
                         "The bounded diagnostics surface cannot represent every blocking check."
                     IssueType.LIMITED_SUPPORT ->
@@ -759,9 +786,9 @@ object DashboardConfigurationLint {
                     IssueType.RUNTIME_COVERAGE ->
                         "Runtime entity discovery may remain incomplete until every relevant dashboard path has been exercised."
                 },
-                recommendation = first.recommendation ?: when (first.type) {
+                recommendation = first.recommendation ?: codeRecommendation(first.presentationCode) ?: when (first.type) {
                     IssueType.UNBOUNDED_SELECTOR ->
-                        "Add an explicit entity ID, entity pattern, domain, area, floor, or label constraint."
+                        "In the card's include rule, name an entity ID, entity pattern, domain, area, floor or label."
                     IssueType.BROAD_SELECTOR ->
                         "Narrow the selector with an area, floor, label, entity pattern, or explicit entity list."
                     IssueType.SELECTOR_BUDGET ->
@@ -1185,7 +1212,7 @@ object DashboardConfigurationLint {
             "absence here is correct and they need nothing."
 
     private const val TEMPLATE_SELECTOR_RECOMMENDATION =
-        "Bound the filter structurally, or pin only the entities the template returns."
+        "Replace the template with rules by entity, domain, area or label. Otherwise, allow this check and pin only the entities the template returns."
 
     private const val MAX_PATTERN_LENGTH = 160
     private const val MAX_SUMMARY_LENGTH = 240

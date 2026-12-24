@@ -62,19 +62,19 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resol
 await settle();
 
 const listText = message.textContent;
-assert.match(listText, /Entity list unavailable/, 'failed list read did not say the list is unavailable: ' + listText);
+assert.match(listText, /This list could not be loaded/, 'failed list read did not say the list is unavailable: ' + listText);
 assert.ok(listText.includes(failureMessage), 'failed list read did not show the server message: ' + listText);
 
 // The status line on a freshly opened page already names the failure, before anyone presses Scan.
 const loadedStatus = ids['entity-status'].textContent;
-assert.match(loadedStatus, /Status unavailable/, 'status at load did not say it is unavailable: ' + loadedStatus);
+assert.match(loadedStatus, /entity status could not be read/, 'status at load did not say it is unavailable: ' + loadedStatus);
 assert.ok(loadedStatus.includes(failureMessage), 'status at load did not show the server message: ' + loadedStatus);
 // A scan first reads the status; that read fails, so the scan does not start and the status line says why.
 await ids['entity-sync'].fire('click');
 await settle();
 assert.deepEqual(posts, [], 'a scan was sent without a readable status');
 const statusText = ids['entity-status'].textContent;
-assert.match(statusText, /Status unavailable/, 'failed status read did not say the status is unavailable: ' + statusText);
+assert.match(statusText, /entity status could not be read/, 'failed status read did not say the status is unavailable: ' + statusText);
 assert.ok(statusText.includes(failureMessage), 'failed status read did not show the server message: ' + statusText);
 
 // With the status readable again, the scan request itself fails.
@@ -83,7 +83,7 @@ await ids['entity-sync'].fire('click');
 await settle();
 assert.deepEqual(posts, ['api/v1/dashboard/entities/sync'], 'the scan request was not sent');
 const scanText = ids['entity-action-result'].textContent;
-assert.match(scanText, /Scan failed to start/, 'failed scan did not say it failed to start: ' + scanText);
+assert.match(scanText, /could not start the scan/, 'failed scan did not say it failed to start: ' + scanText);
 assert.ok(scanText.includes(failureMessage), 'failed scan did not show the server message: ' + scanText);
 assert.ok(!scanText.includes('null'), 'failed scan showed "null": ' + scanText);
 assert.ok(!scanText.includes('{"error"'), 'failed scan showed the raw JSON body: ' + scanText);

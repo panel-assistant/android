@@ -5,6 +5,7 @@ import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
 import io.panelassistant.android.util.isLoopbackPeer
+import io.panelassistant.android.BuildConfig
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -77,9 +78,13 @@ internal fun Application.paneldRoot(
         }
         // Past the guards, a retired path, or the entity editor while the server manages it, is gone.
         if (gone) {
-            goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
-            call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
-            return@intercept finish()
+            val path = StubEndpoints.normalize(call.request.path())
+            goneCounts.count(call.request.httpMethod, path)
+            // The entity page itself says who manages the entities now, with the same 410.
+            if (path != "/entities" || call.request.httpMethod != HttpMethod.Get || BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
+                return@intercept finish()
+            }
         }
         val peer = directPeer(call)
         val origin = CommandOrigin.peer(peer)
