@@ -98,6 +98,7 @@ internal class HaOAuthRuntime(
         transient = strings.get("oauth.callback.transient"),
         stale = strings.get("oauth.callback.stale"),
         commitFailed = strings.get("oauth.callback.commit_failed"),
+        busy = strings.get("oauth.callback.busy"),
         configured = strings.get("oauth.callback.configured"),
         reloadMayBeNeeded = strings.get("oauth.callback.reload_may_be_needed"),
         ambientWarning = strings.get("oauth.callback.ambient_warning"),
@@ -142,8 +143,9 @@ internal class HaOAuthRuntime(
         when (result.getOrThrow()) {
             ApplyAcceptedResult.Stale,
             is ApplyAcceptedResult.HaCertificateRefused -> return HaOAuthCompletion.Stale
-            ApplyAcceptedResult.CommitFailed,
-            is ApplyAcceptedResult.CompatibilityRefused -> return HaOAuthCompletion.CommitFailed
+            ApplyAcceptedResult.CommitFailed -> return HaOAuthCompletion.CommitFailed
+            // A sign-in sends only the ha_* keys, so the one refusal left is another change holding the panel.
+            is ApplyAcceptedResult.CompatibilityRefused -> return HaOAuthCompletion.Busy
             is ApplyAcceptedResult.Applied -> Unit
         }
         val ambientWarning = runCatching {
