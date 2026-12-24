@@ -676,7 +676,7 @@ browserTest('Top processes explains when resident RAM is unavailable from an old
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   await page.locator('.top-process-mode[data-mode="ram"]').click();
 
-  await assert.doesNotReject(page.locator('#topproc').getByText('RAM data unavailable').waitFor());
+  await assert.doesNotReject(page.locator('#topproc').getByText('Memory use by process is not available').waitFor());
   assert.equal(await page.locator('#topproc tr').count(), 2);
 });
 

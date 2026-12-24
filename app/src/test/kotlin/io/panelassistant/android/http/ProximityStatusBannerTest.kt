@@ -24,6 +24,10 @@ class ProximityStatusBannerTest {
         assertEquals("configure.proximity.setup.required", title("calibration_required"))
     }
 
+    @Test fun learningFromTouchesIsNotReportedAsAFailure() {
+        assertEquals("configure.proximity.setup.learning", title("learning"))
+    }
+
     @Test fun completedPresenceOnlySetupDoesNotClaimWaveLearning() {
         assertEquals("dashboard.banner.proximity_learning.title", title("ready"))
     }

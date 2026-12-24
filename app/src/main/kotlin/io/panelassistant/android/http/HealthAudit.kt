@@ -26,6 +26,8 @@ object HealthAudit {
         val detail: String = "",
         /** Present only for [Kind.UPDATE] findings — the available component update. */
         val update: UpdateChecker.UpdateInfo? = null,
+        /** NO_RENDERER: the built-in dashboard is in use and only lacks a Home Assistant address. */
+        val addressMissing: Boolean = false,
     )
 
     /**
@@ -46,11 +48,12 @@ object HealthAudit {
         updates: List<UpdateChecker.UpdateInfo>,
         schemaRolledBack: Boolean = false,
         schemaRollbackDetail: String = "",
+        addressMissing: Boolean = false,
     ): List<Finding> = buildList {
         // A downgrade that reset config to defaults is the most severe finding — render it first.
         if (schemaRolledBack) add(Finding(Kind.SCHEMA_ROLLED_BACK, detail = schemaRollbackDetail))
         if (webViewTooOld) add(Finding(Kind.WEBVIEW_OLD, detail = webViewDisplay))
-        if (homeAssistantConfigured && !hasRenderer) add(Finding(Kind.NO_RENDERER))
+        if (homeAssistantConfigured && !hasRenderer) add(Finding(Kind.NO_RENDERER, addressMissing = addressMissing))
         updates.forEach { add(Finding(Kind.UPDATE, update = it)) }
     }
 

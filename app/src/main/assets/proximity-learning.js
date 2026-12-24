@@ -134,6 +134,7 @@
       })]) : sent);
       var result = reply.result;
       if (reply.outcome !== "applied") {
+        if (result && result.error === "proximity_source_required") throw Object.assign(new Error(label("no_source", "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel.")), { sentence: true });
         // A refused action answers with the proximity status itself, whose message is ordinary status text.
         var error = new Error(typeof result === "string" ? result.trim() : (result && result.error) || "");
         error.refused = reply.outcome === "refused" && !!(result && result.phase);
@@ -173,6 +174,8 @@
       if (error.refused) {
         // A refused Cancel had nothing left to cancel; the card shows how that setup ended.
         result.textContent = action === "start" ? label("start_refused", "Setup did not start. If setup is already open on the panel, finish or cancel it there. Otherwise check that the panel's screen turns on, then try again.") : action === "reset" ? label("reset_refused", "The profile defaults were not restored, and the current calibration is still in use. If setup is running on the panel, let it finish, then try again.") : "";
+      } else if (error.sentence) {
+        result.textContent = error.message;
       } else {
         result.textContent = label("unconfirmed", "The panel did not confirm this action, so it may not have taken effect. Check the status on this card, then try again if needed.");
         if (error.message) {

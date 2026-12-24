@@ -226,7 +226,6 @@ class HtmlUiCatalogueContractTest {
             "shell.runtime.duration_minutes",
             "shell.runtime.ha_network_evidence_no_probes",
             "shell.runtime.ha_network_evidence_no_answer",
-            "shell.runtime.ha_network_evidence_no_reply_no_misses",
             "shell.runtime.ha_network_evidence_no_reply_missed",
             "shell.runtime.ha_network_evidence_p95_no_misses",
             "shell.runtime.ha_network_evidence_p95_missed",

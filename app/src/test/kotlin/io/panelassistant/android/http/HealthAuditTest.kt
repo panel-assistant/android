@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.util.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -68,4 +69,15 @@ class HealthAuditTest {
         )
     }
 
+
+    @Test fun aMissingAddressIsNotReportedAsAMissingDashboardApp() {
+        val strings = CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("en")
+        fun notice(addressMissing: Boolean) = noRendererNotice(
+            HealthAudit.evaluate(false, "", hasRenderer = false, homeAssistantConfigured = true, updates = emptyList(), addressMissing = addressMissing).single(),
+            strings,
+        )
+        assertTrue(notice(true).contains(strings.get("dashboard.banner.no_address.title")))
+        assertTrue(notice(true).contains("configure#cfg-ha_url"))
+        assertTrue(notice(false).contains(strings.get("dashboard.banner.no_renderer.title")))
+    }
 }
