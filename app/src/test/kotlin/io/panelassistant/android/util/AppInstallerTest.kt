@@ -524,6 +524,19 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
         )
     }
 
+    @Test fun aFullDiskThatStopsStateBeingSavedIsReportedAsNoSpaceRatherThanAsStillSaving() {
+        val full = AppInstaller.stateNotSaved("apk", io.panelassistant.android.storage.StorageDatabaseFailureKind.STORAGE_FULL)
+        // Panel Assistant matches this wording up to the bracket as a definite failure.
+        assertEquals("install failed: insufficient storage (no free space)", full.message)
+        assertEquals(mapOf("component" to "apk", "install_reason" to "no_space"), full.presentation?.params)
+
+        for (other in listOf(null, io.panelassistant.android.storage.StorageDatabaseFailureKind.BUSY)) {
+            val waiting = AppInstaller.stateNotSaved("apk", other)
+            assertEquals("install deferred: application state is still being saved", waiting.message)
+            assertEquals("install-deferred-saving-state", waiting.presentation?.code)
+        }
+    }
+
     @Test fun mutablePackageManagerFailuresAndSuccessInDiagnosticTextAreRetryable() {
         val failures = listOf(
             "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]",

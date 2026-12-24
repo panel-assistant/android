@@ -14,6 +14,8 @@ import io.panelassistant.android.dashboard.DatabaseOwnerState
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.persistence.AppState
+import io.panelassistant.android.storage.StorageDatabaseFailureKind
+import io.panelassistant.android.storage.StorageHealthRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -507,11 +509,7 @@ object AppInstaller {
             } else null,
             onDeferred = {
                 deleteInput()
-                retryable(
-                    "install deferred: application state is still being saved",
-                    "install-deferred-saving-state",
-                    component,
-                )
+                stateNotSaved(component, StorageHealthRuntime.snapshot().databaseFailureKind)
             },
             beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
         ) { submission ->
@@ -581,6 +579,18 @@ object AppInstaller {
 
     private fun retryable(message: String, code: String, component: String) =
         InstallOutcome.Retryable(message, presentation(code, component))
+
+    /** Why the app's state could not be saved for its own replacement: waiting never clears a full disk. */
+    internal fun stateNotSaved(component: String, databaseFailure: StorageDatabaseFailureKind?): InstallOutcome.Failure =
+        if (databaseFailure == StorageDatabaseFailureKind.STORAGE_FULL) {
+            InstallOutcome.Retryable("install failed: insufficient storage (no free space)", noSpace(component))
+        } else {
+            retryable(
+                "install deferred: application state is still being saved", "install-deferred-saving-state", component,
+            )
+        }
+
+    private fun noSpace(component: String) = HelperInstallTransaction.FailureReason.NO_SPACE.presentation(component)
 
     private fun rejected(message: String, component: String) =
         InstallOutcome.Rejected(message, presentation("install-durable-rejection", component))
