@@ -589,19 +589,6 @@ class EntityCatalogStore internal constructor(
         arrayOf(instance, path),
     ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
 
-    /** All explicit decisions, including dashboards not currently selected, within the archive budget. */
-    internal fun exportIgnoredDashboardIssues(): List<DashboardIgnoredIssue> = readableDatabase.rawQuery(
-        "SELECT instance,path,fingerprint,ignored_at FROM dashboard_ignored_issue " +
-            "ORDER BY instance,path,fingerprint LIMIT ${DashboardIssueBackup.MAX_ROWS + 1}",
-        emptyArray(),
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(
-                DashboardIgnoredIssue(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)),
-            )
-        }.also(DashboardIssueBackup::validate)
-    }
-
     /** Recreate only the FK parent on a cleared catalog; normal scanning still owns all derived data. */
     internal fun restoreIgnoredDashboardIssues(rows: List<DashboardIgnoredIssue>): Int {
         DashboardIssueBackup.validate(rows)
@@ -1409,4 +1396,17 @@ internal fun planRouteKeyCollapse(
         present -= instance to path
     }
     return plan
+}
+
+/** All explicit decisions, including dashboards not currently selected, within the archive budget. */
+internal fun readIgnoredDashboardIssues(db: SQLiteDatabase): List<DashboardIgnoredIssue> = db.rawQuery(
+    "SELECT instance,path,fingerprint,ignored_at FROM dashboard_ignored_issue " +
+        "ORDER BY instance,path,fingerprint LIMIT ${DashboardIssueBackup.MAX_ROWS + 1}",
+    emptyArray(),
+).use { cursor ->
+    buildList {
+        while (cursor.moveToNext()) add(
+            DashboardIgnoredIssue(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)),
+        )
+    }.also(DashboardIssueBackup::validate)
 }

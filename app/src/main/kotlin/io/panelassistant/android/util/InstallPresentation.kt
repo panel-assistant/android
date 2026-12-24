@@ -259,6 +259,7 @@ class InstallPresentation(
             "ambient-history",
             "ambient-history-reset",
             "ambient-history-seed",
+            "backup-read",
             "catalog-access-history",
             "catalog-issue-override",
             "catalog-maintenance",

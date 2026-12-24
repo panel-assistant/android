@@ -142,6 +142,15 @@ class InstallHealthPresentationTest {
         )
     }
 
+    @Test fun aCorruptBackupReadIsNamedInTheStorageWarning() {
+        val presentation = HealthAudit.storage(
+            storage(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.CORRUPTION, "backup-read"),
+        ).warningPresentation
+
+        assertEquals("corruption", presentation?.params?.get("failure"))
+        assertEquals("backup-read", presentation?.params?.get("operation"))
+    }
+
     @Test fun powerWarningsMapEveryWarningLevelAndNothingElse() {
         val expected = mapOf(
             PowerRiskLevel.AT_RISK to "status-power-at-risk",
