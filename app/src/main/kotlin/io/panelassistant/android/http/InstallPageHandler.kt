@@ -37,7 +37,7 @@ internal class InstallPageHandler(
      *  on-demand health audit, and config backup. (The Capabilities card lives on the Dashboard.) */
     fun body(strings: AppStrings): String {
         val management = managementObservations.snapStaleOk()
-        val companion = managementObservations.companionServersStaleOk()
+        val companion = managementObservations.companionServersStaleOk(config.dashboardPackage)
         // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version).
         val h = pageHealth.healthInputs()
         val wv = h.webView

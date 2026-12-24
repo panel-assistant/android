@@ -73,7 +73,7 @@ internal class DashboardAdvisories(
                 config, catalogueLoader(), s.privilege.directSuReady,
                 s.privilege.rootControlReady || appSizingReady(),
                 radioStatus, dashboardRecoveryState,
-                managementObservations.companionServersForRender(), inlineRepair = false, strings = strings,
+                managementObservations.companionServersForRender(config.dashboardPackage), inlineRepair = false, strings = strings,
             ) +
             findings.joinToString("") { bannerFor(it, strings, profileId, webViewPolicy) } + termuxBridge + proximityLearning + haSetup
     }

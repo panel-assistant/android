@@ -41,6 +41,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -179,9 +180,10 @@ class VoiceStreamPlayerTest {
             library.request(SendspinNative.OPEN, 5)
             await("native transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
             val announcement = if (playBeforeStart) {
-                val waiting = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                await("the loop waits for work") { library.loopParked }
                 val before = library.loops.get()
-                await("the native loop observed playback admission") { library.loops.get() >= before + 2 }
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                awaitPromptly("the native loop observed playback admission") { library.loops.get() > before }
                 waiting
             } else {
                 null
@@ -944,6 +946,11 @@ class VoiceStreamPlayerTest {
         @Volatile var readGate: CountDownLatch? = null
         val readBlocked = CountDownLatch(1)
 
+        private companion object {
+            /** Queued by [wake]: ends a [takeOutbound] with no request. */
+            val WAKE = ByteArray(0)
+        }
+
         private fun native(): AutoCloseable {
             if (destroyed) callsAfterDestroy++
             inFlight.incrementAndGet()
@@ -951,13 +958,31 @@ class VoiceStreamPlayerTest {
         }
 
         override val available = true
+        val clients = AtomicInteger()
         override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int): Long {
             destroyed = false
+            clients.incrementAndGet()
             return 7L
         }
         override fun clientId(handle: Long) = "c".repeat(43)
         override fun connect(handle: Long, url: String) {}
         override fun loop(handle: Long) { loops.incrementAndGet() }
+
+        /** As the library's inbox does: kept until a wait uses it, however often it was raised. */
+        private val work = Semaphore(0)
+
+        /** True while the loop waits for work. */
+        @Volatile var loopParked = false
+        override fun awaitWork(handle: Long, timeoutMs: Int) {
+            loopParked = true
+            work.tryAcquire(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            loopParked = false
+            work.drainPermits()
+        }
+        override fun wake(handle: Long) = native().use {
+            work.release()
+            outbound += WAKE
+        }
         val endProcessed = CountDownLatch(1)
         private var endReturned = false
         private var lastEventUs = 0L
@@ -979,17 +1004,20 @@ class VoiceStreamPlayerTest {
         fun start(receivedUs: Long = 0L) {
             val event = SendspinNative.EVENT_STREAM_START or (1 shl 4) or (RATE shl 8)
             events += event to receivedUs
+            work.release()
         }
 
         fun end() {
             events += SendspinNative.EVENT_STREAM_END to 0L
+            work.release()
         }
 
         /** The library asks its transport for [type] on connection [id]. */
         fun request(type: Int, id: Int, payload: ByteArray = ByteArray(0)) {
             outbound += byteArrayOf(type.toByte(), (id ushr 24).toByte(), (id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte()) + payload
         }
-        override fun serverId(handle: Long) = "s".repeat(43)
+        @Volatile var reachedServer = "s".repeat(43)
+        override fun serverId(handle: Long) = reachedServer
         override fun read(handle: Long, buffer: ByteBuffer, maxBytes: Int, waitMs: Int): Int = native().use {
             reads.incrementAndGet()
             readGate?.let { gate ->
@@ -1036,8 +1064,10 @@ class VoiceStreamPlayerTest {
             destroyedLatch.countDown()
         }
         override fun writeRecord(stateDir: String, serverId: String, psk: ByteArray) = true
+        val takes = AtomicInteger()
         override fun takeOutbound(handle: Long, timeoutMs: Int): ByteArray? = native().use {
-            outbound.poll(minOf(timeoutMs, 5).toLong(), TimeUnit.MILLISECONDS)
+            takes.incrementAndGet()
+            outbound.poll(timeoutMs.toLong(), TimeUnit.MILLISECONDS)?.takeIf { it !== WAKE }
         }
         override fun deliver(handle: Long, transportId: Int, type: Int, data: ByteArray?, receiveUs: Long) = native().use {
             val payload = data?.let { String(it, Charsets.ISO_8859_1) }.orEmpty()
@@ -1207,8 +1237,11 @@ class VoiceStreamPlayerTest {
         await("the stream's writer left") { Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "sendspin-audio" } }
     }
 
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 10_000_000_000L
+    /** [await] well inside the player's 10 s idle wait, so that wait running out cannot satisfy it. */
+    private fun awaitPromptly(what: String, condition: () -> Boolean) = await(what, 1_000L, condition)
+
+    private fun await(what: String, limitMs: Long = 10_000L, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + limitMs * 1_000_000L
         while (!condition()) {
             check(System.nanoTime() < deadline) {
                 "timed out waiting: $what\n" + Thread.getAllStackTraces().filterKeys { it.name.startsWith("sendspin") }
@@ -1258,6 +1291,72 @@ class VoiceStreamPlayerTest {
         )
         player.close()
         assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+    }
+
+    /** An open session with nothing to do: its server verified on the loop's first pass, and its loop waiting. */
+    private fun withIdleSession(library: Library, speakers: Speakers = Speakers(), block: (VoiceStreamPlayer) -> Unit) {
+        val player = player(library, speakers)
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("the open was answered") { library.delivered.isNotEmpty() }
+            await("the session went idle") { library.loopParked }
+            block(player)
+        } finally {
+            player.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun anIdleSessionDoesNotPoll() {
+        val library = Library()
+        withIdleSession(library) {
+            val loops = library.loops.get()
+            val takes = library.takes.get()
+            Thread.sleep(1_000)
+            assertTrue("main-loop passes in an idle second: ${library.loops.get() - loops}", library.loops.get() - loops <= 1)
+            assertTrue("outbound waits in an idle second: ${library.takes.get() - takes}", library.takes.get() - takes <= 1)
+        }
+    }
+
+    // The next three hold with polling too. They guard the signals that replaced it. The library's own
+    // signal is the fake's here, so the first covers only that the player waits on it.
+    @Test fun aStreamStartingWhileIdleReachesTheSpeakerInsideItsLead() {
+        val library = Library()
+        val speakers = Speakers()
+        withIdleSession(library, speakers) {
+            library.pcm += chunk(1)
+            library.start()
+            await("the speaker opened", limitMs = VoiceStreamPlayer.REQUIRED_LEAD_MS / 2L) { speakers.opened.isNotEmpty() }
+        }
+    }
+
+    @Test fun closingAnIdleSessionDisconnectsPromptly() {
+        val library = Library()
+        withIdleSession(library) { player ->
+            player.close()
+            awaitPromptly("the client was destroyed") { library.destroyed }
+        }
+    }
+
+    @Test fun aSessionReplacingAnIdleOneConnectsPromptly() {
+        val library = Library(expectedClients = 2)
+        withIdleSession(library) { player ->
+            player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32))) { _, _ -> }
+            awaitPromptly("the replacement's client started") { library.clients.get() == 2 }
+        }
+    }
+
+    @Test fun reachingAnotherServerDisconnectsAndLeavesNoThreadRunning() {
+        val library = Library().also { it.reachedServer = "x".repeat(43) }
+        val player = player(library, Speakers())
+        try {
+            awaitPromptly("the client was destroyed") { library.destroyed }
+            awaitPromptly("the session's threads left") {
+                Thread.getAllStackTraces().keys.none { it.isAlive && it.name in setOf("sendspin-out", "sendspin-in") }
+            }
+        } finally {
+            player.close()
+        }
     }
 
     @Test fun whateverTheLibraryRendersPlaysAndTheSpeakerOpensOnlyWithAudio() {

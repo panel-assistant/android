@@ -75,7 +75,7 @@ The host build's client connection is IXWebSocket, a socket of its own. The pane
 `transport/` holds:
 
 - `client_connection.{h,cpp}`: `SendspinClientConnection` with the IXWebSocket class's interface and behaviour (open, complete messages into the inbound ring, close reporting, the released-while-connecting close), carried by a bridge: `start()` queues an open request for the app, sends queue frames, and the app (media/VoiceStreamPlayer.kt) delivers the open, messages and close back. The app answers the open at once (the session is already up), sends each queued frame as the session command `panel_assistant/voice_stream_frame`, delivers each `sendspin` session event in session order, and reports the close when the session ends. Each connection has a transport id, so frames for a replaced one are dropped.
-- `bridge.h`: the app side of the bridge for the JNI shim (`nTakeOutbound`, `nDeliver`).
+- `bridge.h`: the app side of the bridge for the JNI shim (`nTakeOutbound`, `nDeliver`, `nWake`).
 - `server_connection.h`, `ws_server.h`: stand-ins for the inbound listener, which never starts (patch 1 already keeps it off).
 
 ```diff
@@ -144,3 +144,114 @@ The host build's client connection is IXWebSocket, a socket of its own. The pane
 ## 6. Player START transport receipt (`sendspin-cpp/include/sendspin/{client,player_role}.h`, `sendspin-cpp/src/{client_dispatch,inbox,player_role,player_role_impl}.*`)
 
 The Android bridge uses the receive timestamp of each START to match its audio writer to the stream's session event. For player START, JSON dispatch widens the transport's low clock word against the nearest epoch, including a small clock lead from consecutive frames stamped in the same microsecond. The player carries the receipt with each queued START through its inbox and listener callback. The default listener forwards to the existing no-argument callback.
+
+## 7. Main loop waits for work (`sendspin-cpp/include/sendspin/client.h`, `sendspin-cpp/src/{client.cpp,inbox.h}`)
+
+Upstream expects `loop()` to be called on a timer. `wait_for_work()` lets the panel's main loop sleep until the inbox has something for it, and `wake()` ends that sleep for the app's own reasons. Everything another thread queues for the main loop sets its topic bit in `Inbox::set_bit_locked()`, so the signal is raised there. The wait has its own flag because a drain may leave a topic bit set.
+
+```diff
+--- a/include/sendspin/client.h
++++ b/include/sendspin/client.h
+@@ -408,6 +408,13 @@ public:
+     /// task and does not wait for this call.
+     void loop();
+
++    /// @brief Blocks until loop() has something to deliver or wake() is called, or for at most
++    /// `timeout_ms`. Call from the main loop.
++    void wait_for_work(uint32_t timeout_ms);
++
++    /// @brief Ends the current wait_for_work(), or the next one. Any thread.
++    void wake();
++
+     // ========================================
+     // Role registration (call before start())
+     // ========================================
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -671,6 +671,14 @@ void SendspinClient::loop() {
+     this->drain_inbox();
+ }
+
++void SendspinClient::wait_for_work(uint32_t timeout_ms) {
++    this->event_state_->inbox.wait(timeout_ms);
++}
++
++void SendspinClient::wake() {
++    this->event_state_->inbox.wake();
++}
++
+ void SendspinClient::request_persist() {
+     this->event_state_->persist_slot.merge(merge_persist_request, PersistRequest{});
+ }
+--- a/src/inbox.h
++++ b/src/inbox.h
+@@ -24,6 +24,8 @@
+ #include <array>
+ #include <atomic>
+ #include <cassert>
++#include <chrono>
++#include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
+ #include <mutex>
+@@ -195,6 +197,27 @@ public:
+         return n;
+     }
+
++    /// @brief Blocks the main loop until something was queued or wake() was called since the last
++    /// wait, or for at most `timeout_ms`.
++    ///
++    /// Waits on its own flag, not on the topic bits: a drain may leave a bit set on purpose (stream
++    /// params behind a held END), and waiting on the bits would then spin. Built for an Android API
++    /// below 30, as here, the timed wait uses the wall clock, so a clock stepped back can lengthen
++    /// it. Correctness therefore rests on the signal; the timeout only recovers a *_CLEARED event
++    /// the full ring dropped.
++    void wait(uint32_t timeout_ms) {
++        std::unique_lock<std::mutex> lock(this->mutex_);
++        this->work_ready_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
++                                   [this] { return this->signalled_; });
++        this->signalled_ = false;
++    }
++
++    /// @brief Ends the current wait(), or the next one if none is running. Any thread.
++    void wake() {
++        std::lock_guard<std::mutex> lock(this->mutex_);
++        this->signal_locked();
++    }
++
+     /// @brief Discards all pending ring events
+     void reset_events() {
+         std::lock_guard<std::mutex> lock(this->mutex_);
+@@ -207,6 +230,13 @@ private:
+     /// @brief Sets `bit` in the dirty-topic mask. Caller must hold `mutex_`
+     void set_bit_locked(uint32_t bit) {
+         this->pending_.fetch_or(bit, std::memory_order_release);
++        this->signal_locked();
++    }
++
++    /// @brief Ends the main loop's wait(). Caller must hold `mutex_`
++    void signal_locked() {
++        this->signalled_ = true;
++        this->work_ready_.notify_one();
+     }
+
+     /// @brief Clears `bit` in the dirty-topic mask. Caller must hold `mutex_`
+@@ -232,6 +262,7 @@ private:
+
+     // Struct fields
+     std::mutex mutex_;
++    std::condition_variable work_ready_;
+     std::array<InboxEvent, EVENT_CAPACITY> events_{};
+
+     // size_t fields
+@@ -243,6 +274,9 @@ private:
+     // copy-pasted bind() reusing a bit, which would otherwise drop wakeups intermittently.
+     uint32_t claimed_bits_{INBOX_TOPIC_EVENTS};
+     std::atomic<uint32_t> pending_{0};
++
++    // 8-bit fields
++    bool signalled_{false};  // Work or a wake() since the last wait(). Guarded by mutex_
+ };
+
+ /// @brief Pushes a lifecycle event, logging a drop if the ring is full
+```

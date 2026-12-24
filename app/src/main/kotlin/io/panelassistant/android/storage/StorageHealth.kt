@@ -608,6 +608,7 @@ internal val KNOWN_DATABASE_OPERATIONS = setOf(
     "ambient-history",
     "ambient-history-reset",
     "ambient-history-seed",
+    "backup-read",
     "catalog-access-history",
     "catalog-issue-override",
     "catalog-maintenance",

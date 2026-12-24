@@ -2,9 +2,10 @@ package io.panelassistant.android.persistence
 
 import android.content.Context
 import io.panelassistant.android.dashboard.EntityCatalogStore
-import io.panelassistant.android.dashboard.exportProximityModels
 import io.panelassistant.android.dashboard.insertProximityModelIfAbsent
+import io.panelassistant.android.dashboard.readLiveCatalog
 import io.panelassistant.android.dashboard.readProximityModel
+import io.panelassistant.android.dashboard.readProximityModels
 import io.panelassistant.android.dashboard.readThenClose
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.util.Json
@@ -46,7 +47,7 @@ internal fun restoreProximityCalibrations(
 
 /** The catalog's model table, opened per call like the backup's other reads. */
 internal class CatalogProximityCalibrationCustody(private val context: Context) : ProximityCalibrationCustody {
-    override fun export() = readThenClose(EntityCatalogStore(context), { it.close() }) { it.exportProximityModels() }
+    override fun export() = readLiveCatalog(context, ::readProximityModels)
 
     override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>) =
         readThenClose(EntityCatalogStore(context), { it.close() }) { store ->

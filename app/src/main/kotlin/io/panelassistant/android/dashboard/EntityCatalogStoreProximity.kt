@@ -151,7 +151,7 @@ fun EntityCatalogStore.writeProximityBatch(
 }
 
 /** Every ready calibration, for the backup archive. Unready rows hold nothing worth restoring. */
-fun EntityCatalogStore.exportProximityModels(): List<ProximityModelRow> = readableDatabase.rawQuery(
+internal fun readProximityModels(db: SQLiteDatabase): List<ProximityModelRow> = db.rawQuery(
     "SELECT fingerprint,algorithm_version,behavior_signature,snapshot_json,ready,updated_at FROM proximity_model " +
         "WHERE ready=1 ORDER BY updated_at DESC LIMIT $MAX_PROXIMITY_MODELS",
     null,
