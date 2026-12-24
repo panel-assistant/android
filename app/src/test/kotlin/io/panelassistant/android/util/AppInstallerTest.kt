@@ -390,6 +390,8 @@ class AppInstallerTest {
             AppInstaller.DownloadResult.Failed,
             AppInstaller.downloadFailure(java.io.IOException("connection reset")),
         )
+        assertEquals(AppInstaller.DownloadResult.DiskFull, AppInstaller.downloadFailure(failedWrite(DISK_FULL_ERRNO)))
+        assertEquals(AppInstaller.DownloadResult.Failed, AppInstaller.downloadFailure(failedWrite(OTHER_ERRNO)))
     }
 
     /** A download whose owner cancelled before it began must not reach the network. This runs offline:

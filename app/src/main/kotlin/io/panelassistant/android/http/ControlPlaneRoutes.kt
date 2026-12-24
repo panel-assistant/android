@@ -20,6 +20,7 @@ import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.WebViewUpdate
+import io.panelassistant.android.util.isDiskFull
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -620,6 +621,8 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
                 StagedBytes.Refused(HttpStatusCode.RequestTimeout, "fetch-timeout")
             AppInstaller.DownloadResult.Aborted ->
                 StagedBytes.Refused(CLIENT_CLOSED_REQUEST, "cancelled")
+            AppInstaller.DownloadResult.DiskFull ->
+                StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
             AppInstaller.DownloadResult.Failed ->
                 StagedBytes.Refused(HttpStatusCode.BadGateway, "fetch-failed")
         }
@@ -740,8 +743,9 @@ private suspend fun handleApkUpload(call: OpCall, routes: ControlPlaneRouteDepen
             }
         } catch (_: BodyReceiptTimeout) {
             StagedBytes.Refused(HttpStatusCode.RequestTimeout, "upload-timeout")
-        } catch (_: Exception) {
-            StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
+        } catch (error: Exception) {
+            if (error.isDiskFull()) StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
+            else StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
         }
     }
 }

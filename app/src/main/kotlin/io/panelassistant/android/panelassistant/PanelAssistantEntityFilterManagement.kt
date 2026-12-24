@@ -107,7 +107,7 @@ internal class PanelAssistantEntityFilterManagement(
                         if (!admit()) return refused(PanelAssistantCommandProcessor.CODE_EXPIRED)
                         when (fetched) {
                             PanelAssistantBlobs.Fetched.MISMATCH -> return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
-                            PanelAssistantBlobs.Fetched.UNAVAILABLE -> return failed()
+                            PanelAssistantBlobs.Fetched.UNAVAILABLE, PanelAssistantBlobs.Fetched.DISK_FULL -> return failed()
                             PanelAssistantBlobs.Fetched.WRITTEN -> withContext(Dispatchers.IO) {
                                 val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                                     .onUnmappableCharacter(CodingErrorAction.REPORT)

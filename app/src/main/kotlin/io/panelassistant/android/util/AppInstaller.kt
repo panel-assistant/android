@@ -844,7 +844,7 @@ object AppInstaller {
      * review flow reports them separately, because an administrator fetching an APK from somewhere else
      * on the network needs to know whether the panel was refused, timed out, or hit the size ceiling.
      */
-    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, Failed }
+    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, DiskFull, Failed }
 
     /**
      * Download [url] to [dest], following redirects (GitHub release → CDN).
@@ -986,7 +986,7 @@ object AppInstaller {
         }
         else -> {
             Log.w(TAG, "download error", error)
-            DownloadResult.Failed
+            if (error.isDiskFull()) DownloadResult.DiskFull else DownloadResult.Failed
         }
     }
 

@@ -2,6 +2,9 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.util.AppInstaller
+import io.panelassistant.android.util.DISK_FULL_ERRNO
+import io.panelassistant.android.util.OTHER_ERRNO
+import io.panelassistant.android.util.failedWrite
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallOutcome
@@ -382,6 +385,7 @@ class ControlPlaneRoutesTest {
         var closeDuringInspection = false
         var usableSpace = Long.MAX_VALUE
         var timeOutReceipt = false
+        var writeErrno: Int? = null
         var installed: PendingUploadStore.Entry? = null
         var fileId = 0
         val stagedFiles = mutableListOf<java.io.File>()
@@ -406,6 +410,7 @@ class ControlPlaneRoutesTest {
             usableSpace = { usableSpace },
             receiveBody = { input, output, maxBytes ->
                 if (timeOutReceipt) throw BodyReceiptTimeout()
+                writeErrno?.let { throw failedWrite(it) }
                 BoundedStreams.copy(input, output, maxBytes)
             },
         )
@@ -440,6 +445,13 @@ class ControlPlaneRoutesTest {
         assertUpload("apk", HttpStatusCode.RequestTimeout, """{"ok":false,"error":"upload-timeout"}""")
         assertFalse(stagedFiles.last().exists())
         timeOutReceipt = false
+
+        writeErrno = DISK_FULL_ERRNO
+        assertUpload("apk", HttpStatusCode.InsufficientStorage, """{"ok":false,"error":"insufficient-storage"}""")
+        assertFalse(stagedFiles.last().exists())
+        writeErrno = OTHER_ERRNO
+        assertUpload("apk", HttpStatusCode.BadRequest, """{"ok":false,"error":"upload-failed"}""")
+        writeErrno = null
 
         assertUpload("", HttpStatusCode.BadRequest, """{"ok":false,"error":"upload-failed"}""")
         assertFalse(stagedFiles.last().exists())
@@ -685,6 +697,10 @@ class ControlPlaneRoutesTest {
 
         result = AppInstaller.DownloadResult.TimedOut
         assertFetch(url, HttpStatusCode.RequestTimeout, """{"ok":false,"error":"fetch-timeout"$OWNER}""")
+        assertFalse(stagedFiles.last().exists())
+
+        result = AppInstaller.DownloadResult.DiskFull
+        assertFetch(url, HttpStatusCode.InsufficientStorage, """{"ok":false,"error":"insufficient-storage"$OWNER}""")
         assertFalse(stagedFiles.last().exists())
 
         result = AppInstaller.DownloadResult.Failed
