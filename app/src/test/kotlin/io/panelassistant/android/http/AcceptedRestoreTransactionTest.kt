@@ -887,7 +887,7 @@ class AcceptedRestoreTransactionTest {
     }
 
     @Test fun journalCreationFailureRefusesWritesAndAllowsRetry() =
-        verifyJournalRefusal("restore-in-progress.tmp")
+        verifyJournalRefusal(".restore-in-progress.tmp")
 
     @Test fun journalRenameFailureRefusesWritesAndAllowsRetry() =
         verifyJournalRefusal("restore-in-progress")
@@ -896,7 +896,7 @@ class AcceptedRestoreTransactionTest {
         withRouteConfig { config, persistence, _, _ ->
             PaneldServerHttpFixture().use { fixture ->
                 val obstruction = File(fixture.directory, blockedName)
-                check(obstruction.mkdir())
+                check(File(obstruction, "in the way").mkdirs())
                 val models = File(fixture.directory, "models")
                 val executor = restoreExecutor(
                     fixture, capabilities = { Capabilities() }, persist = { true },
@@ -920,7 +920,7 @@ class AcceptedRestoreTransactionTest {
                 assertEquals("restore-failed", failed.getJSONObject("presentation").getString("code"))
                 assertFalse(failed.getBoolean("running"))
 
-                check(obstruction.delete())
+                check(obstruction.deleteRecursively())
                 val retry = restore()
                 assertEquals(retry.toString(), "succeeded", retry.getJSONObject("result").getString("status"))
                 assertEquals(listOf("porch"), wakeWordCatalog(models).exportImported().map { it.id })

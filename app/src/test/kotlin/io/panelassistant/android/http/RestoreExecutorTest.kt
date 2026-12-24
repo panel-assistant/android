@@ -61,7 +61,7 @@ class RestoreExecutorTest {
             journal.begin()
             check(journal.reportInterrupted())
             check(journal.end())
-            check(fixture.directory.resolve("restore-in-progress.tmp").mkdir())
+            check(fixture.directory.resolve(".restore-in-progress.tmp/in the way").mkdirs())
             var commitAttempted = false
             try {
                 val ticket = requireNotNull(InstallProgress.start("Restore"))
