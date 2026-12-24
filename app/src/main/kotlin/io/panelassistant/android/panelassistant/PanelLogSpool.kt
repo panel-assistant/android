@@ -28,9 +28,10 @@ internal class PanelLogSpool(
     private var nextId = 1L
     private var backfillAt = 0L
     private val journal get() = File(requireNotNull(directory), "journal")
-    /** The records, and the owner and grant, that the file holds. */
+    /** The records, the owner and grant, and the number of losses to report that the file holds. */
     private var savedIds = emptySet<Long>()
     private var savedPolicy = "" to emptyMap<String, Int>()
+    private var savedLosses = 0L
     /** The file may end in part of a line, or be unreadable, so the next save replaces it. */
     private var damaged = false
     /** Records with a lower id had already been queued at the previous [save]. */
@@ -47,7 +48,7 @@ internal class PanelLogSpool(
                 if (journal.exists()) {
                     val lines = String(journal.readBytes(), Charsets.UTF_8).split('\n') // bounded by FILE_LIMIT
                     damaged = lines.last().isNotEmpty() // cut short by a power loss
-                    lines.dropLast(1).forEach { apply(JSONObject(it)) }
+                    lines.dropLast(1).forEach { apply(checked(JSONObject(it))) }
                 }
             } catch (_: Exception) {
                 damaged = true // what was read before the fault is kept
@@ -59,6 +60,7 @@ internal class PanelLogSpool(
         }
         savedIds = ids()
         savedPolicy = policy()
+        savedLosses = losses()
     }
 
     /** Another owner's records and grant go at once, from memory and from the file. */
@@ -173,8 +175,11 @@ internal class PanelLogSpool(
         return true
     }
 
-    /** Whether the file is sound but holds only records that have been delivered or dropped. */
-    val savedDelivered: Boolean get() = savedIds.isNotEmpty() && !damaged && entries.none { it.id in savedIds }
+    /** Whether the file holds only records and losses that Panel Assistant has, and no loss is still to be reported. */
+    val savedDelivered: Boolean get() = (savedIds.isNotEmpty() || savedLosses > 0) && losses() == 0L && entries.none { it.id in savedIds }
+
+    /** Take what has been delivered out of the file. */
+    fun clearDelivered() { write(emptyList()) }
 
     /**
      * The regular save. While [connected], only records that were already waiting at the previous one count: a panel
@@ -184,11 +189,14 @@ internal class PanelLogSpool(
         val added = entries.filter { it.id !in savedIds }
         val waiting = added.any { !connected || it.id < savePoint }
         savePoint = nextId
-        if (waiting) write(added) else savePolicy()
+        if (waiting) write(added) else if (entries.count { it.id in savedIds } < savedIds.size) clearDelivered() else savePolicy()
     }
 
-    /** Bring the file up to date with the owner, the grant and what has gone, but add no record. True when it is. */
-    fun savePolicy(): Boolean = write(emptyList())
+    /**
+     * Save the owner and the grant if the file does not hold them; true when it does. What has been delivered since
+     * the last save is left to the regular one, so a link that comes and goes writes nothing.
+     */
+    fun savePolicy(): Boolean = (!damaged && savedPolicy == policy()) || write(emptyList())
 
     fun nextDeadline(now: Long): Long? = if (entries.isNotEmpty() && entries.none { it.live } && backfillAt > now) backfillAt else null
     private fun pendingIds(): List<Long> = metadata.optJSONObject("pending")?.getJSONArray("ids")?.let { ids -> (0 until ids.length()).map { ids.getLong(it) } }.orEmpty()
@@ -200,6 +208,7 @@ internal class PanelLogSpool(
 
     private fun ids(): Set<Long> = entries.mapTo(HashSet()) { it.id }
     private fun policy() = metadata.getString("authority") to grant
+    private fun losses() = metadata.getLong("dropped") + metadata.getLong("overflow")
     /** The queue's state for a process that cannot know which sequences this one used. */
     private fun renewed() = fresh(metadata.optString("authority")).put("grant", metadata.optJSONObject("grant") ?: JSONObject())
         .put("dropped", metadata.optLong("dropped")).put("overflow", metadata.optLong("overflow"))
@@ -210,11 +219,10 @@ internal class PanelLogSpool(
     private fun operation(meta: JSONObject, remove: Collection<Long>, add: JSONArray?) =
         JSONObject().put("meta", meta).put("remove", JSONArray(remove)).apply { if (add != null) put("add", add) }
 
-    /** One write, and one sync, however much changed. False when the file could not be brought up to date. */
+    /** One write, and one sync, however much changed. False when it failed, though it may still have reached the file. */
     private fun write(added: List<Entry>): Boolean {
+        if (directory == null) return true
         val held = entries.filter { it.id in savedIds }
-        // A write that failed may still have reached the file, so what was last saved says nothing about it.
-        if (directory == null || (!damaged && added.isEmpty() && held.size == savedIds.size && savedPolicy == policy())) return true
         return try {
             val line = encode(savedIds - held.map { it.id }.toSet(), added)
             if (damaged || held.isEmpty() || journal.length() + line.size > FILE_LIMIT) {
@@ -224,6 +232,7 @@ internal class PanelLogSpool(
             } else FileOutputStream(journal, true).use { it.write(line); sync(it) }
             savedIds = (held + added).mapTo(HashSet()) { it.id }
             savedPolicy = policy()
+            savedLosses = losses()
             damaged = false
             true
         } catch (_: Exception) {
@@ -235,6 +244,17 @@ internal class PanelLogSpool(
     private fun encode(gone: Set<Long>, added: List<Entry>): ByteArray =
         (operation(renewed(), gone, JSONArray(added.map { JSONObject().put("id", it.id).put("record", it.record) })).toString() + "\n")
             .toByteArray(Charsets.UTF_8)
+
+    /** A line of the file, if it has every field needed later: Panel Assistant refuses a batch for one bad record. */
+    private fun checked(line: JSONObject): JSONObject {
+        line.getJSONObject("meta").run { getString("authority"); getJSONObject("grant") }.let { grant -> grant.keys().forEach { grant.getInt(it) } }
+        line.optJSONArray("add")?.let { added -> repeat(added.length()) { index ->
+            val record = added.getJSONObject(index).getJSONObject("record")
+            for (field in listOf("timestamp", "source", "tag", "message")) record.getString(field)
+            record.getInt("priority"); record.getInt("pid")
+        } }
+        return line
+    }
 
     private fun apply(operation: JSONObject, live: List<Boolean> = emptyList()) {
         // Read in full before anything changes, so a malformed line in the file costs nothing read before it.

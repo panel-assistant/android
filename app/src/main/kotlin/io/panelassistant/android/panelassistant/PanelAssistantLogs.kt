@@ -407,7 +407,7 @@ internal class PanelAssistantLogs(
     private fun acknowledge(ack: Acknowledgement) {
         acknowledgement = null
         retryAt = if (spool.acknowledge(ack.stream, ack.sequence)) 0L else lastNow + 1_000
-        if (spool.savedDelivered) saving { spool.savePolicy() }
+        if (spool.savedDelivered) saving { spool.clearDelivered() }
     }
 
     private fun drop(count: Int) { dropped = (dropped.toLong() + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }

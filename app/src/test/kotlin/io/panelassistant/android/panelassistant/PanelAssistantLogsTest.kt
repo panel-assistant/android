@@ -970,20 +970,120 @@ class PanelAssistantLogsTest {
     }
 
     @Test fun aDamagedFileCostsOnlyWhatFollowsTheDamageAndIsReplacedByTheNextSave() {
-        for (damage in listOf("{\"meta\":", "{\"meta\":{}}\n", "\u0000\u0000\u0000\n", "\u0000\u0000\n{\"meta\":{}}\n")) {
+        /** A whole line, with a record of its own, after [change]. */
+        fun line(change: (meta: JSONObject, record: JSONObject) -> Unit): String {
+            val meta = JSONObject().put("authority", "owner").put("grant", JSONObject().put("app", 5))
+            val record = record("malformed").record
+            change(meta, record)
+            return "${JSONObject().put("meta", meta).put("remove", JSONArray()).put("add", JSONArray().put(JSONObject().put("id", 99).put("record", record)))}\n"
+        }
+        val damages = listOf("{\"meta\":", "{\"meta\":{}}\n", "\u0000\u0000\u0000\n", "\u0000\u0000\n{\"meta\":{}}\n",
+            line { meta, _ -> meta.remove("authority") }, line { meta, _ -> meta.getJSONObject("grant").put("app", "?") }) +
+            listOf("timestamp", "source", "priority", "tag", "pid", "message").map { field -> line { _, record -> record.remove(field) } }
+        val outcomes = damages.map { damage ->
             val directory = java.nio.file.Files.createTempDirectory("panel-logs-torn").toFile()
             try {
                 PanelLogSpool(directory).apply {
                     authority("owner"); policy(mapOf("app" to 5)); append(listOf(record("before"))); save(connected = false)
                 }
                 java.io.File(directory, "journal").appendText(damage)
-                PanelLogSpool(directory).apply {
-                    assertEquals(mapOf("app" to 5), grant)
-                    append(listOf(record("after"))); save(connected = false)
-                }
-                PanelLogSpool(directory).apply { authority("owner"); assertEquals(listOf("before", "after"), drain()) }
+                runCatching {
+                    val grant = PanelLogSpool(directory).run { append(listOf(record("after"))); save(connected = false); grant }
+                    "$grant " + PanelLogSpool(directory).run { authority("owner"); drain() }
+                }.getOrElse { it.toString() }
             } finally { directory.deleteRecursively() }
         }
+        assertEquals(damages.map { "{app=5} [before, after]" }, outcomes)
+    }
+
+    @Test fun aReconnectPartWayThroughSavedRecordsWritesNothing() = runTest {
+        val syncs = java.util.concurrent.atomic.AtomicInteger()
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-flapping").toFile()
+        val (first, second, third) = List(3) { Connection(JSONObject().put("app", 5), reliable = true) }
+        val fixture = Fixture(this, first, spoolDirectory = directory, spoolSync = { syncs.incrementAndGet() })
+        try {
+            fixture.start()
+            first.inbound.close(IOException("Core stopped")); runCurrent()
+            val lines = (1..PanelAssistantLogs.BATCH_RECORDS + 1).map { "event $it" }
+            fixture.emit(*lines.map { line("W", it) }.toTypedArray())
+            advanceTimeBy(300_000); runCurrent()
+            assertEquals(lines, afterPowerCut(directory).drain())
+
+            val saved = syncs.get()
+            fixture.enqueueConnection(second); fixture.nudge(); runCurrent()
+            second.ack(second.reports.single()); runCurrent()
+            second.inbound.close(IOException("link lost")); runCurrent()
+            fixture.enqueueConnection(third); fixture.nudge(); runCurrent()
+            assertEquals("one record is still to be delivered", saved, syncs.get())
+            advanceTimeBy(1_000); runCurrent()
+            third.ack(third.reports.single()); runCurrent()
+            assertEquals(lines, (second.reports + third.reports).flatMap { it.messages() })
+            assertEquals("the delivered records are cleared with one write", saved + 1, syncs.get())
+        } finally { fixture.close(); directory.deleteRecursively() }
+    }
+
+    @Test fun deliveredRecordsLeaveTheFileAtTheNextRegularSave() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-progress").toFile()
+        try {
+            PanelLogSpool(directory).apply {
+                authority("owner"); append((0..PanelAssistantLogs.BATCH_RECORDS).map { record("event $it") }); save(connected = false)
+                select(0)!!.let { acknowledge(it.getString("stream"), it.getLong("sequence")) }
+                save(connected = true)
+            }
+            assertEquals(listOf("event ${PanelAssistantLogs.BATCH_RECORDS}"), afterPowerCut(directory).drain())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun aLossReportedAfterSavedRecordsIsClearedWithThemInOneWrite() = runTest {
+        val syncs = java.util.concurrent.atomic.AtomicInteger()
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-loss").toFile()
+        val (first, second, third) = List(3) { Connection(JSONObject().put("app", 5), reliable = true) }
+        val fixture = Fixture(this, first, spoolDirectory = directory, spoolSync = { syncs.incrementAndGet() })
+        try {
+            fixture.start()
+            first.inbound.close(IOException("Core stopped")); runCurrent()
+            fixture.emit(line("W", "saved"))
+            advanceTimeBy(300_000); runCurrent()
+            fixture.enqueueConnection(second); fixture.nudge(); runCurrent()
+            val saved = syncs.get()
+            fixture.emit(line("W", "é".repeat(4_097)))
+            second.ack(second.reports.single()); runCurrent()
+            fixture.emit(line("W", "carries the loss"))
+            assertEquals(listOf(0, 1), second.reports.map { it.getInt("dropped") })
+            second.ack(second.reports.last()); runCurrent()
+            assertEquals(saved + 1, syncs.get())
+        } finally { fixture.close() }
+        val restarted = Fixture(this, third, spoolDirectory = directory)
+        try {
+            restarted.start()
+            assertEquals(emptyList<Int>(), third.reports.map { it.getInt("dropped") })
+        } finally { restarted.close(); directory.deleteRecursively() }
+    }
+
+    /** The app before this one saved every loss as it happened, with or without a record. */
+    @Test fun aLossSavedWithoutARecordIsReportedOnce() = runTest {
+        val syncs = java.util.concurrent.atomic.AtomicInteger()
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-loss-only").toFile()
+        val (first, second, third) = List(3) { Connection(JSONObject().put("app", 5), reliable = true) }
+        Fixture(this, first, spoolDirectory = directory).run { try { start() } finally { close() } }
+        val journal = java.io.File(directory, "journal")
+        val saved = JSONObject(journal.readLines().last())
+        saved.getJSONObject("meta").put("overflow", 2)
+        journal.writeText("$saved\n")
+        val updated = Fixture(this, second, spoolDirectory = directory, spoolSync = { syncs.incrementAndGet() })
+        try {
+            updated.start()
+            assertEquals(2, second.reports.single().getInt("dropped"))
+            second.ack(second.reports.last()); runCurrent()
+            updated.emit(line("W", "later"))
+            second.ack(second.reports.last()); runCurrent()
+            assertEquals("cleared once, then nothing to write", 1, syncs.get())
+        } finally { updated.close() }
+        val restarted = Fixture(this, third, spoolDirectory = directory)
+        try {
+            restarted.start()
+            assertEquals(emptyList<Int>(), third.reports.map { it.getInt("dropped") })
+        } finally { restarted.close(); directory.deleteRecursively() }
     }
 
     @Test fun floorsThatMayHaveReachedTheFileAreWrittenOverWhenTheyAreTakenBack() {
@@ -1264,7 +1364,7 @@ class PanelAssistantLogsTest {
     }
 
     private fun record(message: String, priority: Int = 5) = PanelLogSpool.Admission(JSONObject().put("source", "app").put("priority", priority)
-        .put("tag", "Example").put("message", message), live = false)
+        .put("timestamp", "2026-12-24T00:00:00.000Z").put("tag", "Example").put("pid", 1).put("message", message), live = false)
 
     /** The queue of a process started now without the last one having closed. */
     private fun afterPowerCut(directory: java.io.File): PanelLogSpool {
