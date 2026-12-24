@@ -408,6 +408,43 @@ class NoticeTest {
     }
 
     @Test
+    fun aPanelWithNoNetworkNeverAsksToScanACode() {
+        for (stage in SetupJourney.Stage.entries) {
+            val line = setupStageLine(
+                complete = false,
+                next = stage.name.lowercase(),
+                rendererDetail = "",
+                hasAddress = false,
+            )
+            assertEquals(stage.name, SetupStageLine(R.string.panel_not_set_up, R.string.panel_not_connected_hint), line)
+        }
+        assertNull(setupStageLine(complete = true, next = "", rendererDetail = "", hasAddress = false))
+        assertEquals(R.string.panel_not_connected_hint, standingFallbackLine(hasAddress = false))
+        assertEquals(R.string.panel_generic_description, standingFallbackLine(hasAddress = true))
+
+        val name = R.string::class.java.fields.single { it.getInt(null) == R.string.panel_not_connected_hint }.name
+        val scanWords = mapOf(
+            "values" to "scan", "values-cs" to "sken", "values-de" to "scann", "values-es" to "escan",
+            "values-fr" to "scann", "values-it" to "scansion", "values-nl" to "scan", "values-pl" to "skan",
+            "values-pt-rBR" to "código", "values-uk" to "скан", "values-zh-rCN" to "扫描",
+            "values-sv" to "skann", "values-da" to "scan", "values-pt-rPT" to "código",
+            "values-nb" to "skann", "values-ro" to "scane", "values-hu" to "kód",
+            "values-b+zh+Hant" to "掃描", "values-fi" to "skann",
+        )
+        // Source-text reason: plain JVM tests have no resource table, so the shipped strings are read as data.
+        val shipped = java.io.File("src/main/res").listFiles { file -> file.resolve("strings.xml").isFile }.orEmpty()
+        assertEquals(scanWords.keys, shipped.map { it.name }.toSet())
+        for ((directory, forbidden) in scanWords) {
+            val text = Regex("""<string name="$name">(.*?)</string>""")
+                .find(java.io.File("src/main/res/$directory/strings.xml").readText())?.groupValues?.get(1)
+            assertNotNull("$directory has no $name", text)
+            assertTrue("$directory $name names the Network settings button: $text", text!!.contains("%1\$s"))
+            assertTrue("$directory $name says Wi-Fi: $text", text.contains("Wi-Fi"))
+            assertTrue("$directory $name must not point at a code to scan: $text", !text.lowercase().contains(forbidden))
+        }
+    }
+
+    @Test
     fun everyStageOfAnUnfinishedSetupHasAStandingLine() {
         for (stage in SetupJourney.Stage.entries) {
             assertNotNull(stage.name, setupStageLine(complete = false, next = stage.name.lowercase(), rendererDetail = ""))

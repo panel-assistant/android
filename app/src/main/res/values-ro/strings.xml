@@ -32,6 +32,7 @@
     <string name="open_configuration">Deschide configurarea</string>
     <string name="panel_not_set_up">Acest panou nu a fost încă configurat.</string>
     <string name="panel_not_set_up_hint">Scanează codul cu telefonul — durează aproximativ două minute. Sau apasă pe %1$s pentru a face configurarea pe acest ecran.</string>
+    <string name="panel_not_connected_hint">Acest panou nu este conectat la Wi-Fi. Apasă pe %1$s pentru a-l conecta.</string>
     <string name="browser_engine_too_old">Motorul de browser al panoului este prea vechi.</string>
     <string name="browser_engine_too_old_hint">Configurarea se poate finaliza, dar tablourile de bord Home Assistant au nevoie de un motor mai nou. Pagina de configurare, deschisă într-un browser, arată cum îl poți actualiza.</string>
     <string name="choose_dashboard_app">Alege o aplicație pentru tabloul de bord.</string>

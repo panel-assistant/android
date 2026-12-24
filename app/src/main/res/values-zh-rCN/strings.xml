@@ -35,6 +35,7 @@
     <string name="open_configuration">打开设置</string>
     <string name="panel_not_set_up">此面板尚未设置。</string>
     <string name="panel_not_set_up_hint">用手机扫描二维码——大约需要两分钟。也可以点按%1$s，在此屏幕上进行设置。</string>
+    <string name="panel_not_connected_hint">此面板未连接到 Wi-Fi。请点按%1$s进行连接。</string>
     <string name="browser_engine_too_old">此面板的浏览器引擎版本过旧。</string>
     <string name="browser_engine_too_old_hint">初始设置仍可完成，但 Home Assistant 仪表盘需要较新的浏览器引擎。在浏览器中打开初始设置页面即可查看更新方法。</string>
     <string name="choose_dashboard_app">选择仪表盘应用。</string>

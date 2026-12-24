@@ -32,6 +32,7 @@
     <string name="open_configuration">Abrir a configuração</string>
     <string name="panel_not_set_up">Este painel ainda não está configurado.</string>
     <string name="panel_not_set_up_hint">Leia o código com o telemóvel. Demora cerca de dois minutos. Em alternativa, toque em %1$s para o fazer neste ecrã.</string>
+    <string name="panel_not_connected_hint">Este painel não está ligado ao Wi-Fi. Toque em %1$s para o ligar.</string>
     <string name="browser_engine_too_old">O motor do navegador deste painel é demasiado antigo.</string>
     <string name="browser_engine_too_old_hint">Ainda pode concluir a configuração, mas os painéis de controlo do Home Assistant precisam de uma versão mais recente. A página de configuração no navegador mostra como a atualizar.</string>
     <string name="choose_dashboard_app">Escolha uma aplicação de painel de controlo.</string>
