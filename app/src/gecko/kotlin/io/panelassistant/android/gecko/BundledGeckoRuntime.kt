@@ -83,7 +83,10 @@ internal object BundledGeckoRuntime {
                         appContext,
                         GeckoRuntimeSettings.Builder().configFilePath(configFile.absolutePath)
                             .remoteDebuggingEnabled(debugging).build(),
-                    ).also { runtime = it }
+                    ).also {
+                        runtime = it
+                        pendingLive = prefsSync.syncLive(configFile, allowlist)
+                    }
                 } catch (error: Throwable) {
                     prefsSync.startFailed()
                     throw error
@@ -140,10 +143,11 @@ internal class GeckoRuntimePrefsSync(
     private var applying = false
     private val waiters = mutableListOf<() -> Unit>()
 
+    /** A file that cannot be written (a full disk) must not keep the dashboard from starting: [syncLive] then pushes the pref. */
     fun prepareForStart(configFile: File, allowlist: String) {
-        writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
+        val written = writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
         synchronized(this) {
-            appliedAllowlist = allowlist
+            appliedAllowlist = allowlist.takeIf { written }
         }
     }
 
@@ -155,16 +159,10 @@ internal class GeckoRuntimePrefsSync(
 
     /**
      * Rewrite [configFile] when needed and return a runnable that pushes the live pref when [allowlist]
-     * differs from what is currently applied (invoked outside the runtime lock). A warm YAML I/O failure
-     * (e.g. full disk) is logged and skipped so the live pref push still runs instead of aborting surface
-     * creation.
+     * differs from what is currently applied (invoked outside the runtime lock).
      */
     fun syncLive(configFile: File, allowlist: String): (() -> Unit)? {
-        try {
-            writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
-        } catch (error: IOException) {
-            Log.w(DashboardActivity.TAG, "GeckoView ${BundledGeckoRuntime.CONFIG_FILE} not rewritten", error)
-        }
+        writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
         val seq = synchronized(this) {
             if (allowlist == appliedAllowlist) return null
             appliedAllowlist = allowlist
@@ -196,7 +194,16 @@ internal class GeckoRuntimePrefsSync(
         if (runNow) action()
     }
 
-    private fun writeIfChanged(configFile: File, yaml: String) {
-        if (!configFile.exists() || configFile.readText() != yaml) configFile.writeText(yaml)
+    /** False when the file could not be written, for example on a full disk. The file it had is then still whole. */
+    private fun writeIfChanged(configFile: File, yaml: String): Boolean = try {
+        if (!configFile.exists() || configFile.readText() != yaml) {
+            val next = File("${configFile.path}.tmp")
+            next.writeText(yaml)
+            if (!next.renameTo(configFile)) throw IOException("could not replace ${configFile.name}")
+        }
+        true
+    } catch (error: IOException) {
+        Log.w(DashboardActivity.TAG, "GeckoView ${BundledGeckoRuntime.CONFIG_FILE} not rewritten", error)
+        false
     }
 }
