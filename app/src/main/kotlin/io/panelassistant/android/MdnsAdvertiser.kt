@@ -14,7 +14,9 @@ import io.panelassistant.android.util.localIpv6
 import io.panelassistant.android.util.shutdownNowAndAwait
 import io.panelassistant.android.util.submit
 import java.io.IOException
+import java.net.DatagramPacket
 import java.net.InetAddress
+import java.net.MulticastSocket
 import java.net.SocketException
 import java.net.URI
 import java.security.MessageDigest
@@ -35,7 +37,65 @@ import javax.jmdns.ServiceListener
 import javax.jmdns.impl.DNSOutgoing
 import javax.jmdns.impl.JmDNSImpl
 
+private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
+
+// A type this app starts browsing must be added here, or its answers are dropped unread.
+private val WANTED_SERVICES =
+    listOf(Config.MDNS_SERVICE_TYPE, OwnAdbSerial.SERVICE_TYPE, HA_SERVICE_TYPE, "_dns-sd._udp.local.")
+        .map { it.substringBefore('.').toByteArray() }
+private val SERVICE_PROTOCOLS = listOf("_tcp", "_udp").map { it.toByteArray() }
+
+/**
+ * Whether JmDNS needs to see this packet: it names a service this app uses or [ownName], or it names no
+ * service at all (address answers). DNS compression only points back into the same packet, so every label
+ * is present as plain bytes.
+ */
+internal fun mdnsPacketMatters(data: ByteArray, length: Int, ownName: ByteArray): Boolean =
+    SERVICE_PROTOCOLS.none { containsAscii(data, length, it) } ||
+        WANTED_SERVICES.any { containsAscii(data, length, it) } ||
+        containsAscii(data, length, ownName)
+
+// Setting bit 0x20 ignores ASCII case. The few other bytes it confuses can only keep a packet, never drop one.
+private fun containsAscii(data: ByteArray, length: Int, needle: ByteArray): Boolean {
+    for (start in 0..length - needle.size) {
+        var matched = 0
+        while (matched < needle.size &&
+            (data[start + matched].toInt() or 0x20) == (needle[matched].toInt() or 0x20)
+        ) matched++
+        if (matched == needle.size) return true
+    }
+    return false
+}
+
+/** Receives from [source] but skips other devices' service traffic, which JmDNS would decode and cache. */
+internal class FilteredMdnsSocket(val source: MulticastSocket, ownName: String) : MulticastSocket(null) {
+    private val ownNameBytes = ownName.toByteArray()
+
+    init {
+        close() // Only [source] is used; release this object's own descriptor.
+    }
+
+    override fun receive(packet: DatagramPacket) {
+        while (true) {
+            source.receive(packet)
+            if (mdnsPacketMatters(packet.data, packet.length, ownNameBytes)) return
+            packet.length = packet.data.size // As JmDNS does before each receive: offer the whole buffer again.
+        }
+    }
+}
+
 internal open class MdnsSendRetryDns(address: InetAddress, name: String) : JmDNSImpl(address, name) {
+    // JmDNS starts its listener thread inside the super constructor, so getSocket() can run before this
+    // class's initialisers, and an exception there ends the app. Keep this field without an initialiser.
+    private lateinit var filtered: FilteredMdnsSocket
+
+    // Only the listener's receive uses this. JmDNS opens a new socket when it recovers.
+    override fun getSocket(): MulticastSocket? {
+        val source = super.getSocket() ?: return null
+        if (!::filtered.isInitialized || filtered.source !== source) filtered = FilteredMdnsSocket(source, name)
+        return filtered
+    }
+
     protected open fun sendPacket(outgoing: DNSOutgoing) = super.send(outgoing)
 
     // JmDNS closes its whole responder if one response send throws. Android has returned a single
@@ -586,7 +646,7 @@ class MdnsAdvertiser(
         ownerGate.runIfOpen<String?>(null) {
         val dns = jmdns ?: return@runIfOpen null
         val url = runCatching {
-            dns.list("_home-assistant._tcp.local.", timeoutMs)?.firstOrNull()?.let {
+            dns.list(HA_SERVICE_TYPE, timeoutMs)?.firstOrNull()?.let {
                 val advertised = it.getPropertyString("internal_url") ?: it.getPropertyString("base_url")
                     ?: it.getPropertyString("external_url")
                 val serviceIps = it.inetAddresses.orEmpty()
@@ -674,7 +734,6 @@ class MdnsAdvertiser(
         private const val REFRESH_MS = 60_000L // self-probe interval
         private const val DEAD_SWEEPS = 3
         private const val OWNER_STOP_MS = 2_000L
-        private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
         private const val MAX_HA_BROWSE_MS = 5_000L
         private const val MAX_HA_RECORDS = 16
     }
