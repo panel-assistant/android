@@ -249,10 +249,9 @@ private fun disposableTree(top: File): DisposableTree {
  *
  * Every Guard DB file is admitted only through [guardDbFileOwned], the staging's own file proof. The
  * staged `guard-db-candidate-<role>.apk` pair is process-independent by design, so a process-start
- * proof alone cannot show it abandoned; it is admitted only once [guardDbPair]'s
- * [GuardDbAppStaging.unarmable] proves no ARM can use it against [installedApk], and each member is
- * deleted only through [GuardDbAppStaging.deleteIfUnarmable], which proves it again under the lock a
- * claim takes. Without both, no pair is admitted.
+ * proof alone cannot show it abandoned; each member is deleted only through [guardDbPair]'s
+ * [GuardDbAppStaging.deleteIfUnarmable], which proves under the lock a claim takes that no ARM can use
+ * the pair against [installedApk]. Without both, no pair is deleted.
  */
 internal fun appOwnedDisposableFileRules(
     cacheDir: File,
@@ -299,8 +298,7 @@ internal fun appOwnedDisposableFileRules(
         DisposableDataClass.GUARD_DB_CANDIDATES,
         filesDir,
         exactNames(GuardDbMaintenanceProtocol.Role.values().map(::guardDbCandidateName)),
-        ownedFile = lazy { guardDbPair != null && installedApk != null && guardDbPair.unarmable(installedApk) }
-            .let { unarmable -> { file -> guardDbFileOwned(file) && unarmable.value } },
+        ownedFile = guardDbFileOwned,
         delete = { file, stillEligible ->
             if (guardDbPair == null || installedApk == null) null else guardDbPair.deleteIfUnarmable(file, installedApk, stillEligible)
         },

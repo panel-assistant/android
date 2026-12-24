@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import android.content.ContentResolver
 import io.panelassistant.android.Config
 import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
@@ -265,7 +266,7 @@ class LegacyBackupRoundTripTest {
                 } else {
                     builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
                         archiveForFactoryImage(
-                            archive.file, omitInstallationProof, archived.refreshToken.takeIf { legacyManagedArchive },
+                            archive.file, omitInstallationProof, archived.takeIf { legacyManagedArchive },
                         )
                     }
                 }
@@ -370,13 +371,15 @@ class LegacyBackupRoundTripTest {
     // Older exporters included the same factory link both installed apps report to Core. The
     // archive carries that valid link even in the case where the installed random identity differs.
     private fun archiveForFactoryImage(
-        file: File, omitInstallationProof: Boolean, legacyManagedRefresh: String? = null,
+        file: File, omitInstallationProof: Boolean, legacySignIn: HaAuthSnapshot? = null,
     ): ByteArray = ZipFile(file).use { zip ->
         val manifestEntry = zip.getEntry(PanelBackup.MANIFEST_ENTRY)
         val manifest = JSONObject(zip.getInputStream(manifestEntry).use { it.reader().readText() })
             .put("legacy_did", panelAssistantDiscoveryId(factoryId))
         if (omitInstallationProof) manifest.remove(BackupIdentity.DISCOVERY_ID_KEY)
-        legacyManagedRefresh?.let { manifest.getJSONObject("config").put("ha_refresh_token", it) }
+        legacySignIn?.let {
+            manifest.getJSONObject("config").put("ha_token", it.accessToken).put("ha_refresh_token", it.refreshToken)
+        }
         val entries = zip.entries().asSequence().filter { it.name != PanelBackup.MANIFEST_ENTRY }.map { entry ->
             entry.name to zip.getInputStream(entry).use { it.readBytes() }
         }.toList()
