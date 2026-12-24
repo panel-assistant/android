@@ -112,10 +112,13 @@ class ConfigActivity : AppCompatActivity() {
         }
         readinessMessage = TextView(this).apply {
             setText(R.string.config_service_starting)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             typeface = PanelFont.regular(this@ConfigActivity)
             gravity = Gravity.CENTER
         }
-        readinessProgress = ProgressBar(this)
+        readinessProgress = ProgressBar(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the message beneath it says what is under way
+        }
         retryButton = Button(this).apply {
             setText(R.string.retry)
             typeface = PanelFont.medium(this@ConfigActivity)

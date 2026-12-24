@@ -131,6 +131,7 @@ internal class DashboardStatusScreens(
             waitingTrack?.show(notice.step, notice.fills)
             statusSurface?.notice?.setPill(activity.getString(NETWORK_STEPS[notice.step]))
             waitingStage?.text = localizedStartupNetworkStage(snapshot)
+            statusSurface?.notice?.announce()
             postWaiting(this, 1_000L)
         }
     }
@@ -256,9 +257,12 @@ internal class DashboardStatusScreens(
         cancelAdmissionAutoRetry()
         clearReloadNotice() // a status screen replaced the dashboard the card was about
         statusRerender = rerender
-        if (statusSurfaceAlreadyInstalled(page.root, surface.root)) return
-        page.root = surface.root
-        activity.setContentView(surface.root)
+        val appeared = !statusSurfaceAlreadyInstalled(page.root, surface.root)
+        if (appeared) {
+            page.root = surface.root
+            activity.setContentView(surface.root)
+        }
+        surface.notice.announce(appeared)
     }
 
     /** One quiet startup state while Android brings networking up. This is native rather than cached

@@ -140,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         hintView?.visibility = if (stage == null || identity) View.GONE else View.VISIBLE
         signInRow?.visibility = if (!complete && next == "ha_credentials") View.VISIBLE else View.GONE
         configButton?.text = configButtonLabel(configButtonCompact, complete)
+        statusSurface?.notice?.announce()
     }
     // --------------------------------------------------------------------------------------------------
 

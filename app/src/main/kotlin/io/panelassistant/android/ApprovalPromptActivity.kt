@@ -132,6 +132,7 @@ class ApprovalPromptActivity : Activity() {
         )
         host.removeAllViews()
         host.addView(notice.view, FrameLayout.LayoutParams(notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        notice.announce()
     }
 
     private companion object {
