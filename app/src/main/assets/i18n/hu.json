@@ -3778,6 +3778,11 @@
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
       "state": "machine-cross-checked"
     },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
+      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
+      "state": "english-fallback"
+    },
     "dashboard.capability.note.android_sleep": {
       "text": "Android-alvás KEYCODE_SLEEP használatával. A Home Assistant mindig felébresztheti a panelt. Helyi érintés csak akkor ébreszti fel, ha az érintőképernyő platformszintű ébresztési forrás.",
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -3912,11 +3917,6 @@
       "text": "Android-alvás az eszközadminisztrátor képernyőzárával. {wake}",
       "sourceHash": "fa8f7213beff957b15ba0b4ecd951c502acebe1b1e8ae59ab8035a9d11fe13d5",
       "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
-      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
-      "state": "english-fallback"
     },
     "dashboard.capability.note.dim_android_sleep_grant": {
       "text": "the screen cannot sleep until Android lets Panel Assistant modify system settings",
@@ -10558,16 +10558,6 @@
       "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
       "state": "english-fallback"
     },
-    "runtime.ha_time.title": {
-      "text": "A panel ideje eltér a Home Assistant idejétől",
-      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.zone": {
-      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
-      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
-      "state": "english-fallback"
-    },
     "runtime.mdns.attempts.one": {
       "text": "{attempts} helyreállítási kísérlet",
       "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -11426,21 +11416,6 @@
     "settings.ha_refresh_token.label": {
       "text": "HA-frissítési token",
       "sourceHash": "9807017e2526d55ffd3ea99555ab867dcfdc6ab59dc56de7d1be68600ea75cc2",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.help": {
-      "text": "Ötpercenként ellenőrzi a Home Assistant idejét a meglévő kapcsolaton. Alkalmazza az idő és az időzóna módosításait, ahol az Android engedélyei vagy a meglévő root-hozzáférés ezt lehetővé teszik. A hibákat naplózza; a fennmaradó nagy időeltérés vagy időzóna-eltérés figyelmeztetést jelenít meg. Az Android automatikus időbeállításai és a beállított NTP-kiszolgáló megmaradnak. Kapcsolja ki, ha az időkezelést az Androidra szeretné bízni. A biztonságos kapcsolatot megakadályozó órát kézzel kellhet korrigálni.",
-      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.label": {
-      "text": "A Home Assistant idejének és időzónájának használata",
-      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.summary": {
-      "text": "A panel óráját és időzónáját a Home Assistanthoz igazítja.",
-      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     },
     "settings.ha_token.help": {
@@ -13251,6 +13226,31 @@
     "shell.runtime.ha_network_with_evidence": {
       "text": "{verdict} – {evidence}",
       "sourceHash": "df42587b95447408d7bf60f413e8cb0921c3523565e128b86c4c07893776ae37",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.title": {
+      "text": "A panel ideje eltér a Home Assistant idejétől",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.zone": {
+      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+      "state": "english-fallback"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "Ötpercenként ellenőrzi a Home Assistant idejét a meglévő kapcsolaton. Alkalmazza az idő és az időzóna módosításait, ahol az Android engedélyei vagy a meglévő root-hozzáférés ezt lehetővé teszik. A hibákat naplózza; a fennmaradó nagy időeltérés vagy időzóna-eltérés figyelmeztetést jelenít meg. Az Android automatikus időbeállításai és a beállított NTP-kiszolgáló megmaradnak. Kapcsolja ki, ha az időkezelést az Androidra szeretné bízni. A biztonságos kapcsolatot megakadályozó órát kézzel kellhet korrigálni.",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "A Home Assistant idejének és időzónájának használata",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "A panel óráját és időzónáját a Home Assistanthoz igazítja.",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }

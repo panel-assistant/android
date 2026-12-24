@@ -3778,6 +3778,11 @@
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
       "state": "machine-cross-checked"
     },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
+      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
+      "state": "english-fallback"
+    },
     "dashboard.capability.note.android_sleep": {
       "text": "Android 透過 KEYCODE_SLEEP 進入休眠。Home Assistant 一律可喚醒面板。只有系統將面板觸控螢幕視為喚醒來源時，才能在面板上觸碰喚醒。",
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -3912,11 +3917,6 @@
       "text": "Android 透過裝置管理員鎖定螢幕後進入休眠；{wake}",
       "sourceHash": "fa8f7213beff957b15ba0b4ecd951c502acebe1b1e8ae59ab8035a9d11fe13d5",
       "state": "machine-cross-checked"
-    },
-    "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
-      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
-      "state": "english-fallback"
     },
     "dashboard.capability.note.dim_android_sleep_grant": {
       "text": "the screen cannot sleep until Android lets Panel Assistant modify system settings",
@@ -10558,16 +10558,6 @@
       "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
       "state": "english-fallback"
     },
-    "runtime.ha_time.title": {
-      "text": "面板時間與 Home Assistant 不同",
-      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-      "state": "machine-cross-checked"
-    },
-    "runtime.ha_time.zone": {
-      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
-      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
-      "state": "english-fallback"
-    },
     "runtime.mdns.attempts.one": {
       "text": "{attempts} 次復原嘗試",
       "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -11426,21 +11416,6 @@
     "settings.ha_refresh_token.label": {
       "text": "HA 更新權杖",
       "sourceHash": "9807017e2526d55ffd3ea99555ab867dcfdc6ab59dc56de7d1be68600ea75cc2",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.help": {
-      "text": "每五分鐘透過現有連線檢查 Home Assistant 的時間。在 Android 權限或既有超級使用者權限允許的情況下，變更時間與時區。失敗會記入日誌；若仍有較大時鐘誤差或時區差異，則顯示警告。保留 Android 的自動時間設定及已設定的 NTP 伺服器。關閉此項可將計時交由 Android 管理。如果時鐘錯誤導致無法建立安全連線，可能需要手動校正。",
-      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.label": {
-      "text": "使用 Home Assistant 的時間與時區",
-      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-      "state": "machine-cross-checked"
-    },
-    "settings.ha_time_sync.summary": {
-      "text": "使此面板的時鐘與時區和 Home Assistant 保持一致。",
-      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     },
     "settings.ha_token.help": {
@@ -13251,6 +13226,31 @@
     "shell.runtime.ha_network_with_evidence": {
       "text": "{verdict}，{evidence}",
       "sourceHash": "df42587b95447408d7bf60f413e8cb0921c3523565e128b86c4c07893776ae37",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.title": {
+      "text": "面板時間與 Home Assistant 不同",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.zone": {
+      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+      "state": "english-fallback"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "每五分鐘透過現有連線檢查 Home Assistant 的時間。在 Android 權限或既有超級使用者權限允許的情況下，變更時間與時區。失敗會記入日誌；若仍有較大時鐘誤差或時區差異，則顯示警告。保留 Android 的自動時間設定及已設定的 NTP 伺服器。關閉此項可將計時交由 Android 管理。如果時鐘錯誤導致無法建立安全連線，可能需要手動校正。",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "使用 Home Assistant 的時間與時區",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "使此面板的時鐘與時區和 Home Assistant 保持一致。",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }
