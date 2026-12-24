@@ -266,7 +266,11 @@ internal class RecordingWebView(
     override fun resumeTimers() { calls += "resumeTimers" }
     override fun destroy() { calls += "destroy" }
     override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
-        calls += "evaluateJavascript"
+        calls += when (script) {
+            DarkPageScript.HIDE -> "told hidden"
+            DarkPageScript.SHOW -> "told shown"
+            else -> "evaluateJavascript"
+        }
         if (answerScripts) resultCallback?.onReceiveValue(answer())
     }
     override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) { calls += "uncover" }

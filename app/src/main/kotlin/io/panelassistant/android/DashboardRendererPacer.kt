@@ -92,8 +92,13 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
             if (phase != RendererPhase.CONNECTED && phase != RendererPhase.AUTH_LATCHED) {
                 Log.w(TAG, "dark settle: the dashboard did not connect within ${DARK_SETTLE_MS}ms — freezing until the screen wakes")
             }
-            host.web?.let { it.onPause(); it.pauseTimers() }
+            host.web?.let(::freeze)
         }
+    }
+
+    // The second half of [freeze]. `pauseTimers()` is process-wide, so ownership is asked again when it fires.
+    private val freezeNow = Runnable {
+        if (!host.destroyed && host.owned && !screenAwake) host.web?.let { it.onPause(); it.pauseTimers() }
     }
 
     // Time-based memory ceiling. onTrimMemory's RUNNING_* levels are deprecated + never delivered on
@@ -125,6 +130,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         awaitingFrontendReconnect = false
         disarmWatchdog()
         main.removeCallbacks(darkSettle)
+        main.removeCallbacks(freezeNow)
     }
 
     /** Single scheduling authority for the post-reload settle window: cancel any pending settle and
@@ -132,7 +138,18 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
      *  window before freezing. */
     fun scheduleDarkSettle() {
         main.removeCallbacks(darkSettle)
+        main.removeCallbacks(freezeNow) // the load needs its timers for the whole window
         main.postDelayed(darkSettle, DARK_SETTLE_MS)
+    }
+
+    /**
+     * Freeze [w] behind a dark screen, once its camera cards have closed their streams: frozen at once, they
+     * were received and decoded all night. See [DarkPageScript].
+     */
+    private fun freeze(w: WebView) {
+        w.evaluateJavascript(DarkPageScript.HIDE, null)
+        main.removeCallbacks(freezeNow)
+        main.postDelayed(freezeNow, CARD_CLOSE_MS)
     }
 
     /**
@@ -140,7 +157,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
      * if the frontend isn't connected (recover a page that broke while frozen). Screen OFF → pause
      * rendering and disarm the watchdog (no handshake retries while timers are frozen); then either shed
      * memory with an invisible reload (kept live through a settle window, see [darkSettle]) if one is due,
-     * or freeze JS timers. `pauseTimers()` is process-global, which is fine — the dashboard is our only
+     * or [freeze]. `pauseTimers()` is process-global, which is fine — the dashboard is our only
      * live WebView.
      */
     fun onScreenChanged(awake: Boolean) {
@@ -152,7 +169,9 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         val phase = host.phase
         if (awake) {
             main.removeCallbacks(darkSettle)
+            main.removeCallbacks(freezeNow)
             w.resumeTimers(); w.onResume()
+            w.evaluateJavascript(DarkPageScript.SHOW, null)
             host.woke() // a wake implies presence — don't instantly snap home
             if (!wasAwake) {
                 // A repeat "awake" changes nothing: re-arming here would cut a pending backoff or the
@@ -165,7 +184,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
             wakeMediaRecovery.invalidate()
             disarmWatchdog() // a paused WebView can't complete the handshake — don't loop
             when (screenOffStep(phase == RendererPhase.CONNECTED, phase == RendererPhase.AUTH_LATCHED, reloadDue())) {
-                ScreenOffStep.FREEZE -> { w.onPause(); w.pauseTimers() }
+                ScreenOffStep.FREEZE -> freeze(w)
                 // A load still in flight: leave the WebView live, untouched, so it can draw and connect.
                 // darkSettle freezes it at the end of the window.
                 ScreenOffStep.SETTLE -> {
@@ -401,7 +420,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         private const val RELOAD_HARD_MS = 26 * 60 * 60 * 1000L      // force a visible reload if never idle-dark
         private const val PERIODIC_CHECK_MS = 30 * 60 * 1000L        // how often the memory-ceiling check runs
         private const val DARK_SETTLE_MS = 30_000L              // let a screen-off reload load before freezing
+        // The longest a camera card waits once hidden before closing its stream: 60 s in Home Assistant's own
+        // players from 2026.9 to 2026.11.2, 5 s in the WebRTC Camera card.
+        const val CARD_CLOSE_MS = 63_000L
         private const val WAKE_MEDIA_SETTLE_MS = 3_000L         // let resumeTimers/onResume reach the page first
-        private const val WAKE_MEDIA_SAMPLE_MS = 6_000L         // tolerate slow camera transport reconstruction
+        private const val WAKE_MEDIA_SAMPLE_MS = 12_000L        // every camera starts afresh on wake, and a cold one is slow
     }
 }
