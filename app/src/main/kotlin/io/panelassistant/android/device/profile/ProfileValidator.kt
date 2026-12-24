@@ -359,6 +359,19 @@ internal object ProfileValidator {
                 reject("hardware.relay_gpio_control", "hardware.relay_count must equal the number of relay GPIOs.", "relay-count-matches-gpios")
             }
         }
+        document.hardware.outputGpioControl.takeIf { it.isNotEmpty() }?.let { gpios ->
+            // The same rule as the relays: reviewed shipped mappings only, so an imported profile, which also
+            // supplies its own identity match, cannot point the ioctl at other pins.
+            if (!bundled) {
+                reject("hardware.output_gpio_control", "gpio_control outputs are available only in reviewed shipped profiles.", "output-gpio-bundled-only")
+            }
+            if (!GpioControlRelays.isReviewedOutputsForProfile(document.id, gpios)) {
+                reject("hardware.output_gpio_control", "Only reviewed shipped gpio_control output mappings are supported.", "output-gpio-unreviewed")
+            }
+            if (gpios.any { it in document.hardware.relayGpioControl }) {
+                reject("hardware.output_gpio_control", "A GPIO cannot be both a relay and an output.", "output-gpio-relay-overlap")
+            }
+        }
         document.hardware.buttonLedGpioBase?.let { if (it !in 0..4092) reject("hardware.button_led_gpio_base", "GPIO block base must be between 0 and 4092.", "gpio-block-base-range") }
         document.sensors.proximityGpio?.let {
             if (it !in 0..4095) reject("sensors.proximity_gpio", "GPIO must be between 0 and 4095.", "gpio-range")
@@ -633,7 +646,7 @@ internal object ProfileValidator {
             it == ScreenOff.SU_BLPOWER || it == ScreenOff.DAEMON_BLPOWER || it == ScreenOff.KEYEVENT
         } == true
         if (document.platform.appCanSu || screenOffPrivileged || document.requires.drivers.any { ProfileMetadata.drivers.find { d -> d.id == it }?.privileged == true }) add(ProfileRisk.ROOT_PATHS)
-        if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty() || document.hardware.relayGpioControl.isNotEmpty() || document.hardware.buttonLedGpioBase != null || document.sensors.proximityGpio != null) add(ProfileRisk.RELAY_OR_GPIO_WRITES)
+        if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty() || document.hardware.relayGpioControl.isNotEmpty() || document.hardware.outputGpioControl.isNotEmpty() || document.hardware.buttonLedGpioBase != null || document.sensors.proximityGpio != null) add(ProfileRisk.RELAY_OR_GPIO_WRITES)
         if (document.input.evdevButtons.any { it.deviceName == null }) add(ProfileRisk.EVDEV_READ)
         if (document.input.evdevButtons.any { it.grab }) add(ProfileRisk.EVDEV_GRAB)
         if (document.provisioning.packages.any { it.importance == ProfileProvisioningImportance.RECOMMENDED }) {
@@ -653,7 +666,7 @@ internal object ProfileValidator {
         if (document.hardware.ezspMode != null) add("radio.ezsp-daemon")
         if (document.hardware.zigbeeGatewayDir != null) add("radio.siliconlabs-host")
         if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty()) add("relay.sysfs")
-        if (document.hardware.relayGpioControl.isNotEmpty()) add("relay.gpio-control")
+        if (document.hardware.relayGpioControl.isNotEmpty() || document.hardware.outputGpioControl.isNotEmpty()) add("relay.gpio-control")
         if (document.hardware.buttonLedGpioBase != null) add("relay.gpio-button-led")
         if (document.hardware.hasButtonBacklight) add("input.button-backlight")
         if (document.sensors.proximityTechnology != null || document.sensors.lightTechnology != null || document.sensors.cht8305AndroidFallback) add("sensor.android")

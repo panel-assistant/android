@@ -181,6 +181,12 @@ data class ProfileHardware(
      * board has no relay sysfs class (the Electron SMT97T). Empty when the board has none.
      */
     val relayGpioControl: List<Int> = emptyList(),
+    /**
+     * GPIO numbers of low-voltage digital outputs switched through the same `/dev/gpio_control` ioctl
+     * (`hardware.output_gpio_control`), output 1 first: the ZX-SMT156 IO-1/IO-2 terminals. They are not relays
+     * and not inputs. Empty when the board has none.
+     */
+    val outputGpioControl: List<Int> = emptyList(),
     val buttonLedGpioBase: Int? = null,
     val touchClickGain: Float? = null,
     /**

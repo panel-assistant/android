@@ -1122,6 +1122,24 @@
       "force_update": false
     },
     {
+      "entity_category": null,
+      "unique_suffix": "output1",
+      "max": null,
+      "channel": "output1",
+      "index": 1,
+      "platform": "switch",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "output",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": "output",
+      "force_update": false
+    },
+    {
       "entity_category": "config",
       "unique_suffix": "presence",
       "max": null,

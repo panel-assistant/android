@@ -154,6 +154,7 @@ object ProfileMetadata {
             field("hardware.relay_base", "path", false, "Preferred supported relay sysfs class."),
             field("hardware.relay_base_fallbacks", "path[]", false, "Alternative relay sysfs classes."),
             field("hardware.relay_gpio_control", "integer[]", false, "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."),
+            field("hardware.output_gpio_control", "integer[]", false, "GPIOs of low-voltage digital outputs on the vendor /dev/gpio_control ioctl, output 1 first."),
             field("hardware.relay_count", "integer", false, "Relays the board carries, 1 through 16; nodes above it are never offered."),
             field("hardware.relay_polarity", "enum", false, "Logic level for on-board relays: normal (1 = on, 0 = off) or inverted (0 = on, 1 = off).", RelayPolarity.entries.map { it.yamlName }),
             field("hardware.button_led_gpio_base", "integer", false, "First GPIO in a button LED block."),

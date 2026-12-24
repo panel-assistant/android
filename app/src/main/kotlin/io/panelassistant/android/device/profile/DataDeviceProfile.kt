@@ -84,6 +84,7 @@ class DataDeviceProfile internal constructor(
         RelayPolarity.ofYaml(it) ?: error("Unknown relay polarity '$it' in an unvalidated profile.")
     } ?: RelayPolarity.NORMAL
     override val relayGpioControl = document.hardware.relayGpioControl
+    override val outputGpioControl = document.hardware.outputGpioControl
     override val buttonLedGpioBase = document.hardware.buttonLedGpioBase
     override val proximityDeclared = document.sensors.proximityDeclared
     override val proximityTech = document.sensors.proximityTechnology

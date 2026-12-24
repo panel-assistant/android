@@ -196,7 +196,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
         val hardware = map(root["hardware"], "hardware", setOf(
             "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "ezsp_mode", "relay_base",
-            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker", "battery",
+            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "output_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker", "battery",
             "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
         ), required = true).orEmpty()
         val led = map(hardware["led"], "hardware.led", setOf("mechanism", "transfer", "gamma", "points", "floor", "count"), required = true).orEmpty()
@@ -329,6 +329,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 relayCount = integer(hardware, "relay_count", "hardware"),
                 relayPolarity = string(hardware, "relay_polarity", "hardware"),
                 relayGpioControl = intList(hardware["relay_gpio_control"], "hardware.relay_gpio_control"),
+                outputGpioControl = intList(hardware["output_gpio_control"], "hardware.output_gpio_control"),
                 buttonLedGpioBase = integer(hardware, "button_led_gpio_base", "hardware"),
                 touchClickGain = float(hardware, "touch_click_gain", "hardware"),
                 cameraDeclared = boolean(hardware, "camera", "hardware"),
@@ -858,6 +859,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         "relay_count" to hardware.relayCount,
         "relay_polarity" to hardware.relayPolarity,
         "relay_gpio_control" to hardware.relayGpioControl.takeIf { it.isNotEmpty() },
+        "output_gpio_control" to hardware.outputGpioControl.takeIf { it.isNotEmpty() },
         "button_led_gpio_base" to hardware.buttonLedGpioBase,
         "touch_click_gain" to hardware.touchClickGain,
         "camera" to hardware.cameraDeclared,

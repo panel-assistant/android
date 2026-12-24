@@ -1401,6 +1401,7 @@ class PaneldService internal constructor(
         val zigbee: ZigbeeObservation,
         val relayCount: Int,
         val buttonLedCount: Int,
+        val outputCount: Int,
     )
 
     private fun observeManagementControllers(privilege: PrivilegedRouteObservation): ManagementControllerObservation {
@@ -1425,6 +1426,7 @@ class PaneldService internal constructor(
             zigbee = controls.zigbee.observe(includeRole = true),
             relayCount = controls.relay.count(),
             buttonLedCount = controls.relay.ledCount(),
+            outputCount = controls.relay.outputCount(),
         )
     }
 
@@ -1662,6 +1664,7 @@ class PaneldService internal constructor(
                 } ?: (profile.hasZigbeeRadio && zigbeePresence.get() == true),
                 relays = controllers?.relayCount ?: controls.relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls.relay.ledCount(),
+                outputs = controllers?.outputCount ?: controls.relay.outputCount(),
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting
                 hasSpeaker = profile.hasSpeaker,
                 canInstallVerifiedApps = typedShellControlReady,

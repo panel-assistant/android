@@ -83,7 +83,7 @@ internal object PanelAssistantChannelCatalog {
     )
 
 
-    private val FAMILY = Regex("^(relay|button_led)([1-9][0-9]*)$")
+    private val FAMILY = Regex("^(relay|button_led|output)([1-9][0-9]*)$")
 
     private val registryByChannel: Map<String, SettingSpec> by lazy {
         SettingsRegistry.haCapable().associateBy { requireNotNull(it.ha).channel }
@@ -103,13 +103,14 @@ internal object PanelAssistantChannelCatalog {
     private fun build(wire: String): PanelAssistantChannelDescriptor? {
         FAMILY.matchEntire(wire)?.let { match ->
             val family = match.groupValues[1]
-            val relay = family == "relay"
+            // Relays and digital outputs are switches; a button LED is an on/off light.
+            val isSwitch = family != "button_led"
             return PanelAssistantChannelDescriptor(
                 channel = wire,
-                platform = if (relay) "switch" else "light",
+                platform = if (isSwitch) "switch" else "light",
                 translationKey = family,
                 uniqueSuffix = wire,
-                kind = if (relay) PanelAssistantValueKind.BOOLEAN else PanelAssistantValueKind.LIGHT,
+                kind = if (isSwitch) PanelAssistantValueKind.BOOLEAN else PanelAssistantValueKind.LIGHT,
                 family = family,
                 index = match.groupValues[2].toInt(),
             )
