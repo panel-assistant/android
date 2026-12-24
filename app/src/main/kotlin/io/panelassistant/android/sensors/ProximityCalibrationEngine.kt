@@ -184,7 +184,7 @@ internal class ProximityCalibrationEngine(
                     detector = proposed.takeIf { it.presenceSupported }?.let { PresenceDetector(it, setupQuiet) }
                     waveDetector = createWaveDetector(proposed)
                     finish(Stage.SAVED, now, "Calibration saved. Presence and wave features use their verified capabilities when enabled.")
-                } else finish(Stage.FAILED, now, "Could not save calibration. Your previous calibration is unchanged.")
+                } else finish(Stage.FAILED, now, SAVE_FAILED_MESSAGE)
             }
         }
         return result()
@@ -758,6 +758,7 @@ internal class ProximityCalibrationEngine(
     companion object {
         const val SESSION_TIMEOUT_MS = 300_000L
         // Leave enough time to read or hear each instruction before observation begins.
+        const val SAVE_FAILED_MESSAGE = "Could not save calibration. Your previous calibration is unchanged."
         const val TIMED_OUT_MESSAGE = "Setup timed out. Your previous calibration is unchanged."
         const val COUNTDOWN_MS = 8_000L
         const val CAPTURE_HOLD_MS = 5_000L

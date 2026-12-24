@@ -76,6 +76,8 @@ internal class ServiceAutoBrightnessHttpApi(
             put("autoAuthority", runtime.manualPreference.autoAuthority)
             put("manualRemainingMs", runtime.manualPreference.remainingMs)
             if (selected != null) put("detail", haStatus.detail)
+            // A status left from the previous source says nothing about this one.
+            if (selected != null && haStatus.entityId == selected) put("sourcePhase", haStatus.phase.name.lowercase())
         }.toString()
     }
 

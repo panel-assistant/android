@@ -32,7 +32,10 @@
     result_query_answer: "Result: answered.",
     result_replied: "Result: replied.",
     result_no_reply: "Result: no reply.",
-    result_error: "Result: failed ({code}).",
+    result_error: "x",
+    result_no_words: "x",
+    result_not_connected: "x",
+    result_not_played: "x",
     result_no_intent_match: "Result: not understood.",
     step_quiet: "Step 1 of 4: the room",
     step_quiet_text: "Stay quiet for a few seconds so the panel can hear the room.",
@@ -64,7 +67,14 @@
     cancel: "Cancel",
     saved: "Saved.",
     cancelled: "Cancelled. The settings are as they were.",
-    refused: "The panel did not accept that: {reason}"
+    refused: "x",
+    refused_muted: "x",
+    refused_page_recording: "x",
+    refused_other_session: "x",
+    refused_not_listening: "x",
+    unreachable: "x",
+    save_failed: "x",
+    restore_failed: "x"
   };
   function L(key, values) { return cfg.i18nText("configure.voice.tuning." + key, S[key], values); }
 
@@ -134,14 +144,17 @@
     var reply;
     try {
       reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
+    } catch (_) {
+      throw new Error(L("unreachable"));
     } finally {
       if (resume && root.isConnected) watchVoice();
     }
     if (reply.outcome !== "applied") {
       var body = reply.result, reason = body && typeof body === "object" ? body.error : (typeof body === "string" ? body : "");
-      var error = new Error(L("refused", { reason: reason || reply.code || reply.outcome }));
-      error.reason = reason;
-      throw error;
+      // A lost or timed-out frame settles as failed with no body.
+      if (!body) throw new Error(L("unreachable"));
+      var known = "refused_" + body.code;
+      throw new Error(S[known] ? L(known) : L("refused", { reason: reason || reply.code || reply.outcome }));
     }
     // The reply leaves the last command out (only the GET family carries it), so keep the one already shown.
     // A reply for a wizard that has closed is left to the next poll, so it adds nothing to another wizard's step.
@@ -238,6 +251,9 @@
 
   function resultText(last) {
     if (last.code === "no_intent_match") return L("result_no_intent_match");
+    var causes = { "stt-no-text-recognized": "result_no_words", unavailable: "result_not_connected",
+      playback_failed: "result_not_played", playback_superseded: "result_not_played" };
+    if (last.outcome === "error" && causes[last.code]) return L(causes[last.code]);
     if (last.outcome === "error") return L("result_error", { code: last.code || "error" });
     var known = { action_done: 1, query_answer: 1, replied: 1, no_reply: 1 };
     return known[last.outcome] ? L("result_" + last.outcome) : L("result_replied");
@@ -450,7 +466,6 @@
       if (reply && reply.outcome && reply.outcome !== "applied") {
         // Not applied: the panel keeps its value, so a later write of this key must not be skipped.
         refused = true;
-        if (!w.stopped) status.textContent = L("refused", { reason: reply.code || reply.outcome });
         continue;
       }
       // Recorded even once the trial is stopped, so a later save or rollback sees what the panel now holds.
@@ -525,7 +540,7 @@
     for (var key in values) {
       if (values[key] == null || values[key] === "" || setting(key) === values[key]) continue;
       var reply = await window.PaneldTransport.command(key, values[key]);
-      if (reply && reply.outcome && reply.outcome !== "applied") throw new Error(L("refused", { reason: reply.code || reply.outcome }));
+      if (reply && reply.outcome && reply.outcome !== "applied") throw new Error(reply.code || reply.outcome);
       cfg.values[key] = values[key];
     }
   }
@@ -538,7 +553,7 @@
     try {
       await write(wizard.suggested);
       finish(L("saved"));
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = L("save_failed", { reason: error.message }); }
   }
 
   async function cancel() {
@@ -551,7 +566,7 @@
     try {
       await write(start);
       finish(L("cancelled"));
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = L("restore_failed", { reason: error.message }); }
   }
 
   async function abandon() {

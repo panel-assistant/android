@@ -331,9 +331,13 @@
 
   function autoBrightnessSummary() {
     if (cfg.autoBrightSourceTransition) return cfg.i18nText("configure.brightness.source_updating", "Updating ambient-light source… · Source: {source}", { source: autoBrightnessSelectedSource() });
-    if (!cfg.autoBrightStatus) return cfg.autoBrightLoading ? cfg.i18nText("configure.brightness.loading", "Loading adaptive brightness…") : cfg.i18nText("configure.brightness.status_unavailable", "Adaptive brightness status is unavailable.");
-    if (cfg.autoBrightStatus.available === false) return cfg.i18nText("configure.brightness.runtime_unavailable", "Adaptive brightness runtime is unavailable.");
+    if (!cfg.autoBrightStatus) return cfg.i18nText("configure.brightness.loading", "Loading adaptive brightness…");
+    if (cfg.autoBrightStatus.available === false) return cfg.i18nText("configure.brightness.load_failed", "The brightness chart could not be read from this panel. No settings were changed. This page tries again within 5 minutes; reload it to try now.");
     if (cfg.autoBrightStatus.sourceAvailable === false || cfg.autoBrightStatus.source_available === false) {
+      if (cfg.autoBrightStatus.sourcePhase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.");
+      if (cfg.autoBrightStatus.sourcePhase === "source_missing" || cfg.autoBrightStatus.sourcePhase === "source_unavailable") {
+        return cfg.i18nText("configure.brightness.source_no_level", "Home Assistant has no light level for {source}. Check that sensor in Home Assistant, or choose another one under Ambient light source.", { source: autoBrightnessSelectedSource() });
+      }
       return cfg.i18nText("configure.brightness.waiting", "Waiting for ambient light… · Source: {source}", { source: autoBrightnessSelectedSource() });
     }
     var state = cfg.autoBrightStatus.state || "learning";
@@ -499,7 +503,7 @@
     }).catch(function () {
       if (request !== cfg.autoBrightRequest) return;
       if (typeof window !== "undefined" && window.configCardSizeGeometryInvalid) window.configCardSizeGeometryInvalid();
-      if (!cfg.autoBrightSourceTransition) cfg.autoBrightStatus = { available: false, detail: cfg.i18nText("configure.brightness.load_failed", "Could not load adaptive brightness.") };
+      if (!cfg.autoBrightSourceTransition) cfg.autoBrightStatus = Object.assign({}, cfg.autoBrightStatus, { available: false });
       cfg.autoBrightHistory = { points: [] };
       if (cfg.autoBrightSourceTransition && cfg.autoBrightTransitionAttempts < cfg.AUTO_BRIGHTNESS_TRANSITION_MAX_ATTEMPTS) {
         cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_loading", "The selected source is still loading…");
@@ -562,7 +566,7 @@
     window.PaneldTransport.request(op)
       .then(function (r) { var body = r.result || {}; if (r.outcome !== "applied") throw (body.error || r.code || r.outcome); return body; })
       .then(function () { cfg.autoBrightMessage = cfg.i18nText("configure.action.updated", "Updated."); loadAutoBrightnessData(true); })
-      .catch(function (error) { cfg.autoBrightMessage = cfg.i18nText("configure.action.failed", "Action failed ({error}).", { error: error }); button.disabled = false; cfg.render(); });
+      .catch(function (error) { cfg.autoBrightMessage = cfg.autoBrightFailure = cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }); button.disabled = false; cfg.render(); });
   }
 
   function autoBrightnessPanel() {
@@ -588,7 +592,7 @@
     if (projectionSensitivity != null) detail += cfg.i18nText("configure.brightness.sensitivity", " · Sensitivity {percent}%", { percent: projectionSensitivity });
     detail += " · " + autoBrightnessFreshness();
     var message = cfg.el("div", { class: "autobright-message" });
-    if (cfg.autoBrightMessage.indexOf("failed") >= 0) {
+    if (cfg.autoBrightMessage && cfg.autoBrightMessage === cfg.autoBrightFailure) {
       message.appendChild(window.HaNotice.row("warning", "", cfg.autoBrightMessage));
       message.firstChild.classList.add("notice-inline");
     } else message.textContent = cfg.autoBrightMessage;

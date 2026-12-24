@@ -463,8 +463,8 @@
         btn.onclick = function () {
           setClearStatus(cfg.i18nText("configure.renderer.clearing", "Clearing…"), false);
           window.PaneldTransport.request("dashboard.clear_storage")
-            .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: r.code || r.outcome }), ok); })
-            .catch(function () { setClearStatus(cfg.i18nText("configure.error.network", "Failed (network)"), false); });
+            .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.renderer.clear_unconfirmed", "The panel did not confirm that it cleared the stored dashboard data. Check that the panel is on and connected, then select Clear renderer storage again."), ok); })
+            .catch(function () { setClearStatus(cfg.i18nText("configure.renderer.clear_unconfirmed", "The panel did not confirm that it cleared the stored dashboard data. Check that the panel is on and connected, then select Clear renderer storage again."), false); });
         };
         card.appendChild(cfg.el("div", { class: "frow frow-action" }, [
           cfg.el("div", { class: "flabel" }, [
