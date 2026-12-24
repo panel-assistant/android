@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.i18n.CatalogueLoader
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
