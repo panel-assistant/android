@@ -32,7 +32,7 @@ class RestoreKioskCapabilitiesTest {
                 assertEquals(listOf("kiosk_lock"), preview.skipped)
                 assertEquals("Restored", fixture.config.friendlyName)
                 assertFalse(fixture.config.kioskLock)
-                assertTrue(result.getJSONObject("config").getString("detail").contains("kiosk_lock"))
+                assertTrue(result.getJSONObject("config").getString("detail").contains("Lock Android to dashboard: not restored"))
             } finally { InstallProgress.finish(ticket, "test cleanup") }
         }
     }

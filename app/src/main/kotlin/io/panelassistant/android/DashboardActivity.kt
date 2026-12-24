@@ -104,6 +104,8 @@ class DashboardActivity private constructor(
     /** The page this activity holds. A factory, so a JVM test builds exactly this wiring. */
     private fun createPage() = DashboardPage(::onPhase)
     private val page = createPage()
+    /** Whether the web viewer can carry the dashboard; JVM tests choose. */
+    private val viewerAdmission: () -> AdmissionOutcome? = { secureBridgeAdmission(DashboardEngine.features) }
 
     /** The surface as the system WebView, for WebView-only settings; null when a bundled engine draws it. */
     private val DashboardSurface.asWebView: WebView? get() = this as? WebView
@@ -1377,7 +1379,7 @@ class DashboardActivity private constructor(
         }
         // Ahead of the entity hold: a web viewer too old for the dashboard cannot filter either, and no button on
         // the hold screen could help.
-        if (secureBridgeAdmission(DashboardEngine.features) == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
+        if (viewerAdmission() == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
             statusScreens.showBlockedAdmissionScreen(
                 getString(R.string.web_viewer_too_old_title),
                 getString(R.string.web_viewer_update_detail),

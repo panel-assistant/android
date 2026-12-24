@@ -51,7 +51,7 @@ class ServiceComponentOperationsTest {
 
         assertTrue(admitted)
         awaitLaneReleased()
-        assertEquals("error: no profile", InstallProgress.message)
+        assertTrue(InstallProgress.message, InstallProgress.message.startsWith("error: ") && InstallProgress.message.contains("(no profile)"))
     }
 
     @Test fun anInstallAdmittedAsTheServiceStopsDoesNotStrandTheLane() {

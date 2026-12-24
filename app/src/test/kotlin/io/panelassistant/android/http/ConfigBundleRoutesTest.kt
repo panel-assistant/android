@@ -565,7 +565,7 @@ class ConfigBundleRoutesTest {
                     val body = JSONObject(text)
                     assertEquals("rejected", body.getString("status"))
                     assertEquals("kiosk_lock", body.getJSONArray("skipped").getString(0))
-                    assertTrue(text, body.getJSONArray("warnings").getString(0).contains("unavailable"))
+                    assertTrue(text, body.getJSONArray("warnings").getString(0).contains("this panel does not have it"))
                     assertTrue(text, body.getJSONArray("errors").getString(0).contains("ha_url"))
                 }
                 assertFalse(config.kioskLock)

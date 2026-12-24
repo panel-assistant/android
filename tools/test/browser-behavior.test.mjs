@@ -1905,7 +1905,7 @@ browserTest('upload-busy offers Discard only when the panel actually holds a pen
   // text stands alone, without a button that would answer "nothing was pending".
   await page.setInputFiles('#apk-file', { name: 'a.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('a') });
   await assert.doesNotReject(() => page.waitForFunction(
-    () => document.querySelector('#apk-preview')?.textContent.includes('busy with another APK'),
+    () => document.querySelector('#apk-preview')?.textContent.includes('Another APK is still being uploaded'),
   ));
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole('button', { name: 'Discard pending upload' }).count(), 0,

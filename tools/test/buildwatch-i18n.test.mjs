@@ -159,7 +159,7 @@ test('a status bar is announced once per change, not on every health reading', a
   await rig.poll('ha=normal ha_net=warning ha_resp=healthy ha_net_p95=31 ha_net_n=30 ha_net_miss=2');
   assert.equal(heard.length, 2, JSON.stringify(heard));
   assert.equal(heard.shift(), '', 'the lifecycle message is withdrawn with its bar');
-  assert.match(heard.shift(), /^Probes to Home Assistant are going missing/);
+  assert.match(heard.shift(), /^Some checks between this panel and Home Assistant are going unanswered/);
   await rig.poll('ha=normal build=build-b');
   await rig.poll('ha=normal build=build-b');
   assert.deepEqual(heard, ['', 'A newer Panel Assistant is installed']);

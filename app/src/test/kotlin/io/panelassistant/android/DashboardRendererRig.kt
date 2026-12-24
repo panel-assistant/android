@@ -145,6 +145,7 @@ internal class DashboardRendererRig(
         set("bridge", bridge)
         set("activityConfig", config)
         set("entityGate", entityGate)
+        set("viewerAdmission", { null })
         BuiltinDashboard.consumeNavPath()
         BuiltinDashboard.consumeReloadRequest()
         BuiltinDashboard.consumeReloadReason()

@@ -195,7 +195,11 @@ class PageRoutesHttpTest {
                     header(HttpHeaders.Host, "elsewhere.example")
                 }
                 assertEquals(HttpStatusCode.Forbidden, refused.status)
-                assertEquals("host not allowed\n", refused.bodyAsText())
+                assertTrue(refused.bodyAsText(), refused.bodyAsText().contains("use the panel’s IP address"))
+                assertFalse(refused.bodyAsText().contains("Pickles"))
+                val refusedMachine = client.get("/missing-page") { header(HttpHeaders.Host, "elsewhere.example") }
+                assertEquals(HttpStatusCode.Forbidden, refusedMachine.status)
+                assertEquals("host not allowed\n", refusedMachine.bodyAsText())
                 val crossSite = client.post("/missing-page") {
                     header(HttpHeaders.Accept, "text/html")
                     header(HttpHeaders.Origin, "http://elsewhere.example")
