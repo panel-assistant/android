@@ -474,7 +474,12 @@ internal open class RecordingWebView(
     override fun destroy() { calls += "destroy" }
     override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
         // Counting the cards on screen, for the picture held over a reload, changes nothing on the page.
-        calls += if ("ha-card" in script) "countCards" else "evaluateJavascript"
+        calls += when {
+            script == DarkPageScript.HIDE -> "told hidden"
+            script == DarkPageScript.SHOW -> "told shown"
+            "ha-card" in script -> "countCards"
+            else -> "evaluateJavascript"
+        }
         if (answerScripts) resultCallback?.onReceiveValue(answer())
     }
     override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) { calls += "uncover" }

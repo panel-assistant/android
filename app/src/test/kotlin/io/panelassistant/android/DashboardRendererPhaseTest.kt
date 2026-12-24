@@ -22,7 +22,7 @@ class DashboardRendererPhaseTest {
         rig.close()
     }
 
-    /** What reached the page's own running, without the scripts it was sent. */
+    /** What the page was told of the screen, and what was done to its running, without its other scripts. */
     private val RecordingWebView.pacing get() = calls.filter { it != "evaluateJavascript" }
 
     /** A connected dashboard whose screen has just gone dark, on a clock the test moves. */
@@ -175,11 +175,11 @@ class DashboardRendererPhaseTest {
     @Test fun aScreenOffFreezesAConnectedPageOnceItsCardsHaveClosed() {
         val page = darkened()
 
-        SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 1_000)
-        assertEquals("told it is hidden, and still running", listOf("evaluateJavascript"), page.calls)
+        SystemClock.advanceSensorTest(61_000) // Home Assistant's own players waited 60 s, from 2026.9 to 2026.11.2
+        assertEquals("still running", listOf("told hidden"), page.pacing)
 
-        SystemClock.advanceSensorTest(1_000)
-        assertEquals(listOf("onPause", "pauseTimers"), page.pacing)
+        SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 61_000)
+        assertEquals(listOf("told hidden", "onPause", "pauseTimers"), page.pacing)
     }
 
     /** A wake before the freeze cancels it, or the page would freeze in front of someone. */
@@ -192,7 +192,7 @@ class DashboardRendererPhaseTest {
 
         SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 1_000)
 
-        assertEquals("the second dark spell gets its own full wait", listOf("resumeTimers", "onResume"), page.pacing)
+        assertEquals("the second dark spell gets its own full wait", listOf("told hidden", "resumeTimers", "onResume", "told shown", "told hidden"), page.pacing)
     }
 
     /** A load sent to a panel just gone dark still gets its whole settle window, then its cards' own wait. */
@@ -202,10 +202,10 @@ class DashboardRendererPhaseTest {
         rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
 
         SystemClock.advanceSensorTest(29_000)
-        assertEquals(listOf("onResume", "resumeTimers"), page.pacing)
+        assertEquals(listOf("told hidden", "onResume", "resumeTimers"), page.pacing)
 
         SystemClock.advanceSensorTest(1_000 + DashboardRendererPacer.CARD_CLOSE_MS)
-        assertEquals(listOf("onResume", "resumeTimers", "onPause", "pauseTimers"), page.pacing)
+        assertEquals(listOf("told hidden", "onResume", "resumeTimers", "told hidden", "onPause", "pauseTimers"), page.pacing)
     }
 
     /** `pauseTimers()` is process-wide: a replaced activity's pending freeze must not reach its successor. */
@@ -214,7 +214,7 @@ class DashboardRendererPhaseTest {
         val replacement = BuiltinDashboard.acquireActivityOwner()
         try {
             SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS)
-            assertEquals(emptyList<String>(), page.pacing)
+            assertEquals(listOf("told hidden"), page.pacing)
         } finally {
             BuiltinDashboard.releaseActivityOwner(replacement)
         }
@@ -265,7 +265,7 @@ class DashboardRendererPhaseTest {
 
         SystemClock.advanceSensorTest(30_000 + DashboardRendererPacer.CARD_CLOSE_MS)
 
-        assertEquals("the settle window froze it", listOf("onPause", "pauseTimers"), page.pacing.drop(loaded.size))
+        assertEquals("the settle window froze it", listOf("told hidden", "onPause", "pauseTimers"), page.pacing.drop(loaded.size))
     }
 
     /**

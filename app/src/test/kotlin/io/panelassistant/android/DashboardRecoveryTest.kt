@@ -451,12 +451,17 @@ class DashboardRecoveryTest {
               }
             }
             const engineHides=hidden=>{engine.hidden=hidden;document.dispatchEvent(engineEvent);};
-            class Image{
-              constructor(src){this.src=src;}
+            global.Element=class{
+              setAttribute(name,value){if(name==='src')this.load(String(value));}
+              removeAttribute(name){if(name==='src')this.address='';}
+            };
+            global.HTMLImageElement=class extends Element{
+              constructor(src,isConnected=true){super();this.isConnected=isConnected;this.src=src;}
               get src(){return this.address;}
-              set src(value){this.address=value;opened.push(value);}
-              removeAttribute(name){if(name!=='src')throw Error(name);this.address='';}
-            }
+              set src(value){this.load(value);}
+              load(address){this.address=address;opened.push(address);}
+            };
+            const Image=HTMLImageElement;
             const page=(images=[],elements=[])=>selector=>selector==='img'?images:elements;
             const hide=()=>{${'$'}HIDE;};
             const show=()=>{${'$'}SHOW;};
@@ -480,14 +485,19 @@ class DashboardRecoveryTest {
             if(!still.address)throw Error('a still picture was closed');
             camera.src=stream+2;
             camera.src=stream+3;
-            expect(opened,[],'new addresses in the dark');
+            relay.setAttribute('src','http://ha:1984/api/stream.mjpeg?src=gate');
+            const added=new Image(stream+7),dropped=new Image(stream+8);
+            dropped.isConnected=false;
+            expect(opened,[],'new addresses, and new images, in the dark');
+            still.src='http://ha:8123/api/camera_proxy/camera.door?token=2';
+            expect(opened,['http://ha:8123/api/camera_proxy/camera.door?token=2'],'a still picture goes on changing');
             if(camera.src!==stream+3)throw Error('the page does not read back what it set: '+camera.src);
 
             show();
             expect(heard,[],'the engine has not shown it yet');
             engineHides(false);
             expect(heard,['visible'],'the engine shows it');
-            expect(opened,['http://ha:1984/api/stream.mjpeg?src=yard',stream+3],'images on wake');
+            expect(opened.sort(),['http://ha:1984/api/stream.mjpeg?src=gate',stream+3,stream+7].sort(),'the images still on the page, on wake');
 
             hide();
             engineHides(true);
@@ -497,9 +507,15 @@ class DashboardRecoveryTest {
             expect(heard,['visible'],'then it is told');
             opened.length=0;
             camera.src=stream+4;
-            expect(opened,[stream+4],'the page owns its image again');
+            camera.setAttribute('src',stream+5);
+            expect(opened,[stream+4,stream+5],'the page owns its image again');
             engineHides(true);
             expect(heard,['hidden'],'and hears the engine again');
+            hide();
+            expect(heard,[],'the engine had already hidden it');
+            engineHides(false);
+            show();
+            expect(heard,['visible'],'shown once after that too');
             """.trimIndent()
                 .replace("${'$'}HIDE", DarkPageScript.HIDE).replace("${'$'}SHOW", DarkPageScript.SHOW)
         val (code, output) = Node.run(stdin = harness)

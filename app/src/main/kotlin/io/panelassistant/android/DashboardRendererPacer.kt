@@ -443,6 +443,6 @@ internal class DashboardRendererPacer(
         // paints several frames a second, so a minute with none is not a slow stream.
         const val FROZEN_MEDIA_CHECK_MS = 60_000L
         private const val WAKE_MEDIA_SETTLE_MS = 3_000L         // let resumeTimers/onResume reach the page first
-        private const val WAKE_MEDIA_SAMPLE_MS = 6_000L         // tolerate slow camera transport reconstruction
+        private const val WAKE_MEDIA_SAMPLE_MS = 12_000L        // every camera starts afresh on wake, and a cold one is slow
     }
 }
