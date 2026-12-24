@@ -767,6 +767,33 @@ class ControlPlaneSessionTest {
         assertEquals("applied", request("install.apk", offer(apk, token = "download-token-0003"))!!.outcome)
     }
 
+    @Test fun aDiskThatFillsDuringASessionDownloadIsNotBlamedOnHomeAssistant() {
+        fun answered(errno: Int, op: String, args: JSONObject): Pair<String?, String?> {
+            val failing = PanelAssistantBlobs({ authenticatedHa() }) { url ->
+                object : java.net.HttpURLConnection(url) {
+                    override fun connect() = Unit
+                    override fun usingProxy() = false
+                    override fun disconnect() = Unit
+                    override fun getResponseCode() = HTTP_OK
+                    override fun getInputStream() = object : java.io.InputStream() {
+                        override fun read(): Int = throw io.panelassistant.android.util.failedWrite(errno)
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = read()
+                    }
+                }
+            }
+            val reply = runBlocking { ControlPlaneSessionOps.request(op, args, routes(), failing) }
+            return reply?.outcome to reply?.body?.optString("error")
+        }
+        val apk = offer("1.0.1".toByteArray())
+        val model = offer(byteArrayOf(7)).put("name", "hey_pickle").put("manifest", wakeWordManifest("Hey Pickle", "hey_pickle.tflite"))
+        for ((op, args) in listOf("install.apk" to apk, ControlPlaneSessionOps.WAKE_WORD_IMPORT to model)) {
+            val full = answered(io.panelassistant.android.util.DISK_FULL_ERRNO, op, args)
+            assertEquals(op, "insufficient-storage", full.second)
+            assertEquals(op, "blob-unavailable", answered(io.panelassistant.android.util.OTHER_ERRNO, op, args).second)
+        }
+        assertNull(pending.pendingSummary())
+    }
+
     @Test fun aReferenceOutsideThePanelsOwnBlobViewIsRefusedBeforeAnyConnection() {
         for (url in listOf("/api/other/download-token-0001", "http://elsewhere.example/api/panel_assistant/blob/download-token-0001", PanelAssistantBlobs.PATH + "short")) {
             val reply = request(

@@ -83,6 +83,8 @@ internal object ControlPlaneSessionOps {
                     return ControlPlaneAnswer(HttpStatusCode.UnprocessableEntity, """{"error":"the model does not match its SHA-256"}""")
                 PanelAssistantBlobs.Fetched.UNAVAILABLE ->
                     return ControlPlaneAnswer(HttpStatusCode.BadGateway, """{"error":"blob-unavailable"}""")
+                PanelAssistantBlobs.Fetched.DISK_FULL ->
+                    return ControlPlaneAnswer(HttpStatusCode.InsufficientStorage, """{"error":"insufficient-storage"}""")
             }
             val (status, body) = withContext(Dispatchers.IO) {
                 wakeWordInstalled(
@@ -142,6 +144,7 @@ internal object ControlPlaneSessionOps {
                 PanelAssistantBlobs.Fetched.WRITTEN -> StagedBytes.Written
                 PanelAssistantBlobs.Fetched.MISMATCH -> StagedBytes.Refused(HttpStatusCode.UnprocessableEntity, "blob-mismatch")
                 PanelAssistantBlobs.Fetched.UNAVAILABLE -> StagedBytes.Refused(HttpStatusCode.BadGateway, "blob-unavailable")
+                PanelAssistantBlobs.Fetched.DISK_FULL -> StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
             }
         }.answer
     }
@@ -239,6 +242,8 @@ internal object ControlPlaneSessionOps {
                     ControlPlaneAnswer(HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"blob-mismatch"}""")
                 PanelAssistantBlobs.Fetched.UNAVAILABLE ->
                     ControlPlaneAnswer(HttpStatusCode.BadGateway, """{"ok":false,"error":"blob-unavailable"}""")
+                PanelAssistantBlobs.Fetched.DISK_FULL ->
+                    ControlPlaneAnswer(HttpStatusCode.InsufficientStorage, """{"ok":false,"error":"insufficient-storage"}""")
             }
         })
         val answered = call.reply()

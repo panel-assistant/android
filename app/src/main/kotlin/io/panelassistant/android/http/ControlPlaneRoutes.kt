@@ -14,11 +14,13 @@ import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.storage.largestAppUpdateBytes
 import io.panelassistant.android.util.GenericWebViewCandidate
 import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.WebViewUpdate
+import io.panelassistant.android.util.isStorageFull
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -108,6 +110,8 @@ internal data class ApkUploadRouteDependencies(
     val confirmOtherUpload: () -> Boolean = { false },
     val maxBytes: Long = PaneldServer.MAX_APK_UPLOAD_BYTES,
     val usableSpace: (File) -> Long = { staged -> staged.parentFile?.usableSpace ?: 0L },
+    /** What Android may still allocate on that volume, or null when it does not say. */
+    val allocatableBytes: (File) -> Long? = { null },
     val receiveBody: (InputStream, OutputStream, Long) -> Long = { input, output, maxBytes ->
         DeadlineBoundedBody.copy(input, output, maxBytes, APK_UPLOAD_RECEIPT_DEADLINE_MS)
     },
@@ -313,6 +317,18 @@ internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long 
     return minOf(maxPayloadBytes, usableBytes)
 }
 
+/**
+ * Whether Android could install an upload of [declaredBytes] once it is staged. The package is not known yet,
+ * so this asks for the fewest copies any package could need here and leaves its native libraries out. An
+ * unknown allocatable size refuses nothing.
+ */
+private fun mayInstall(dependencies: ApkUploadRouteDependencies, declaredBytes: Long, staged: File): Boolean {
+    val allocatable = dependencies.allocatableBytes(staged) ?: return true
+    val onlyHelper = dependencies.rootAvailable() && !dependencies.directSuAvailable() && !dependencies.confirmOtherUpload()
+    val route = if (onlyHelper) AppInstaller.InstallRoute.DAEMON else AppInstaller.InstallRoute.SU
+    return declaredBytes <= largestAppUpdateBytes(allocatable, checkNotNull(route.apkCopies))
+}
+
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
 internal fun Route.controlPlaneRoutes(dependencies: ControlPlaneRouteDependencies) {
     post("/play") { handlePlay(call, dependencies) }
@@ -432,7 +448,8 @@ internal suspend fun stageInspect(
         }
         stagedFile = staged
         val stagingLimit = uploadStagingLimit(dependencies.usableSpace(staged), dependencies.maxBytes)
-        if (stagingLimit == 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
+        if (stagingLimit == 0L || (declaredBytes != null &&
+                (declaredBytes > stagingLimit || !mayInstall(dependencies, declaredBytes, staged)))) {
             return refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
         }
         when (val written = writeBytes(staged, stagingLimit)) {
@@ -604,6 +621,8 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
                 StagedBytes.Refused(HttpStatusCode.RequestTimeout, "fetch-timeout")
             AppInstaller.DownloadResult.Aborted ->
                 StagedBytes.Refused(CLIENT_CLOSED_REQUEST, "cancelled")
+            AppInstaller.DownloadResult.DiskFull ->
+                StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
             AppInstaller.DownloadResult.Failed ->
                 StagedBytes.Refused(HttpStatusCode.BadGateway, "fetch-failed")
         }
@@ -724,8 +743,9 @@ private suspend fun handleApkUpload(call: OpCall, routes: ControlPlaneRouteDepen
             }
         } catch (_: BodyReceiptTimeout) {
             StagedBytes.Refused(HttpStatusCode.RequestTimeout, "upload-timeout")
-        } catch (_: Exception) {
-            StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
+        } catch (error: Exception) {
+            if (error.isStorageFull()) StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
+            else StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
         }
     }
 }

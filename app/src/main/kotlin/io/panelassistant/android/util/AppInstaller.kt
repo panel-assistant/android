@@ -14,6 +14,8 @@ import io.panelassistant.android.dashboard.DatabaseOwnerState
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.persistence.AppState
+import io.panelassistant.android.storage.StorageDatabaseFailureKind
+import io.panelassistant.android.storage.StorageHealthRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,7 +45,16 @@ object AppInstaller {
     private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
         runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
-    internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
+    /** [apkCopies]: how many copies of an uploaded APK exist at once while this route installs it. */
+    internal enum class InstallRoute(val apkCopies: Int?) {
+        /** The upload, streamed into Android's own session copy. */
+        SU(2),
+        /** The upload, the root helper's stage, and Android's session copy. */
+        DAEMON(3),
+        /** The upload and Android's session copy. */
+        CONFIRMED(2),
+        NONE(null),
+    }
 
     // Pinned signers (public certificate fingerprints — NOT secrets).
     /** This app's own pin: what a self-update candidate must match. */
@@ -498,11 +509,7 @@ object AppInstaller {
             } else null,
             onDeferred = {
                 deleteInput()
-                retryable(
-                    "install deferred: application state is still being saved",
-                    "install-deferred-saving-state",
-                    component,
-                )
+                stateNotSaved(component, StorageHealthRuntime.snapshot().databaseFailureKind)
             },
             beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
         ) { submission ->
@@ -573,6 +580,18 @@ object AppInstaller {
     private fun retryable(message: String, code: String, component: String) =
         InstallOutcome.Retryable(message, presentation(code, component))
 
+    /** Why the app's state could not be saved for its own replacement: waiting never clears a full disk. */
+    internal fun stateNotSaved(component: String, databaseFailure: StorageDatabaseFailureKind?): InstallOutcome.Failure =
+        if (databaseFailure == StorageDatabaseFailureKind.STORAGE_FULL) {
+            InstallOutcome.Retryable("install failed: insufficient storage (no free space)", noSpace(component))
+        } else {
+            retryable(
+                "install deferred: application state is still being saved", "install-deferred-saving-state", component,
+            )
+        }
+
+    private fun noSpace(component: String) = HelperInstallTransaction.FailureReason.NO_SPACE.presentation(component)
+
     private fun rejected(message: String, component: String) =
         InstallOutcome.Rejected(message, presentation("install-durable-rejection", component))
 
@@ -582,7 +601,8 @@ object AppInstaller {
             presentation = AppInstaller.presentation("install-durable-rejection", component),
         )
         is InstallOutcome.Retryable -> if (presentation != null) this else copy(
-            presentation = AppInstaller.presentation("install-retryable-failure", component),
+            presentation = if (noSpace) noSpace(component)
+                else AppInstaller.presentation("install-retryable-failure", component),
         )
     }
 
@@ -599,7 +619,7 @@ object AppInstaller {
         val message = "install failed: ${output.take(120)}"
         val status = PM_FAILURE.matchEntire(output)?.groupValues?.get(1)
         return if (status != null && status in DURABLE_PM_FAILURES) InstallOutcome.Rejected(message)
-        else InstallOutcome.Retryable(message)
+        else InstallOutcome.Retryable(message, noSpace = status == "INSTALL_FAILED_INSUFFICIENT_STORAGE")
     }
 
     /** A missing `su`/`pm` reply is not proof that the package mutation never happened. */
@@ -824,7 +844,7 @@ object AppInstaller {
      * review flow reports them separately, because an administrator fetching an APK from somewhere else
      * on the network needs to know whether the panel was refused, timed out, or hit the size ceiling.
      */
-    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, Failed }
+    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, DiskFull, Failed }
 
     /**
      * Download [url] to [dest], following redirects (GitHub release → CDN).
@@ -966,7 +986,7 @@ object AppInstaller {
         }
         else -> {
             Log.w(TAG, "download error", error)
-            DownloadResult.Failed
+            if (error.isStorageFull()) DownloadResult.DiskFull else DownloadResult.Failed
         }
     }
 

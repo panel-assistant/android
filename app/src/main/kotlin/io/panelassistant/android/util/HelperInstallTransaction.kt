@@ -149,7 +149,7 @@ internal class HelperInstallTransaction(
         mayHaveCommitted = true,
     )
 
-    private enum class FailureReason(val description: String, val durable: Boolean = false) {
+    internal enum class FailureReason(val description: String, val durable: Boolean = false) {
         NO_SPACE("insufficient free storage on the panel"),
         STAGING_FAILED("the root helper could not stage the APK"),
         UPLOAD_FAILED("the APK upload to the root helper did not complete"),

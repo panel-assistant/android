@@ -2,6 +2,9 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.util.AppInstaller
+import io.panelassistant.android.util.DISK_FULL_ERRNO
+import io.panelassistant.android.util.OTHER_ERRNO
+import io.panelassistant.android.util.failedWrite
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallOutcome
@@ -382,6 +385,7 @@ class ControlPlaneRoutesTest {
         var closeDuringInspection = false
         var usableSpace = Long.MAX_VALUE
         var timeOutReceipt = false
+        var writeErrno: Int? = null
         var installed: PendingUploadStore.Entry? = null
         var fileId = 0
         val stagedFiles = mutableListOf<java.io.File>()
@@ -406,6 +410,7 @@ class ControlPlaneRoutesTest {
             usableSpace = { usableSpace },
             receiveBody = { input, output, maxBytes ->
                 if (timeOutReceipt) throw BodyReceiptTimeout()
+                writeErrno?.let { throw failedWrite(it) }
                 BoundedStreams.copy(input, output, maxBytes)
             },
         )
@@ -440,6 +445,13 @@ class ControlPlaneRoutesTest {
         assertUpload("apk", HttpStatusCode.RequestTimeout, """{"ok":false,"error":"upload-timeout"}""")
         assertFalse(stagedFiles.last().exists())
         timeOutReceipt = false
+
+        writeErrno = DISK_FULL_ERRNO
+        assertUpload("apk", HttpStatusCode.InsufficientStorage, """{"ok":false,"error":"insufficient-storage"}""")
+        assertFalse(stagedFiles.last().exists())
+        writeErrno = OTHER_ERRNO
+        assertUpload("apk", HttpStatusCode.BadRequest, """{"ok":false,"error":"upload-failed"}""")
+        writeErrno = null
 
         assertUpload("", HttpStatusCode.BadRequest, """{"ok":false,"error":"upload-failed"}""")
         assertFalse(stagedFiles.last().exists())
@@ -544,6 +556,59 @@ class ControlPlaneRoutesTest {
      *  token and the same commit route — and must refuse everything the upload route refuses, before
      *  it touches the network. Each `fetched` assertion pins whether the download was actually
      *  attempted, because a gate that passes by never running is the failure mode worth catching. */
+    /** Android needs room for every copy the install makes plus one more APK, above its own reserve. */
+    @Test
+    fun anUploadAndroidCouldNotInstallIsRefusedBeforeItsBodyIsRead() = testApplication {
+        var allocatable: Long? = null
+        var su = true
+        var confirm = false
+        var bodiesRead = 0
+        var fileId = 0
+        val upload = ApkUploadRouteDependencies(
+            enabled = { true },
+            rootAvailable = { true },
+            directSuAvailable = { su },
+            confirmOtherUpload = { confirm },
+            ownPackage = "example.panel",
+            pending = PendingUploadStore { "upload-token" }.apply { open() },
+            createStagingFile = { temporary.newFile("room-${++fileId}.apk") },
+            inspect = { UploadedApkIdentity("example.panel", "1.2.3", null) },
+            startInstall = { _, _ -> error("no install requested") },
+            maxBytes = 1_000,
+            usableSpace = { 1_000L },
+            allocatableBytes = { allocatable },
+            receiveBody = { input, output, maxBytes ->
+                bodiesRead++
+                BoundedStreams.copy(input, output, maxBytes)
+            },
+        )
+        application { routing { controlPlaneRoutes(dependencies(apkUpload = upload)) } }
+        val admitted = """{"ok":true,"token":"upload-token","package":"example.panel","version":"1.2.3","signer":"unsigned"}"""
+        val refused = """{"ok":false,"error":"insufficient-storage"}"""
+        val apk = "x".repeat(10)
+
+        // Android gives no answer: only today's free-space bound applies.
+        assertUpload(apk, HttpStatusCode.OK, admitted)
+        allocatable = 30L
+        assertUpload(apk, HttpStatusCode.OK, admitted)
+        allocatable = 29L
+        val before = bodiesRead
+        assertUpload(apk, HttpStatusCode.InsufficientStorage, refused)
+
+        // Only the root helper can install: it stages one more copy.
+        su = false
+        allocatable = 39L
+        assertUpload(apk, HttpStatusCode.InsufficientStorage, refused)
+        assertEquals(before, bodiesRead)
+        allocatable = 40L
+        assertUpload(apk, HttpStatusCode.OK, admitted)
+
+        // A package the helper may not install goes to Android's own prompt, which needs one copy fewer.
+        confirm = true
+        allocatable = 30L
+        assertUpload(apk, HttpStatusCode.OK, admitted)
+    }
+
     @Test
     fun apkFetchFromUrlRouteComposesCapabilityUrlAdmissionBoundedFailuresAndTokenHandoff() = testApplication {
         var enabled = false
@@ -632,6 +697,10 @@ class ControlPlaneRoutesTest {
 
         result = AppInstaller.DownloadResult.TimedOut
         assertFetch(url, HttpStatusCode.RequestTimeout, """{"ok":false,"error":"fetch-timeout"$OWNER}""")
+        assertFalse(stagedFiles.last().exists())
+
+        result = AppInstaller.DownloadResult.DiskFull
+        assertFetch(url, HttpStatusCode.InsufficientStorage, """{"ok":false,"error":"insufficient-storage"$OWNER}""")
         assertFalse(stagedFiles.last().exists())
 
         result = AppInstaller.DownloadResult.Failed

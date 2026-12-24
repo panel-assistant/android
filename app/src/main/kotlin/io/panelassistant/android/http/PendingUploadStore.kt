@@ -223,6 +223,13 @@ internal class PendingUploadStore(
         return active?.takeIf { open && it.file.exists() }?.let { PendingSummary(it.identity, it.discardId) }
     }
 
+    /** Bytes the next upload frees by replacing the pending one; one past its lifetime is deleted here. */
+    @Synchronized
+    fun pendingBytes(): Long {
+        expireActive()
+        return active?.file?.length() ?: 0L
+    }
+
     @Synchronized
     fun clear() {
         stopPanelWork()

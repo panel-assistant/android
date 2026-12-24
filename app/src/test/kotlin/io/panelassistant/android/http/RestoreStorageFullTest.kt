@@ -1,7 +1,5 @@
 package io.panelassistant.android.http
 
-import android.system.ErrnoException
-import android.system.OsConstants
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -18,7 +16,10 @@ import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.WakeWordBackup
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.util.DISK_FULL_ERRNO
 import io.panelassistant.android.util.InstallProgress
+import io.panelassistant.android.util.OTHER_ERRNO
+import io.panelassistant.android.util.failedWrite
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -47,7 +48,7 @@ class RestoreStorageFullTest {
             Triple("wake words", archive(""""wake_words":${WakeWordBackup.manifestFragment(ENTRY_SIZE, 1)}""", WakeWordBackup.ENTRY), Regex("wake-word-restore-.*")),
         ).associate { (step, bundle, stagedName) ->
             step to restore(bundle) { file ->
-                if (stagedName.matches(file.name)) FailingOutput(OsConstants.ENOSPC) else file.outputStream()
+                if (stagedName.matches(file.name)) FailingOutput(DISK_FULL_ERRNO) else file.outputStream()
             }
         }
         val refused = HttpStatusCode.InsufficientStorage to """{"ok":false,"error":"insufficient-storage"}"""
@@ -58,7 +59,7 @@ class RestoreStorageFullTest {
         val sealed = PanelBackup.seal(archive(), PASSPHRASE)
         val damaged = sealed.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
         val otherError: (File) -> OutputStream = { file ->
-            if (file.name.endsWith(".plain")) FailingOutput(OsConstants.ENOSPC + 1) else file.outputStream()
+            if (file.name.endsWith(".plain")) FailingOutput(OTHER_ERRNO) else file.outputStream()
         }
         for ((name, answer) in listOf(
             "wrong passphrase" to restore(sealed, passphrase = "another"),
@@ -140,13 +141,7 @@ class RestoreStorageFullTest {
 
     /** What a write Android refuses looks like: an [IOException] caused by the errno. */
     private class FailingOutput(private val errno: Int) : OutputStream() {
-        override fun write(byte: Int): Unit = throw IOException(
-            "write failed",
-            ErrnoException("write", errno).also {
-                // android.jar's host constructor is a no-op; retain the real platform errno field.
-                ErrnoException::class.java.getDeclaredField("errno").apply { isAccessible = true }.setInt(it, errno)
-            },
-        )
+        override fun write(byte: Int): Unit = throw failedWrite(errno)
     }
 
     private companion object {
