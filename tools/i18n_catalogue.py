@@ -571,6 +571,7 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("zh-Hans", "settings.camera_kbps.summary"): ("URL",),
     ("zh-Hans", "settings.camera_resolution.summary"): ("URL",),
     ("zh-Hans", "settings.kiosk_lock.help"): ("root",),
+    ("zh-Hans", "settings.voice_enabled.help"): ("Assist",),
     ("zh-Hans", "settings.voice_pipelines.help"): ("Assist", "ID"),
 }
 CONTEXT_ROOT_KEYS = {
