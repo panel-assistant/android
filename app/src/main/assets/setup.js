@@ -357,7 +357,7 @@
     lockStep(true);
     (Object.keys(fields).length ? postForm("settings", fields) : Promise.resolve({}))
       .then(function () { return postForm("setup.identity", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("identity"); refresh(); })
       // A save can resolve after the poll has already advanced the step (server committed, response lost);
       // don't paint this step's stale error onto the next one.
       .catch(function (e) { lockStep(false); if (renderedKey === startKey) stepErr(e.message); });
@@ -1025,7 +1025,7 @@
     button.textContent = enable ? i18nText("setup.filter.action.enabling", "Turning on filtering…") : i18nText("setup.filter.action.loading", "Loading the dashboard…");
     postForm("settings", { dashboard_entity_learning: enable ? "true" : "false" })
       .then(function () { return postForm("setup.entity_filter", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("entity_filter"); refresh(); })
       .catch(function (e) {
         lockStep(false);
         button.disabled = false;

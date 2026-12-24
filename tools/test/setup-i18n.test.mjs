@@ -936,7 +936,7 @@ browserTest('Setup names what a refused step or a failed first read means', asyn
   }
 });
 
-browserTest('The finished Server step opens the saved Home Assistant address and saving it returns to the journey', async (t) => {
+browserTest('The finished Server step opens the saved Home Assistant address and saving a finished step returns to the journey', async (t) => {
   const saved = 'http://ha.example:8123';
   const rig = await openRig(t, {
     initialJourney: journey('home_dashboard', { statuses: { ha_url: { status: 'satisfied', detail: saved } } }),
@@ -950,6 +950,12 @@ browserTest('The finished Server step opens the saved Home Assistant address and
   await rig.page.locator('button.wiz-primary').click();
   await rig.page.locator('#hd-host').waitFor();
   assert.equal(await rig.page.evaluate(() => location.hash), '');
+
+  // The same for a revisit to the finished Name step, which would otherwise stay locked after its save.
+  await rig.page.evaluate(() => { location.hash = 'name'; });
+  await rig.page.locator('#wiz-panel_id').waitFor();
+  await rig.page.locator('button.wiz-primary').click();
+  await rig.page.locator('#hd-host').waitFor();
 });
 
 browserTest('Setup maps discovery codes to translated messages without translating the discovered value', async (t) => {
