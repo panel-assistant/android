@@ -10529,24 +10529,24 @@
       "state": "machine-cross-checked"
     },
     "settings.diag_app_exit.label": {
-      "text": "Last app exit reason",
+      "text": "Motivo dell’ultimo arresto app",
       "sourceHash": "9d151bdace4108c0f7266c724cc842b420d6f5b994383423f082f32472f83b7f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.diag_app_exit.summary": {
-      "text": "Why the panel app last stopped, if Android recorded a reason.",
+      "text": "Perché l’app del pannello si è chiusa l’ultima volta, se Android ha registrato il motivo.",
       "sourceHash": "2257c0d551de5e72a43996177d3a959ecabc5ca07bca05be724de9df9252f2fc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.diag_app_start.label": {
-      "text": "App start time",
+      "text": "Ora di avvio dell’app",
       "sourceHash": "f3c6d1b974d17edf277595dcfd1468f12a7dbc4d3af9b3ece42733383a84ff1b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.diag_app_start.summary": {
-      "text": "When the panel app started, even if the panel stayed on.",
+      "text": "Quando si è avviata l’app del pannello, anche se il pannello è rimasto acceso.",
       "sourceHash": "dce76a525a0f67d3087998836c1317c43699f69a6d680469d747f93e7afd0891",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.diag_boot.help": {
       "sourceHash": "c2def446a0798101bd52a56491c2a741ee0e71ada93bc7c42212f294b5911289",

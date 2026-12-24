@@ -14,14 +14,6 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
 /** Auto-sleep's line while the panel has no Area; the translation pass removes this. */
 private const val NO_AREA_PENDING_TRANSLATION = "configure.auto_sleep.no_area_touch_delay"
 
-/** Remove these exact English records once the app diagnostics translation pass lands. */
-internal val APP_DIAGNOSTICS_PENDING_TRANSLATION = mapOf(
-    "settings.diag_app_exit.label" to "9d151bdace4108c0f7266c724cc842b420d6f5b994383423f082f32472f83b7f",
-    "settings.diag_app_exit.summary" to "2257c0d551de5e72a43996177d3a959ecabc5ca07bca05be724de9df9252f2fc",
-    "settings.diag_app_start.label" to "f3c6d1b974d17edf277595dcfd1468f12a7dbc4d3af9b3ece42733383a84ff1b",
-    "settings.diag_app_start.summary" to "dce76a525a0f67d3087998836c1317c43699f69a6d680469d747f93e7afd0891",
-)
-
 /**
  * The one release-readiness rule for a translated record: reviewed (cross-checked or community-corrected),
  * a machine draft in an early-access locale, an early-access review hold, or a named approved English
@@ -31,11 +23,10 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
-        APP_DIAGNOSTICS_PENDING_TRANSLATION[key] == translated.sourceHash ||
         key == NO_AREA_PENDING_TRANSLATION ||
         key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
     ) {
-        // App diagnostics, attended APK upload and Auto-sleep without an Area await the next translation pass.
+        // Attended APK upload and Auto-sleep without an Area await the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
