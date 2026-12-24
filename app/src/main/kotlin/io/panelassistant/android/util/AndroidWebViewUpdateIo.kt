@@ -35,7 +35,12 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
     override fun readReceipt(): JSONObject? {
         if (!receipt.baseFile.exists() && !File(receipt.baseFile.path + ".bak").exists()) return null
         val bytes = receipt.openRead().use { BoundedStreams.readBytes(it, 4096L) }
-        return JSONObject(String(bytes, Charsets.UTF_8))
+        // A power cut can leave the first receipt, written before anything is submitted, empty or cut short with no
+        // older copy behind it. An unreadable receipt is set aside, because refusing it would refuse every later update.
+        return runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrElse {
+            receipt.baseFile.renameTo(File(directory, "receipt.json.damaged"))
+            null
+        }
     }
 
     override fun writeReceipt(receipt: JSONObject) {
