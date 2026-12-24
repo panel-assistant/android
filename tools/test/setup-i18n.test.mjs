@@ -78,7 +78,8 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       const explanation = await note.evaluate((el) => (el.querySelector('.notice-detail') || el).textContent);
       assert.equal(explanation, unknownRoot
         ? `${unknownRoot} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.`
-        : 'A path on this Home Assistant, starting with a dashboard from the list.', path);
+        : await primary.isDisabled() ? 'Enter a dashboard path, for example /dashboard-name/tab-name.'
+          : 'A path on this Home Assistant, starting with a dashboard from the list.', path);
     }
 
     await resetCustom('/alpha/view');

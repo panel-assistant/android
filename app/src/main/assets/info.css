@@ -500,6 +500,8 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow input[type=text],.frow input[type=password],.frow input[type=number],.frow input[type=search],.frow select{box-sizing:border-box;height:34px;background:var(--input-bg2);border:1px solid var(--border2);color:var(--text);border-radius:6px;padding:6px 8px;min-width:170px;font:inherit}
 .frow input:disabled,.frow select:disabled{background:var(--disabled-bg);color:var(--disabled-fg);cursor:not-allowed}
 ::placeholder{color:var(--dim);opacity:1}
+/* A file picker is a button-shaped label around its clipped input, so the label shows the focus. */
+label.pbtn:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 /* A linked setting adds its HA-exposure button beside the control. Let a direct native select yield
    its 170px preferred width inside the 50% control column instead of spilling the exact button+gap
    excess beyond a 400px masonry card. Wrapped pickers retain their narrower dedicated rules below. */

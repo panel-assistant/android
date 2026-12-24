@@ -50,6 +50,14 @@ test('Entities re-reads its lists when the family rows change and not otherwise'
     await page.evaluate(() => { window.__rate = 2; });
     await poll();
     await page.waitForFunction(() => window.__lists === 4, null, { timeout: 5_000 });
+
+    const spoken = () => page.locator('.entity-msg').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-live')));
+    assert.ok((await spoken()).every((live) => live !== 'polite'), 'a background refresh does not read out the row counts');
+    await page.locator('[data-table="suggested"] th button').click();
+    assert.equal((await spoken())[1], 'polite', 'sorting a table announces its row count');
+    await page.locator('#entity-search').fill('light');
+    await page.waitForFunction(() => window.__lists === 7, null, { timeout: 5_000 });
+    assert.ok((await spoken()).every((live) => live !== 'polite'), 'a search is announced by the search line alone');
   } finally {
     await browser.close();
   }
