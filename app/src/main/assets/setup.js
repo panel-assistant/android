@@ -157,7 +157,7 @@
       if (done && HASH_OF_DOT[i]) {
         dotsHost.appendChild(el("li", { class: cls }, [el("a", { href: "#" + HASH_OF_DOT[i], text: label, onclick: hashLink })]));
       } else {
-        dotsHost.appendChild(el("li", { class: cls, text: label }));
+        dotsHost.appendChild(el("li", i === currentIdx ? { class: cls, text: label, "aria-current": "step" } : { class: cls, text: label }));
       }
     });
   }
@@ -276,7 +276,7 @@
 
   function identityCard() {
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    var preview = el("div", { class: "wiz-preview", "aria-hidden": "true" });
+    var preview = el("div", { class: "wiz-preview", "aria-live": "off" });
     function paint(v) {
       var s = slug(v) || "panel";
       preview.textContent = "";
@@ -503,7 +503,7 @@
     if (l.scanned >= 0 && expected) {
       rows.splice(1, 0, el("progress", { max: "1", value: String(Math.min(0.99, Math.max(0, l.scanned / expected))), "aria-label": steps[0] }));
     }
-    return el("div", { class: "wiz-milestones" }, rows);
+    return el("div", { class: "wiz-milestones", "aria-live": "off" }, rows);
   }
 
   function proofCard() {
@@ -606,11 +606,11 @@
     }
     var localOverrideNote = overrideNote(chosenArea);
     var editable = hdArea.admin || !current;
-    host.appendChild(el("b", { class: "hd-area-label", text: i18nText("setup.area.label", "Set the Home Assistant Area that your panel is in") }));
+    host.appendChild(el("b", { class: "hd-area-label", id: "hd-area-label", text: i18nText("setup.area.label", "Set the Home Assistant Area that your panel is in") }));
     if (!editable) {
       // A DISABLED select, not bare text: it must read as "a control you don't have permission for",
       // not as missing UI (hardware-review note). Same control either way; only the permission differs.
-      var locked = el("select", {});
+      var locked = el("select", { "aria-labelledby": "hd-area-label" });
       locked.appendChild(el("option", { value: savedArea, text: savedArea }));
       locked.disabled = true;
       host.appendChild(locked);
@@ -619,7 +619,7 @@
     }
     var areaNote = el("small", { class: "hd-area-note", text: localOverrideNote });
     areaNote.hidden = !localOverrideNote;
-    var sel = el("select", { id: "wiz-ha_area",
+    var sel = el("select", { id: "wiz-ha_area", "aria-labelledby": "hd-area-label",
       onchange: function (e) {
         typed.ha_area = e.target.value;
         areaNote.textContent = overrideNote(typed.ha_area);
@@ -681,7 +681,8 @@
     var preselect = current || (def.explicit ? def.path : answeredFollow ? "" : (overview ? overview.path : null));
     // One change handler, attached below once the custom-path controls exist: selecting Custom must
     // never leave the sentinel sitting in the answer, even transiently.
-    var sel = el("select", { id: "wiz-home_dashboard" });
+    var sel = el("select", { id: "wiz-home_dashboard",
+      "aria-label": i18nText("setup.dashboard.title", "Select the Home Assistant dashboard for this panel") });
     if (preselect === null) {
       var ph = el("option", { value: "", text: i18nText("setup.dashboard.option.choose", "Choose a dashboard…") });
       ph.disabled = true; ph.selected = true;
@@ -729,10 +730,15 @@
     // likeliest way to end up on the wrong dashboard, so name it here. A warning, never a block: the
     // list may have failed to load, and the dashboard may not have been created yet.
     function refreshCustomNote() {
-      var root = dashboardRootOf(typed.home_dashboard);
-      var unknown = root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
+      var path = typed.home_dashboard;
+      // A lone "/" is how every path starts, so it is not called wrong yet.
+      var malformed = !!path && path !== "/" && !wellFormedDashboardPath(path);
+      if (malformed) customInput.setAttribute("aria-invalid", "true"); else customInput.removeAttribute("aria-invalid");
+      var root = dashboardRootOf(path);
+      var unknown = !malformed && root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
       var noteText = unknown
         ? i18nText("setup.dashboard.path.unknown", "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.", { root: root })
+        : malformed ? i18nText("setup.dashboard.error.path_required", "Enter a dashboard path, for example /dashboard-name/tab-name.")
         : i18nText("setup.dashboard.path.help", "A path on this Home Assistant, starting with a dashboard from the list.");
       if (unknown) {
         window.HaNotice.fill(customNote, "warning", "", noteText);
@@ -922,7 +928,7 @@
           el("p", { class: "fact" }, [
             el("span", { text: i18nText("setup.filter.fact.entities", "Entities in Home Assistant") }),
             el("b", {}, [
-              el("span", { id: "ef-count", text: "0" }),
+              el("span", { id: "ef-count", "aria-live": "off", text: "0" }),
               el("span", { class: "ef-counting", id: "ef-counting", text: i18nText("setup.filter.state.still_counting", "still counting") }),
             ]),
           ]),

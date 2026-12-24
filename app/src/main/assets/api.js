@@ -68,6 +68,11 @@
     return types.length ? { type: types[0], schema: content[types[0]].schema || {} } : null;
   }
 
+  var fieldCount = 0;
+  function nameField(label, input) {
+    input.id = label.htmlFor = "api-field-" + (fieldCount += 1);
+  }
+
   function addInput(body, labelText, parameter) {
     var label = el("label", null, labelText);
     if (parameter.description) {
@@ -92,6 +97,7 @@
         (parameter.type === "number" || parameter.type === "integer" ? "number" : "text");
       input.step = "any";
     }
+    nameField(label, input);
     body.appendChild(input);
     return input;
   }
@@ -154,11 +160,8 @@
         fields[key] = addInput(body, key + (required ? " *" : ""), parameter);
       });
     } else if (request) {
-      body.appendChild(el(
-        "label",
-        null,
-        t("api.request.body", "request body ({type})", { type: request.type })
-      ));
+      var label = el("label", null, t("api.request.body", "request body ({type})", { type: request.type }));
+      body.appendChild(label);
       if (request.type === "application/octet-stream") {
         var file = el("input");
         file.type = "file";
@@ -170,6 +173,7 @@
         fields.__body = textarea;
         body.appendChild(textarea);
       }
+      nameField(label, fields.__body);
     }
 
     var upperMethod = method.toUpperCase();
@@ -187,7 +191,12 @@
     }
 
     var status = el("div", "st");
+    status.setAttribute("role", "status");
     var output = el("pre", null, null, "und");
+    // A long body scrolls inside its box, which not every browser lets the keyboard reach by itself.
+    output.tabIndex = 0;
+    output.setAttribute("role", "region");
+    output.setAttribute("aria-label", upperMethod + " " + path);
     output.style.display = "none";
     body.appendChild(button);
     body.appendChild(status);

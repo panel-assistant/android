@@ -82,7 +82,7 @@
       node.textContent = ''; node.appendChild(document.createTextNode(parts.shift()));
       var link = document.createElement('a'); link.href = releaseUrl; link.textContent = releaseUrl; node.appendChild(link);
       node.appendChild(document.createTextNode(parts.join(releaseUrl)));
-    } else node.textContent = value.text;
+    } else if (node.textContent !== value.text) node.textContent = value.text;   // a poll must not repeat an announced line
   }
   function appendEnglishEvidence(node, text, separator) {
     if (!node || text == null || text === '' || typeof document.createElement !== 'function') return;
@@ -886,7 +886,7 @@
     if (submitter && submitter.name) fields[submitter.name] = submitter.value;
     var note = form.querySelector('.protected-form-result');
     if (!note) {
-      note = document.createElement('p'); note.className = 'note protected-form-result'; form.appendChild(note);
+      note = document.createElement('p'); note.className = 'note protected-form-result'; note.setAttribute('role', 'status'); form.appendChild(note);
     }
     note.textContent = t('install.backup.dynamic.form_applying', 'Applying…');
     if (submitter) submitter.disabled = true;

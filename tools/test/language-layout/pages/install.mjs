@@ -129,7 +129,7 @@ function warnings(s, b) {
   // adHocWarnings(inlineRepair = true): Companion internal URL needing repair, with the inline repair button.
   const companion = noticeRow(s, 'action_needed', s.t('dashboard.banner.companion_url.title'),
     `${s.t('dashboard.banner.companion_url.summary_many', { count: 2 })} <i>"Missing 'Host' header"</i>. ${s.t('dashboard.banner.companion_url.explanation')}`,
-    `<button class="pbtn" onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" class="muted"></span>`);
+    `<button class="pbtn" onclick="repairCompUrl(this)">${s.t('dashboard.banner.companion_url.repair')}</button> <span id="cu-fix" role="status" class="muted"></span>`);
   // installWarning(WEBVIEW_OLD) → webviewOldNotice(manageInstall = false)
   const webview = noticeRow(s, 'action_needed', s.t('dashboard.banner.webview_old.title'),
     `(Chromium 95.0.4638.74) ${s.t('dashboard.banner.webview_old.explanation')} ${s.t('dashboard.banner.webview_old.target', { version: 120 })}.`,
@@ -141,7 +141,7 @@ function componentsCard(s, b) {
   return `<div class="card" data-layout-key="managed-components">${b.cardTitle(s.t('install.components.title'))}
 ${b.pickerRow('companion', 'HA Companion', '2026.9.4-minimal')}
 
-<p class="note" id="comp-msg"></p></div>`;
+<p class="note" id="comp-msg" role="status"></p></div>`;
 }
 
 function apkCard(s, b) {
@@ -150,22 +150,22 @@ function apkCard(s, b) {
 ${noticeRow(s, 'warning', s.t('install.apk.security_title'), `${s.t('install.apk.security_warning')} <small>(${s.t('install.apk.security_future_auth')})</small>`)}
 <label style="display:flex;flex-direction:row;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="apk-allow" checked onchange="apkAllow(this)"> ${s.t('install.apk.enable')}</label>
 <div id="apk-ui">
-<label class="pbtn" style="cursor:pointer">⭱ ${s.t('install.apk.choose')}<input type="file" id="apk-file" accept=".apk,application/vnd.android.package-archive" style="display:none" onchange="apkPick(this)"></label>
+<label class="pbtn" style="cursor:pointer;position:relative">⭱ ${s.t('install.apk.choose')}<input type="file" id="apk-file" accept=".apk,application/vnd.android.package-archive" class="sr-only" onchange="apkPick(this)"></label>
 <label style="margin-top:10px">${s.t('install.apk.fetch_label')}<input type="url" id="apk-url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/app.apk"></label>
 <button class="pbtn" style="margin-top:8px" onclick="apkFetchUrl()">⇩ ${s.t('install.apk.fetch')}</button>
-<div id="apk-preview" style="margin-top:10px"></div>
+<div id="apk-preview" role="status" style="margin-top:10px"></div>
 </div>
-<p class="note" id="apk-msg"></p></div>`;
+<p class="note" id="apk-msg" role="status"></p></div>`;
 }
 
 function uninstallCard(s, b) {
   return `<div class="card" data-layout-key="uninstall-app">${b.cardTitle(s.t('install.uninstall.title'))}
 <p class="note">${s.t('install.uninstall.description_prefix')} <a href="${b.href('install#cfg-tame')}">${s.t('install.uninstall.tame_link')}</a>${s.t('install.uninstall.description_suffix')}</p>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-<select id="uninst-pkg" style="max-width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--border2);border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
+<select id="uninst-pkg" aria-label="${s.t('install.uninstall.title')}" style="max-width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--border2);border-radius:7px;padding:5px 8px"><option>${s.t('install.shared.loading')}</option></select>
 <button class="pbtn" onclick="doUninstall(this)">${s.t('install.uninstall.action')}</button>
 </div>
-<p class="note" id="uninst-msg"></p></div>`;
+<p class="note" id="uninst-msg" role="status"></p></div>`;
 }
 
 function radioAndAudit(s, b) {
@@ -176,7 +176,7 @@ function radioAndAudit(s, b) {
 <div class="card" data-layout-key="health-audit"><h2>${s.t('install.audit.title')}</h2>
 <p class="note">${s.t('install.audit.description')}</p>
 <button class="pbtn" onclick="healthAudit(this)">${s.t('install.audit.run')}</button>
-<div id="audit-out" style="margin-top:10px"></div>
+<div id="audit-out" role="status" style="margin-top:10px"></div>
 <p class="note"><a href="api/v1/diag" target="_blank" style="color:var(--accent2)">⭳ ${s.t('install.audit.diagnostics')}</a> — ${s.t('install.audit.diagnostics_help')}</p></div>`;
 }
 
@@ -225,10 +225,10 @@ ${rows}
  <button id="hand-back-home-button" type="button" onclick="handBackHome()">${s.t('install.tame.hand_back.action')}</button>
  <p id="hand-back-home-status" class="note" role="status" aria-live="polite" style="margin:8px 0 0"></p>
 </div>
-<dialog id="pkgdlg" style="background:var(--card);color:var(--text);border:1px solid var(--border-strong);border-radius:12px;max-width:520px;width:92%;padding:16px">
- <h3 style="margin:0 0 4px">${s.t('install.tame.dialog.title')}</h3>
+<dialog id="pkgdlg" aria-labelledby="pkgdlg-title" style="background:var(--card);color:var(--text);border:1px solid var(--border-strong);border-radius:12px;max-width:520px;width:92%;padding:16px">
+ <h3 id="pkgdlg-title" style="margin:0 0 4px">${s.t('install.tame.dialog.title')}</h3>
  <p class="note" style="margin:0 0 8px">${s.t('install.tame.dialog.description')}</p>
- <div id="pkgdlgbody" style="max-height:55vh;overflow:auto">${s.t('install.shared.loading')}</div>
+ <div id="pkgdlgbody" aria-live="polite" style="max-height:55vh;overflow:auto">${s.t('install.shared.loading')}</div>
  <form method="dialog" style="margin-top:12px;text-align:right"><button>${s.t('install.shared.close')}</button></form>
 </dialog>
 <script>function pkgPick(){var d=document.getElementById('pkgdlg');d.showModal();document.getElementById('pkgdlgbody').textContent=${json('install.shared.loading')};}
@@ -270,19 +270,19 @@ function backupCard(s, b) {
 <p class="note"><b>${s.t('install.backup.restore.title')}</b> ${s.t('install.backup.restore.description.with_companion')}</p>
 <div style="display:flex;flex-direction:column;gap:8px;max-width:440px">
 <input type="password" id="rs-pw" placeholder="${s.t('install.backup.restore.passphrase_placeholder')}">
-<label class="pbtn" style="cursor:pointer;align-self:flex-start">⭱ ${s.t('install.backup.restore.choose')}<input type="file" id="rs-file" accept=".hpb,.zip,application/octet-stream,application/zip" style="display:none" onchange="restorePick(this)"></label>
-<div id="rs-preview"></div>
+<label class="pbtn" style="cursor:pointer;position:relative;align-self:flex-start">⭱ ${s.t('install.backup.restore.choose')}<input type="file" id="rs-file" accept=".hpb,.zip,application/octet-stream,application/zip" class="sr-only" onchange="restorePick(this)"></label>
+<div id="rs-preview" role="status"></div>
 </div>
-<p class="note" id="bk-msg"></p>
+<p class="note" id="bk-msg" role="status"></p>
 <hr style="border:0;border-top:1px solid var(--install-rule);margin:14px 0">
 <p class="note"><b>${s.t('install.backup.config_bundle.title')}</b> ${s.t('install.backup.config_bundle.description')}</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
  <a class="pbtn" href="api/v1/config/export">⭳ ${s.t('install.backup.config_bundle.export')}</a>
  <button class="pbtn" type="button" onclick="configExport(true,this)">⭳ ${s.t('install.backup.config_bundle.export_secrets')}</button>
- <label class="pbtn" style="cursor:pointer">⭱ ${s.t('install.backup.config_bundle.import')}<input type="file" id="cfg-import-file" accept="application/json" style="display:none" onchange="configImport(this)"></label>
+ <label class="pbtn" style="cursor:pointer;position:relative">⭱ ${s.t('install.backup.config_bundle.import')}<input type="file" id="cfg-import-file" accept="application/json" class="sr-only" onchange="configImport(this)"></label>
 </div>
 <p id="cfg-export-result" class="note" role="status" aria-live="polite"></p>
-<pre id="cfg-import-result" class="muted" style="white-space:pre-wrap;margin-top:10px"></pre></div>`;
+<pre id="cfg-import-result" role="status" class="muted" style="white-space:pre-wrap;margin-top:10px"></pre></div>`;
 }
 
 export default {

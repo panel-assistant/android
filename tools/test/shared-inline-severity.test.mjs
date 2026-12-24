@@ -174,6 +174,12 @@ for (const [name, engine, launch, executable] of engines) {
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note .notice-pill').count(), 0);
       assert.equal(await page.locator('#wiz-home_dashboard_custom_note').evaluate((el) => getComputedStyle(el).fontSize), customSize, 'custom warning retains ordinary help typography');
       assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /A path on this Home Assistant/);
+      await page.locator('#wiz-home_dashboard_custom').fill('My Dash');
+      assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /Enter a dashboard path/, 'a path that disables the button says why');
+      assert.equal(await page.locator('#wiz-home_dashboard_custom').getAttribute('aria-invalid'), 'true');
+      await page.locator('#wiz-home_dashboard_custom').fill('/');
+      assert.match(await page.locator('#wiz-home_dashboard_custom_note').innerText(), /A path on this Home Assistant/, 'the first character of a path is not an error');
+      assert.equal(await page.locator('#wiz-home_dashboard_custom').getAttribute('aria-invalid'), null);
       await statusRelation(page, '#wiz-home_dashboard_custom', '#wiz-home_dashboard_custom_note');
     });
 
