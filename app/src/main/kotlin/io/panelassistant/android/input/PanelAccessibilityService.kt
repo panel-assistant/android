@@ -73,12 +73,9 @@ class PanelAccessibilityService : AccessibilityService() {
     @Volatile private var setupEverCompleted: Boolean? = null
     @Volatile private var intendedChooserHome: ChooserHome? = null
 
-    private var homeAnswerReadGeneration = 0L
-
-    private fun answerWithConfiguredHome() {
-        val generation = ++homeAnswerReadGeneration
-        Thread {
-            val done = runCatching {
+    private fun answerWithConfiguredHome() = homeChooser.answerAfter(
+        read = {
+            runCatching {
                 val config = Config(this)
                 val homes = packageManager.queryIntentActivities(
                     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
@@ -94,17 +91,19 @@ class PanelAccessibilityService : AccessibilityService() {
                 )
             }
                 .onFailure { Log.w(TAG, "could not read configured HOME and setup authority", it) }
-                .getOrNull() ?: return@Thread
-            mainHandler.post {
-                if (instance !== this || generation != homeAnswerReadGeneration ||
-                    !GuardDbProcessAdmission.ordinaryMutationsAllowed()) return@post
-                setupEverCompleted = done.first
-                intendedChooserHome = done.second
-                Log.i(TAG, "HOME chooser answer: setup ever completed=${done.first}; intended=${done.second?.activity?.component}")
-                runCatching { homeChooser.answer() }.onFailure { Log.w(TAG, "could not read the HOME chooser", it) }
-            }
-        }.start()
-    }
+                .getOrNull()
+        },
+        publish = { done ->
+            setupEverCompleted = done.first
+            intendedChooserHome = done.second
+            Log.i(TAG, "HOME chooser answer: setup ever completed=${done.first}; intended=${done.second?.activity?.component}")
+        },
+        live = { instance === this && GuardDbProcessAdmission.ordinaryMutationsAllowed() },
+        worker = { Thread(it).start() },
+        main = { turn ->
+            mainHandler.post { runCatching { turn.run() }.onFailure { Log.w(TAG, "could not read the HOME chooser", it) } }
+        },
+    )
 
     /**
      * Re-enable this service once per process when its connection predates window-content retrieval
