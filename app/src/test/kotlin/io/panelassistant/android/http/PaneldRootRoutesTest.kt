@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -67,19 +66,5 @@ class PaneldRootRoutesTest {
         }
         assertEquals(HttpStatusCode.Forbidden, oauthRejection.status)
         assertNotNull(oauthRejection.headers[HttpHeaders.CacheControl])
-    }
-
-    @Test fun `a managed panel's Entities bookmark opens a page and keeps the JSON answer for other callers`() = testApplication {
-        val strings = CatalogueLoader { File("src/main/assets", it).readText() }.strings("en")
-        application {
-            paneldRoot({ emptySet() }, { false }, { "/setup" }, localEntityEditsBlocked = { true }, requestStrings = { strings }) {}
-        }
-
-        val browser = client.get("/entities") { header(HttpHeaders.Accept, "text/html,*/*;q=0.8") }
-        assertEquals(HttpStatusCode.Gone, browser.status)
-        assertTrue(browser.bodyAsText().contains(strings.get("shell.pickles.back")))
-        val other = client.get("/entities")
-        assertEquals(HttpStatusCode.Gone, other.status)
-        assertEquals(StubEndpoints.GONE_BODY, other.bodyAsText())
     }
 }

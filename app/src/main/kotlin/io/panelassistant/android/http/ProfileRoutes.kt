@@ -69,7 +69,7 @@ internal fun rejectFailedProfileRestart(
     val rejection = when {
         !restartAllowed ->
             "destructive-operation-in-progress" to
-                "A destructive install or restore operation is in progress. Try profile activation again when it finishes."
+                "This panel was busy with another task, such as an install or a restore, so its profile was not changed. Try again when that task has finished."
         !runCatching(requestRestart).getOrDefault(false) ->
             "profile-restart-unavailable" to "The profile restart could not be scheduled. Try again."
         else -> return null
@@ -85,7 +85,7 @@ internal fun rejectFailedProfileRestart(
     } else {
         ProfileRestartRejection(
             error = "profile-activation-abort-persist-failed",
-            message = "The profile restart could not be scheduled, and its pending activation could not be rolled back durably. The activation remains pending and may apply on the next process restart.",
+            message = "This panel could not switch profiles now, and could not cancel the switch. It may change to the new profile the next time it restarts. Restart the panel, then check its profile in Panel Assistant under Profiles.",
             abortPersisted = false,
             presentation = ProfilePresentation("profile-activation-abort-persist-failed"),
         )

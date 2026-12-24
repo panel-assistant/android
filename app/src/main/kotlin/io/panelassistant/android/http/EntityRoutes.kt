@@ -185,7 +185,10 @@ internal class EntityRoutes(
     private fun OpRoutes.localPost(path: String, name: String? = null, body: suspend OpContext.() -> Unit) {
         post(path, name) {
             if (config.dashboardEntityServerManaged) {
-                call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
+                call.respondText(
+                    """{"error":"managed_by_panel_assistant","message":"entity filter is managed by Panel Assistant"}""",
+                    ContentType.Application.Json, HttpStatusCode.Conflict,
+                )
             } else body()
         }
     }
@@ -259,7 +262,7 @@ internal class EntityRoutes(
     /**
      * [read]'s value, or null once the learner's failure has been answered. The learner opens its
      * catalogue and binds its target lazily, on the request thread, so a throw there reached the page
-     * as a bare 500 with no body: an empty status, empty lists and "Scan failed to start." with
+     * as a bare 500 with no body: an empty status, empty lists and a scan that did not start, with
      * nothing to say why. The answer names the failure, and the log keeps its stack.
      */
     private suspend fun <T> OpCall.learner(read: () -> T): T? = try {

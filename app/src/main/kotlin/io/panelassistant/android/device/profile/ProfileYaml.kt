@@ -62,7 +62,8 @@ internal object ProfileYaml {
             if (!values.hasNext()) return ProfileParseResult(null, hash, encoded.size, listOf(error("$", "Profile is empty.", "profile-source-empty")))
             val first = values.next()
             if (values.hasNext()) return ProfileParseResult(null, hash, encoded.size, listOf(error("$", "Exactly one YAML document is allowed.", "yaml-single-document-required")))
-            first
+            // "---" or "null" parses to one null document.
+            first ?: return ProfileParseResult(null, hash, encoded.size, listOf(error("$", "Profile is empty.", "profile-source-empty")))
         } catch (failure: RuntimeException) {
             // SnakeYAML owns this bounded diagnostic text. It is deliberately compatibility-only:
             // presentation codes describe deterministic core outcomes, never parser exception prose.

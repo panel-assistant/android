@@ -24,19 +24,13 @@ internal fun Application.browserNotFoundPage(requestStrings: (ApplicationCall) -
         if (call.isHandled || call.request.httpMethod != HttpMethod.Get ||
             path == "/api" || path.startsWith("/api/") ||
             path == "/assets" || path.startsWith("/assets/") || '.' in path.substringAfterLast('/') ||
-            !call.acceptsHtml()
+            call.request.acceptItems().none { it.value == "text/html" && it.quality > 0.0 }
         ) return@intercept
-        call.respondBrowserNotFound(requestStrings(call), HttpStatusCode.NotFound)
+        val strings = requestStrings(call)
+        call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
+        call.response.headers.append(HttpHeaders.ContentLanguage, strings.languages(setOf("shell.pickles.")).joinToString(", "))
+        call.respondText(browserNotFoundHtml(strings, path), ContentType.Text.Html, HttpStatusCode.NotFound)
     }
-}
-
-internal fun ApplicationCall.acceptsHtml(): Boolean =
-    request.acceptItems().any { it.value == "text/html" && it.quality > 0.0 }
-
-internal suspend fun ApplicationCall.respondBrowserNotFound(strings: AppStrings, status: HttpStatusCode) {
-    response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
-    response.headers.append(HttpHeaders.ContentLanguage, strings.languages(setOf("shell.pickles.")).joinToString(", "))
-    respondText(browserNotFoundHtml(strings, request.path()), ContentType.Text.Html, status)
 }
 
 internal fun browserNotFoundHtml(strings: AppStrings, path: String): String = """<!doctype html>

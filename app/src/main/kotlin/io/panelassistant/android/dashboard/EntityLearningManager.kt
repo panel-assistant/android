@@ -1346,10 +1346,11 @@ class EntityLearningManager(
             // reason is what it waits for, and the stream is what Home Assistant actually sends.
             val rendererHold = RendererEntityHold.snapshot()
             val released = rendererHold?.released == true
+            val problem = classifyEntityBootstrapProblem(s.state, s.error)
             val holdReason = entityBootstrapHoldReason(
                 held = entityLearningHold(config),
                 blockingIssues = s.blockingIssueCount,
-                problem = classifyEntityBootstrapProblem(s.state, s.error),
+                problem = problem,
             )
             val desired = desiredIds(
                 System.currentTimeMillis(), currentInstance, currentPath,
@@ -1392,7 +1393,7 @@ class EntityLearningManager(
                 .put("stream_entity_count", when { held -> 0; filtered && !released -> filterIds.size; else -> s.catalogCount })
                 .put("stream_filter_hash", if (filtered && !released) EntityFilterProtocol.hash(filterIds) else "")
                 .put("unresolved_count", s.unresolvedCount)
-                .put("error", s.error).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
+                .put("error", s.error).put("problem", problem?.name?.lowercase() ?: JSONObject.NULL).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
                 .toString()
         } catch (error: Exception) {
             span.outcome(FeatureCostOutcome.FAILURE)

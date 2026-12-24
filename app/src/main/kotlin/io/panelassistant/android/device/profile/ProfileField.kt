@@ -191,19 +191,19 @@ internal class FieldKind<V : Any>(
 )
 
 internal val TEXT = FieldKind<String>("string", { profileError(it, "Required string is missing.", "required-string") }) { raw, path, issues ->
-    raw as? String ?: refuse(issues, path, "Expected a string.", "expected-string")
+    raw as? String ?: refuse(issues, path, "This needs text. If it is a number, true or false, put quotes around it.", "expected-string")
 }
 
 internal val BOOLEAN = FieldKind<Boolean>("boolean", { profileError(it, "Required boolean is missing.", "required-boolean") }) { raw, path, issues ->
-    raw as? Boolean ?: refuse(issues, path, "Expected a boolean.", "expected-boolean")
+    raw as? Boolean ?: refuse(issues, path, "Use true or false, in lower case and without quotes.", "expected-boolean")
 }
 
 internal val INTEGER = FieldKind<Int>("integer", { profileError(it, "Required integer is missing.", "required-integer") }) { raw, path, issues ->
-    raw.asInt() ?: refuse(issues, path, "Expected a 32-bit integer.", "expected-integer")
+    raw.asInt() ?: refuse(issues, path, "Use a whole number, without quotes or units. Very large numbers are not accepted.", "expected-integer")
 }
 
 internal val NUMBER = FieldKind<Float>("number", { profileError(it, "Required finite number is missing.") }) { raw, path, issues ->
-    raw.asFiniteFloat() ?: refuse(issues, path, "Expected a finite number.", "expected-finite-number")
+    raw.asFiniteFloat() ?: refuse(issues, path, "Use a plain number such as 0.5, without quotes or units.", "expected-finite-number")
 }
 
 /** A number kept at the precision the author wrote. */
@@ -247,14 +247,14 @@ private fun Any?.asFiniteFloat(): Float? = (this as? Number)
 @Suppress("UNCHECKED_CAST")
 internal fun profileMap(value: Any?, path: String, issues: MutableList<ProfileIssue>, required: Boolean = false): Map<String, Any?>? {
     if (value is Map<*, *>) return value as Map<String, Any?>
-    if (value != null) issues += profileError(path, "Expected a mapping.", "expected-mapping")
+    if (value != null) issues += profileError(path, "This needs settings written as name: value, one per line, not a single value or a list.", "expected-mapping")
     else if (required) issues += OBJECT.missing(path)
     return null
 }
 
 internal fun profileList(value: Any?, path: String, issues: MutableList<ProfileIssue>, required: Boolean = false): List<Any?> {
     if (value is List<*>) return value
-    if (value != null) issues += profileError(path, "Expected a list.", "expected-list")
+    if (value != null) issues += profileError(path, "This needs a list. Start each entry on a new line with a hyphen.", "expected-list")
     else if (required) issues += TEXTS.missing(path)
     return emptyList()
 }
@@ -334,7 +334,7 @@ internal fun requiredText(max: Int = 100) = FieldRule<String> { value ->
 internal val HTTPS_URL = FieldRule<String> { value ->
     val uri = runCatching { URI(value) }.getOrNull()
     if (value.length > 500 || uri?.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
-        reject("Must be an absolute HTTPS URL without user information, at most 500 characters.", "invalid-https-url")
+        reject("Use a full https:// address of at most 500 characters, without a user name or password.", "invalid-https-url")
     }
 }
 

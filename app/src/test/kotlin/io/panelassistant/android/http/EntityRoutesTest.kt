@@ -61,7 +61,7 @@ class EntityRoutesTest {
 
     /**
      * A learner that throws on the request thread answered a bare 500, which the Entities page
-     * showed as an empty status, empty lists and "Scan failed to start." with nothing to say why. Every
+     * showed as an empty status, empty lists and a scan that did not start, with nothing to say why. Every
      * entity route a page reads or scans with now names the failure, over HTTP and over the relay.
      */
     @Test fun `a failing learner answers each entity read and the scan with a readable error`() {

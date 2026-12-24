@@ -110,7 +110,7 @@ data class ProfileProvenance(
             value("author", TEXT, ProfileProvenance::author, { copy(author = it) }, "Profile author or organization.", required = true, rule = requiredText())
             value("source", TEXT, ProfileProvenance::source, { copy(source = it) }, "Canonical source page for this profile.", type = "https-url", rule = HTTPS_URL)
             value("license", TEXT, ProfileProvenance::license, { copy(license = it) }, "SPDX-style license expression.", required = true, type = "spdx-expression",
-                rule = matching(LICENSE, "Expected a bounded SPDX-style license expression.", "license-expression-invalid"))
+                rule = matching(LICENSE, "Use an SPDX license name such as MIT or Apache-2.0; join several with AND or OR.", "license-expression-invalid"))
             value("maturity", oneOfEntries(ProfileMaturity.entries) { it.name.lowercase() }, ProfileProvenance::maturity, { copy(maturity = it) },
                 "Author-declared evidence maturity; not a provenance or trust signal.", refuseNull = true)
             value("tested_firmware", TEXTS, ProfileProvenance::testedFirmware, { copy(testedFirmware = it) },
@@ -171,7 +171,7 @@ data class ProfileLink(
     internal companion object : ProfileObject<ProfileLink>(ProfileLink("", "")) {
         private val NO_FORMAT_CONTROLS = FieldRule<String> { label ->
             if (label.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() }) {
-                reject("Must not contain Unicode format controls.", "unicode-format-controls-forbidden")
+                reject("Contains a hidden formatting character. Delete this label and type it again as plain text, without emoji.", "unicode-format-controls-forbidden")
             }
         }
 
@@ -528,7 +528,7 @@ data class ProfileIdentity(
             value("manufacturer", TEXT, ProfileIdentity::manufacturer, { copy(manufacturer = it) }, "Default HA manufacturer; null means infer.", rule = text())
             value("model", TEXT, ProfileIdentity::model, { copy(model = it) }, "Default HA model; null means infer.", rule = text())
             value("model_label_strategy", TEXT, ProfileIdentity::modelLabelStrategy, { copy(modelLabelStrategy = it) }, "Core-owned local label strategy.",
-                rule = oneOf(listOf("display-name", "nspanel-product-version"), "unknown-core-strategy") { "Unknown core strategy." })
+                rule = oneOf(listOf("display-name", "nspanel-product-version"), "unknown-core-strategy") { "Unknown value; use display-name or nspanel-product-version." })
         }
     }
 }
@@ -612,8 +612,8 @@ data class ProfileCpu(val governors: Map<String, String>? = null) {
             value("governors", GOVERNORS, ProfileCpu::governors, { copy(governors = it) }, "HA CPU tier to Linux governor mapping.",
                 rule = FieldRule {
                     it.forEach { (tier, governor) ->
-                        if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("Unknown HA CPU tier.", "unknown-ha-cpu-tier", at = ".$tier")
-                        if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("Invalid Linux governor name.", "linux-governor-name-invalid", at = ".$tier")
+                        if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("Unknown CPU tier; use Performance, Efficiency or Auto.", "unknown-ha-cpu-tier", at = ".$tier")
+                        if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("Use a governor name of at most 32 lowercase letters, digits, hyphens or underscores, starting with a letter.", "linux-governor-name-invalid", at = ".$tier")
                     }
                 })
         }
@@ -796,8 +796,8 @@ data class ProfileProvisioningDisplay(
             when (raw) {
                 is String -> ProfileDensity.Strategy(raw)
                 is Number -> raw.asInt()?.let(ProfileDensity::Fixed)
-                    ?: refuse(issues, path, "Expected a 32-bit integer or named strategy.", "expected-32-bit-integer-or-strategy")
-                else -> refuse(issues, path, "Expected an integer or named strategy.", "expected-integer-or-strategy")
+                    ?: refuse(issues, path, "Use a whole number from 80 to 640, or nspanel-variant.", "expected-32-bit-integer-or-strategy")
+                else -> refuse(issues, path, "Use a whole number from 80 to 640, or nspanel-variant.", "expected-integer-or-strategy")
             }
         }
 
@@ -805,7 +805,7 @@ data class ProfileProvisioningDisplay(
             value("density", DENSITY, ProfileProvisioningDisplay::density, { copy(density = it) }, "Recommended fixed dpi or nspanel-variant strategy.",
                 rule = FieldRule {
                     if (it is ProfileDensity.Fixed && it.value !in 80..640) reject("Density must be between 80 and 640 dpi.", "density-range")
-                    if (it is ProfileDensity.Strategy && it.id != "nspanel-variant") reject("Unknown core strategy '${it.id}'.", "unknown-core-strategy-value", mapOf("value" to it.id))
+                    if (it is ProfileDensity.Strategy && it.id != "nspanel-variant") reject("Unknown density '${it.id}'; use a whole number from 80 to 640 without quotes, or nspanel-variant.", "unknown-core-strategy-value", mapOf("value" to it.id))
                 })
             value("font_scale", NUMBER, ProfileProvisioningDisplay::fontScale, { copy(fontScale = it) }, "Recommended WebView text scale.",
                 rule = within(0.5f..1.5f, "Font scale must be between 0.5 and 1.5.", "font-scale-range"))
@@ -862,11 +862,11 @@ data class ProfileRecipeSelection(val id: String) {
 
 private val MATCH_PRIORITY = within(0..1000, "Must be between 0 and 1000.", "match-priority-range")
 private val RELEASE_VERSION = FieldRule<String> {
-    if (!isReleaseVersion(it)) reject("Expected a bounded dotted release version.", "dotted-release-version-required")
+    if (!isReleaseVersion(it)) reject("Use a version number, such as 1.10.2 or 1.10.2-rc1.", "dotted-release-version-required")
 }
 
 internal fun isReleaseVersion(value: String) = value.length <= 64 && RELEASE_VERSION_PATTERN.matches(value)
 private val RELEASE_VERSION_PATTERN = Regex("^[0-9]{1,6}(?:\\.[0-9]{1,6}){0,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
 
 private const val PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+"
-private val PACKAGE_NAME = matching(Regex("^$PACKAGE_PATTERN$"), "Invalid Android package name.", "android-package-name-invalid")
+private val PACKAGE_NAME = matching(Regex("^$PACKAGE_PATTERN$"), "Use the app's full package name, such as com.example.app.", "android-package-name-invalid")

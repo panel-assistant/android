@@ -63,7 +63,8 @@ class ProfilesI18nContractTest {
                 val fallback = locale to key
                 if (translated.state == TranslationState.ENGLISH_FALLBACK) {
                     if (!EarlyAccessReviewHold.holds(locale, key, translated) &&
-                        !approvedClassCSourceHold(locale, key, translated)
+                        !approvedClassCSourceHold(locale, key, translated) &&
+                        FAILURE_MESSAGES_PENDING_TRANSLATION[key] != translated.sourceHash
                     ) {
                         observedFallbacks += fallback
                     }
