@@ -508,7 +508,7 @@
       var customInput = cfg.el("input", {
         type: "text", class: "hd-custom-input", value: currentDashboard,
         placeholder: "/dashboard-name/tab-name", id: "cfg-home_dashboard-path",
-        maxlength: f.maxLength || 2048, "aria-label": cfg.i18nText("configure.dashboard.path_label", "Dashboard path"),
+        maxlength: f.maxLength, "aria-label": cfg.i18nText("configure.dashboard.path_label", "Dashboard path"),
         "aria-describedby": "cfg-home_dashboard-path-note",
       });
       // The note explains what the value will DO (including the fallback warning), so it is wired to the
