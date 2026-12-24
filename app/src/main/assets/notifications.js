@@ -178,8 +178,8 @@
     shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
     shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
     shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
-    // The sender describes no picture, so it is named as the notification's own.
-    shadow.getElementById('notification-image').alt = label('reminder', 'Notification');
+    // The sender describes no picture, so its name only says that there is one.
+    shadow.getElementById('notification-image').alt = label('image', 'Picture');
     // These words are in the panel's language, which can differ from the dashboard's.
     ['#notification-pill', '#notification-image', '#notification-close', '#notification-dismiss .lbl'].forEach(function (part) {
       shadow.querySelector(part).lang = label('lang', 'en');

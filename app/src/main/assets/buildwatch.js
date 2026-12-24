@@ -91,7 +91,7 @@
       }
     }
     var b = document.getElementById("halifebar");
-    var spoken = text && supporting ? text + " " + supporting : text;
+    var spoken = text && supporting ? text + " — " + supporting : text;
     say("halifebar", spoken, spoken);
     if (b) {
       if (!text) { b.style.display = "none"; } else {

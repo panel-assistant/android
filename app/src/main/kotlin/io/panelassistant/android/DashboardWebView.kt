@@ -224,7 +224,7 @@ internal fun DashboardSurface.installDashboardDocument(
 internal fun DashboardSurface.installNotificationLabels(strings: io.panelassistant.android.i18n.Strings, config: Config) {
     val labels = org.json.JSONObject().apply {
         put("lang", strings.requestedLocale)
-        listOf("reminder", "close", "dismiss", "time_sensitive", "critical").forEach {
+        listOf("reminder", "image", "close", "dismiss", "time_sensitive", "critical").forEach {
             put(it, strings.get("dashboard.notification.$it"))
         }
     }

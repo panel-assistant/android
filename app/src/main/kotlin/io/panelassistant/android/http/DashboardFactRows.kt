@@ -133,7 +133,11 @@ internal fun capRowsHtml(capabilities: List<DiagReader.Cap>, strings: AppStrings
             "degraded" -> Triple("var(--fg-warn)", "◐", "entities.status.state.degraded")
             else -> Triple("var(--fg-bad)", "○", "configure.state.unavailable_lower")
         }
-        """<tr><th>${esc(c.name(strings))}</th><td><span role="img" aria-label="${esc(strings.get(nameKey))}" style="color:$color">$mark</span> ${esc(c.note(strings))}</td></tr>"""
+        val name = strings.get(nameKey)
+        val note = c.note(strings)
+        // A note that already says the status is not read twice.
+        val spoken = if (note == name) "aria-hidden=\"true\"" else "role=\"img\" aria-label=\"${esc(name)}\""
+        """<tr><th>${esc(c.name(strings))}</th><td><span $spoken style="color:$color">$mark</span> ${esc(note)}</td></tr>"""
     }
 }
 

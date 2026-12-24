@@ -157,7 +157,7 @@ test('a status bar is announced once per change, not on every health reading', a
   const outage = 'ha=shutting_down ha_reason=core_update ha_expected_ms=60000';
   await rig.poll(`${outage} ha_elapsed_ms=1000`);
   await rig.poll(`${outage} ha_elapsed_ms=11000`);
-  assert.deepEqual(heard.splice(0), ['Home Assistant is shutting down — controls may be temporarily unavailable. Home Assistant Core update'], 'the running estimate is not repeated');
+  assert.deepEqual(heard.splice(0), ['Home Assistant is shutting down — controls may be temporarily unavailable. — Home Assistant Core update'], 'the running estimate is not repeated');
   await rig.poll('ha=normal ha_net=warning ha_resp=healthy ha_net_p95=25 ha_net_n=30 ha_net_miss=1');
   await rig.poll('ha=normal ha_net=warning ha_resp=healthy ha_net_p95=31 ha_net_n=30 ha_net_miss=2');
   assert.equal(heard.length, 2, JSON.stringify(heard));
