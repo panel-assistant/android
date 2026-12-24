@@ -353,7 +353,8 @@
     var url = o ? o.getAttribute('data-notes') : '', installable = o && o.getAttribute('data-installable') === '1';
     var older = btn && installable && o.hasAttribute('data-older'); // the panel refuses to install an older version
     if (why) {
-      why.textContent = older ? t('install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Choose a newer version.') : (r.querySelector('.cvsel').selectedOptions[0] || o || { getAttribute: function () { return ''; } }).getAttribute('data-reason') || '';
+      var shown = r.querySelector('.cvsel').selectedOptions[0]; // a status line has a reason too
+      why.textContent = older ? t('install.component_status.downgrade_refused', 'This version is older than the installed Home Assistant Companion, so it cannot be installed here. Choose a newer version.') : (shown && shown.getAttribute('data-reason')) || '';
       why.hidden = !why.textContent;
     }
     setSafeLink(notes, url, 'visibility', 'visible', 'hidden');
