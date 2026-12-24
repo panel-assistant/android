@@ -1127,6 +1127,15 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
 }
 
 for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`The finished wizard says when voice is on and where to turn it off in ${engine}`, async (t) => {
+    for (const voice_on of [true, false]) {
+      const rig = await openRig(t, {
+        initialJourney: journey(null, { complete: true, statuses: { render_proof: { status: 'satisfied' } }, voice_on }),
+      }, '/', browserType);
+      await rig.page.getByRole('link', { name: 'Configure the panel', exact: true }).waitFor();
+      assert.equal(await rig.page.getByText('open Configure → Voice and switch off Voice assistant').count(), voice_on ? 1 : 0);
+    }
+  });
   test(`Retired entity setup bookmark stays on the completed journey in ${engine}`, async (t) => {
     const rig = await openRig(t, {
       initialJourney: journey(null, {

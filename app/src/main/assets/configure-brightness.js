@@ -479,7 +479,7 @@
         cfg.autoBrightHistory = { points: [] };
         if (cfg.autoBrightTransitionAttempts >= cfg.AUTO_BRIGHTNESS_TRANSITION_MAX_ATTEMPTS) {
           finishAutoBrightnessSourceTransition();
-          cfg.autoBrightMessage = cfg.i18nText("configure.brightness.history_preparing", "History is still preparing for the selected source; it will retry on the normal refresh.");
+          cfg.autoBrightMessage = cfg.i18nText("configure.brightness.history_preparing", "The chart for this light source is not ready yet. This page tries again within 5 minutes; reload it to try now.");
         } else {
           cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_history_loading", "Loading history for the selected source…");
           scheduleAutoBrightnessTransitionPoll();
@@ -506,7 +506,7 @@
         scheduleAutoBrightnessTransitionPoll();
       } else if (cfg.autoBrightSourceTransition) {
         finishAutoBrightnessSourceTransition();
-        cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_failed", "The selected source could not be loaded; it will retry on the normal refresh.");
+        cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_failed", "The chart for this light source could not be read from the panel. This page tries again within 5 minutes; reload it to try now.");
       }
     }).then(function () {
       if (request !== cfg.autoBrightRequest) return;

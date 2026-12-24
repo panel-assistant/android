@@ -297,7 +297,7 @@ class PaneldServer internal constructor(
     private val setupState = SetupState(
         config, system, entityLearning, profile, appContext, haOAuth::pendingCount,
         { lastHaDiscovery }, { pageHealth.webViewOnce },
-        ::effectiveDashboardIsBuiltin, scope, rendererPreparation,
+        ::effectiveDashboardIsBuiltin, scope, rendererPreparation, ::microphoneOffered,
     )
     // The process-wide loader the dashboard's chips also use, so the catalogue is parsed once per process.
     private val catalogueLoader: CatalogueLoader get() = sharedCatalogueLoader(appContext)
@@ -348,7 +348,7 @@ class PaneldServer internal constructor(
         webViewPolicy = { profile.webViewPolicy },
         observeWebView = { io.panelassistant.android.util.AndroidWebViewUpdateIo.observe(appContext, profile.id) },
     ).copy(
-        wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
+        wakeWords = { wakeWords.takeIf { microphoneOffered() } },
         wakeWordsChanged = onWakeWordsChanged,
         restore = { call, fetched -> handleRestore(call, fetched) },
     )
@@ -535,7 +535,7 @@ class PaneldServer internal constructor(
                     proximityRoutes(sensors::hasProximity, sensors::proximityJson, onProximityCalibration)
                     sensorValuesRoute(appContext, sensors, { volume.getPercent() }, { effectiveBrightness() })
                     voiceRoutes(
-                        hasMicrophone = { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered },
+                        hasMicrophone = ::microphoneOffered,
                         microphone = {
                             voiceMicrophone()
                                 ?: io.panelassistant.android.audio.MicrophoneStatus(
@@ -818,6 +818,9 @@ class PaneldServer internal constructor(
     /** Ranged proximity is learned from live samples and can change between cached hardware probes.
      *  Overlay that cheap live fact so stale-while-revalidate can never expose wake UI for one request
      *  after eligibility is lost. Other capabilities retain their bounded cached probe semantics. */
+    private fun microphoneOffered(): Boolean =
+        liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered
+
     private fun liveCapabilities(cached: Capabilities): Capabilities =
         cached.copy(
             hasProximity = sensors.hasProximity(),

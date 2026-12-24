@@ -316,7 +316,7 @@
   function saveIdentity() {
     var fields = {};
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "The panel needs a name — letters and digits.")); return; }
+    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "Enter a Panel ID with at least one letter or digit.")); return; }
     if (typed.panel_id !== undefined) fields.panel_id = typed.panel_id;
     if (typed.friendly_name !== undefined) fields.friendly_name = typed.friendly_name;
     var startKey = renderedKey;
@@ -346,7 +346,7 @@
       var reasonCopy = reasons[d.reason];
       return window.HaNotice.row("note", "", reasonCopy
         ? i18nText(reasonCopy[0], reasonCopy[1])
-        : i18nText("setup.discovery.unavailable.generic", "We couldn’t find this automatically. That’s normal on some networks — type it below; it works exactly the same."));
+        : i18nText("setup.discovery.unavailable.generic", "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way."));
     }
     return null;
   }
@@ -381,8 +381,8 @@
       case "unresolvable": return i18nText("setup.ha_url.handover.unresolvable", "This panel could not look up that address on its network.");
       case "unreachable": return i18nText("setup.ha_url.handover.unreachable", "Nothing answered at that address from this panel’s network.");
       case "timeout": return i18nText("setup.ha_url.handover.timeout", "That address did not answer in time.");
-      case "tls": return i18nText("setup.ha_url.handover.tls", "That address uses HTTPS with a certificate this panel cannot verify.");
-      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but it was not Home Assistant.");
+      case "tls": return i18nText("setup.ha_url.handover.tls", "This panel could not make a secure connection to that address.");
+      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but not the way Home Assistant does.");
       default: return i18nText("setup.ha_url.handover.generic", "This panel could not reach Home Assistant at that address.");
     }
   }
@@ -396,7 +396,7 @@
         [
           i18nText("setup.ha_url.handover.attempted", "Home Assistant said it is at {url}.", { url: failed.url }),
           handoverReasonText(failed.reason),
-          i18nText("setup.ha_url.handover.explanation", "That is usually the address Home Assistant knows for itself rather than one this panel can reach. Enter the address you open Home Assistant at from this network."),
+          i18nText("setup.ha_url.handover.explanation", "Change the address below to the one you use to open Home Assistant on this network."),
         ]));
     } else {
       kids.push(discoveryNote("ha_url"));
@@ -658,7 +658,7 @@
       host.appendChild(window.HaNotice.row("note",
         i18nText("setup.dashboard.fetch_failed.title", "Couldn’t fetch the dashboard list from Home Assistant yet."),
         i18nText("setup.dashboard.fetch_failed.explanation", "That can happen right after signing in.") + " " +
-          i18nText("setup.dashboard.fetch_failed.continue", "Continue with the account’s default below."),
+          i18nText("setup.dashboard.fetch_failed.continue", "To carry on without the list, choose “Follow the account’s default” below."),
         el("a", { href: "#", text: i18nText("setup.dashboard.fetch_failed.retry", "Try again"), onclick: function (ev) {
           ev.preventDefault();
           host.textContent = "";
@@ -668,7 +668,7 @@
     } else if (!items.length) {
       host.appendChild(window.HaNotice.row("action_needed",
         i18nText("setup.dashboard.none_accessible.title", "This account cannot access any Home Assistant dashboards."),
-        i18nText("setup.dashboard.none_accessible.explanation", "Create a dashboard or grant this account access, then try again.")));
+        i18nText("setup.dashboard.none_accessible.explanation", "In Home Assistant, create a dashboard or give this account access to one, then reload this page.")));
     }
     var current = typed.home_dashboard !== undefined ? typed.home_dashboard
       : (journey.home_dashboard && journey.home_dashboard.value || "");
@@ -732,7 +732,7 @@
       var root = dashboardRootOf(typed.home_dashboard);
       var unknown = root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
       var noteText = unknown
-        ? i18nText("setup.dashboard.path.unknown", "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.", { root: root })
+        ? i18nText("setup.dashboard.path.unknown", "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.", { root: root })
         : i18nText("setup.dashboard.path.help", "A path on this Home Assistant, starting with a dashboard from the list.");
       if (unknown) {
         window.HaNotice.fill(customNote, "warning", "", noteText);
@@ -1042,6 +1042,9 @@
       top.push(el("p", { class: "muted", text: i18nText("setup.done.filter_note", "Entity filter is on — it’s learning which entities to show; review the list any time on the Entities tab. The panel’s dashboard may reload a few times in the first minutes while that settles — nothing is wrong.") }));
     }
     top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.configure_note", "Everything else — brightness, sleep, sounds, behaviour — is on the Configure tab, and the defaults are sensible, so there’s nothing you have to change.") }));
+    if (journey.voice_on) {
+      top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.voice_note", "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.") }));
+    }
     // The two things a new owner actually wants next, as prominent buttons rather than quiet links: keep
     // configuring, or look at the panel overview. Labels match the nav tabs so they’re recognisable.
     top.push(el("p", { class: "wiz-cta" }, [

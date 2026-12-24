@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.storage.KNOWN_DATABASE_OPERATIONS
 import java.util.Collections
 import org.json.JSONObject
 
@@ -254,35 +255,7 @@ class InstallPresentation(
         )
         private val CHANNELS = setOf("stable", "prerelease")
         private val FAILURES = setOf("storage-full", "io", "corruption", "busy")
-        internal val OPERATIONS = setOf(
-            "app-state-write",
-            "ambient-history",
-            "ambient-history-reset",
-            "ambient-history-seed",
-            "catalog-access-history",
-            "catalog-issue-override",
-            "catalog-maintenance",
-            "catalog-metric-history",
-            "catalog-overrides",
-            "catalog-reset",
-            "catalog-scope-migration",
-            "catalog-status",
-            "catalog-sync",
-            "dashboard-performance-history",
-            "database-checkpoint",
-            "database-create",
-            "database-downgrade-tripwire",
-            "database-preopen-reconcile",
-            "database-upgrade",
-            "database-vault-read",
-            "database-vault-restore",
-            "database-version-read",
-            "proximity-history",
-            "proximity-history-reset",
-            "quick-check",
-            "storage-health-read",
-            "database",
-        )
+        private val OPERATIONS = KNOWN_DATABASE_OPERATIONS + "database"
         private val REASONS = setOf(
             "own-advertisement-absent",
             "multicast-socket-failed",

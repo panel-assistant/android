@@ -24,7 +24,7 @@
       no_sources_configured: cfg.i18nText("configure.auto_sleep.value.no_sources_configured", "No sources configured"),
       all_sources_unavailable: cfg.i18nText("configure.auto_sleep.value.all_sources_unavailable", "All sources unavailable"),
       source_active: cfg.i18nText("configure.auto_sleep.value.source_active", "Source active"),
-      partial_source_loss: cfg.i18nText("configure.auto_sleep.value.partial_source_loss", "Partial source loss"),
+      partial_source_loss: cfg.i18nText("configure.auto_sleep.value.partial_source_loss", "Some sources unavailable"),
       source_activity_lease: cfg.i18nText("configure.auto_sleep.value.source_activity_lease", "Source activity lease"),
       touch_activity: cfg.i18nText("configure.auto_sleep.value.touch_activity", "Touch activity"),
       source_loss_wake: cfg.i18nText("configure.auto_sleep.value.source_loss_wake", "Woken on source loss"),
@@ -136,7 +136,7 @@
     });
     if (phase === "unassigned" && cfg.values.auto_sleep === "true") return cfg.i18nText("configure.auto_sleep.no_area_touch_delay", "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.");
     if (phase === "unassigned") return cfg.i18nText("configure.auto_sleep.assign_area_first", "Assign this panel to a Home Assistant Area before enabling Auto-sleep.");
-    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Reconnect Home Assistant before enabling Auto-sleep.");
+    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.");
     return cfg.i18nText("configure.auto_sleep.area_check_failed", "Could not check this panel’s Home Assistant Area. Check the Home Assistant connection.");
   }
 
@@ -433,7 +433,7 @@
       cfg.autoSleepRoomLightsError = "";
     }).catch(function () {
       if (cfg.autoSleepRoomLightsReread) return;
-      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "The light list is unavailable.");
+      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "This page could not load this list from the panel. Reload this page to try again.");
     }).then(function () {
       cfg.autoSleepRoomLightsLoading = false;
       if (cfg.autoSleepRoomLightsReread) { loadRoomLights(); return; }
@@ -722,11 +722,11 @@
     if (phase === "no_credible_sources" && detail === "no_device_source") return cfg.i18nText("configure.auto_sleep.no_device_source", "This Area has no motion, occupancy or presence binary sensor from a device integration.");
     if (phase === "no_credible_sources" && detail === "insufficient_history") return cfg.i18nText("configure.auto_sleep.insufficient_history", "This Area’s activity sensors have too little usable history or are unavailable.");
     if (phase === "no_credible_sources") return cfg.i18nText("configure.auto_sleep.no_credible_sources", "No credible device-backed activity source is available in this Area.");
-    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.auth_failed", "Home Assistant authentication failed. Reconnect Home Assistant to calculate activity history.");
+    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.auth_failed", "Home Assistant refused this panel’s sign-in, so Auto-sleep is paused. Select Reconnect under Configure → Home Assistant connection.");
     if (phase === "discovery_failed" && detail === "history_parse") return cfg.i18nText("configure.auto_sleep.timestamps_unreadable", "Home Assistant returned activity timestamps this panel could not read.");
-    if (phase === "discovery_failed" && detail === "history_limit") return cfg.i18nText("configure.auto_sleep.history_too_large", "Home Assistant activity history is too large to process safely.");
-    if (phase === "discovery_failed") return cfg.i18nText("configure.auto_sleep.discovery_failed", "Auto-sleep source discovery failed. Check the Home Assistant connection.");
-    if (phase === "status_failed") return cfg.i18nText("configure.auto_sleep.status_failed", "Auto-sleep status request failed (HTTP {status}).", { status: status && status.status_code });
+    if (phase === "discovery_failed" && detail === "history_limit") return cfg.i18nText("configure.auto_sleep.history_too_large", "The activity sensors have too much recorded history to work with, so Auto-sleep is paused. Choose fewer sensors under Activity sensors.");
+    if (phase === "discovery_failed") return cfg.i18nText("configure.auto_sleep.discovery_failed", "This panel could not work out which activity sensors to use, so Auto-sleep is paused. Turn Auto-sleep off and on again.");
+    if (phase === "status_failed") return cfg.i18nText("configure.auto_sleep.status_failed", "The panel refused to show Auto-sleep activity. Reload this page to try again. Code: {status}", { status: status && status.status_code });
     return cfg.i18nText("configure.auto_sleep.history_unavailable", "Auto-sleep activity history is unavailable.");
   }
 
@@ -1021,7 +1021,7 @@
       }).catch(function (error) {
         if (request !== cfg.autoSleepHistoryRequest) return;
         if (error && error.outcome === "refused") {
-          cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_request_failed", "History request failed (HTTP {status}).", { status: error.status });
+          cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_request_failed", "The panel refused to show this activity history. Auto-sleep is not affected. Reload this page to try again. Code: {status}", { status: error.status });
         }
         else if (error && error.status) {
           retryAutomatically = true;
@@ -1047,7 +1047,7 @@
           cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.panel_reconnecting", "The panel connection changed. Reconnecting activity history…");
         }
         else if (error && error.detail === "history_parse") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_unreadable", "Home Assistant returned activity history this build could not read.");
-        else if (error && error.detail === "history_limit") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_rows_exceeded", "Home Assistant returned more activity history rows than the replay safety bound allows.");
+        else if (error && error.detail === "history_limit") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_rows_exceeded", "There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.");
         else cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.response_unreadable", "The activity history response could not be read.");
         if (!retryAutomatically && cfg.autoSleepHistory) cfg.autoSleepHistoryHours = autoSleepDisplayedHours(cfg.autoSleepHistory);
       }).then(function () {

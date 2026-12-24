@@ -50,6 +50,7 @@ internal class SetupState(
     private val effectiveDashboardIsBuiltin: () -> Boolean,
     private val scope: CoroutineScope,
     private val rendererPreparation: RendererPreparationCoordinator,
+    private val microphoneOffered: () -> Boolean,
 ) {
     // Shares haSignInPending with the renderer, so what the browser advertises as the next step and what
     // the panel actually does when it starts cannot drift apart.
@@ -413,7 +414,10 @@ internal class SetupState(
         } else ""
         val deliveredCertificate = config.haUrl.startsWith("https://", ignoreCase = true) &&
             config.stringPref(HaServerTrust.SETTING_KEY).isNotBlank()
+        // Only the last screen says that the panel is listening, so earlier polls never read the capabilities.
+        val voiceOn = journey.complete && config.voiceEnabled && !config.microphoneMute && microphoneOffered()
         return "{\"complete\":${journey.complete}," +
+            "\"voice_on\":$voiceOn," +
             "\"ha_certificate_delivered\":$deliveredCertificate," +
             "\"needs_user\":${journey.needsUser}," +
             "\"handover\":$handover," +

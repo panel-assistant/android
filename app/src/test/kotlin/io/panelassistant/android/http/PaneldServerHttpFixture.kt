@@ -432,6 +432,7 @@ internal class PaneldServerHttpFixture(
                 builtinPackage = "builtin", state = { error("Unexpected renderer preparation") },
                 borrow = { null }, persist = { error("Unexpected renderer persistence") },
             ),
+            { false },
         ))
     }
 

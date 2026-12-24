@@ -441,7 +441,7 @@
   function applyPendingStatusText(key) {
     return cfg.applyStalled[key] === true
       ? cfg.i18nText("configure.save.hardware_unavailable", "Saved. This panel has no way to apply it yet; it will be applied if that changes.")
-      : cfg.i18nText("configure.save.hardware_pending", "Saved desired value; hardware application is pending.");
+      : cfg.i18nText("configure.save.hardware_pending", "Saved, but the panel has not applied this yet. It tries again each time it starts, so if this note stays, restart the panel.");
   }
 
   cfg.applyPendingStatusText = applyPendingStatusText;

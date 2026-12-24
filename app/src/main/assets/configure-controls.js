@@ -328,7 +328,7 @@
         sel.appendChild(op);
       });
       if (cur && !seen[cur]) {
-        var o2 = cfg.el("option", { value: cur, text: cfg.i18nText("configure.package.not_installed", "{package} · (not installed)", { package: cur }) });
+        var o2 = cfg.el("option", { value: cur, text: cfg.i18nText("configure.package.not_installed", "{package} · not in this panel’s app list", { package: cur }) });
         o2.selected = true; sel.appendChild(o2);
       }
       sel.addEventListener("change", function () { cfg.values[f.key] = sel.value; cfg.localChange(f.key); });
@@ -525,7 +525,7 @@
         var root = cfg.dashboardRootOf(typedPath);
         var unknown = root && cfg.homeDashboardQueried && cfg.homeDashboardItems.length && !dashboardPaths[root];
         var noteText = unknown
-          ? cfg.i18nText("configure.dashboard.path_not_visible", "{path} is not a dashboard this panel’s Home Assistant account can see — the panel will fall back to its default until that dashboard exists.", { path: root })
+          ? cfg.i18nText("configure.dashboard.path_not_visible", "{path} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.", { path: root })
           : cfg.i18nText("configure.dashboard.path_help", "A path on this Home Assistant, starting with a dashboard from the list above.");
         if (unknown) {
           window.HaNotice.fill(customNote, "warning", "", noteText);
@@ -693,10 +693,10 @@
           initial: cfg.i18nText("configure.brightness.focus_to_load", "Focus to load Home Assistant illuminance sensors."),
           loading: cfg.i18nText("configure.brightness.sources_loading", "Loading Home Assistant illuminance sensors…"),
           available: function (count) { return cfg.i18nText("configure.brightness.sources_available", "{count} illuminance source(s) available. Blank uses the panel sensor.", { count: count }); },
-          unavailable: cfg.i18nText("configure.brightness.sources_unavailable", "Home Assistant sources are unavailable; an exact sensor entity id can still be entered."),
+          unavailable: cfg.i18nText("configure.brightness.sources_unavailable", "This panel could not get the list of light sensors from Home Assistant. Check in Home Assistant that Panel Assistant is connected to this panel, or type the sensor's entity ID."),
           none: cfg.i18nText("configure.brightness.sources_none", "No Home Assistant illuminance sensors found; an exact sensor entity id can still be entered."),
           noneReporting: cfg.i18nText("configure.brightness.sources_none_reporting", "Illuminance sensors were found, but none is reporting a light level; an exact sensor entity id can still be entered."),
-          failed: cfg.i18nText("configure.brightness.sources_load_failed", "Could not load Home Assistant sources; an exact sensor entity id can still be entered.")
+          failed: cfg.i18nText("configure.brightness.sources_load_failed", "The list of light sensors could not be read from this panel. Start typing to try again, or enter the sensor's full entity ID.")
         },
         onItems: function (items) { cfg.haSourceItems = items; },
         onChange: function (value) { cfg.values[f.key] = value; cfg.localChange(f.key); },

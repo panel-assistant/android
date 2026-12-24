@@ -44,9 +44,9 @@
       "state": "machine-cross-checked"
     },
     "api.status.error": {
-      "text": "fejl",
-      "sourceHash": "ca00fccfb408989eddc401062c4d1219a6aceb6b9b55412357f1790862e8f178",
-      "state": "machine-cross-checked"
+      "text": "No complete answer reached this browser, so the request may or may not have run. Check the panel before sending it again.",
+      "sourceHash": "d8feb780df4b9f1c5054d0382525f94ed85b1516b56e619979ed12a6a6c88ea6",
+      "state": "english-fallback"
     },
     "configure.action.failed": {
       "text": "Action failed ({error}).",
@@ -159,9 +159,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.auth_failed": {
-      "text": "Godkendelse hos Home Assistant mislykkedes. Opret forbindelse til Home Assistant igen for at beregne aktivitetshistorikken.",
-      "sourceHash": "746451f8bf3962b1115f1de750f26e6429c352f9f14d26555fcc55c3ffab69fc",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant refused this panel’s sign-in, so Auto-sleep is paused. Select Reconnect under Configure → Home Assistant connection.",
+      "sourceHash": "5a88e00eed2b0145c86053a29753e3b0f235378a00e18e50b8167899afcd44ab",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.calculated": {
       "text": "beregnet",
@@ -224,9 +224,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.discovery_failed": {
-      "text": "Kunne ikke finde aktivitetskilder til automatisk dvale. Kontrollér forbindelsen til Home Assistant.",
-      "sourceHash": "9066469a0ddc43c8cdc410748859602153c4579f0e155dc085e733b9444ded5c",
-      "state": "machine-cross-checked"
+      "text": "This panel could not work out which activity sensors to use, so Auto-sleep is paused. Turn Auto-sleep off and on again.",
+      "sourceHash": "1cd66049ee9e17e8e971275947ef9ba6757117c2c4c151862a5430b578a60663",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.fixed_delay": {
       "text": "Skærmen slukker efter {count} sek. uden berøring.",
@@ -264,8 +264,8 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.history_request_failed": {
-      "text": "History request failed (HTTP {status}).",
-      "sourceHash": "77117c80b224f003219d4e592f4e03764d450b347dcde20f7bd0f619a902b136",
+      "text": "The panel refused to show this activity history. Auto-sleep is not affected. Reload this page to try again. Code: {status}",
+      "sourceHash": "ef9681273f3cdd72ebbd6bcf929bec2d253e04d252fa760663453ba373702697",
       "state": "english-fallback"
     },
     "configure.auto_sleep.history_requires_area": {
@@ -279,14 +279,14 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.history_rows_exceeded": {
-      "text": "Home Assistant returnerede flere rækker med aktivitetshistorik, end sikkerhedsgrænsen for afspilning tillader.",
-      "sourceHash": "1ca1e5dfde46cf77dcfe4f4aec2407ac0d46ddfa1c097cfcf35095aba81653a2",
-      "state": "machine-cross-checked"
+      "text": "There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.",
+      "sourceHash": "6692b4f72876bdc5c8de8e8c2ed24a6246643c0178b3f9c23564544d13fd1a4d",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.history_too_large": {
-      "text": "Aktivitetshistorikken fra Home Assistant er for stor til at kunne behandles sikkert.",
-      "sourceHash": "a34c37d4b69ae35d68ab0051068561235c74d3e23080b9d37a5da8c7bbc7c4a1",
-      "state": "machine-cross-checked"
+      "text": "The activity sensors have too much recorded history to work with, so Auto-sleep is paused. Choose fewer sensors under Activity sensors.",
+      "sourceHash": "c0ab6c5eca53624ee52d490ded7f3645bf327c89f6c936e2b53b97b18aefe9e2",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.history_unavailable": {
       "text": "Aktivitetshistorikken for automatisk dvale er ikke tilgængelig.",
@@ -429,9 +429,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.lights_unavailable": {
-      "text": "Listen over lamper er ikke tilgængelig.",
-      "sourceHash": "2448e57ae17def04f264299853b5f2550b51a5aca1507e4b82e44535145511aa",
-      "state": "machine-cross-checked"
+      "text": "This page could not load this list from the panel. Reload this page to try again.",
+      "sourceHash": "a3b341f4fc86c81b708ff21aa45d66740ff391d0dafe6b01b7948135b5d92e63",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.manual_override": {
       "text": "Manuel skærmstyring: {state}",
@@ -489,9 +489,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.reconnect_first": {
-      "text": "Opret forbindelse til Home Assistant igen, før du slår automatisk dvale til.",
-      "sourceHash": "8b7da6d6dd3641cc5649d6e1a1c9221f143d1b763a9960a2b17be67c73146ff2",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.",
+      "sourceHash": "35b4c51330497cc5a348342cc889420cf6c9da307109006684ca1f6e126ae1db",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.response_unreadable": {
       "text": "Svaret med aktivitetshistorik kunne ikke læses.",
@@ -609,8 +609,8 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.status_failed": {
-      "text": "Auto-sleep status request failed (HTTP {status}).",
-      "sourceHash": "8a9ff905ec7f7ef37e8dc061324da0890e5a41dbec04a19f2a360953f8e5de1f",
+      "text": "The panel refused to show Auto-sleep activity. Reload this page to try again. Code: {status}",
+      "sourceHash": "62897e809ff529955c08fd9e5d98066d4dc216dcafebe50b4000dd394b0e3268",
       "state": "english-fallback"
     },
     "configure.auto_sleep.status_waiting": {
@@ -719,9 +719,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.value.partial_source_loss": {
-      "text": "Nogle kilder er gået tabt",
-      "sourceHash": "4cb807a5f92adb45a1af71ae848b02696649df0cbc7d08f89119a57754a08e12",
-      "state": "machine-cross-checked"
+      "text": "Some sources unavailable",
+      "sourceHash": "562e08be6aab369bdeeb99d13dbc4a88622c686856ab55d38f3d7aea5231eafe",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.value.proximity_activity": {
       "text": "Nærhedsaktivitet",
@@ -809,9 +809,9 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.history_preparing": {
-      "text": "Historikken for den valgte kilde forberedes stadig. Der gøres et nyt forsøg ved næste normale opdatering.",
-      "sourceHash": "a084c7243ced72eb99a0f05ec1540020c9768ac6e8994af87f34bf82a2a71382",
-      "state": "machine-cross-checked"
+      "text": "The chart for this light source is not ready yet. This page tries again within 5 minutes; reload it to try now.",
+      "sourceHash": "a002e970a42c9ab4d03b65eccf29049c67bb821109e3bcb382d0db3b7aece61c",
+      "state": "english-fallback"
     },
     "configure.brightness.learned_baseline": {
       "text": "Indlært basisniveau",
@@ -904,9 +904,9 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.selected_source_failed": {
-      "text": "Den valgte kilde kunne ikke indlæses. Der gøres et nyt forsøg ved næste normale opdatering.",
-      "sourceHash": "62b265c191f452f772e6a2accd686bc29f6bf99e84aae2b4878e11ba6862d4b8",
-      "state": "machine-cross-checked"
+      "text": "The chart for this light source could not be read from the panel. This page tries again within 5 minutes; reload it to try now.",
+      "sourceHash": "ff5a25d96b176d826d654bf692ec32c2ef22cace9d45486998137d93c91d2bcb",
+      "state": "english-fallback"
     },
     "configure.brightness.selected_source_loading": {
       "text": "Den valgte kilde indlæses stadig…",
@@ -934,9 +934,9 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.sources_load_failed": {
-      "text": "Kilder fra Home Assistant kunne ikke indlæses. Du kan stadig indtaste sensorens præcise entitets-id.",
-      "sourceHash": "c7968b3a9d9a13e3abc244c1404692d1359fed376b56f61f5a53005127b7bd29",
-      "state": "machine-cross-checked"
+      "text": "The list of light sensors could not be read from this panel. Start typing to try again, or enter the sensor's full entity ID.",
+      "sourceHash": "9711e16615703eb3c82898b4cea791e390c59b126aa3198829ce6957c9627cbc",
+      "state": "english-fallback"
     },
     "configure.brightness.sources_loading": {
       "text": "Indlæser lyssensorer fra Home Assistant…",
@@ -954,9 +954,9 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.sources_unavailable": {
-      "text": "Kilder fra Home Assistant er utilgængelige. Du kan stadig indtaste sensorens præcise entitets-id.",
-      "sourceHash": "cb57d539905851c5c9c7144ab04547cfb584b02d55edbf16424b168726eded68",
-      "state": "machine-cross-checked"
+      "text": "This panel could not get the list of light sensors from Home Assistant. Check in Home Assistant that Panel Assistant is connected to this panel, or type the sensor's entity ID.",
+      "sourceHash": "41fbb7f7aa0c222a3da4ba10e2b7acff11af5135c420feb1835d29a922516aa9",
+      "state": "english-fallback"
     },
     "configure.brightness.state_disabled": {
       "text": "deaktiveret",
@@ -1009,9 +1009,9 @@
       "state": "machine-cross-checked"
     },
     "configure.camera.undetermined": {
-      "text": "Panelet undersøger stadig, om det har et kamera. Resultatet af kontrollen er endnu ikke klart.",
-      "sourceHash": "49b599f864427b27005cc385b12d1452365117ad90a6b4d51a335bfae6165520",
-      "state": "machine-cross-checked"
+      "text": "This panel is still checking whether it has a camera. Reload this page in a few minutes.",
+      "sourceHash": "aa62dc08a01a89ec9c217e41c2ab8b9390983c80666cf6665fe00b4e0ff0a13f",
+      "state": "english-fallback"
     },
     "configure.count": {
       "text": "{shown} af {total} indstillinger",
@@ -1079,8 +1079,8 @@
       "state": "machine-cross-checked"
     },
     "configure.dashboard.path_not_visible": {
-      "text": "{path} is not a dashboard this panel’s Home Assistant account can see — the panel will fall back to its default until that dashboard exists.",
-      "sourceHash": "7464a115e40c5a97c3999bdc9f2dbf984f4298a406b10766470f28e15667bcae",
+      "text": "{path} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.",
+      "sourceHash": "40df452236460e84f38d1bd1cb5e2d366270dab2a1392291dcfa07e37255abaa",
       "state": "english-fallback"
     },
     "configure.descriptions": {
@@ -1754,9 +1754,9 @@
       "state": "machine-cross-checked"
     },
     "configure.gestures.unavailable": {
-      "text": "Indstillingerne for bevægelser i Alle paneler kunne ikke læses fra dette panel.",
-      "sourceHash": "a7b4ecb82dd3e7869e8de78142b2af6382956edcc7622c78e868844752685ddd",
-      "state": "machine-cross-checked"
+      "text": "The All panels gestures could not be read from this panel. Reload this page to try again.",
+      "sourceHash": "4ad0e889a54bdfaa88dd2f6f9a9a7363afe40f7fbf3d16631ff7f09537d5e9ff",
+      "state": "english-fallback"
     },
     "configure.group.auto_sleep": {
       "text": "Automatisk dvale",
@@ -1904,9 +1904,9 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.copy_failed": {
-      "text": "Kunne ikke kopiere linket.",
-      "sourceHash": "f5e805d39112ad2ea889fb17a7fca8949d356f58e427ed807f8a27e5d3be3060",
-      "state": "machine-cross-checked"
+      "text": "The browser did not copy the link. Press and hold or right-click Open sign-in, then copy the link from there.",
+      "sourceHash": "6bf8ab61724654b8668822af20aa0afcbc1b6b34155282788abdd9cce4fcc21a",
+      "state": "english-fallback"
     },
     "configure.oauth.copy_link": {
       "text": "Kopiér link",
@@ -2014,9 +2014,9 @@
       "state": "machine-cross-checked"
     },
     "configure.package.not_installed": {
-      "text": "{package} · (ikke installeret)",
-      "sourceHash": "7d6b4370772768097a87613b0af4c0681f124f9c02dbbd5a55b7ce8e982aa34b",
-      "state": "machine-cross-checked"
+      "text": "{package} · not in this panel’s app list",
+      "sourceHash": "f8fb0a14618193c399c5bec8a9ddc9e6896c329df3c77401f3d14488abbdbbe9",
+      "state": "english-fallback"
     },
     "configure.panel_assistant_update.body": {
       "text": "Opdater integrationen til 1.1 eller nyere for at bruge talebeskeder, panelets område, tilstedeværelsesstyret dvale og historik fra lyssensorer.",
@@ -2274,13 +2274,13 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.local": {
-      "text": "Optional setup runs on the panel. Touch-to-wake remains available.",
-      "sourceHash": "8f6597024bf8630ed4a363b1614be8f5feb965be8e1b86ff1b7b6569710454b7",
+      "text": "Optional setup runs on the panel. Touching the screen works the same either way.",
+      "sourceHash": "72d1cd5d2b1c44b329fe1e32663c239842d6dfd391cce90cf89289eef0bf1ad4",
       "state": "english-fallback"
     },
     "configure.proximity.setup.no_source": {
-      "text": "Wake on wave is unavailable. Touch-to-wake remains available.",
-      "sourceHash": "3289aebbf56f13839cce39ea69f9f957ef682f9a52b1b92d1b2513ad36a74748",
+      "text": "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel.",
+      "sourceHash": "72707f4069bce9fb93ac572e8f7e34405af2ce62983bad1fc87f9ebe5ea3d9f3",
       "state": "english-fallback"
     },
     "configure.proximity.setup.ready": {
@@ -2314,8 +2314,8 @@
       "state": "english-fallback"
     },
     "configure.proximity.setup.required": {
-      "text": "Proximity is not set up. It is optional; touch always wakes the panel.",
-      "sourceHash": "971684a549196212c949dbd0bfff1671dcd4cac05c51f873413aae1ecc0450e6",
+      "text": "Proximity is not set up on this panel. Setup is optional.",
+      "sourceHash": "73a7a678a52515acc6c3a1956c3b425301ea155ad5b107a9b05876166aa657a6",
       "state": "english-fallback"
     },
     "configure.proximity.setup.reset": {
@@ -2519,9 +2519,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.hardware_pending": {
-      "text": "Den ønskede værdi er gemt. Den er endnu ikke anvendt på hardwaren.",
-      "sourceHash": "9bd2748bda208a2e6c2bac42067692436f2f9189a3f7e197e5b338bdba1c44ef",
-      "state": "machine-cross-checked"
+      "text": "Saved, but the panel has not applied this yet. It tries again each time it starts, so if this note stays, restart the panel.",
+      "sourceHash": "dab2c7bd20958b277f39e721369e831c3aa1dc24ac4f0b1d45626655becc4a05",
+      "state": "english-fallback"
     },
     "configure.save.hardware_unavailable": {
       "text": "Gemt. Panelet kan endnu ikke anvende værdien. Den anvendes, hvis det bliver muligt.",
@@ -3134,8 +3134,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.wake_clips.empty": {
-      "text": "No clips yet. A clip is saved each time the panel wakes.",
-      "sourceHash": "6347c7dbfbda9a2dc25cb1a291900f8013220b770fb71d868d0a251c022be258",
+      "text": "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.",
+      "sourceHash": "85d1e1089ba4778fd1a0a3d41dd134cb55325e008b61e8436638ee63f1a7a752",
       "state": "english-fallback"
     },
     "configure.voice.wake_clips.hour": {
@@ -3154,8 +3154,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.wake_clips.keeping": {
-      "text": "Keeping the sound of each wake until {time}.",
-      "sourceHash": "888d8461b80c266c6ae1d1ea5bf5a2942df05de15d58ae4a50992ec945e40de3",
+      "text": "Until {time}, the sound of each wake word that starts a conversation is saved in Home Assistant.",
+      "sourceHash": "8042e84ecc0958545ed011524ec2cf980c913b67966896f72736ada7600d9444",
       "state": "english-fallback"
     },
     "configure.voice.wake_clips.last_handover": {
@@ -3189,19 +3189,19 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.wake_clips.paused_full": {
-      "text": "Panelet har nået grænsen med {count} ventende klip. Lagring er sat på pause, indtil Home Assistant har hentet dem.",
-      "sourceHash": "d7bf20bef4900c6dc773d169969b2a57e4967581d257a579b995e986f2838d4f",
-      "state": "machine-cross-checked"
+      "text": "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them. If this lasts, check in Home Assistant that Panel Assistant is connected to this panel.",
+      "sourceHash": "e7d62bf1d409bf185a8a01cdcdd6c9de5dd84fa5e8c930659712d202909aa822",
+      "state": "english-fallback"
     },
     "configure.voice.wake_clips.paused_not_granted": {
-      "text": "Lagring er sat på pause, indtil Panel Assistant er tilsluttet og accepterer lydklip.",
-      "sourceHash": "286a472635f68c0afd6cb61ece1c364acbb3b18abe75a304809b768d88bc96d7",
-      "state": "machine-cross-checked"
+      "text": "No clips are being saved, because Panel Assistant has not accepted them from this panel yet. Check in Home Assistant that Panel Assistant is up to date and connected to this panel; saving then starts by itself.",
+      "sourceHash": "04f033c29131a06e89f5067cb20b349afa82c7b15a1d2480517b20d79b448cc6",
+      "state": "english-fallback"
     },
     "configure.voice.wake_clips.paused_storage": {
-      "text": "Lagring er sat på pause, mens panelet mangler lagerplads.",
-      "sourceHash": "f8e6ec839cf0603b9137a6e9dac561d8fe243b17f75aff41ee69bcb4bbcc9ed7",
-      "state": "machine-cross-checked"
+      "text": "Clips are not being saved because the panel is short of storage. This does not stop voice control, and saving starts again by itself when there is enough space.",
+      "sourceHash": "b77a8394dff12054317cd3c089f2aab3cdf0b8e7c7b2e13cb6f0883c9116aaec",
+      "state": "english-fallback"
     },
     "configure.voice.wake_clips.play": {
       "text": "Afspil",
@@ -3249,9 +3249,9 @@
       "state": "machine-cross-checked"
     },
     "configure.zigbee.enable_first": {
-      "text": "Slå først Zigbee-routeren til, og gem.",
-      "sourceHash": "203b6dca078ad6f9946f39f0401986fcedd9a545423d5ca4a2c469a6b75766c2",
-      "state": "machine-cross-checked"
+      "text": "Turn on the Zigbee router switch first.",
+      "sourceHash": "8c31985b096773774f979972215ce58ef45325a28e9ee497b46b39a232a16d22",
+      "state": "english-fallback"
     },
     "configure.zigbee.join_confirm": {
       "text": "Slå først Permit join til i Zigbee2MQTT eller ZHA.\n\nDette anmoder om Repeater-tilstand og starter en ny tilslutningsperiode på 15 minutter. Panelet genstarter ikke.\n\nPermit join er slået til – vil du anmode om tilslutning?",
@@ -3344,9 +3344,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_probe_failed.explanation": {
-      "text": "Panel Assistant beholder det senest kendte resultat, hvis der er et, og forsøger automatisk igen.",
-      "sourceHash": "c43df8683aaa878ddbd94179f89198c7276fbbcba18f428f25553b1f704d205b",
-      "state": "machine-cross-checked"
+      "text": "Only this check is affected, and nothing was changed. The panel checks again by itself.",
+      "sourceHash": "029dd2a017b2c93dd7354220a94ce96fdc9c9d8ed85faceede59a07e8de2574a",
+      "state": "english-fallback"
     },
     "dashboard.banner.companion_probe_failed.title": {
       "text": "Indstillingerne for Home Assistant Companion kunne ikke læses",
@@ -3439,8 +3439,8 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.proximity_learning.touch_available": {
-      "text": "Touch-to-wake remains available.",
-      "sourceHash": "903915dd8ee56238ac39ddd50edf407ff66796e29173afbeb3da700f6838c234",
+      "text": "Waking the panel by touch is not affected.",
+      "sourceHash": "f4b8f48d8735b8ee43a00f414a2bb344830892396c7442204e3b9b369aadd415",
       "state": "english-fallback"
     },
     "dashboard.banner.schema_rollback.configure_action": {
@@ -3529,8 +3529,8 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.enable": {
-      "text": "turn on the camera setting to serve snapshots and a stream",
-      "sourceHash": "b5ba02397f9882f0957226dffeb565fed6081c3851f010523f56a31b0c5608f0",
+      "text": "Turn Camera on in Configure → Camera to stream from this panel.",
+      "sourceHash": "984d3fd4c0cf4aee9f0c2dd6e48330639936b73765667b939c23e8803d1e8285",
       "state": "english-fallback"
     },
     "dashboard.camera.action.encoder_unavailable": {
@@ -3539,9 +3539,9 @@
       "state": "english-fallback"
     },
     "dashboard.camera.action.grant_permission": {
-      "text": "giv kameratilladelse på panelet, når du bliver bedt om det",
-      "sourceHash": "b8021f57862db8b3de847ed071a7d422746cc592947888bb9f369fff7668c4e0",
-      "state": "machine-cross-checked"
+      "text": "Android has not yet allowed Panel Assistant to use the camera. Wake the panel, open Panel Assistant on its screen, and allow the camera when Android asks.",
+      "sourceHash": "459fca802146a7c8b0a6de05413433acc2f0c6b06f8bd2e89cabdcbd95515895",
+      "state": "english-fallback"
     },
     "dashboard.camera.action.misdeclared_profile": {
       "text": "profilen angiver et kamera, som dette kort ikke stiller til rådighed; ret hardware.camera i profilen",
@@ -3549,9 +3549,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
-      "text": "slå kameraindstillingen fra og til igen, og giv tilladelsen, når Android beder om den",
-      "sourceHash": "9df1fa220043470190e788da9cd1d07af7b71ac31cec0502d7dd367bb524fd42",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant is not allowed to use the camera. Turn Camera off and on again in Configure → Camera, then allow it when Android asks on the panel. If Android does not ask, allow the camera for Panel Assistant in the panel's Android settings.",
+      "sourceHash": "6c04322533b70f9de752d2c3a75548c67f418a7ffbc1e84c7f4238379a37b4f9",
+      "state": "english-fallback"
     },
     "dashboard.camera.action.report_encode_failure": {
       "text": "kameraet leverer billeder, men de kunne ikke kodes; indsend en fejlmelding med panelets diagnostik",
@@ -3929,9 +3929,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "kræver Panel Assistant-tilgængelighedstjenesten (Android 9+) eller en aktiv enhedsadministrator, så Android kan gå i dvale",
-      "sourceHash": "afc4bbb05f7df0f77d08a982da617ebbb7579d21451ce41f6b1723c5aae4b685",
-      "state": "machine-cross-checked"
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
+      "sourceHash": "984edb4deb5c220bd1f1040b9a4907be0a6dc9b27f6c3b9fb3c8ee541131c05c",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.android_sleep": {
       "text": "Android går i dvale via KEYCODE_SLEEP. Home Assistant kan altid vække panelet. Et tryk på skærmen virker kun, hvis platformen understøtter berøring som vækkekilde.",
@@ -3989,9 +3989,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_accessibility_not_verified": {
-      "text": "registrering af tastetryk via tilgængelighed virker. Antal ikke-verificerede fysiske knapper fra profilen: {count} ({detail}).",
-      "sourceHash": "2366eae11f0e73209eaa8b91085c954f0589c330a03adb4f65f21c0e28834267",
-      "state": "machine-cross-checked"
+      "text": "keys that Android reports are read, but {count} physical button(s) may not be. The panel keeps trying ({detail})",
+      "sourceHash": "80f58459a9decdc530a3d1108d009bbe62024b38e4c0719a194f101bdfe371f5",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.buttons_accessibility_unverified_stream": {
       "text": "registrering af tastetryk via tilgængelighed. Antal fysiske knapper fra profilen på en ikke-verificeret strøm: {count} ({detail})",
@@ -4004,14 +4004,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.buttons_enable_no_root": {
-      "text": "aktivér (uden root): {command}",
-      "sourceHash": "291011f6218668e232f4c777286046293eab5e67959dd8fc4d0c4474caabd79d",
-      "state": "machine-cross-checked"
+      "text": "turn on the Panel Assistant accessibility service in Android's settings to read button presses. From a computer: {command}",
+      "sourceHash": "9ae93aaa840653e5a01dc738381b5a446b91be35541e59eff6fa0afa6ded693b",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.buttons_not_verified": {
-      "text": "antal ikke-verificerede fysiske knapper fra profilen: {count} ({detail})",
-      "sourceHash": "43215aff70fa1552c1f2d2c6d918f774b03e249d6a705129691ff14c5e398f23",
-      "state": "machine-cross-checked"
+      "text": "{count} physical button(s) are not being read, so pressing them does nothing in Home Assistant. The panel keeps trying ({detail})",
+      "sourceHash": "1dfc1a4238c315c8d961c7ae7fc3c07e51fdf52ecdae95175722d5130a90bafc",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.buttons_unverified_stream": {
       "text": "antal fysiske knapper fra profilen på en aktiv, ikke-verificeret strøm: {count} ({detail})",
@@ -4049,9 +4049,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.daemon_sandbox_path": {
-      "text": "giver styring med ekstra rettigheder på dette panel med begrænset appadgang. Uden tjenesten er funktioner, der kræver root, ikke tilgængelige.",
-      "sourceHash": "a505a08012bb148112959a5048080f1650b90a651482e8e70616aca5b44e7554",
-      "state": "machine-cross-checked"
+      "text": "this panel has no other way to run controls such as Reboot and Launcher",
+      "sourceHash": "d7e33de6348840e7ec6f202e77ae4d47556691d0ed4ecba240ae87351eb78cd0",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.daemon_state": {
       "text": "{state} — {detail}",
@@ -4074,9 +4074,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.dim_backlight_powered": {
-      "text": "baggrundsbelysningen får stadig strøm. Fuld slukning kræver su eller hjælpetjenesten.",
-      "sourceHash": "9ad1df56612df39975a440c255b5ab080f918e9212240b5ec22a290c21973621",
-      "state": "machine-cross-checked"
+      "text": "the backlight stays on, because Panel Assistant has no system access right now",
+      "sourceHash": "422fd83a94c5c8818cf36361f0fff2558de0ef3af88a3f7410f83ec4bdbecf36",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.dim_brightness_zero": {
       "text": "panelets profil sætter lysstyrken til nul. Det afbryder aldrig strømmen til baggrundsbelysningen.",
@@ -4084,9 +4084,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.dim_keycode_sleep": {
-      "text": "kræver su eller hjælpetjenesten for at sende KEYCODE_SLEEP",
-      "sourceHash": "fdfbf3af9f2f97c4f37fbd64d08b71e7fd876dee7d4e57a7ea780dc9e6030878",
-      "state": "machine-cross-checked"
+      "text": "the screen cannot sleep, because Panel Assistant has no system access right now",
+      "sourceHash": "f77c086947a30ea67d3c30ae3bbe97d973099a7eab9420e92a5048d52a2b066c",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.dim_only": {
       "text": "DIM ONLY — {reason}",
@@ -4104,23 +4104,23 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.needs_privileged_access": {
-      "text": "kræver en understøttet metode til adgang med ekstra rettigheder",
-      "sourceHash": "ccc3d966a928d6cd96e9a779950fe9be66865f03c09b3ed912ad691540906243",
-      "state": "machine-cross-checked"
+      "text": "limited or unavailable, because Panel Assistant has no system access",
+      "sourceHash": "cbcda561f4816eb8c55a5af3efbe90bfabc3e5f165da72822444bab3aac01eb8",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.needs_su_or_helper": {
-      "text": "kræver su eller hjælpetjenesten",
-      "sourceHash": "4e9c9b45a00e9db3c69382330e119f40fa835bd7898b1abb0b3077df5ac65e0f",
-      "state": "machine-cross-checked"
+      "text": "Reboot and Launcher are not available, because Panel Assistant has no system access",
+      "sourceHash": "e40a8f66a69bf7f7ca0a91f5144f70823a57f69f4ea505f17f75b9715adf74eb",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.needs_write_settings": {
-      "text": "kræver WRITE_SETTINGS: {command}",
-      "sourceHash": "5356e1ca4a3a487fb59a9181ed108a1077e53887e3a521aec59c47c3f89da8ef",
-      "state": "machine-cross-checked"
+      "text": "brightness cannot be changed until Android lets Panel Assistant modify system settings. From a computer: {command}",
+      "sourceHash": "4abaf0ca96b31aa47a5091fd2c62c747b499328c125f516b884ab2b266c358ed",
+      "state": "english-fallback"
     },
     "dashboard.capability.note.pin_on_wake": {
-      "text": "{route}; a screen lock PIN is set, so waking needs that PIN",
-      "sourceHash": "4b4ec80d3e0a65dc7ef4148085e9e75ba67c8ecebbba3c7e76217aecae8b46a1",
+      "text": "{route}; a screen lock is set, so reaching the dashboard after a wake needs its PIN, pattern or password",
+      "sourceHash": "e5cbeb9d9311f7c9889d6489e4b30816b4a773c74ed87d036e024b89f73c48a6",
       "state": "english-fallback"
     },
     "dashboard.capability.note.rockchip_led_direct": {
@@ -4444,9 +4444,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.controls.root_required": {
-      "text": "Kræver et panel med root-adgang",
-      "sourceHash": "d298b76947c6260dab6cc80b19856c12dac0b1fe9f3382804fc254fb3d5946b1",
-      "state": "machine-cross-checked"
+      "text": "Needs system access, which Panel Assistant does not have on this panel right now.",
+      "sourceHash": "e9515be0ec2cae4843847c96622adf5e6c3dfb9794532f6bb55fde2a7247b32f",
+      "state": "english-fallback"
     },
     "dashboard.controls.unavailable": {
       "text": "Ikke tilgængelig, mens betjeningspanelet indlæses",
@@ -4709,9 +4709,9 @@
       "state": "english-fallback"
     },
     "dashboard.inspect.needs_root": {
-      "text": "Kræver root (su) på panelet.",
-      "sourceHash": "97722572b041c17d0e55845458ee601cb669d501205f260efbac337ece6d7e35",
-      "state": "machine-cross-checked"
+      "text": "Remote debugging is not available, because it needs system access that Panel Assistant does not have on this panel. Nothing was changed, and the dashboard is not affected.",
+      "sourceHash": "ce73e4288a5c2a3684b02a71b421be4dd27d3dac453a3bcb1d7868b3203136b6",
+      "state": "english-fallback"
     },
     "dashboard.inspect.off": {
       "text": "· fra",
@@ -4784,9 +4784,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.noisy.aggregate_only": {
-      "text": "Kun samlede tal — aktivér automatisk entitetslæring for at se, hvilke entiteter der bidrager",
-      "sourceHash": "f774453f78cf65bf8e652f1c7a59ef1e7d41c40e99af8e5a796dc35780f3cf92",
-      "state": "machine-cross-checked"
+      "text": "Busy entities are listed here only when the built-in renderer runs with Entity filtering on (Configure → Dashboard).",
+      "sourceHash": "27b51e730f15e39c9f846645310332ef2c82f12f903476d6fe5856556f8fd06d",
+      "state": "english-fallback"
     },
     "dashboard.noisy.none": {
       "text": "Ingen entiteter med høj trafik i denne måling",
@@ -4999,19 +4999,19 @@
       "state": "machine-cross-checked"
     },
     "dashboard.renderer.observer_unavailable": {
-      "text": "indbygget liveovervågning ikke tilgængelig",
-      "sourceHash": "8653ed9c49ee0b6f2beb9b5ddca9aa0a7c64442bc9df96f3d71d3d6db508d7d5",
-      "state": "machine-cross-checked"
+      "text": "no live measurements from the dashboard",
+      "sourceHash": "96ad6aa416dfd9f7922000ed882cf7c766e47feff7b137a4fee9b2005e7e8193",
+      "state": "english-fallback"
     },
     "dashboard.renderer.observer_unavailable_header": {
-      "text": "· indbygget overvågning ikke tilgængelig",
-      "sourceHash": "cb6842599066a6e1d05048efc7b8c5ac2db2dd170635553634726905fb7eaa0e",
-      "state": "machine-cross-checked"
+      "text": "· no live measurements",
+      "sourceHash": "66ef90f702b88048ea81c26f071aa1d5aff2de4b3738b4336b21ee246ebb4b6c",
+      "state": "english-fallback"
     },
     "dashboard.renderer.observer_unavailable_title": {
-      "text": "Den indbyggede visning er aktiv uden browserens liveovervågning",
-      "sourceHash": "fcdc07cffdb92deff86270ed07f94bc4504a4969c38ca8b4a3fcf82041a7508c",
-      "state": "machine-cross-checked"
+      "text": "This card has no measurements from the built-in dashboard",
+      "sourceHash": "722f62e44594563af68e93ae6b17ad5366d4a4b01969339e8f66a3c3719601c7",
+      "state": "english-fallback"
     },
     "dashboard.renderer.reload_to_retry": {
       "text": "genindlæs det indbyggede betjeningspanel for at prøve igen",
@@ -5059,8 +5059,8 @@
       "state": "machine-cross-checked"
     },
     "dashboard.responsiveness.heap_churn": {
-      "text": "· heap/OOM churn",
-      "sourceHash": "842308abc8a73d056c45c4a0f01d1ac06217ee529e0adf91c77f9bfb38be6f7d",
+      "text": "· reloaded by itself",
+      "sourceHash": "d90e94558738fd3d63a0817eb5d25e25c0306eb900295678fd1ec983a41accc0",
       "state": "english-fallback"
     },
     "dashboard.responsiveness.interact_to_measure": {
@@ -5154,9 +5154,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.audio_failed_detail": {
-      "text": "mislykkedes · {detail}",
-      "sourceHash": "8ee1e374afa8721ba99fc4a562e3cca69e0f97cae7c7a9729c45a48a7f008356",
-      "state": "machine-cross-checked"
+      "text": "the last sound did not finish playing; the panel tries the next one as usual · {detail}",
+      "sourceHash": "500bdd1bb52e1acf523998e2e0c2e9908ef8059b9f39031bea17004b0dab36d1",
+      "state": "english-fallback"
     },
     "dashboard.runtime.audio_idle": {
       "text": "inaktiv",
@@ -5369,14 +5369,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.renderer.admitted_cached": {
-      "text": "godkendt ud fra en tidligere verificeret version af Home Assistant; betjeningspanelet har ikke oprettet forbindelse",
-      "sourceHash": "7e85c23b29d5ad7c28dabb3f8c4261b86e848c31a64e911bce5b10fa680240bf",
-      "state": "machine-cross-checked"
+      "text": "the last Home Assistant check did not complete and the dashboard is not connected; check that Home Assistant is running",
+      "sourceHash": "00522fdef82b6edae8b8dbae11dee820c8300fa1cba004f8f4c958b24aef87e5",
+      "state": "english-fallback"
     },
     "dashboard.runtime.renderer.admitted_waiting": {
-      "text": "godkendt; betjeningspanelet har endnu ikke oprettet forbindelse",
-      "sourceHash": "89c8b01a2e40da3b01620c913744f4c12b8c5669544bf736dc0d73d7b1ca76d7",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant passed its check, but the dashboard is not connected; if this stays, press Reload in Controls",
+      "sourceHash": "3c212656a10c08adb62f8d836d62eb3fe689e3de8120ae7945b95ba4bc4ddb93",
+      "state": "english-fallback"
     },
     "dashboard.runtime.renderer.builtin": {
       "text": "indbygget · {summary}",
@@ -5404,9 +5404,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.renderer.unobserved": {
-      "text": "der er ikke registreret nogen godkendelse for den aktuelle visning",
-      "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
-      "state": "machine-cross-checked"
+      "text": "nothing heard from the dashboard yet; if the panel is not showing it, press Dashboard in Controls",
+      "sourceHash": "8fbe1ae249a05a05e143830c8a2c1b9b9bf9d4907db5344a47a160c60f5ab05e",
+      "state": "english-fallback"
     },
     "dashboard.screenshot.alt": {
       "text": "skærmbillede fra panelet",
@@ -5449,14 +5449,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.outcome_unknown_refreshed": {
-      "text": "Uvist om trykket blev udført; skærmbilledet er opdateret.",
-      "sourceHash": "68460677644442f623eb295699778d16b0d26c48ac03daec2b0017fe85e1cfce",
-      "state": "machine-cross-checked"
+      "text": "The panel did not confirm the tap. This screenshot is new, so check it before you tap again.",
+      "sourceHash": "255cc6962f7791831b228c33242f77aacfdca3421f792d9c855cf97ad66bb562",
+      "state": "english-fallback"
     },
     "dashboard.screenshot.outcome_unknown_update_failed": {
-      "text": "Uvist om trykket blev udført; skærmbilledet kunne ikke opdateres.",
-      "sourceHash": "c363b9fdf8b38dca2adf9a9b62aee33a355abb8b1e2f247c429918eb7db0e931",
-      "state": "machine-cross-checked"
+      "text": "The panel did not confirm the tap, and this picture is from before it. Select Refresh and check the panel before you tap again.",
+      "sourceHash": "2a154c0a603dd3c19d927b58205688ceedce1867b380e9bf88002c6ad3684755",
+      "state": "english-fallback"
     },
     "dashboard.screenshot.refresh": {
       "text": "Opdatér",
@@ -5479,8 +5479,8 @@
       "state": "english-fallback"
     },
     "dashboard.screenshot.tap_completed_update_failed": {
-      "text": "The tap completed, but the screenshot could not be updated.",
-      "sourceHash": "9f8839beda97ba714d5e68159fd1c769ac8bfb6679c30d382ab68b89942a535d",
+      "text": "The tap was sent to the panel, but this picture is from before it. Select Refresh to see the result.",
+      "sourceHash": "54c711c32b0f608c39bbe0f32b0c41fbf6f1e627d4f0172f22310e4f30d8b8df",
       "state": "english-fallback"
     },
     "dashboard.screenshot.tap_rejected": {
@@ -5999,9 +5999,9 @@
       "state": "machine-cross-checked"
     },
     "entities.disabled.body": {
-      "text": "Slå {setting} til under {configure} → {dashboard}, når den indbyggede visningsmotor bruges.",
-      "sourceHash": "8d35d3cde0d347fb97487543bfb8c0c20af1c59d78b670b8f92381860aacdb71",
-      "state": "machine-cross-checked"
+      "text": "This page needs {setting} turned on and the built-in renderer chosen as the Dashboard app. Both are under {configure} → {dashboard}.",
+      "sourceHash": "79e4536d6f0c9297edbe079a7ff5eb2db3d333de59f2ba93aa3bfee41cb76e3f",
+      "state": "english-fallback"
     },
     "entities.disabled.title": {
       "text": "Betjeningspanelets entiteter",
@@ -6089,9 +6089,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.area-broad.summary": {
-      "text": "Områdekortet overskrider sikkerhedsgrænsen for abonnement pr. vælger",
-      "sourceHash": "8ef940c2a79a9331d1a10a00ddeba03e63618b3afdc4528e2380e0553f7f8861",
-      "state": "machine-cross-checked"
+      "text": "This card's area has too many entities",
+      "sourceHash": "dda675bc755948affbbbd7bf2fa1a259de167e9530e5e674731415d104620ebc",
+      "state": "english-fallback"
     },
     "entities.issue.area-missing-id.summary": {
       "text": "Områdekortet har intet statisk område-ID",
@@ -6194,9 +6194,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.default-broad.reason": {
-      "text": "Sættet af entiteter, der matcher de strukturelle kriterier, overstiger sikkerhedsgrænsen for abonnement pr. vælger. Dynamiske filtre, sortering og visningsgrænser kan ikke indsnævre sættet på en sikker måde.",
-      "sourceHash": "09254a3ff2f9fc0d2023d14ba0326bf5a9837be72fd87261b842cd2ec6cfb154",
-      "state": "machine-cross-checked"
+      "text": "More entities match than the panel accepts at once from one card or rule. Filtering by state, sorting or limiting how many are shown does not reduce that number.",
+      "sourceHash": "6a8050af133db6fe6e85075af7f5980cdee55b3254beb01df439d62aa0557c94",
+      "state": "english-fallback"
     },
     "entities.issue.default-broad.recommendation": {
       "text": "Afgræns vælgeren med et område, en etage, en etiket, et entitetsmønster eller en eksplicit liste over entiteter.",
@@ -6204,9 +6204,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.default-unbounded.reason": {
-      "text": "Vælgeren har ingen strukturel afgrænsning, der kan omsættes til et sikkert sæt entiteter at abonnere på.",
-      "sourceHash": "82a4eeff8f306907cd156b2847f430a0801bcb6b05b669c47879476497494fda",
-      "state": "machine-cross-checked"
+      "text": "The panel cannot tell from the dashboard configuration which entities will be needed here.",
+      "sourceHash": "2afde8c7f1a957411b4ebe69c9789c5201544cc6f0ed635523e3ca497d56ceca",
+      "state": "english-fallback"
     },
     "entities.issue.default-unbounded.recommendation": {
       "text": "Afgræns med et eksplicit entitets-ID, et entitetsmønster, et domæne, et område, en etage eller en etiket.",
@@ -6224,9 +6224,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.diagnostic-limit.recommendation": {
-      "text": "Forenkl betjeningspanelet, eller del det op i mindre betjeningspaneler, før du slår automatisk entitetsfiltrering til.",
-      "sourceHash": "51d9424df4f4bdc068b69d11f6f19e3cd8eaf42bd62d4acba954daf8568d156e",
-      "state": "machine-cross-checked"
+      "text": "Simplify the dashboard or split it into smaller ones, then select Scan dashboard now. This check cannot be allowed.",
+      "sourceHash": "aefac33494cb9abe3100c92923d95c5372914aa35712101bbe3d7495eebf3861",
+      "state": "english-fallback"
     },
     "entities.issue.diagnostic-limit.summary": {
       "text": "Betjeningspanelet har flere sikkerhedskontroller, end det er muligt at gennemgå",
@@ -6239,9 +6239,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.ignore_confirm": {
-      "text": "Vil du fortsætte uden nogen af de mulige entiteter fra denne konfiguration? Det føjer ingen entiteter til abonnementet. Kort, der afhænger af dem, kan blive vist som utilgængelige, indtil du fastgør entiteterne manuelt, afgrænser betjeningspanelet eller slår sikkerhedskontrollen til igen.",
-      "sourceHash": "67413638e256350b1b2523684e53c746d79e9ca69729a04598065bc78e18d4ce",
-      "state": "machine-cross-checked"
+      "text": "Continue without the entities behind this check? This adds no entities to the subscription. Cards that need them may be missing or show as unavailable until you pin those entities or change the dashboard.",
+      "sourceHash": "23262ad2ba3fce913550a59febf0e9d18c74fcdd9cf523eeef4ad52bfb231b09",
+      "state": "english-fallback"
     },
     "entities.issue.kiosk-mode-dynamic-javascript.reason": {
       "text": "Disse udtryk i klienten kan afhænge af entiteter, der ikke findes i det sæt til abonnementet, som blev fundet ved statisk analyse.",
@@ -6249,8 +6249,8 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.kiosk-mode-dynamic-javascript.recommendation": {
-      "text": "For automatic entity filtering, remove client-side JavaScript or pin every dependency; this does not affect HACS presentation or Home Assistant's native kiosk command.",
-      "sourceHash": "16bfc9f542e706bd0fb6dffd6cbda316c8c1e2de53fbca3309e06eb4a72c0070",
+      "text": "For automatic entity filtering, pin every entity the JavaScript uses, or remove the JavaScript. This note does not change HACS Kiosk Mode or Home Assistant's native kiosk command.",
+      "sourceHash": "e0a5aa45a6bc6f1297067d78c9395174f7236591467a92f66033fb16a73fdb7f",
       "state": "english-fallback"
     },
     "entities.issue.kiosk-mode-dynamic-javascript.summary": {
@@ -6284,9 +6284,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.map-zones-broad.summary": {
-      "text": "Personers placering på kortet kan afhænge af flere zoner, end sikkerhedsgrænsen pr. vælger tillader",
-      "sourceHash": "d798c85ccbde78b7c54da084875518986414e04bc22f84d03e60df5bbb925648",
-      "state": "machine-cross-checked"
+      "text": "This map may need too many zones to show where people are",
+      "sourceHash": "2896ba4291e0f8b42bdfb4dfeea13f8e766d7a3a14bde08f14d73f11d3c8a050",
+      "state": "english-fallback"
     },
     "entities.issue.potential.one": {
       "text": "{count} mulig entitet",
@@ -6324,14 +6324,14 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.selector-broad.summary": {
-      "text": "Entitetsvælgeren overskrider sikkerhedsgrænsen for abonnement pr. vælger",
-      "sourceHash": "f3cd9e80876d154a35591c1aa4b51a350aaf42e76005ccd1c948ba59feb596bb",
-      "state": "machine-cross-checked"
+      "text": "This rule can match too many entities",
+      "sourceHash": "49e5ee55165947cf6432f6ccd363fe78d1acf3feec198bee87e7b1fa307e8cbf",
+      "state": "english-fallback"
     },
     "entities.issue.selector-missing-include.summary": {
-      "text": "Entitetsvælger uden afgrænsning",
-      "sourceHash": "13b952c306bef29e900e2340a09367e3814afc02bf9311f02a5e4a060c6fcb2a",
-      "state": "machine-cross-checked"
+      "text": "This auto-entities card has no include rule",
+      "sourceHash": "afafd89607306e22a5ae4fd448fa50a791db1801070b06816c42ee025f938fdc",
+      "state": "english-fallback"
     },
     "entities.issue.selector-registry-incomplete.summary": {
       "text": "Entity selector requires incomplete registry metadata",
@@ -6339,9 +6339,9 @@
       "state": "english-fallback"
     },
     "entities.issue.selector-total-budget.reason": {
-      "text": "De afgrænsede vælgere overskrider tilsammen betjeningspanelets sikkerhedsgrænse for abonnement.",
-      "sourceHash": "8aed88e4dcadaf16d7cdaf424cf672f49063a2514bfdbfb2efdc24da5f914bb6",
-      "state": "machine-cross-checked"
+      "text": "Together, the rules and cards on this dashboard match more entities than the panel accepts for one dashboard.",
+      "sourceHash": "fd3723d83e98491bf20707c225dcc34f183bfa3e241483093f521e463358e106",
+      "state": "english-fallback"
     },
     "entities.issue.selector-total-budget.recommendation": {
       "text": "Afgræns betjeningspanelets vælgere, så det samlede sæt entiteter holder sig inden for grænsen.",
@@ -6399,9 +6399,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.suggested_edit": {
-      "text": "Foreslået ændring:",
-      "sourceHash": "17f08ab889b9f97f3633228988c4e1d939458e52a181d5cc4f9f78475ce13d70",
-      "state": "machine-cross-checked"
+      "text": "What to do:",
+      "sourceHash": "efc75a4214228d72b96a964b2cd3aad7135676a7c0d5c246c24933cf7589794a",
+      "state": "english-fallback"
     },
     "entities.issue.template-selector.reason": {
       "text": "Panel Assistant evaluerer ikke skabeloner og kan derfor ikke afgøre, hvilke entiteter filteret returnerer. Entiteter, som skabelonen kun læser, håndteres af Home Assistant og leveres uden om dette filter. Det er korrekt, at de ikke vises her, og de kræver ingen handling.",
@@ -6409,9 +6409,9 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.template-selector.recommendation": {
-      "text": "Afgræns filteret strukturelt, eller fastgør kun de entiteter, skabelonen returnerer.",
-      "sourceHash": "2698ccb1ebcabb0e1a92b42b0bf165eba907a2cef2922162d496b0786bfa0b5c",
-      "state": "machine-cross-checked"
+      "text": "Replace the template with rules by entity, domain, area or label. Otherwise, allow this check and pin only the entities the template returns.",
+      "sourceHash": "399768e9bcded5f41e0d68d122e5447770c88b70489f82585ec072a6877d9411",
+      "state": "english-fallback"
     },
     "entities.issue.template-selector.summary": {
       "text": "Skabelonbaseret entitetsvælger uden afgrænsning",
@@ -6443,24 +6443,44 @@
       "sourceHash": "c1ae8bdbc66f37d9f6dd17b0a62a2c2fd4d232f6bf8109e8c81e13dc577fb3b8",
       "state": "machine-cross-checked"
     },
+    "entities.issues.summary.blocking.few": {
+      "text": "Automatic entity updates are paused: {count} checks need your attention. Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "8e11f38756493826180b9af5e209ac4d764da9cad30f44af6ee8ba1ed298b2bf",
+      "state": "english-fallback"
+    },
+    "entities.issues.summary.blocking.many": {
+      "text": "Automatic entity updates are paused: {count} checks need your attention. Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "8e11f38756493826180b9af5e209ac4d764da9cad30f44af6ee8ba1ed298b2bf",
+      "state": "english-fallback"
+    },
     "entities.issues.summary.blocking.one": {
-      "text": "{count} check requires review before automatic updates can change the entity subscription. The dashboard and current subscription continue working.",
-      "sourceHash": "1ed24d833a9feffcd89e12012907cfbea22abcb1f3ccfb9245a0257ddc2029e1",
+      "text": "Automatic entity updates are paused: {count} check needs your attention. Any entity list already in use stays as it is. Follow the steps under the check marked Automatic updates paused.",
+      "sourceHash": "3f051e2013008874c9f0fd2e84d29c5cae6adcd8bac9490f7ba1ea9202df1ef3",
       "state": "english-fallback"
     },
     "entities.issues.summary.blocking.other": {
-      "text": "{count} checks require review before automatic updates can change the entity subscription. The dashboard and current subscription continue working.",
-      "sourceHash": "0e6a436a7951f68a9e48943e5c0fa5174c889d4bbac1b837f8edb99e9bf4a45e",
+      "text": "Automatic entity updates are paused: {count} checks need your attention. Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "8e11f38756493826180b9af5e209ac4d764da9cad30f44af6ee8ba1ed298b2bf",
+      "state": "english-fallback"
+    },
+    "entities.issues.summary.blocking_allowed.few": {
+      "text": "Automatic entity updates are paused: {count} checks need your attention (already allowed: {allowed}). Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "eb74cd4575742e19467c87b7f2ad278b82f5dfff0c054aade5850534207e6ad1",
+      "state": "english-fallback"
+    },
+    "entities.issues.summary.blocking_allowed.many": {
+      "text": "Automatic entity updates are paused: {count} checks need your attention (already allowed: {allowed}). Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "eb74cd4575742e19467c87b7f2ad278b82f5dfff0c054aade5850534207e6ad1",
       "state": "english-fallback"
     },
     "entities.issues.summary.blocking_allowed.one": {
-      "text": "{count} check requires review before automatic updates can change the entity subscription · {allowed} previously allowed. The dashboard and current subscription continue working.",
-      "sourceHash": "50df7415c958b6dc777ca19c433e4cfc0bfb40379d9a0e66dd5c757fd459fb87",
+      "text": "Automatic entity updates are paused: {count} check needs your attention (already allowed: {allowed}). Any entity list already in use stays as it is. Follow the steps under the check marked Automatic updates paused.",
+      "sourceHash": "7e69f17a604462d1447586ec964271231a23287cefb7276c36f4175d0e9c313e",
       "state": "english-fallback"
     },
     "entities.issues.summary.blocking_allowed.other": {
-      "text": "{count} checks require review before automatic updates can change the entity subscription · {allowed} previously allowed. The dashboard and current subscription continue working.",
-      "sourceHash": "f2a1fd998a48a160086d8fa2e5914f6332e5d946e87caeb217abba365bffada3",
+      "text": "Automatic entity updates are paused: {count} checks need your attention (already allowed: {allowed}). Any entity list already in use stays as it is. Follow the steps under each check marked Automatic updates paused.",
+      "sourceHash": "eb74cd4575742e19467c87b7f2ad278b82f5dfff0c054aade5850534207e6ad1",
       "state": "english-fallback"
     },
     "entities.issues.summary.none": {
@@ -6654,9 +6674,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.status_unavailable": {
-      "text": "Scanningen kunne ikke startes, fordi status er utilgængelig.",
-      "sourceHash": "c3fa6d30fee125868b8fd0827d7c8bf632a2f7cb4320f4c4e81e2182f4ffc1e4",
-      "state": "machine-cross-checked"
+      "text": "No scan was started, because this page could not read the entity status from the panel. Wait a minute, then select Scan dashboard now again.",
+      "sourceHash": "2fe86fbf4c64781f2c668a90ebb52a32a7c66d64da431f52fb8714f30365f3fa",
+      "state": "english-fallback"
     },
     "entities.scan.still_running": {
       "text": "Scan is still running; status will continue updating above.",
@@ -6719,9 +6739,9 @@
       "state": "machine-cross-checked"
     },
     "entities.search.unavailable": {
-      "text": "Søgeresultaterne er midlertidigt utilgængelige.",
-      "sourceHash": "4b3ba5c7298eca7a01609d94e15c0a419666d4ccb08cecad197914c3a70060f3",
-      "state": "machine-cross-checked"
+      "text": "The search did not finish, so some lists below may show earlier results. Reload this page and search again.",
+      "sourceHash": "16cb5d1d67b2948b1814e288e087a7b90032bc276b463c612da2b3f4f196aacf",
+      "state": "english-fallback"
     },
     "entities.selection.count": {
       "text": "{count} valgt",
@@ -6784,9 +6804,9 @@
       "state": "machine-cross-checked"
     },
     "entities.status.state.degraded": {
-      "text": "nedsat funktion",
-      "sourceHash": "3c8cab8b47d6d0ac0e1bb0a3c209b836f5cf1a61e851626dc7a5d7f011a7e5dd",
-      "state": "machine-cross-checked"
+      "text": "needs attention",
+      "sourceHash": "ca25baf7ebfd673c8c47ca83bd9e90ce137d6bc56a74e70199d7582a7f8d35af",
+      "state": "english-fallback"
     },
     "entities.status.state.disabled": {
       "text": "slået fra",
@@ -6974,9 +6994,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.discard_failed": {
-      "text": "Filen kunne ikke fjernes.",
-      "sourceHash": "9fd6b197d4bf01eed95b3dc9a3e75eb929d40bf3ce6dfccae02808acb5a7f5c3",
-      "state": "machine-cross-checked"
+      "text": "The panel did not answer, so it may still be holding this APK. Try again in a moment.",
+      "sourceHash": "ec2f1b1ae8f2173b2b5f95be62226920c07fce3143fb2d340e754c3d17729e8b",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.discard_pending": {
       "text": "Fjern ventende upload",
@@ -7014,9 +7034,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.install_busy": {
-      "text": "En anden installation er i gang. Prøv igen om et øjeblik.",
-      "sourceHash": "33b83e4f2627947770b393b6f31fa2e53c4290e7f2c0ec230cbb7adbb54e0ce8",
-      "state": "machine-cross-checked"
+      "text": "The panel is busy with another job, such as an install, uninstall, backup or restore. This APK has not been installed yet. Try again in a minute.",
+      "sourceHash": "fde600a698e90c318ff7de5b993145a88720681dab95115b8788fab238233be7",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.installing": {
       "text": "Installerer …",
@@ -7024,14 +7044,14 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.lost_contact": {
-      "text": "Forbindelsen blev afbrudt.",
-      "sourceHash": "6ed92f015c9f66208d73644d23dde3805b1fba342e9b16d9a59a99b661b77fa1",
-      "state": "machine-cross-checked"
+      "text": "This page lost contact with the panel, so it is not known whether the app was installed. Reload this page, then check for the app on the panel before you try again.",
+      "sourceHash": "df14c46973f5de2993d59077283e8aa123d2157d77915e73a957b8f1e743ee15",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.none_pending": {
-      "text": "Ingen APK ligger klar til installation.",
-      "sourceHash": "5eadb2898fb66bfac121a23c126473caba72911542310786e7b655dc562be2b7",
-      "state": "machine-cross-checked"
+      "text": "The panel is no longer holding an APK, so there was nothing to discard.",
+      "sourceHash": "f2c14c7aea5bef3c8fca06b87bdc1934fbab6b105005a05de63e8fc9eb98ef76",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.package": {
       "text": "Pakke",
@@ -7059,9 +7079,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.stale": {
-      "text": "Denne APK er blevet erstattet eller er udløbet. Vælg eller hent den igen.",
-      "sourceHash": "3af6c7bf18bf62cb45bc6d3b0edfb340dc24f09ab9a89263156556259e24dbb1",
-      "state": "machine-cross-checked"
+      "text": "The panel is no longer holding this APK, so it cannot be installed from here. Choose the file or fetch the link again.",
+      "sourceHash": "ff2cb7c77dc77e3672800ecdcc3e926061f5eef06098bdeefc93b41c2c150ac2",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.start_failed": {
       "text": "Failed to start.",
@@ -7114,9 +7134,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
-      "text": "Installation af en vilkårlig APK kræver root eller hjælpetjenesten, som ikke er tilgængelig på dette panel.",
-      "sourceHash": "12253abdd5c23f5aa5f4fab0e662da4ee9d6ac2716392c0e7e95b205a51a5f04",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant does not have the access it needs to install other apps on this panel. This does not affect your dashboard.",
+      "sourceHash": "6a552a281b012d279b1d6d01c1724eb070a61bad3e065e7044256db0b02df4de",
+      "state": "english-fallback"
     },
     "install.apk.security_future_auth": {
       "text": "Direkte adgang til panelets webgrænseflade via LAN kræver ikke login. Adgang via Home Assistant bruger din aktuelle Home Assistant-session.",
@@ -7229,8 +7249,8 @@
       "state": "machine-cross-checked"
     },
     "install.audit.description": {
-      "text": "Re-check this panel for problems that stop the dashboard rendering — old WebView, no dashboard app, available updates.",
-      "sourceHash": "1f0badfb07dade0f2e55b2e777f6b2f670f8fb38c5e9fa1445fed2f0fb5b800e",
+      "text": "Check this panel again for problems with its dashboard, storage, power, Zigbee and network discovery, and look for updates.",
+      "sourceHash": "55feaf49ba046609208dd7cb6696ffb0d40ba2b2afb9fbfed0b5e6aa660b80c9",
       "state": "english-fallback"
     },
     "install.audit.diagnostics": {
@@ -7254,9 +7274,9 @@
       "state": "machine-cross-checked"
     },
     "install.backup.companion.helper_required": {
-      "text": "Sikkerhedskopiering af login i Home Assistant Companion kræver den aktuelle hjælpetjeneste til Panel Assistant. Opdater eller klargør dette rootede panel igen for at aktivere funktionen.",
-      "sourceHash": "7bbade58530582487566566efe8452df12852554b0c6e57269253b9e119c1416",
-      "state": "machine-cross-checked"
+      "text": "This panel cannot back up the Home Assistant Companion login at the moment. Everything else is still backed up. If a Panel Assistant update is available for this panel, install it; some panels cannot back up this login.",
+      "sourceHash": "1cba2ca589821a6a28d23cabbd38c08762a1187d4d9f348299103aa6efcba463",
+      "state": "english-fallback"
     },
     "install.backup.companion.include_login": {
       "text": "Medtag login til Home Assistant Companion",
@@ -7409,9 +7429,9 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.preview_failed": {
-      "text": "Forhåndsvisningen mislykkedes.",
-      "sourceHash": "8f5998bb6b151246d07b8bf1d00d532ab20bcae6061618957364613eccaa560e",
-      "state": "machine-cross-checked"
+      "text": "This file could not be checked with the panel. Nothing was changed. Check that the panel is switched on and connected, then choose the file again.",
+      "sourceHash": "5365f349b5f9976a0c72c330df9f603caefe681b5a955bc2f2e6e9c9a892735a",
+      "state": "english-fallback"
     },
     "install.backup.dynamic.preview_none": {
       "text": "ingen",
@@ -7424,9 +7444,9 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.preview_state_unavailable": {
-      "text": "Sikkerhedskopien indeholder ingen paneltilstand. Det panel, kopien stammer fra, kunne ikke læse sin egen database. Derfor kan paneltilstanden ikke gendannes fra denne kopi.",
-      "sourceHash": "c557f33105dc8983e12e29fa0d11c15c0544145fa3e3808a48dd379b31fed10e",
-      "state": "machine-cross-checked"
+      "text": "This backup is missing some data, because the panel that made it could not read it at the time. The settings can still be restored, but not what the panel had learned, such as sleep times. If you have another backup of this panel, use that one instead.",
+      "sourceHash": "9e55e1f62da119c1d57acb1fcb19aff507e2e8743136cb89b99ee22175ed0348",
+      "state": "english-fallback"
     },
     "install.backup.dynamic.request_failed": {
       "text": "anmodningen mislykkedes",
@@ -7454,8 +7474,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_start_failed": {
-      "text": "Restore failed to start.",
-      "sourceHash": "d4a3fc81ca2d38a5e54bd5775b77cfc85b11a8749f42befac9de38c9e68f9bd6",
+      "text": "This page could not confirm that the restore started, so it may be running. Wait a few minutes, then reload this page and check your settings before you restore again.",
+      "sourceHash": "e31758e697f869136286327c39a792d2c2f9a10f4c277bfd61930a11b6a9277c",
       "state": "english-fallback"
     },
     "install.backup.dynamic.restore_unreadable": {
@@ -7574,9 +7594,9 @@
       "state": "machine-cross-checked"
     },
     "install.component_status.uncomparable_version": {
-      "text": "versionerne kan ikke sammenlignes",
-      "sourceHash": "fdbbeb38fe4b530a6707d3344310b643c9aaac25ca20cfecebce6bffd61861fd",
-      "state": "machine-cross-checked"
+      "text": "The panel could not compare that version with the installed Home Assistant Companion, so it was not installed. Nothing was changed. Update Home Assistant Companion the same way it was installed.",
+      "sourceHash": "59d81a69b9756f33420deae917f40d3e70350fc10cf39cf59deb76900f5f25b3",
+      "state": "english-fallback"
     },
     "install.components.channel": {
       "text": "Kanal",
@@ -7589,9 +7609,9 @@
       "state": "machine-cross-checked"
     },
     "install.components.download_apk_help": {
-      "text": "Panelet har ingen installationstjeneste med forhøjede rettigheder. Panel Assistant kan derfor ikke selv installere APK-filer. Download APK-filen, og installer den fra administratormaskinen med adb install -r <file>",
-      "sourceHash": "5029987d53feaab391958a9af73f3b11d5206148d358e2dc8923af40193a2d48",
-      "state": "machine-cross-checked"
+      "text": "Downloads the Home Assistant Companion file to the device you are using now.",
+      "sourceHash": "91fee5eaacce8bd66c5391461332be3e8484ef0a1393330a50942f9943ad8bbb",
+      "state": "english-fallback"
     },
     "install.components.install": {
       "text": "Installer",
@@ -7599,9 +7619,9 @@
       "state": "machine-cross-checked"
     },
     "install.components.play_managed": {
-      "text": "Administreres og opdateres via Play Store",
-      "sourceHash": "9914a6bf26bd266b5e3e76c4d16283698ba10c6774ed7cca99a27e32ebd9df6e",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant does not update this edition of Home Assistant Companion. Update it the same way it was installed.",
+      "sourceHash": "635a9b2837f8ad65008746652a968a19877a851d01983a0a02eee8c10ff904f6",
+      "state": "english-fallback"
     },
     "install.components.prerelease": {
       "text": "Forhåndsversion",
@@ -7609,9 +7629,9 @@
       "state": "machine-cross-checked"
     },
     "install.components.privileged_unavailable": {
-      "text": "Installation og opdatering kræver understøttet paneladgang med forhøjede rettigheder. Det er ikke tilgængeligt på dette panel.",
-      "sourceHash": "c580f4004f76a4e5ba9b1d0efa0c7c6717c74299399f703ecb017e83bf90282d",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant does not have the system access it needs to install or update Home Assistant Companion on this panel. If this worked before, reload this page in a minute. To show a dashboard without it, choose Built-in renderer (Panel Assistant) in Configure → Dashboard.",
+      "sourceHash": "f199e13fe0f25f5bb5347e416cac50f801b6bbc6628e6980ee3550bcf7f651da",
+      "state": "english-fallback"
     },
     "install.components.release_notes": {
       "text": "Versionsnoter på GitHub",
@@ -7764,9 +7784,9 @@
       "state": "machine-cross-checked"
     },
     "install.display.root_required": {
-      "text": "Med understøttet paneladgang med forhøjede rettigheder kan Panel Assistant tilpasse dashboardets tæthed og tekststørrelse til den fysiske skærm.",
-      "sourceHash": "c7cbe5ddae98756af77ce7de2595741e2cd96a5a4c64edefce284991e5d19ca6",
-      "state": "machine-cross-checked"
+      "text": "Where a panel allows it, Panel Assistant can match the dashboard's density and text size to the screen.",
+      "sourceHash": "59bd422a96944e4c737cf57b153594777fb33e0c2c68fb0a6e3bee82c0238d7a",
+      "state": "english-fallback"
     },
     "install.display.text_size": {
       "text": "Tekststørrelse",
@@ -7814,14 +7834,14 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_companion_too_large": {
-      "text": "Home Assistant Companion-kopien er for stor",
-      "sourceHash": "39e579ff3fd5d203d3e1ecd4b5b5d85aad3fd6d79ed419a3b0af680f4d07cde1",
-      "state": "machine-cross-checked"
+      "text": "The backup is too large to create, so nothing was downloaded. If Include Home Assistant Companion login is ticked, untick it and try again.",
+      "sourceHash": "bac2ee93487d1ae04938b5eb3a708c5f96ba53faa83004c031e2e483a5caf8ad",
+      "state": "english-fallback"
     },
     "install.presentation.backup_import_partial_selection_unchanged": {
-      "text": "Nogle profilrevisioner blev importeret uden at blive aktiveret. Profilvalget blev ikke ændret.",
-      "sourceHash": "8c2d8345bac7bca850fcd9063cdbffe13692632792b6e6b666e1a12f12cbee8f",
-      "state": "machine-cross-checked"
+      "text": "Some device profiles in this backup could not be saved. This panel keeps using its current profile. Try the restore again.",
+      "sourceHash": "ae5c4341d5c641f246d2668b4f5964012dcebf43034eb327df6467a9279b4a90",
+      "state": "english-fallback"
     },
     "install.presentation.backup_import_selection_stage_failed": {
       "text": "Profilrevisionerne blev importeret uden at blive aktiveret, men profilvalget kunne ikke klargøres til aktivering.",
@@ -7839,9 +7859,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restore_rejected_before_mutation": {
-      "text": "Gendannelse af profilkataloget blev afvist, før noget blev ændret.",
-      "sourceHash": "8670a9b6aa9eee833d74bbaee10c6e9d63c84c020896cb864305ed8b54356908",
-      "state": "machine-cross-checked"
+      "text": "The device profiles in this backup were not restored, and the profiles on this panel were not changed. Try the restore again.",
+      "sourceHash": "55c496b7ff4349b114e888971a36d493a110c309d8ca9fe3f0b4c04e9e1e7daf",
+      "state": "english-fallback"
     },
     "install.presentation.backup_restored_selection_staged": {
       "text": "Profilkataloget blev gendannet. Profilvalget er klargjort til genstart med obligatorisk tilstandskontrol.",
@@ -7859,29 +7879,29 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_staging_retained": {
-      "text": "Følsomme midlertidige sikkerhedskopidata kunne ikke fjernes. Kontrollér panelets lagerplads, og prøv derefter igen. Ingen sikkerhedskopi blev downloadet.",
-      "sourceHash": "ac442bd0592e6dc5bdd5116ed7abb908d496d12e7cd1ae6a15ff94234dfb7945",
-      "state": "machine-cross-checked"
+      "text": "The backup was not downloaded, because the panel could not remove its temporary unencrypted copy. Any copy left behind is private to Panel Assistant, which tries to remove it again after its next restart. Try the backup again.",
+      "sourceHash": "8dea03254400810b8d93f5c8da53ff95b3c17ac73a28b3fdf08bf59e12a1d10c",
+      "state": "english-fallback"
     },
     "install.presentation.companion_helper_busy": {
-      "text": "Home Assistant Companion-hjælpen er optaget",
-      "sourceHash": "adca81cf589f7bb3e5e2aeeecb6c19532d3d7e6af993c90a0ded421149f3fbef",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion data was not changed, because the panel is still busy with another task on the app. Wait a few minutes, then try again.",
+      "sourceHash": "1a9b837dfc1659b8bf00ae48a98cc39868973eddab6844e843488dce6acc5e0d",
+      "state": "english-fallback"
     },
     "install.presentation.companion_helper_unavailable": {
-      "text": "Home Assistant Companion-hjælpen er ikke tilgængelig",
-      "sourceHash": "91c572b84e2e5f12f23152ddd4e4e399b6d8cb5ea58449f7254e5096f0b05192",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion data was not changed, because the panel's helper was not ready. Try again in a minute.",
+      "sourceHash": "abb935a79e82b2a44f703a8afa2f5224df21e6eb61968b9bfe1a706a44f72f37",
+      "state": "english-fallback"
     },
     "install.presentation.companion_indeterminate": {
-      "text": "gendannelsens slutstatus kunne ikke fastslås",
-      "sourceHash": "9b1e2f162c2e00bd2b1f0b1152ea24aa7973fc62cb928e00ede3060041fc364d",
-      "state": "machine-cross-checked"
+      "text": "The panel's helper did not confirm whether the Home Assistant Companion data was replaced. Wait a few minutes, then open Home Assistant Companion on the panel. If it is not signed in as you expect, try again.",
+      "sourceHash": "65bd8a3000a3d8bc9245dff501705fb294252b26353dbe7b14fd6433819e8145",
+      "state": "english-fallback"
     },
     "install.presentation.companion_marker_failed": {
-      "text": "Sikkerhedsmarkøren for handlingen i Home Assistant Companion kunne ikke gemmes",
-      "sourceHash": "f65b8b9d86d0c4b38165568e1757d591e3195c8bd37731b4bcaf6461d891a9f0",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion data was not changed, because the panel could not write to its own storage. Check Storage on the Dashboard tab, then try again.",
+      "sourceHash": "079b62b2e689eb4a40de4d137845ea102c26075eb669b390b27620f64f9bc09b",
+      "state": "english-fallback"
     },
     "install.presentation.companion_owner_restored": {
       "text": "ejer og kontekst gendannet",
@@ -7889,39 +7909,39 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.companion_payload_invalid": {
-      "text": "Kontrol af Home Assistant Companion-data mislykkedes",
-      "sourceHash": "5dc63600065c38ef8541c36a6ad8392eb4063025a55be38bc9f6e4736aa20a8a",
-      "state": "machine-cross-checked"
+      "text": "The Home Assistant Companion data in this backup could not be read. Home Assistant Companion on this panel was not changed. Try again, or choose a different backup.",
+      "sourceHash": "95b6a9626a353967e0f1826b7f204c56a6adc823a937c37129f0d4c61dd1c692",
+      "state": "english-fallback"
     },
     "install.presentation.companion_prior_files_retained": {
-      "text": "gendannelse mislykkedes. Tidligere Home Assistant Companion-filer blev bevaret",
-      "sourceHash": "ace3751794a5c116b4ae694245ff68523ff2bf85b2e4dc643f4ff560a0690a52",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion data could not be replaced, so the app keeps the data it had before. Try again.",
+      "sourceHash": "3507a02deaadeabdc04a0fb544adf4186620418ed23e6a4c1ca7b6f66f62326f",
+      "state": "english-fallback"
     },
     "install.presentation.companion_rejected_before_commit": {
-      "text": "gendannelsen blev afvist, før den blev gennemført",
-      "sourceHash": "d5a6ebcb9867def3e5afd89d8d608f6690e7e298c6c89490a1f5139e9ec93d7e",
-      "state": "machine-cross-checked"
+      "text": "The panel's helper could not take in the new data, so Home Assistant Companion keeps the data it had before. Try again.",
+      "sourceHash": "6f631d1d4282bfa2e2f34c20e11886efd563a9ad53e153ab0b4ab1ba78068858",
+      "state": "english-fallback"
     },
     "install.presentation.companion_relaunch_unconfirmed": {
-      "text": "Filerne blev gendannet, men genstart af Home Assistant Companion kunne ikke bekræftes",
-      "sourceHash": "6afc2cc5c94d884743679a623d63d3793457d5e2b3658bcf4437985894f746c2",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion data was replaced, but the panel could not confirm that the app reopened. Open Home Assistant Companion on the panel to check it.",
+      "sourceHash": "a66130e54652d8401a99b91945ace6ad6a845422dcf7f631a12116b1b7d72b70",
+      "state": "english-fallback"
     },
     "install.presentation.companion_rollback_failed": {
-      "text": "Gendannelse og tilbagerulning mislykkedes. Tilstanden for Home Assistant Companion kan være ufuldstændig",
-      "sourceHash": "1691aab20f060881152314a2d7d877008ea224b33ca2c4fd491816493982619e",
-      "state": "machine-cross-checked"
+      "text": "The panel could not finish replacing the Home Assistant Companion data, which may be incomplete. The panel does not open the app until its data is safe to use. If the app still does not work after a few minutes, choose Send to the developer on the Dashboard tab.",
+      "sourceHash": "11548878b6da924013c4b00cc9cc267e6dd8b73648579af1fe7faf04a6c90155",
+      "state": "english-fallback"
     },
     "install.presentation.companion_unsupported_package": {
-      "text": "Home Assistant Companion er ikke installeret som en understøttet pakke",
-      "sourceHash": "694829453e4d803a7de90e7a57066f8182d07c0c6c4413de8b92c1292e6f0fbc",
-      "state": "machine-cross-checked"
+      "text": "This backup includes the login of a Home Assistant Companion app that is not installed on this panel, so nothing was restored. Install that app, or make a new backup with Include Home Assistant Companion login unticked.",
+      "sourceHash": "204b0790f04103655ecef29ec2a28a16fffe4eb1ddda287ad02f24a2044d5f5b",
+      "state": "english-fallback"
     },
     "install.presentation.component_not_present": {
-      "text": "ikke til stede",
-      "sourceHash": "4a6080efcc757a04f1d2d851d48ddd1495ed3587fb4b18fc2ff167660393cab2",
-      "state": "machine-cross-checked"
+      "text": "not in this backup",
+      "sourceHash": "6766142073447a1effd8d5fbc92dd19e96bdb315d5b71097d2734f0a12a7ff29",
+      "state": "english-fallback"
     },
     "install.presentation.guard_db_arm_not_started": {
       "text": "Guard DB ARM startede ikke",
@@ -7969,19 +7989,19 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.install_guard_db_owned": {
-      "text": "Installationen af {component} er blokeret, mens Guard DB styrer opdateringen.",
-      "sourceHash": "e3c6a60060e2c3e9defd463280b50063329de1fb528dc2cec6ec257e99556b6a",
-      "state": "machine-cross-checked"
+      "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, use Send to the developer on the Dashboard tab.",
+      "sourceHash": "88b0f6319a1e10b7229ba979fc52c24872bf9000ea4907b1b3fd37870cb906c7",
+      "state": "english-fallback"
     },
     "install.presentation.install_insufficient_storage": {
-      "text": "Der er ikke nok lagerplads på panelet til at installere {component}.",
-      "sourceHash": "d8d8d9490bdfee5fb1e8ebacf9fd25a5777d3d7b2649a06ca855cafb294df271",
-      "state": "machine-cross-checked"
+      "text": "There is not enough free space on the panel to install {component}. Nothing was changed. Free some space, for example by removing an app you no longer need, then try again.",
+      "sourceHash": "cbb4e59255f655445c1383d5ed3aa90387f18c55f0fdad681306ac987c23073a",
+      "state": "english-fallback"
     },
     "install.presentation.install_no_permitted_route": {
-      "text": "Der er ingen tilladt installationsmetode til {component}.",
-      "sourceHash": "e7f5a12fb98044cb05cf0fcd264736b641fd4f187355e5d58656dcd2c2d30092",
-      "state": "machine-cross-checked"
+      "text": "{component} was not installed because Panel Assistant does not have the access it needs on this panel right now. Nothing was changed. Reload this page, then try again.",
+      "sourceHash": "0913ddf6044323787df86ef12c83c40a19a33a731c46820c22e68429984e492b",
+      "state": "english-fallback"
     },
     "install.presentation.install_retryable_failure": {
       "text": "Installationen af {component} mislykkedes. Du kan prøve igen.",
@@ -7989,9 +8009,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.install_staging_failed": {
-      "text": "Panelet kunne ikke klargøre pakken til {component}.",
-      "sourceHash": "8e4e3db918995f4ac0f5cdfc19ef4d9f3b8a63a68979105b432f89e9d47dd85c",
-      "state": "machine-cross-checked"
+      "text": "The panel could not save the {component} download to its storage. Nothing was changed. Check Storage on the Dashboard tab, then try again.",
+      "sourceHash": "3798741c34b7e788e0ea89c1c811eb85a474cf6328c12203c15eb92f65f31f76",
+      "state": "english-fallback"
     },
     "install.presentation.managed_apk_missing": {
       "text": "Udgivelsen {component} {version} har ingen APK, der kan installeres.",
@@ -8014,9 +8034,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.managed_manual_downgrade_required": {
-      "text": "{component} {current} overskrider sikkerhedsgrænsen {cap}. Nedgradér manuelt.",
-      "sourceHash": "f126e8ba3cafc78828fb66b1497115f75fe472895f3386f6f15393d4c20cf3f3",
-      "state": "machine-cross-checked"
+      "text": "{component} {current} is newer than {cap}, the newest version known to work on this panel. Nothing was changed. If your dashboard works, there is nothing to do.",
+      "sourceHash": "1da5e93677233480cf0e7debbaa750b215ff7f01a658bd7bf97aad879254ffec",
+      "state": "english-fallback"
     },
     "install.presentation.managed_no_newer": {
       "text": "Der findes ingen nyere udgivelse af {component} end {current}.",
@@ -8039,9 +8059,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.managed_release_unresolved": {
-      "text": "Kunne ikke finde den nyeste udgivelse af {component} på kanalen {channel}.",
-      "sourceHash": "d7d978ffeb2560a6dcdf1b41e6b7348a85f42065b35aa63331415399581f1b6c",
-      "state": "machine-cross-checked"
+      "text": "The panel could not find a {channel} {component} download on GitHub. Nothing was changed. Try again in a few minutes; if it still fails, check the panel's internet connection.",
+      "sourceHash": "d1863ebfe7670a75e1bcbebbf7078e23e602203e5d29ad122355402831bce439",
+      "state": "english-fallback"
     },
     "install.presentation.managed_safety_cap_refused": {
       "text": "{component} {version} blev afvist, fordi den overskrider sikkerhedsgrænsen {cap}.",
@@ -8059,9 +8079,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.operation_cancelled": {
-      "text": "afbrudt",
-      "sourceHash": "8b47045eb7b8ca42aa967f33ee1d014ba89f8d1ac207426b482d34b5c0d90935",
-      "state": "machine-cross-checked"
+      "text": "The panel stopped this before it could report a result, so it may or may not have finished. Reload this page and check before you try again.",
+      "sourceHash": "7df52412c5eb15f3d944f7296f7d8e9932f87d23e74fa65809b84669ecfa2a4b",
+      "state": "english-fallback"
     },
     "install.presentation.operation_working": {
       "text": "Arbejder …",
@@ -8099,9 +8119,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_companion_helper_required": {
-      "text": "Gendannelse af Home Assistant Companion kræver den aktuelle Panel Assistant-hjælper",
-      "sourceHash": "932c4287bebca40b7cae8f9ecf2b5db268265d60232ddbcb7fae7f630924f6ed",
-      "state": "machine-cross-checked"
+      "text": "This backup includes the Home Assistant Companion login, and the panel's helper is not ready to restore it. Nothing was restored. Update Panel Assistant on this panel and try again, or choose a backup made without that login.",
+      "sourceHash": "97c43c2d8f64b52ab07eee6af7765c204ab0accdda1bf41b24db4bc391237277",
+      "state": "english-fallback"
     },
     "install.presentation.restore_companion_section_invalid": {
       "text": "Ugyldigt gendannelsesafsnit for Home Assistant Companion",
@@ -8134,9 +8154,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_entity_owner_missing": {
-      "text": "entitetens tilstand mangler ejerens navnerum",
-      "sourceHash": "096f93b1f5118c353e29476ce665665086492a82560caf94b3cfeeedd10f9886",
-      "state": "machine-cross-checked"
+      "text": "This backup does not say which Home Assistant its dashboard entity choices belong to, so nothing was changed. Choose a newer backup, or download a new one from the panel it came from.",
+      "sourceHash": "ba725800673202651f241297022c59611d7d3a78982aff70b409d6effca672ec",
+      "state": "english-fallback"
     },
     "install.presentation.restore_entity_state_invalid": {
       "text": "ugyldig entitetstilstand inden for ejerens navnerum",
@@ -8154,9 +8174,9 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_not_panel_backup": {
-      "text": "ikke en sikkerhedskopi fra Panel Assistant",
-      "sourceHash": "7313852704afc4845abafd318f383a45c58eff9fed5030b676e5dac8cdb2be66",
-      "state": "machine-cross-checked"
+      "text": "This file could not be read as a Panel Assistant backup. Nothing was changed. Choose the original .hpb or .zip file saved by Download backup.",
+      "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
+      "state": "english-fallback"
     },
     "install.presentation.restore_partial": {
       "text": "Gendannelsen blev delvist fuldført",
@@ -8219,19 +8239,19 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.status_builtin_renderer_retries_stopped": {
-      "text": "⛔ Den indbyggede visning stoppede med at prøve igen efter gentagne WebView-fejl. Opdater eller reparer System WebView. Vælg derefter Genindlæs betjeningspanelet på panelets navigationslinje eller Genindlæs på fanen Oversigt.",
-      "sourceHash": "c98ec8f9289f157190bd1a2f45f6dbcfde337bff8b1aa141061225645c01ec4b",
-      "state": "machine-cross-checked"
+      "text": "The built-in dashboard could not stay open — this panel has paused reopening it for up to 10 minutes. Press Reload on the Dashboard tab to try now. If it happens again, download the Diagnostics dump from the same tab and open an issue on GitHub.",
+      "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
+      "state": "english-fallback"
     },
     "install.presentation.status_companion_probe_failed": {
-      "text": "⚠ Indstillingerne for Home Assistant Companion kunne ikke kontrolleres. Panel Assistant beholder det senest kendte resultat og prøver igen automatisk.",
-      "sourceHash": "d568a904ee6683b88e612118bd29ef49ffdfe30ed6ecbcffcfe90193ceb77b14",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant Companion's server settings could not be checked — the app was not changed, and the check runs again by itself. If the dashboard opens normally, there is nothing to do.",
+      "sourceHash": "4c7197fede4b1d597065e5d36fc5bd392528723757fff104d7aceee8753a8ebe",
+      "state": "english-fallback"
     },
     "install.presentation.status_external_renderer_crash_loop": {
-      "text": "⛔ Oversigtsappen går ned gentagne gange. Overvågningen stoppede med at starte den igen for at undgå gentagne genstarter. Geninstaller oversigtsappen eller Home Assistant Companion, nedgrader en af dem, eller genstart panelet.",
-      "sourceHash": "dad7c93f5ccae7c6ef04af3da6af9e1d1cd257622e5040e2c6d8ee579d06aa9f",
-      "state": "machine-cross-checked"
+      "text": "The dashboard app does not stay open — Panel Assistant reopened it four times and now waits 30 minutes before trying again. Press Reload on the Dashboard tab to try now. If it closes again, update the app or choose another Dashboard app in Configure → Dashboard.",
+      "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
+      "state": "english-fallback"
     },
     "install.presentation.status_no_renderer": {
       "text": "ℹ Næste trin er at vælge, hvordan oversigten skal vises. Vælg den indbyggede visning i Panel Assistant, installer Home Assistant Companion, eller konfigurér en anden oversigtspakke.",
@@ -8279,39 +8299,39 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.status_webview_old": {
-      "text": "⚠ System WebView er for gammel ({current_engine}). Oversigten i Home Assistant kan blive tom. Se hvordan og hvorfor du bør opdatere (mål: Chromium {target_chromium}+).",
-      "sourceHash": "7059a4b3c081fbba7034c06238f4bd8e43158f6258078ac03f3f1a30a8740f83",
-      "state": "machine-cross-checked"
+      "text": "System WebView is too old ({current_engine}) — the Home Assistant dashboard may stay blank or look broken. This panel needs Chromium {target_chromium} or newer.",
+      "sourceHash": "1cd544b5e63f439d0cfbceaebfa7b7ac1e0231ceb193546387cfa64e909e0b85",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_contained": {
-      "text": "⛔ Løbsk aktivitet i Zigbee-gatewayen blev inddæmmet. Routerkontakten blev slået fra efter vedvarende høj CPU-brug uden netværkstilslutning eller efter gentagne genstarter.",
-      "sourceHash": "927191599be07c441b61433ce2c9b4abed9d77c01da01bd861df7ac5cc5b84f3",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee router was turned off — its gateway kept restarting or was overloading the panel. The rest of the panel still works. To try again, turn on Zigbee router in Configure → System.",
+      "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_containment_incomplete": {
-      "text": "⛔ Forsøget på at inddæmme den løbske aktivitet i Zigbee-gatewayen lykkedes kun delvist. Genstartsmekanismen blev stoppet, hvor det var muligt, og resterende opgaver fik lavere prioritet. Gennemgå diagnostikken, før du prøver igen.",
-      "sourceHash": "d905a90accb9cb4861e2e1d676e0f0865201e2a7f15272754ddd9d2044347e38",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee router was turned off, but its gateway may still be running — this can slow the panel. Restart the panel with Reboot on the Dashboard tab; Panel Assistant tries to stop the gateway again when it starts.",
+      "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_high_cpu": {
-      "text": "⚠ Den tilsluttede Zigbee-gateway har vedvarende høj CPU-brug. Den kører videre, fordi tilsluttede routere kun udløser en advarsel.",
-      "sourceHash": "fb0d9f1ae1e44847a3da28752f6aae197cb7932443060bb89d57cd90e25e9f7e",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee gateway is using a lot of processor time — it is joined to your Zigbee network, so it was left running. If the panel feels slow, turn Zigbee router off and on again in Configure → System.",
+      "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_legacy_watchdog": {
-      "text": "⚠ Der blev fundet en fejl i den ældre Zigbee-overvågning. Den præcise rekursive tildeling af LD_LIBRARY_PATH findes. Panel Assistant ændrer ikke automatisk producentens script.",
-      "sourceHash": "6abc75262af7807330939d0b7370ce47040682e61d387578b8adc9c96fcb2706",
-      "state": "machine-cross-checked"
+      "text": "The manufacturer's Zigbee software has a known fault — after some hours it can slow this panel or stop Zigbee. Panel Assistant does not change that software. If that happens, restart the panel.",
+      "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_not_joined": {
-      "text": "⚠ Zigbee-routeren er slået til, men er ikke tilsluttet netværket. Gentagne tilslutningsforsøg kan bruge meget CPU. Tilslut panelet til din Zigbee-koordinator, eller slå Zigbee-routeren fra med kontakten. Løs problemet med Zigbee-opsætningen →",
-      "sourceHash": "756f12ad96609cfe381d71d0132cd7dcd400cdb9d2aa499bcb86de8aad7fba04",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee router is on but has not joined a network — its attempts to join can slow the panel. Allow joining in Zigbee2MQTT or ZHA, then press Request join under Join Zigbee network in Configure. If you do not need it, turn Zigbee router off.",
+      "sourceHash": "836339f087172174fea876b283edcd647b7b76bc2e692d5a298d78cd546a91a1",
+      "state": "english-fallback"
     },
     "install.presentation.status_zigbee_runaway": {
-      "text": "⛔ Zigbee-gatewayen er løbet løbsk. Automatisk inddæmning er i gang.",
-      "sourceHash": "3e0c7c80a21f56afec7ff637b568ab1aaaf3548356d9e0cc4da584ba6b058bd2",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee gateway keeps restarting or is overloading the panel — turn off Zigbee router in Configure → System to stop it.",
+      "sourceHash": "58b239446b70be974d667881c50e4179b2c2ad41034198f39978b869cdd3080f",
+      "state": "english-fallback"
     },
     "install.presentation.version_downgrade": {
       "text": "Nedgradér",
@@ -8359,13 +8379,13 @@
       "state": "machine-cross-checked"
     },
     "install.progress.companion_repair_failed": {
-      "text": "Failed to start — check root.",
-      "sourceHash": "92a679238687c0cdd237e2ff98b2d869b1548ab549cbc8fe7af648513d75a598",
+      "text": "This page could not confirm that the repair started. Reload this page in a minute. If the Repair internal URL button is still there, try again.",
+      "sourceHash": "8b5a617552afff2aa21033646d2e9efab468ab2313a9fa9c31400bba58a2b34b",
       "state": "english-fallback"
     },
     "install.progress.companion_repair_started": {
-      "text": "Repair started — Home Assistant Companion will relaunch; refresh this page in a few seconds to confirm.",
-      "sourceHash": "4276c988935676d019df70392456fdc509504aeec1ce065aff7c24fdfa85f09c",
+      "text": "Repair started. Home Assistant Companion may close and open again. Reload this page in a minute; if this warning is still here after a second reload, try again.",
+      "sourceHash": "bcb3a5ea91c34edfc24414d18f17353ac3d96ce36f75ddd5826fb80055c5eb37",
       "state": "english-fallback"
     },
     "install.progress.companion_repairing": {
@@ -8384,9 +8404,9 @@
       "state": "machine-cross-checked"
     },
     "install.progress.lost_contact_reload": {
-      "text": "Forbindelsen forsvandt. Genindlæs siden for at tjekke.",
-      "sourceHash": "01a4ff5d87ed48050e644839b4a4f605a5e38cb16e9efd286fe4aa633e68618e",
-      "state": "machine-cross-checked"
+      "text": "This page stopped getting progress from the panel, so the result is not known. The panel may have finished or may still be working. Reload this page and check before you try again.",
+      "sourceHash": "f3b5034e9fb0d44bc5c0fbd9fb3849e130cf2aca5d77c8eb7dfd48454fdc8772",
+      "state": "english-fallback"
     },
     "install.progress.no_matching_asset": {
       "text": "(ingen kompatibel download)",
@@ -8404,8 +8424,8 @@
       "state": "machine-cross-checked"
     },
     "install.progress.start_failed": {
-      "text": "Failed to start — check root/daemon.",
-      "sourceHash": "9103311cc720bc97d955427612ff27b35a1f903804906cd576e5bd7155170d8d",
+      "text": "This page could not confirm that the install started. Wait a minute, reload this page and check the installed version. If it has not changed, try again.",
+      "sourceHash": "ebab2a1dbd795565a854388d2d0c79e6fcc45836187e1f2092c5f4adcd935e89",
       "state": "english-fallback"
     },
     "install.progress.starting": {
@@ -8469,9 +8489,9 @@
       "state": "machine-cross-checked"
     },
     "install.radio_join.not_received": {
-      "text": "sendt, men gatewayen modtog den ikke",
-      "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-      "state": "machine-cross-checked"
+      "text": "no sign the gateway took it: turn the Zigbee router off and on, then try again",
+      "sourceHash": "5dc26291166dba8d7b4f3b827af9cc761fda8eb52e6d1723b82e859afe4157fe",
+      "state": "english-fallback"
     },
     "install.radio_join.search_ended": {
       "text": "søgningen sluttede uden tilslutning",
@@ -8529,14 +8549,14 @@
       "state": "machine-cross-checked"
     },
     "install.radio_state.contained": {
-      "text": "inddæmmet",
-      "sourceHash": "8a935a27dcc2a56a25459a31cdeb129213c65465ec2391afef3d5f9e763d3a25",
-      "state": "machine-cross-checked"
+      "text": "stopped after a fault",
+      "sourceHash": "f0b08fd400cfa169c62a6b71fbc06c7572396ff2077e6a0b7054852096ebdc88",
+      "state": "english-fallback"
     },
     "install.radio_state.containment_failed": {
-      "text": "inddæmning mislykkedes",
-      "sourceHash": "4c2cf2f68277a6118288743110b3037146bc0cc1c54c95b96c2fc30ac3669e91",
-      "state": "machine-cross-checked"
+      "text": "stop not confirmed",
+      "sourceHash": "e30309482bf55de6fc22e2d645dfc166cc115345222faa274351130a29829db7",
+      "state": "english-fallback"
     },
     "install.radio_state.degraded_high_cpu": {
       "text": "høj CPU-brug",
@@ -8814,9 +8834,9 @@
       "state": "machine-cross-checked"
     },
     "install.tame.root_required": {
-      "text": "Med root-adgang kan Panel Assistant skjule overflødige producentapps som testværktøjer og producentens startapp, så du kun ser din oversigt.",
-      "sourceHash": "beec08d4e831661d466c2de38648af1ffc80c35dcdea16d10494c01a3e75cb55",
-      "state": "machine-cross-checked"
+      "text": "Where a panel allows it, Panel Assistant can hide the manufacturer's extra apps, such as test tools and the original home screen, so that only your dashboard shows.",
+      "sourceHash": "4d6f8b0016e0dd156815700c30e9a00806f2b3db240449f0266a770e04aa2471",
+      "state": "english-fallback"
     },
     "install.tame.state.active": {
       "text": "aktiv",
@@ -8844,9 +8864,9 @@
       "state": "machine-cross-checked"
     },
     "install.tame.suggest.none_found": {
-      "text": "Ingen andre pakker blev fundet. Du kan stadig begrænse en pakke ved at angive dens navn.",
-      "sourceHash": "f9d4b4c3489e6a81c635863cd0de78db7c49ef9e1b07f920ccbd0116e1fd0776",
-      "state": "machine-cross-checked"
+      "text": "The panel could not list its apps. Close this window, then press Find a package… to try again.",
+      "sourceHash": "034eba6c309a6ca596713eed5ab144ad6d43cabe197cc64c10e44c6ff5047e6d",
+      "state": "english-fallback"
     },
     "install.tame.suggest.recommended_hint": {
       "text": "de markerede førstevalg nedenfor med ét klik",
@@ -8904,8 +8924,8 @@
       "state": "machine-cross-checked"
     },
     "install.uninstall.dynamic.request_failed": {
-      "text": "Failed.",
-      "sourceHash": "794548f29d319b9d3ed5f813f3af7385c7844e8226ff9db9f440fa992a21f08f",
+      "text": "The panel did not confirm that the app was removed. Reload this page. If the app is still in the list, try again.",
+      "sourceHash": "e44ef8e31b9e8efd8a967cb1e1d6f6290f4143d8d4f6553310a219233ca65bcd",
       "state": "english-fallback"
     },
     "install.uninstall.dynamic.working": {
@@ -8914,9 +8934,9 @@
       "state": "machine-cross-checked"
     },
     "install.uninstall.root_unavailable": {
-      "text": "Afinstallation kræver root-adgang, som ikke er tilgængelig på dette panel.",
-      "sourceHash": "7137e48e950d350e4fa1f3662dbc28ae2eeae9cdcfeb44667641d13fc08ea053",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant cannot uninstall apps on this panel. You may be able to remove an app in Android settings on the panel itself.",
+      "sourceHash": "a45f70e8dd9bf13f9a027ec5f4d69484d6ae2acca0cc67496be7d5b0acf9346d",
+      "state": "english-fallback"
     },
     "install.uninstall.tame_link": {
       "text": "begrænse",
@@ -8964,9 +8984,9 @@
       "state": "machine-cross-checked"
     },
     "oauth.callback.cancelled": {
-      "text": "Login til Home Assistant blev annulleret.",
-      "sourceHash": "bc6f63caa4e9e3e6944cd829484eccb083e4340234b12c7aad3f9476fc7bbd5d",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant ended this sign-in before it was complete. Nothing was changed. Start a new sign-in when you are ready.",
+      "sourceHash": "72912737c93ef6896a7362f0b6bbb203408ca5326530effae52057bcf1d08fe5",
+      "state": "english-fallback"
     },
     "oauth.callback.commit_failed": {
       "text": "Panelet kunne ikke gemme dette login. Start et nyt login.",
@@ -8984,9 +9004,9 @@
       "state": "machine-cross-checked"
     },
     "oauth.callback.invalid_code": {
-      "text": "Home Assistant returnerede ikke en gyldig loginkode.",
-      "sourceHash": "d4985ef9c7cd04e3f6e9fdb41bcd3eb60f0a8779ef26c634e9d311a326301bd8",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant did not return a valid sign-in code. Nothing was changed. Start a new sign-in.",
+      "sourceHash": "8dee9a5e5c6f108e1bf0516f0e3f61e0590c169f698451907254bd7dd1bf9eda",
+      "state": "english-fallback"
     },
     "oauth.callback.rejected": {
       "text": "Home Assistant accepterede ikke dette login. Start et nyt login.",
@@ -8999,8 +9019,8 @@
       "state": "machine-cross-checked"
     },
     "oauth.callback.stale": {
-      "text": "Home Assistant settings changed while sign-in was open. Start a new sign-in.",
-      "sourceHash": "453e015499c34d971376e4670845e3b60943c834fdd580b9731ff407b4352467",
+      "text": "This panel's Home Assistant connection changed, or another sign-in was started, while this one was open. This sign-in was not used. If the panel is still not connected, start a new sign-in.",
+      "sourceHash": "d7bf0a42cef8a55b539985156d887c53c70f13eefa0a820b7d419f98ed7aa669",
       "state": "english-fallback"
     },
     "oauth.callback.success_heading": {
@@ -9009,9 +9029,9 @@
       "state": "machine-cross-checked"
     },
     "oauth.callback.transient": {
-      "text": "Panelet kunne ikke fuldføre login. Tjek forbindelsen til Home Assistant, og prøv igen.",
-      "sourceHash": "b82711df2e8cca03acbe44eb3d653f4de11b47e54170f363ac5474dc91f853ef",
-      "state": "machine-cross-checked"
+      "text": "The panel could not finish signing in with Home Assistant. Nothing was changed. Check that this panel can reach Home Assistant on the network, then start a new sign-in.",
+      "sourceHash": "f915b806598f8ab850345d73e61b2cc098cc9f62c0961c3ca3e012376036b41f",
+      "state": "english-fallback"
     },
     "profiles.action.activate": {
       "text": "Aktivér",
@@ -9379,9 +9399,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.activation-device-mismatch": {
-      "text": "Profilen matcher ikke enhedens uforanderlige buildidentitet.",
-      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
-      "state": "machine-cross-checked"
+      "text": "This profile's match rules do not fit this panel, so the panel cannot use it. Choose another profile, or correct the rules in a custom one.",
+      "sourceHash": "6715972232d672f50ecf3eacce15eac372867fa4c64ca09b02b9f1aa27bd27d1",
+      "state": "english-fallback"
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {
       "text": "Profilen {id}@{revision} er ikke kompatibel. Valget til tilbagerulning bruges i denne kørsel, men gendannelsen kunne ikke gemmes.",
@@ -9394,9 +9414,9 @@
       "state": "english-fallback"
     },
     "profiles.issue.activation-touchscreen-grab-forbidden": {
-      "text": "Importerede profiler må ikke overtage eksklusiv adgang til en berøringsskærms inputenhed.",
-      "sourceHash": "a342985c3211893d29e1fbde3a97684440e75b3c5461e08871974516f8f239d6",
-      "state": "machine-cross-checked"
+      "text": "This button reads an input device that looks like the touchscreen, and grab: true could stop touch working. Set grab to false, or use the button's own input device.",
+      "sourceHash": "2efb2d1bcaad79555cdb2b6f47f68d1f70bd7959437b28b252eacbddcd71e06e",
+      "state": "english-fallback"
     },
     "profiles.issue.activation-unhealthy-rollback-complete": {
       "text": "Den forrige profilaktivering blev rullet tilbage, fordi normal drift ikke blev bekræftet efter genstart.",
@@ -9424,9 +9444,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.android-package-name-invalid": {
-      "text": "Ugyldigt Android-pakkenavn.",
-      "sourceHash": "5b48ea23aaec88247ba0e9b05d9019534b14c14923d3f06aebc23f1e824d8d8d",
-      "state": "machine-cross-checked"
+      "text": "Use the app's full package name, such as com.example.app.",
+      "sourceHash": "92b78db906f2f2356ef2bf874e031e93ddf88fa9cc7c873ba8d29a9d7999ac74",
+      "state": "english-fallback"
     },
     "profiles.issue.app-su-needs-su-form": {
       "text": "Må ikke være true, når su_form er none.",
@@ -9449,9 +9469,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.capability-driver-required": {
-      "text": "Funktionen kræver driveren »{value}« til Panel Assistant.",
-      "sourceHash": "7cb28b600d6dfe6aef80d9caa2b6efd191de307fe9dac31ae8282edd2314a7f9",
-      "state": "machine-cross-checked"
+      "text": "A setting in this profile needs the driver '{value}'. Add it to the requires.drivers list, or correct that setting.",
+      "sourceHash": "1960165c1a43d575f58ea0973d0ce84599e1ce1df91f0c041fbc9a8db88a912c",
+      "state": "english-fallback"
     },
     "profiles.issue.catalog-fallback-invalid-emergency-used": {
       "text": "Bundled generic fallback is missing or invalid; the capability-empty emergency profile will be used.",
@@ -9459,9 +9479,9 @@
       "state": "english-fallback"
     },
     "profiles.issue.core-version-required": {
-      "text": "Kræver Panel Assistant {required} eller nyere. Den installerede version er {current}.",
-      "sourceHash": "4f623f0418a10493475dd65a15e59034788881fa9644cb8874092359f3a14bd4",
-      "state": "machine-cross-checked"
+      "text": "This profile needs Panel Assistant {required} or newer, and this panel has {current}. Update Panel Assistant on the panel, then try again.",
+      "sourceHash": "3470138f04e7040021f32b1fed3a92d3f05c62c421ff39135ffd5d0796b9f666",
+      "state": "english-fallback"
     },
     "profiles.issue.cpu-cluster-count-limit": {
       "text": "Der må højst være 8 klynger af CPU-kerner.",
@@ -9479,14 +9499,14 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.daemon-blpower-sandbox-only": {
-      "text": "daemon-blpower er forbeholdt profiler, der er isoleret i en sandkasse.",
-      "sourceHash": "420e9642e5a31d67479fcbb0caa72af7dfd28fc2cbf2e2d3b0be377ee8101701",
-      "state": "machine-cross-checked"
+      "text": "daemon-blpower cannot be used with app_can_su: true. Use su-blpower, or set app_can_su to false if apps on this panel cannot use su.",
+      "sourceHash": "12d4cf0ade5e3731c5199913fcc1432d66c0eb021dc3f7d3c7595d0cbb5cc1aa",
+      "state": "english-fallback"
     },
     "profiles.issue.daemon-led-sandbox-only": {
-      "text": "LED-styring, der kun bruger dæmonen, er forbeholdt profiler, der er isoleret i en sandkasse.",
-      "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
-      "state": "machine-cross-checked"
+      "text": "This LED mechanism cannot be used with app_can_su: true. Choose another mechanism, or set app_can_su to false if apps on this panel cannot use su.",
+      "sourceHash": "29438a68a68c755e2d065ce1d50c713171b93fb67cc1b7b92a5e8264cc6f5a4f",
+      "state": "english-fallback"
     },
     "profiles.issue.density-range": {
       "text": "Tætheden skal være mellem 80 og 640 dpi.",
@@ -9499,9 +9519,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.dotted-release-version-required": {
-      "text": "Forventede et versionsnummer med punktummer inden for de tilladte grænser.",
-      "sourceHash": "922627d4dc899617b9dbc8ecb2344e94cdf89b479a9d485e6b6bdcef6bd89205",
-      "state": "machine-cross-checked"
+      "text": "Use a version number, such as 1.10.2 or 1.10.2-rc1.",
+      "sourceHash": "5655822fe5e0d7655fd616c1ef7403922f2f8200399a544fe5143f923159a278",
+      "state": "english-fallback"
     },
     "profiles.issue.duplicate-cpu-architecture": {
       "text": "Arkitekturerne for CPU-kerner skal være entydige i SoC-beskrivelsen.",
@@ -9514,24 +9534,24 @@
       "state": "english-fallback"
     },
     "profiles.issue.duplicate-package-desired-state": {
-      "text": "Der er flere angivelser af den ønskede tilstand for samme pakke.",
-      "sourceHash": "fa8ce22b3c875e572de7a26712eb83841427561b4dd9b7540137175efd00b2d4",
-      "state": "machine-cross-checked"
+      "text": "This package is already listed above. Keep only one entry for it.",
+      "sourceHash": "0c72eb1ba2984161a0bc5683adef427a459a4b07a45c01d557b8eae681b5d4ee",
+      "state": "english-fallback"
     },
     "profiles.issue.duplicate-profile-link-label": {
-      "text": "Visningsteksterne til profillinks skal være entydige.",
-      "sourceHash": "2fa81ad14e17d0e926078cf99bd8c5e0c7cb3ba0989909b80d7941210f8c07e2",
-      "state": "machine-cross-checked"
+      "text": "This label is already used by another link, or by the source page, which is always “Panel details”. Choose a different one.",
+      "sourceHash": "16c835f7e126df691d420eeff68a8c4f9f1f1ee35a7cb207efacb77ebb10cdc3",
+      "state": "english-fallback"
     },
     "profiles.issue.duplicate-profile-link-url": {
-      "text": "Samme URL til et profillink er angivet flere gange.",
-      "sourceHash": "a887c4540ffcf7cd9528eccb49c13636129c8a7671a3d83db62ed1e03831d5de",
-      "state": "machine-cross-checked"
+      "text": "This address is already listed, as another link or as the source. Remove this link or change its address.",
+      "sourceHash": "0055ff366ebcd2ec8689e6f51ae02b95427c597d93c175aebe2c9a9f6886cb3a",
+      "state": "english-fallback"
     },
     "profiles.issue.duplicate-recipe-selection": {
-      "text": "Samme opskrift er valgt flere gange.",
-      "sourceHash": "2c446e605be495cb396965cd9858af5275f270681d74d2a5a4b970417242daec",
-      "state": "machine-cross-checked"
+      "text": "This recipe is already listed above. Keep only one entry for it.",
+      "sourceHash": "e0756b38e50e701488cfe75936003621e896c2aaf121d8d8bb7c038badff58e5",
+      "state": "english-fallback"
     },
     "profiles.issue.duplicate-revision-ignored": {
       "text": "En dublet af den uforanderlige version blev ignoreret.",
@@ -9544,9 +9564,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.evdev-device-node-invalid": {
-      "text": "Kun enhedsnoderne /dev/input/eventN understøttes.",
-      "sourceHash": "a2d9c427bddea131798fd6ef0eb27f722416b65d74ad490e5dc3d0eb82a172d6",
-      "state": "machine-cross-checked"
+      "text": "Set node to an input device such as /dev/input/event3, or use device_name instead.",
+      "sourceHash": "00188e205fe297ea3a66667d34aae2fd4b843e268e81c329fae5149ca7e1a353",
+      "state": "english-fallback"
     },
     "profiles.issue.evdev-mapping-count-limit": {
       "text": "Der må højst være 32 evdev-tilknytninger.",
@@ -9554,44 +9574,44 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.expected-32-bit-integer-or-strategy": {
-      "text": "Forventede et 32-bit-heltal eller en navngiven strategi.",
-      "sourceHash": "b81e64d72bc5a4de164cd02fc6ac4b4ab215cbe8aae281a3c37af968a46f3cd8",
-      "state": "machine-cross-checked"
+      "text": "Use a whole number from 80 to 640, or nspanel-variant.",
+      "sourceHash": "df4b42dfe4141a7e650d66cb1c1eb4bfd936f7a740658ec7dce9d234de8163e5",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-boolean": {
-      "text": "Forventede en boolesk værdi.",
-      "sourceHash": "e7e4ed486bcbd6e9205dd0674fb23d9d70373481c6e9661641e3742eede70873",
-      "state": "machine-cross-checked"
+      "text": "Use true or false, in lower case and without quotes.",
+      "sourceHash": "c8d558d68d2a0534b10f9c5fbe4482976427a791ca4036d76e643895e55144b7",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-finite-number": {
-      "text": "Forventede et endeligt tal.",
-      "sourceHash": "54f44ee48971f729ff3409c3f192e4c3b6dd870f67fc9e7366ea6a9ce4f3ed98",
-      "state": "machine-cross-checked"
+      "text": "Use a plain number such as 0.5, without quotes or units.",
+      "sourceHash": "d5f8765f99022a4bf67e7c562961def4e8b8f3020ff76b805d54deaaa913c690",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-integer": {
-      "text": "Forventede et 32-bit-heltal.",
-      "sourceHash": "76977fbe78230151dafd78994d3edc012ba5c6313c406462d616645e02a1ffad",
-      "state": "machine-cross-checked"
+      "text": "Use a whole number, without quotes or units. Very large numbers are not accepted.",
+      "sourceHash": "d53e12ff9db8bda99c1cddab2e8d97be79cd28d1eb89a6dc3fa0becaa48cb3d9",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-integer-or-strategy": {
-      "text": "Forventede et heltal eller en navngiven strategi.",
-      "sourceHash": "6e4d4db3a504560dab0324e5aa071de43e2d67504300071ee053cdb7af05f06d",
-      "state": "machine-cross-checked"
+      "text": "Use a whole number from 80 to 640, or nspanel-variant.",
+      "sourceHash": "df4b42dfe4141a7e650d66cb1c1eb4bfd936f7a740658ec7dce9d234de8163e5",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-list": {
-      "text": "Forventede en liste.",
-      "sourceHash": "566c7408d200975d6cc4cbda061c4c8765366ea7b2fc3557198863b8814e6be5",
-      "state": "machine-cross-checked"
+      "text": "This needs a list. Start each entry on a new line with a hyphen.",
+      "sourceHash": "ec4421597cbdc2d9cb08d80596b6836d0cd2cbc45eeee251e35377bd18eaf6dd",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-mapping": {
-      "text": "Forventede en samling af nøgle-værdi-par.",
-      "sourceHash": "fca9765060a662a5a9cf2016bb0184af9156a2199cae99c97b1f86a3307d550b",
-      "state": "machine-cross-checked"
+      "text": "This needs settings written as name: value, one per line, not a single value or a list.",
+      "sourceHash": "4c912e5036458cf55cf59d2e27b6efcbd3c79dbb5d1a56969f98a4a18f24786b",
+      "state": "english-fallback"
     },
     "profiles.issue.expected-string": {
-      "text": "Forventede en tekststreng.",
-      "sourceHash": "754e36f268414d23e4deb3d0b952ec976432ffc9d83b33500380d8205067a624",
-      "state": "machine-cross-checked"
+      "text": "This needs text. If it is a number, true or false, put quotes around it.",
+      "sourceHash": "8b3df674a5ddd2d1392c80f14ed3bd7f57f0ec0868df8de1c9a4877e1d289d7c",
+      "state": "english-fallback"
     },
     "profiles.issue.font-scale-range": {
       "text": "Skriftskaleringen skal være mellem 0,5 og 1,5.",
@@ -9599,9 +9619,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.generic-fallback-only": {
-      "text": "Kun den medfølgende generiske profil må bruges som reserveprofil.",
-      "sourceHash": "a96ce38fd13cc1b58dfdf2c02c1f3c3c76f26e2d606b089db14aadfaa1f34b51",
-      "state": "machine-cross-checked"
+      "text": "Only the supplied generic profile can be the fallback. In a custom profile, set fallback to false and use match.any to say which hardware it is for.",
+      "sourceHash": "9ff564d86e64e51a8720c5328d8c1b068e7498751804f99ec7d81f2c1c3b8fc3",
+      "state": "english-fallback"
     },
     "profiles.issue.gpio-block-base-range": {
       "text": "Basisadressen for GPIO-blokken skal være mellem 0 og 4092.",
@@ -10319,9 +10339,9 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.profile-activation-abort-persist-failed": {
-      "text": "Genstarten til profilaktiveringen kunne ikke planlægges, og tilbagerulningen af den afventende aktivering kunne ikke gemmes varigt. Aktiveringen afventer stadig og kan træde i kraft næste gang processen genstarter.",
-      "sourceHash": "51736e644ada8cf2e4e04884ea7c92562af09e5bb2046703c8d36ae76af7a45d",
-      "state": "machine-cross-checked"
+      "text": "This panel could not switch profiles now, and could not cancel the switch. It may change to the new profile the next time it restarts. Restart the panel, then check its profile in Panel Assistant under Profiles.",
+      "sourceHash": "ff871929a3e2302322c31c7c89731c02c26b11f38b4d974415dfae47d5053407",
+      "state": "english-fallback"
     },
     "profiles.result.profile-administration-unavailable": {
       "text": "Profiladministration er ikke tilgængelig.",
@@ -10709,24 +10729,34 @@
       "state": "english-fallback"
     },
     "runtime.mdns.recovering": {
-      "text": "⚠ Søgning efter paneler (mDNS) er ved at blive gendannet. Årsag: {reason_code}.",
-      "sourceHash": "c61385635cb7cd2cbbdaf2053f4333441ac1969d38e3d0b91d869aafc2d732e9",
-      "state": "machine-cross-checked"
+      "text": "Panel discovery is restarting — it stopped working, so Home Assistant may not find this panel for now. The dashboard is not affected. The panel keeps trying; run the health audit again in 20 minutes to check. ({reason_code})",
+      "sourceHash": "18e6d5cd711cebda8250c41c0bc1d104868bd90f4f877b989ddce80882f04a8d",
+      "state": "english-fallback"
     },
     "runtime.mdns.stale_address": {
-      "text": "⚠ Panel discovery (mDNS) has a stale address ({bound_ip}, now {lan_ip}) — other panels cannot reach this one from their switcher until it rebinds.",
-      "sourceHash": "8677f10a52a47c0e7df96907de1da8b86cd875d30bb03b25092a3d63c725157c",
+      "text": "Panel discovery may use an old address — it announces {bound_ip}, but this panel now reports {lan_ip}, so Home Assistant may not find it. Run the health audit again in a minute. If this message is still there, restart the panel.",
+      "sourceHash": "30550cdbacd7c1c22f46329a46186bda0eada37348eae56b2e6e56cdcff299e3",
+      "state": "english-fallback"
+    },
+    "runtime.mdns.unresponsive.few": {
+      "text": "Panel discovery stopped working — {attempts} automatic restarts did not help, so Home Assistant may not find this panel. The dashboard is not affected. Restart the panel. ({reason_code})",
+      "sourceHash": "3d1d63a9228fd096042fe55739e54a67732d4a2ab70a1568d28f5c43b37d73e4",
+      "state": "english-fallback"
+    },
+    "runtime.mdns.unresponsive.many": {
+      "text": "Panel discovery stopped working — {attempts} automatic restarts did not help, so Home Assistant may not find this panel. The dashboard is not affected. Restart the panel. ({reason_code})",
+      "sourceHash": "3d1d63a9228fd096042fe55739e54a67732d4a2ab70a1568d28f5c43b37d73e4",
       "state": "english-fallback"
     },
     "runtime.mdns.unresponsive.one": {
-      "text": "⚠ Søgning efter paneler (mDNS) svarer ikke. Automatisk gendannelse stoppede efter {attempts} forsøg ({reason_code}). Tilslut panelet til netværket igen, eller genstart Panel Assistant.",
-      "sourceHash": "6fab2700d7e21ae092f454eb3fbe172f29cdf49f60827b5ca109ee92ea8c1394",
-      "state": "machine-cross-checked"
+      "text": "Panel discovery stopped working — {attempts} automatic restart did not help, so Home Assistant may not find this panel. The dashboard is not affected. Restart the panel. ({reason_code})",
+      "sourceHash": "4083eb5ccc5a67796855f7a1187bdb29c0249dd407fca8886371ef0ceb2184ee",
+      "state": "english-fallback"
     },
     "runtime.mdns.unresponsive.other": {
-      "text": "⚠ Søgning efter paneler (mDNS) svarer ikke. Automatisk gendannelse stoppede efter {attempts} forsøg ({reason_code}). Tilslut panelet til netværket igen, eller genstart Panel Assistant.",
-      "sourceHash": "09a443043b7c68887964adec02d812d20ae28e65149626da789193609f60e2b2",
-      "state": "machine-cross-checked"
+      "text": "Panel discovery stopped working — {attempts} automatic restarts did not help, so Home Assistant may not find this panel. The dashboard is not affected. Restart the panel. ({reason_code})",
+      "sourceHash": "3d1d63a9228fd096042fe55739e54a67732d4a2ab70a1568d28f5c43b37d73e4",
+      "state": "english-fallback"
     },
     "runtime.power_safety.ack.endpoint_failed": {
       "text": "Could not save the acknowledgement; the caution remains visible.",
@@ -10744,9 +10774,9 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledgeable": {
-      "text": "Appens CPU- og Wi-Fi-låse og timeout uden tidsgrænse er aktive, men med panelets nuværende adgang kan du ikke ændre Android-indstillingen for at holde panelet vågent eller Doze. Du kan skjule denne advarsel. Den vises igen, hvis måleresultaterne eller panelets muligheder ændres.",
-      "sourceHash": "54602ea6c3a55fe72a8109d82bb47beaad03647a29f9a4e04449c1d2b8e223fa",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant has switched on everything it can here. To add Android's own protection, turn off battery optimisation for Panel Assistant in Android Settings on the panel, if it is offered. Otherwise select Hide this caution; it returns if anything changes.",
+      "sourceHash": "4f285b589153a04f4e46897fc66567bae8741dd05874046701c20b5c32d0f1b3",
+      "state": "english-fallback"
     },
     "runtime.power_safety.action.acknowledged": {
       "text": "Panelets websider viser, at der er kvitteret for denne uændrede advarsel. API, diagnostik og installationskontroller rapporterer den stadig.",
@@ -10754,14 +10784,14 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.manual": {
-      "text": "Automatisk reparation er ikke mulig med panelets nuværende adgang. Gennemgå de rapporterede målinger manuelt. Advarslen kan ikke skjules, så længe risikoen er ukendt eller forhøjet.",
-      "sourceHash": "003bbaf7c91e43da61ab521f3a42f52c8decd91ff9d4e49ac20216be0f8ad91b",
-      "state": "machine-cross-checked"
+      "text": "Panel Assistant has already switched on everything it can here. On the panel, open Android Settings and turn off battery optimisation for Panel Assistant, if it is offered. This message goes away once Android reports that protection.",
+      "sourceHash": "2933b35ffd34b46ce6c06aee6929674b7b3c192d59610d474fbd959b52390a36",
+      "state": "english-fallback"
     },
     "runtime.power_safety.action.repair_degraded": {
-      "text": "Brug Reparer strømbeskyttelse til at kontrollere appens beskyttelse og prøve igen med panelets direkte root-adgang, der i øjeblikket kun virker delvist. Reparationen genstarter aldrig panelet.",
-      "sourceHash": "acb7d2bc475d897202962a44cc3c84ebffcdb1e55369edeadd13ab130dbf0735",
-      "state": "machine-cross-checked"
+      "text": "Select Repair power safety. It switches on what Panel Assistant controls and tries again to change Android's own power settings, which it cannot reach right now. The repair never reboots the panel.",
+      "sourceHash": "6d6a9813d261eb4a3af27ac46c1ecb1672ed7c719a95b4e81bb685bb0d87c546",
+      "state": "english-fallback"
     },
     "runtime.power_safety.action.repair_direct": {
       "text": "Brug Reparer strømbeskyttelse til at slå beskyttelsen i appen og Android til og kontrollere den. Reparationen genstarter aldrig panelet.",
@@ -10769,9 +10799,9 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.repair_limited": {
-      "text": "Brug Reparer strømbeskyttelse til at slå appens CPU- og Wi-Fi-låse samt timeout uden tidsgrænse til og kontrollere dem. Med panelets nuværende adgang kan du ikke ændre Android-indstillingen for at holde panelet vågent eller Doze.",
-      "sourceHash": "4524b3525e8bddcd709de253886b1737e2e5afd6d19c89b90d3b0fddd7dd842a",
-      "state": "machine-cross-checked"
+      "text": "Select Repair power safety to switch on the protections Panel Assistant controls. It cannot change Android's own power settings on this panel. The repair never reboots the panel.",
+      "sourceHash": "ef99b1a0d1ef9d8b0a6df186078eeb6db36d1230477ec376522829fd6462f653",
+      "state": "english-fallback"
     },
     "runtime.power_safety.action.review": {
       "text": "Gennemgå de registrerede strømværn. Ændring af Android-indstillingen for at holde panelet vågent og af Doze kræver direkte root-adgang. Handlinger vedrørende strømbeskyttelse genstarter aldrig panelet.",
@@ -10839,44 +10869,44 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.summary.at_risk": {
-      "text": "Panelet kan gå i dvale eller gå i Doze, når skærmen er slukket. Så er HTTP og baggrundsopgaver utilgængelige.",
-      "sourceHash": "6e885ffabcbb2ba963ffc45120252bcc5b5cb11519f2bd7aabddc11c4e0cee66",
-      "state": "machine-cross-checked"
+      "text": "This panel may go to sleep when its screen turns off. Home Assistant then cannot reach it until it wakes.",
+      "sourceHash": "f09548a6575a5321564726f1c743629cdc3c0b36322b7e1464b5a24f699c0e71",
+      "state": "english-fallback"
     },
     "runtime.power_safety.summary.caution": {
-      "text": "Panelets tilgængelighed afhænger lige nu af ét enkelt registreret strømværn.",
-      "sourceHash": "f542740e25ab3bcbc4d751bf69c2afc0a98ba6522b8e62b8890e3a077f4d1640",
-      "state": "machine-cross-checked"
+      "text": "Only one of the two protections that keep this panel reachable while its screen is off is active.",
+      "sourceHash": "68a8ee6029bf5364f7b0be32575e84cfcd164942d3bef74f052854fadab69af4",
+      "state": "english-fallback"
     },
     "runtime.power_safety.summary.unknown": {
-      "text": "Strømbeskyttelsen kunne ikke fastslås, fordi en eller flere målinger af strømstyringen i Android var utilgængelige eller tvetydige.",
-      "sourceHash": "482ba8367efe4f0a16e888518f0570245fb2ef01f6ef68415d3c6e315b3e76be",
-      "state": "machine-cross-checked"
+      "text": "Android did not report all of its power settings, so Panel Assistant cannot tell whether this panel stays reachable while its screen is off.",
+      "sourceHash": "95f0115301de20a240f91a28c7e7c8410bc56c8f6273f7043b1aebebcf9e4558",
+      "state": "english-fallback"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Den indbyggede visning stoppede med at prøve igen efter gentagne WebView-fejl. Opdater eller reparer System WebView. Vælg derefter Genindlæs betjeningspanelet på panelets navigationslinje eller Genindlæs på fanen Oversigt.",
-      "sourceHash": "bc476654610027a8b8e863e827c6e4ff9fa487c2fbb40c4f8f7e1bdd0de24197",
-      "state": "machine-cross-checked"
+      "text": "The built-in dashboard could not stay open — this panel has paused reopening it for up to 10 minutes. Press Reload on the Dashboard tab to try now. If it happens again, download the Diagnostics dump from the same tab and open an issue on GitHub.",
+      "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
+      "state": "english-fallback"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Oversigtsappen går ned gentagne gange. Overvågningen stoppede med at starte den igen for at undgå en genstartsløkke. Geninstaller oversigtsappen eller Companion, nedgrader en af dem, eller genstart panelet.",
-      "sourceHash": "065bba7b903c3f1072e1c3d3008b809f3147884454fd6a7cfc657adf334d3f0e",
-      "state": "machine-cross-checked"
+      "text": "The dashboard app does not stay open — Panel Assistant reopened it four times and now waits 30 minutes before trying again. Press Reload on the Dashboard tab to try now. If it closes again, update the app or choose another Dashboard app in Configure → Dashboard.",
+      "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
+      "state": "english-fallback"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Løbsk aktivitet i Zigbee-gatewayen blev inddæmmet. Routerkontakten blev slået fra (OFF) efter vedvarende høj CPU-brug, mens routeren endnu ikke var kommet med i netværket, eller efter gentagne genstarter.",
-      "sourceHash": "6e8de43c99e2ed60105331fec9dabd1b895b543b5f6d0cc7c8104d179f3baa46",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee router was turned off — its gateway kept restarting or was overloading the panel. The rest of the panel still works. To try again, turn on Zigbee router in Configure → System.",
+      "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
+      "state": "english-fallback"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee gateway containment was incomplete — the respawner was stopped where possible and surviving work was demoted. Review diagnostics before retrying.",
-      "sourceHash": "88cf537529fee87a4b905a65852ef15cc37dfae417d97c8947252bc92fc972ec",
+      "text": "The Zigbee router was turned off, but its gateway may still be running — this can slow the panel. Restart the panel with Reboot on the Dashboard tab; Panel Assistant tries to stop the gateway again when it starts.",
+      "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "english-fallback"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Den tilsluttede Zigbee-gateway har vedvarende høj CPU-brug. Den kører videre, fordi tilsluttede routere kun udløser en advarsel.",
-      "sourceHash": "53a2652fe79d1c63c6d65c8a486a25f656878dace5b7c7c8b213300618542d71",
-      "state": "machine-cross-checked"
+      "text": "The Zigbee gateway is using a lot of processor time — it is joined to your Zigbee network, so it was left running. If the panel feels slow, turn Zigbee router off and on again in Configure → System.",
+      "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
+      "state": "english-fallback"
     },
     "runtime.zigbee.warning.degraded_unjoined": {
       "text": "Zigbee-routeren er slået til, men er ikke tilsluttet netværket. Gentagne tilslutningsforsøg kan bruge meget CPU. Tilslut panelet til din Zigbee-koordinator, eller slå Zigbee-routeren fra (OFF) med kontakten.",
@@ -10884,9 +10914,9 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Der blev fundet en fejl i den ældre Zigbee-overvågning. Den præcise rekursive tildeling til LD_LIBRARY_PATH findes. Panel Assistant ændrer ikke automatisk producentens script.",
-      "sourceHash": "f5181ede16f72e71f611df47240008921b3512bd10e9eb2b5a8c2249b03b0caf",
-      "state": "machine-cross-checked"
+      "text": "The manufacturer's Zigbee software has a known fault — after some hours it can slow this panel or stop Zigbee. Panel Assistant does not change that software. If that happens, restart the panel.",
+      "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
+      "state": "english-fallback"
     },
     "runtime.zigbee.warning.resolve": {
       "text": "Løs problemet med Zigbee-opsætningen →",
@@ -11074,8 +11104,8 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video with room audio where a microphone is available and permitted, and JPEG snapshots for Home Assistant. Capture starts only when a client requests media, and the panel shows a red light while the camera is open.",
-      "sourceHash": "26cbf74a17b8917bdc37624458a557520a5289f5902c34ffba20f4c5fa408a0f",
+      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for the video, and the panel shows a red light while it is open.",
+      "sourceHash": "2f6478f55fa8c2ac9f4a973e9106316c48360c8881ce014156334c35a99e0609",
       "state": "english-fallback"
     },
     "settings.camera_enabled.label": {
@@ -11084,8 +11114,8 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.summary": {
-      "text": "Serve the panel camera as an RTSP stream and JPEG snapshot.",
-      "sourceHash": "e65ab34035912691390aca7ec68d80e2400983b2ef83350e51ea36c4095a25a2",
+      "text": "Stream the panel camera over RTSP, with room sound where available.",
+      "sourceHash": "d7984f6eac1f4bd2e2da8a5cc9301ff1050c16f6b6f4aeea65d6f0308206a4e6",
       "state": "english-fallback"
     },
     "settings.camera_exposure.help": {
@@ -11384,9 +11414,9 @@
       "state": "machine-cross-checked"
     },
     "settings.diag_cpu.help": {
-      "text": "CPU-forbrug i procent for hele panelet (root/su kræves, så målingen er ikke tilgængelig på paneler med sandboxbegrænsning).",
-      "sourceHash": "fffec696a134f27adbe345fbb21cdc73242616e106d18556cdc780d39f69fd37",
-      "state": "machine-cross-checked"
+      "text": "How busy the panel's processor is overall, as a percentage. If this panel cannot provide it, there is no reading.",
+      "sourceHash": "1e48c3e4c7b7183443dddedc5f1c1a06c7ac0e0212971b6a728dc0f791ce0129",
+      "state": "english-fallback"
     },
     "settings.diag_cpu.label": {
       "text": "CPU-forbrug",
@@ -11419,9 +11449,9 @@
       "state": "machine-cross-checked"
     },
     "settings.diag_soc_temp.help": {
-      "text": "Temperatur i systemchippen (kræver root/su og er derfor ikke tilgængelig på paneler med sandboxbegrænsning).",
-      "sourceHash": "5c638158a17adc55068c2fede38efe6a81cc16b4ece0d4f80fa0f9d61281601e",
-      "state": "machine-cross-checked"
+      "text": "Processor temperature. If this panel cannot provide it, there is no reading.",
+      "sourceHash": "27e3f16350a09eadeb4ce33005a7e0b588c0f598d58d884d66a62f70b805c861",
+      "state": "english-fallback"
     },
     "settings.diag_soc_temp.label": {
       "text": "SoC-temperatur",
@@ -12139,8 +12169,8 @@
       "state": "machine-cross-checked"
     },
     "settings.voice_wake_clips_until.help": {
-      "text": "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most 25 clips while Home Assistant cannot take them, and saves nothing more until they are collected.",
-      "sourceHash": "41f54f9c2954db6b07004fd6635fe0756fa2e57bddd1b2030b160458845e5ac1",
+      "text": "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take clips, the panel holds at most 25, then saves no more until some are collected.",
+      "sourceHash": "a7a9965bd44db32aab7b65a6fe3d5ba712982107e8384302ebb63a4bc3bda586",
       "state": "english-fallback"
     },
     "settings.voice_wake_clips_until.label": {
@@ -12149,8 +12179,8 @@
       "state": "machine-cross-checked"
     },
     "settings.voice_wake_clips_until.summary": {
-      "text": "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
-      "sourceHash": "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
+      "text": "Let Home Assistant keep the sound that set off the wake word, so you can hear it.",
+      "sourceHash": "7268807934a54c8a5799c804ea9ca6444048ab8b5bd0efc514e36134fb524bde",
       "state": "english-fallback"
     },
     "settings.voice_wake_words.help": {
@@ -12294,9 +12324,9 @@
       "state": "machine-cross-checked"
     },
     "setup.dashboard.fetch_failed.continue": {
-      "text": "Fortsæt med kontoens standardvalg nedenfor.",
-      "sourceHash": "bacf492386070db8a7643fa9a7eb1431691747007576c440d2223ac2fdc2cd18",
-      "state": "machine-cross-checked"
+      "text": "To carry on without the list, choose “Follow the account’s default” below.",
+      "sourceHash": "fcb19eb4e77ffd8d950ea636f08627c8890bcbdae1692dc1776c8ac89943a3cc",
+      "state": "english-fallback"
     },
     "setup.dashboard.fetch_failed.explanation": {
       "text": "Det kan ske lige efter login.",
@@ -12334,9 +12364,9 @@
       "state": "machine-cross-checked"
     },
     "setup.dashboard.none_accessible.explanation": {
-      "text": "Opret et betjeningspanel, eller giv denne konto adgang. Prøv derefter igen.",
-      "sourceHash": "c7f65239bab0c1cc6264841d55afb782b46cab2887d5091dbc9fcb36d772bdde",
-      "state": "machine-cross-checked"
+      "text": "In Home Assistant, create a dashboard or give this account access to one, then reload this page.",
+      "sourceHash": "a420d4bb171bab1431ec52037dd3cefcd4ec7e6fa03b812ae3e3a39500eb5351",
+      "state": "english-fallback"
     },
     "setup.dashboard.none_accessible.title": {
       "text": "Denne konto har ikke adgang til nogen betjeningspaneler i Home Assistant.",
@@ -12394,8 +12424,8 @@
       "state": "machine-cross-checked"
     },
     "setup.dashboard.path.unknown": {
-      "text": "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.",
-      "sourceHash": "e371a4824fa6f48df44ac47f2b2a6d4b9f7e16cffb36ccb5fe803d6dfe1dd816",
+      "text": "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.",
+      "sourceHash": "5dbcba15fca983a68951e784fa43dd67844874c4dd1e9fbff663319ec7c22d48",
       "state": "english-fallback"
     },
     "setup.dashboard.state.fetching": {
@@ -12419,9 +12449,9 @@
       "state": "machine-cross-checked"
     },
     "setup.discovery.unavailable.generic": {
-      "text": "Det blev ikke fundet automatisk. Det er normalt på nogle netværk. Indtast det nedenfor. Det virker på samme måde.",
-      "sourceHash": "949c67847ab8dd12b8329fefa4a85cdad3d1fc2a816a68f1ddd3e1d7969c902b",
-      "state": "machine-cross-checked"
+      "text": "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way.",
+      "sourceHash": "87ff30e8c8791e83d23b5943299a8a7a9cbd0ce19c3c9b3e9f95e31f07dba745",
+      "state": "english-fallback"
     },
     "setup.discovery.unavailable.mdns_not_running": {
       "text": "Det blev ikke fundet automatisk, fordi panelets tjeneste til netværkssøgning ikke kører. Det er normalt på nogle netværk. Indtast det nedenfor. Det virker på samme måde.",
@@ -12482,6 +12512,11 @@
       "text": "✓ Panelet er sat op",
       "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
       "state": "machine-cross-checked"
+    },
+    "setup.done.voice_note": {
+      "text": "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.",
+      "sourceHash": "007ad0032603cc60e91992c1e9b066da5bb774b036759cd53e2572a2d4c5c3a6",
+      "state": "english-fallback"
     },
     "setup.error.http_refused": {
       "text": "Panelet afviste dette (HTTP {status}).",
@@ -12689,9 +12724,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Det er normalt den adresse, Home Assistant selv kender, og panelet kan muligvis ikke nå den. Indtast den adresse, du bruger til at åbne Home Assistant fra dette netværk.",
-      "sourceHash": "b30424a6ce1fdbd27c3bce9f2166cf47dbe9e6d573414c478e197be49f789b6d",
-      "state": "machine-cross-checked"
+      "text": "Change the address below to the one you use to open Home Assistant on this network.",
+      "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.generic": {
       "text": "Panelet kunne ikke nå Home Assistant på den adresse.",
@@ -12699,9 +12734,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.not_home_assistant": {
-      "text": "Noget svarede på den adresse, men det var ikke Home Assistant.",
-      "sourceHash": "34fac562b46f9b22d0b29806c3b489212919474a960ea7dbce6ca5234a86dc27",
-      "state": "machine-cross-checked"
+      "text": "Something answered at that address, but not the way Home Assistant does.",
+      "sourceHash": "a16a796cf1a7fe2e956e36ee5319045b4ddd0a68a450c5e1f42891e9f2038f06",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.timeout": {
       "text": "Adressen svarede ikke i tide.",
@@ -12714,9 +12749,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.tls": {
-      "text": "Adressen bruger HTTPS med et certifikat, som panelet ikke kan bekræfte.",
-      "sourceHash": "1d86972863bc2466fcdeaefbd828b775593001b389d0543585b579b991ecaedf",
-      "state": "machine-cross-checked"
+      "text": "This panel could not make a secure connection to that address.",
+      "sourceHash": "db8fb29a07f78e09d93126054b3bb010cb7acf9e7cee1b28dda09c438cd7a157",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.unreachable": {
       "text": "Intet svarede på adressen fra panelets netværk.",
@@ -12749,9 +12784,9 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.error.name_required": {
-      "text": "Giv panelet et navn med bogstaver og tal.",
-      "sourceHash": "626d6142a57e7fd8de4f4d915ff55619113d6da54ed097c94b7fa64e7bb6f76c",
-      "state": "machine-cross-checked"
+      "text": "Enter a Panel ID with at least one letter or digit.",
+      "sourceHash": "dc8d84481f9f23c2462c4a44a3b0168702b9b1b9b5470eb980099314938a5d6b",
+      "state": "english-fallback"
     },
     "setup.identity.friendly_name.help": {
       "text": "Det er kun det navn, der vises i Home Assistant. Du kan altid ændre det.",
@@ -13044,8 +13079,8 @@
       "state": "machine-cross-checked"
     },
     "shell.dashboard_substitute.detail": {
-      "text": "{configured} is not on this Home Assistant, so the panel shows {shown}.",
-      "sourceHash": "1b33b87eed8112b692093bb12c893c73a31240400c3723a583c424a796b6f221",
+      "text": "This panel cannot open {configured}, so it shows {shown}. Choose a dashboard in Configure → Dashboard.",
+      "sourceHash": "c061c0edd1716d024c8a872e5e767254e3057fc24fb4cee7ec9516745828230b",
       "state": "english-fallback"
     },
     "shell.dashboard_substitute.title": {
@@ -13284,13 +13319,13 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network.banner_severe": {
-      "text": "The network path to Home Assistant is failing: {evidence}. Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.",
-      "sourceHash": "a0604e58e3dc82e450c3d696c5cae33f4449228cf6246c592677dd3743c9e1dc",
+      "text": "This panel is losing contact with Home Assistant, so controls may not work. Check that the Home Assistant machine is on, then check the Wi-Fi signal or cabling between them. Details: {evidence}.",
+      "sourceHash": "96ed351e95c7943dcd68dfaf1fde1991a7d9fbdb1a6e86bc555c0accb52aa9f7",
       "state": "english-fallback"
     },
     "shell.runtime.ha_network.banner_warning": {
-      "text": "Probes to Home Assistant are going missing: {evidence}. Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.",
-      "sourceHash": "fb7cc6147f03ef52ad2f09f02f66dc4980cec9d33e72ed47df1251d72d8ebfed",
+      "text": "Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: {evidence}.",
+      "sourceHash": "ddeab260ed95f59a4008d2ab7c348607e7be4871cc375d8e18af0ca1f84b978a",
       "state": "english-fallback"
     },
     "shell.runtime.ha_network_echo_evidence": {

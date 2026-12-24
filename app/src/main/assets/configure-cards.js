@@ -168,7 +168,7 @@
     copyButton.addEventListener("click", function () {
       copyText(cfg.haOauthAuthorizationUrl).then(function () {
         setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."), false);
-      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link."), false); });
+      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "The browser did not copy the link. Press and hold or right-click Open sign-in, then copy the link from there."), false); });
     });
     cfg.haOauthLinks = cfg.el("div", { class: "ha-oauth-links" }, [openLink, copyButton]);
     cfg.haOauthLinks.hidden = !cfg.haOauthAuthorizationUrl;
@@ -216,7 +216,7 @@
     if (reason === "suppressed_by_profile") {
       text = cfg.i18nText("configure.camera.suppressed", "This panel's device profile sets hardware.camera to false, so the camera is not offered. Edit the profile to offer it.");
     } else if (reason === "undetermined") {
-      text = cfg.i18nText("configure.camera.undetermined", "The panel is still checking whether it has a camera. This is not yet an answer about the hardware.");
+      text = cfg.i18nText("configure.camera.undetermined", "This panel is still checking whether it has a camera. Reload this page in a few minutes.");
     } else {
       text = cfg.i18nText("configure.camera.not_enumerated", "This panel reports no camera. If it has one, declare hardware.camera in its device profile, alongside an LED the panel can light while the camera is open.");
     }
@@ -297,7 +297,7 @@
     var request = cfg.el("button", { class: "pbtn", type: "button", text: cfg.i18nText("configure.zigbee.request_join", "Request join") });
     request.disabled = !enabled || joined || coolingDown;
     request.title = joined ? cfg.i18nText("configure.zigbee.already_joined", "This Zigbee router is already joined.")
-      : !enabled ? cfg.i18nText("configure.zigbee.enable_first", "Turn on the Zigbee router switch and save first.")
+      : !enabled ? cfg.i18nText("configure.zigbee.enable_first", "Turn on the Zigbee router switch first.")
       : coolingDown ? cfg.i18nText("configure.zigbee.recent_request", "A join request was sent recently.")
       : cfg.i18nText("configure.zigbee.request_help", "Request Repeater mode while Permit join is enabled on your coordinator.");
     request.onclick = function () { requestJoin(request); };
@@ -695,17 +695,17 @@
     : cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
     if (!locked) stop.addEventListener("click", function () { setWakeClipsUntil(0); });
     var notes = [cfg.el("div", { class: "camera-unavailable", role: "status" }, [
-      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Keeping the sound of each wake until {time}.", { time: wakeClipTime(until) }) + " " }),
+      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Until {time}, the sound of each wake word that starts a conversation is saved in Home Assistant.", { time: wakeClipTime(until) }) + " " }),
       stop
     ])];
     var paused = status && status.paused, text = null;
     if (paused === "queue_full") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_full", "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.", { count: String(status.queued) });
+      text = cfg.i18nText("configure.voice.wake_clips.paused_full", "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them. If this lasts, check in Home Assistant that Panel Assistant is connected to this panel.", { count: String(status.queued) });
       if (status.last_handover) text += " " + cfg.i18nText("configure.voice.wake_clips.last_handover", "Home Assistant last collected a clip {time}.", { time: wakeClipTime(status.last_handover) });
     } else if (paused === "storage_pressure") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_storage", "Saving is paused while the panel is short of storage.");
+      text = cfg.i18nText("configure.voice.wake_clips.paused_storage", "Clips are not being saved because the panel is short of storage. This does not stop voice control, and saving starts again by itself when there is enough space.");
     } else if (paused === "not_granted") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_not_granted", "Saving is paused until Panel Assistant is connected and accepts wake clips.");
+      text = cfg.i18nText("configure.voice.wake_clips.paused_not_granted", "No clips are being saved, because Panel Assistant has not accepted them from this panel yet. Check in Home Assistant that Panel Assistant is up to date and connected to this panel; saving then starts by itself.");
     }
     if (text) notes.push(cfg.el("div", { class: "camera-unavailable", role: "status", text: text }));
     return notes;
@@ -762,7 +762,7 @@
     var list = cfg.el("div", { class: "flabel" }, [
       cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.title", "Wake clips") }),
       cfg.el("small", { class: "fsum", text: count ? cfg.i18nText("configure.voice.wake_clips.count", "{count} in Home Assistant", { count: String(count) })
-        : cfg.i18nText("configure.voice.wake_clips.empty", "No clips yet. A clip is saved each time the panel wakes.") })
+        : cfg.i18nText("configure.voice.wake_clips.empty", "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.") })
     ]);
     box.appendChild(list);
     clips.slice(0, wakeClipShown).forEach(function (c) {
@@ -1168,7 +1168,7 @@
       summaryLanguage: f.labelLanguage
     }));
     if (cfg.gesturesCatalog === false) {
-      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.") });
+      var unavailable = cfg.el("small", { class: "gesture-unavailable", text: cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel. Reload this page to try again.") });
       var setLabel = setRow.querySelector(".flabel");
       setLabel.insertBefore(unavailable, setLabel.querySelector(".cfg-row-message"));
     }

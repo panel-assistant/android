@@ -361,10 +361,13 @@ class StorageHealthTest {
         assertEquals("app-state-write", sanitizeDatabaseOperation(sanitizeDatabaseOperation("app_state:link")))
     }
 
-    // A label the installer can render must never collapse to the generic "database".
-    @Test fun everyOperationTheInstallerRendersSurvivesSanitizing() {
-        val labels = io.panelassistant.android.util.InstallPresentation.OPERATIONS.filterNot { it == "database" }
-        assertTrue("the installer must render operation labels, found $labels", labels.size >= 20)
-        assertEquals(emptyList<String>(), labels.filterNot { sanitizeDatabaseOperation(it) == it })
+    @Test fun everyKnownOperationReachesTheInstallerWarning() {
+        val refused = (KNOWN_DATABASE_OPERATIONS + "database").filter { operation ->
+            io.panelassistant.android.util.InstallPresentation.create(
+                "status-storage-database-failure",
+                mapOf("failure" to "io", "operation" to operation),
+            )?.params?.get("operation") != operation
+        }
+        assertEquals(emptyList<String>(), refused)
     }
 }
