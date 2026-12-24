@@ -512,6 +512,7 @@
     if (wizard !== w) return;
     if (wizard.step === "source") recordSource();
     await stopAll();
+    if (wizard !== w) return;
     var gain = suggestGain(parseInt(wizard.start.voice_mic_gain_db, 10) || 0);
     var sensitivity = suggestSensitivity(wizard.start.voice_sensitivity);
     var best = bestSource();

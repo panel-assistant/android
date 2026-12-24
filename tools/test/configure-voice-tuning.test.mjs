@@ -311,10 +311,11 @@ for (const engine of engines) {
     const tryButton = p.locator('#voice-tuning-try');
     const offered = () => p.$$eval('#voice-tuning-wizard select, #voice-tuning-wizard button', (all) => all.filter((e) => e.checkVisibility()).map((e) => e.id));
     // No step has begun until the panel answers the first request, so the wizard offers nothing but Cancel.
-    const startHeld = async (which) => {
+    const startHeld = async (which, meanwhile = async () => {}) => {
       h.replies.holdNext.push('level');
       await p.click('#voice-tuning-start');
       await eventually(`the ${which} start is held`, async () => h.holding('level') || JSON.stringify(sent(h)));
+      await meanwhile();
       assert.deepEqual(await offered(), ['voice-tuning-cancel'], `the ${which} start offers only Cancel`);
       assert.equal(await text(p, 'voice-tuning-step'), '', `the ${which} start names no step`);
       h.answer('level');
@@ -348,6 +349,15 @@ for (const engine of engines) {
     assert.equal(await tryButton.isDisabled(), true, 'the try has not ended yet');
     h.answer('wake_test');
     await eventually('the next setting can be tried', async () => !(await tryButton.isDisabled()));
+
+    // Skip's Stop answers only once this wizard was cancelled and another started: its suggestions are not the new one's.
+    h.replies.holdNext.push('stop');
+    await p.click('#voice-tuning-skip');
+    await eventually('the Stop Skip sent is held', async () => h.holding('stop') || JSON.stringify(sent(h)));
+    await p.click('#voice-tuning-cancel');
+    await eventually('the skipped wizard is cancelled', async () => (await p.locator('#voice-tuning-wizard').isHidden()) || await text(p, 'voice-tuning-status'));
+    await startHeld('third', async () => { h.answer('stop'); await new Promise((resolve) => setTimeout(resolve, 500)); });
+    assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
   });
 
   test(`${engine.name}: skipping to the suggestions while a tried setting is still being written saves over it`, async (t) => {
