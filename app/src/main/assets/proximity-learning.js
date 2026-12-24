@@ -73,7 +73,7 @@
       ? label("follow", "Follow the instructions on the panel. Keep the browser tab open until setup finishes; you can leave it in the background.")
       : label("local", "Optional setup runs on the panel. Touch-to-wake remains available.");
     if (mode === "binary") detail.textContent += " " + label("binary", "This sensor reports near or clear only. Its detection distance cannot be adjusted.");
-    if (!available) detail.textContent = label("no_source", "Wake-to-wave is unavailable. Touch-to-wake remains available.");
+    if (!available) detail.textContent = label("no_source", "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel.");
     var stages = {
       intro: ["intro", "Ready to begin on the panel"], clear: ["clear", "Measuring the clear observation"],
       near: ["near", "Measuring the near observation"], return_clear: ["return_clear", "Checking the return to clear"],
@@ -132,6 +132,7 @@
       var result = reply.result;
       if (reply.outcome !== "applied") {
         var reason = typeof result === "string" ? result.trim() : (result && (result.error || result.message)) || "";
+        if (reason === "proximity_source_required") throw new Error(label("no_source", "This panel's sensor cannot detect you or a wave until readings return. Move a hand near the sensor and away again. If nothing changes, restart the panel."));
         var error = new Error(reason || label("rejected", "The panel did not accept that action."));
         error.opaque = !!reason;
         throw error;

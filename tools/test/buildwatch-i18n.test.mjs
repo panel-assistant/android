@@ -111,7 +111,6 @@ test('lifecycle copy uses the closed key set, keeps glyphs decorative, and clear
     'shell.runtime.ha_lifecycle.starting': '家庭助理正在启动。',
     'shell.runtime.ha_lifecycle.back_online': '家庭助理已恢复在线。',
     'shell.runtime.ha_lifecycle.shutting_down': '家庭助理正在关闭。',
-    'dashboard.runtime.ha_connection_lost': '连接已断开',
     'dashboard.runtime.ha_watching': '正在监视',
   };
   const rig = await loadBuildwatch({ translations, locale: 'zh-Hans' });
@@ -131,8 +130,6 @@ test('lifecycle copy uses the closed key set, keeps glyphs decorative, and clear
     assert.ok(rig.calls.some((call) => call.key === key));
   }
 
-  await rig.poll('ha=connection_lost');
-  assert.equal(rig.ids.halifecell.textContent, '连接已断开');
   await rig.poll('ha=normal');
   assert.equal(rig.ids.halifecell.textContent, '正在监视');
   await rig.poll('ha=future_state');
@@ -201,7 +198,6 @@ test('network evidence uses shell projection keys and locale-formatted bounded n
   const cases = [
     ['ha_net=healthy ha_resp=healthy ha_net_p95=4200 ha_net_n=30 ha_net_miss=0', 'shell.runtime.ha_network_evidence_p95_no_misses', { p95Ms: '4.200' }],
     ['ha_net=healthy ha_resp=healthy ha_net_p95=4200 ha_net_n=2000 ha_net_miss=1234', 'shell.runtime.ha_network_evidence_p95_missed', { p95Ms: '4.200', missCount: '1.234', probeCount: '2.000' }],
-    ['ha_net=healthy ha_resp=healthy ha_net_p95=-1 ha_net_n=30 ha_net_miss=0', 'shell.runtime.ha_network_evidence_no_reply_no_misses'],
     ['ha_net=healthy ha_resp=healthy ha_net_p95=-1 ha_net_n=30 ha_net_miss=3', 'shell.runtime.ha_network_evidence_no_reply_missed', { missCount: '3', probeCount: '30' }],
     ['ha_net=healthy ha_resp=healthy ha_net_p95=-1 ha_net_n=0 ha_net_miss=0 ha_net_age=-1', 'shell.runtime.ha_network_evidence_no_probes'],
     ['ha_net=healthy ha_resp=healthy ha_net_p95=-1 ha_net_n=0 ha_net_miss=0 ha_net_age=45000', 'shell.runtime.ha_network_evidence_no_answer', { lastReplyAge: '45 s' }],
@@ -407,7 +403,7 @@ test('untranslated keys preserve exact English runtime copy', async () => {
     assert.equal(rig.ids.halifecell.textContent, 'Home Assistant is starting.');
     assert.equal(
       noticeText(rig.ids.hanetbar),
-      'Probes to Home Assistant are going missing: p95 25 ms, no misses in the last 5 min. Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.'
+      'Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: p95 25 ms, no misses in the last 5 min.'
     );
     assert.equal(rig.ids.hanetcell.textContent, 'losing probes; p95 25 ms, no misses in the last 5 min');
     assert.equal(noticeText(rig.ids.verbar), 'A newer Panel Assistant is installed');
@@ -439,11 +435,6 @@ test('untranslated keys reproduce every English network row and banner compositi
       tokens: 'ha_net_p95=25 ha_net_n=30 ha_net_miss=3',
       key: 'shell.runtime.ha_network_evidence_p95_missed',
       values: { p95Ms: '25', missCount: '3', probeCount: '30' },
-    },
-    {
-      tokens: 'ha_net_p95=-1 ha_net_n=30 ha_net_miss=0',
-      key: 'shell.runtime.ha_network_evidence_no_reply_no_misses',
-      values: { p95Ms: '-1', missCount: '0', probeCount: '30' },
     },
     {
       tokens: 'ha_net_p95=-1 ha_net_n=30 ha_net_miss=3',
@@ -524,6 +515,7 @@ test('offline story waits for grace and shows measured countdown with subdued qu
   assert.equal(rig.ids.halifebar.style.display, 'none');
   await rig.poll('ha=connection_lost ha_reason=unknown ha_grace_ms=0');
   assert.match(rig.ids.halifecell.textContent, /Reason unknown/);
+  assert.deepEqual([notice(rig.ids.halifebar).severity, notice(rig.ids.halifebar).pill], ['warning', 'Warning'], 'a lost connection does not say Home Assistant is stopping');
   assert.match(rig.ids.halifecell.textContent, /Time back has not been measured yet/);
   await rig.poll('ha=shutting_down ha_reason=core_update ha_elapsed_ms=1000 ha_expected_ms=121000');
   assert.match(rig.ids.halifecell.textContent, /Home Assistant Core update/);

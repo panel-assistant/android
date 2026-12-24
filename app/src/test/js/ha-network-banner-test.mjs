@@ -88,8 +88,7 @@ assert.deepEqual([notice(ids.hanetbar).severity, notice(ids.hanetbar).pill], ['w
 assert.equal(ids.hanetbar.innerHTML, '', 'textContent only');
 assert.equal(
   notice(ids.hanetbar).text,
-  'Probes to Home Assistant are going missing: p95 240 ms, no misses in the last 5 min. '
-  + 'Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.',
+  'Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: p95 240 ms, no misses in the last 5 min.',
 );
 assert.equal(ids.hanetcell.textContent, 'losing probes; p95 240 ms, no misses in the last 5 min');
 // The lifecycle pair on the same line is untouched by the network tokens.
@@ -100,8 +99,7 @@ await poll(base + ' ha_net=severe ha_resp=healthy ha_net_p95=4200 ha_net_n=30 ha
 assert.deepEqual([notice(ids.hanetbar).severity, notice(ids.hanetbar).pill], ['action_needed', 'Action needed']);
 assert.equal(
   notice(ids.hanetbar).text,
-  'The network path to Home Assistant is failing: p95 4,200 ms, 3 of 30 probes missed in the last 5 min. '
-  + 'Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.',
+  'This panel is losing contact with Home Assistant, so controls may not work. Check that the Home Assistant machine is on, then check the Wi-Fi signal or cabling between them. Details: p95 4,200 ms, 3 of 30 probes missed in the last 5 min.',
 );
 assert.equal(ids.hanetcell.textContent, 'failing; p95 4,200 ms, 3 of 30 probes missed in the last 5 min');
 
@@ -187,12 +185,12 @@ for (const cause of ['future_value', 'constructor', '__proto__']) {
 
 // A loss cause keeps the loss wording and its own evidence.
 await poll(base + ' ha_net=warning ha_net_cause=loss ha_resp=healthy ha_net_p95=30 ha_net_n=30 ha_net_miss=2');
-assert.ok(/going missing/.test(ids.hanetbar.textContent), ids.hanetbar.textContent);
+assert.ok(/going unanswered/.test(ids.hanetbar.textContent), ids.hanetbar.textContent);
 assert.ok(/2 of 30 probes missed/.test(ids.hanetbar.textContent), ids.hanetbar.textContent);
 
 // Legacy fallback: a panel answering without the token behaves exactly as before.
 await poll(base + ' ha_net=warning ha_resp=healthy ha_net_p95=30 ha_net_n=30 ha_net_miss=2');
-assert.ok(/going missing/.test(ids.hanetbar.textContent), ids.hanetbar.textContent);
+assert.ok(/going unanswered/.test(ids.hanetbar.textContent), ids.hanetbar.textContent);
 assert.ok(/2 of 30 probes missed/.test(ids.hanetcell.textContent), ids.hanetcell.textContent);
 
 // An echo verdict carries its own evidence; the old socket fields keep their wire meaning.
@@ -205,7 +203,7 @@ assert.doesNotMatch(ids.hanetbar.textContent + ids.hanetcell.textContent, /p95 9
 await poll(base + ' ha_net=severe ha_net_cause=latency' + socketEvidence
   + ' ha_net_echo=5,0,500,1');
 assert.match(notice(ids.hanetbar).text, /very slow/);
-assert.match(notice(ids.hanetbar).text, /p95 500 ms, 0 of 5 network checks missed across 1 bursts/);
+assert.match(notice(ids.hanetbar).text, /between them\. p95 500 ms, 0 of 5 network checks missed across 1 bursts/);
 assert.equal(ids.hanetcell.textContent, 'very slow; p95 500 ms, 0 of 5 network checks missed across 1 bursts');
 assert.doesNotMatch(ids.hanetbar.textContent + ids.hanetcell.textContent, /p95 9 ms|last 5 min/);
 await poll(base + ' ha_net=healthy' + socketEvidence + echoEvidence);

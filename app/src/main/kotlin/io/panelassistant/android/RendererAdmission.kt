@@ -378,7 +378,9 @@ internal data class RendererAdmissionPresentation(
         // once it passes; the live fact is the state, which leads the row already.
         RendererMode.BUILTIN -> buildString {
             append("built-in · ").append(summary)
-            observedAgeMs?.let { append(" · admitted ").append(fmtAge(it)).append(" ago") }
+            // A blocked or checking renderer has an observation age too, but nothing was admitted then.
+            observedAgeMs?.takeIf { state == RendererAdmissionState.ADMITTED || state == RendererAdmissionState.RENDERED }
+                ?.let { append(" · admitted ").append(fmtAge(it)).append(" ago") }
         }
     }
 

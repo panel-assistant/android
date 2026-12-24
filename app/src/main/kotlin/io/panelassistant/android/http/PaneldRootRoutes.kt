@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.RestApiAuthorization
 import io.panelassistant.android.util.GuardDbProcessAdmission
@@ -37,6 +38,7 @@ internal fun Application.paneldRoot(
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
+    requestStrings: ((ApplicationCall) -> AppStrings)? = null,
     routes: Route.() -> Unit,
 ) {
     intercept(ApplicationCallPipeline.Plugins) {
@@ -78,6 +80,12 @@ internal fun Application.paneldRoot(
         // Past the guards, a retired path, or the entity editor while the server manages it, is gone.
         if (gone) {
             goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
+            // An old bookmark of the Entities page opens in a browser: show it the page it would get for any
+            // other missing page. Every other caller keeps the JSON body.
+            if (requestStrings != null && call.request.path() == "/entities" && call.request.httpMethod == HttpMethod.Get && call.acceptsHtml()) {
+                call.respondBrowserNotFound(requestStrings(call), HttpStatusCode.Gone)
+                return@intercept finish()
+            }
             call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
             return@intercept finish()
         }

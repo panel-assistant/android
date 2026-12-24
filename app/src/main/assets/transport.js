@@ -407,10 +407,11 @@
       self.ready = false;
       self.subs = {};
       var pending = self.pending; self.pending = {};
+      var unsent = self.queue.map(function (entry) { return entry.id; });
       self.queue = []; // every queued request belongs to a waiter rejected below; subscriptions reopen on reconnect
       Object.keys(pending).forEach(function (id) {
         if (pending[id].timer) clearTimeout(pending[id].timer);
-        pending[id].reject(new Error("panel socket closed"));
+        pending[id].reject(new Error(unsent.indexOf(id) >= 0 ? unreachableText() : failureText("shell.connection.lost", "The connection to the panel was lost before it answered. Reload this page, then check the result before you try again.")));
       });
       self.live.forEach(function (sub) {
         sub.id = null; sub.opening = false;
@@ -466,7 +467,7 @@
       waiter.timer = setTimeout(function () {
         delete self.pending[message.command_id];
         self.queue = self.queue.filter(function (entry) { return entry.id !== message.command_id; });
-        reject(new Error("no answer from the panel"));
+        reject(new Error(unreachableText()));
       }, deadline + 5000);
       self.send(message);
     });
@@ -486,8 +487,10 @@
       var attachment = /^attachment/i.test((reply.headers && reply.headers["content-disposition"]) || "");
       var type = String(blob.type || "").toLowerCase();
       return fetch(blob.url, { cache: "no-store" }).then(function (response) {
-        if (!response.ok) throw new Error("blob download failed");
+        if (!response.ok) throw new Error(response.status);
         return attachment || !type ? response.blob() : readBody(response, type);
+      }).catch(function () {
+        throw new Error(failureText("shell.connection.download_failed", "The panel answered, but the result could not be downloaded. Try again."));
       }).then(function (body) { reply.result = body; return reply; });
     });
   };
@@ -593,6 +596,10 @@
     };
   }
 
+  // These reach the page as the reason a request failed, alone or after the page's own line.
+  function failureText(key, english) { return window.HaI18n && window.HaI18n.t ? window.HaI18n.t(key, english) : english; }
+  function unreachableText() { return failureText("shell.connection.unreachable", "This did not reach the panel, so nothing was changed. Check that the panel is on and connected to your network, then try again."); }
+
   // 20.5 reader-to-panel: a Blob in args.blob is uploaded through blob.upload first and replaced by its
   // reference. Text bodies (args.body) under the frame limit ride the request itself.
   function uploadBlobArgs(transport, args) {
@@ -608,9 +615,11 @@
       var ref = { size: bytes.length, sha256: sha256Hex(bytes), type: bytesBlob.type || "application/octet-stream" };
       return transport.request("blob.upload", ref).then(function (reply) {
         var target = reply.result && (reply.result.url || (reply.result.blob && reply.result.blob.url));
-        if (reply.outcome !== "applied" || !target) throw new Error("blob upload refused");
-        return fetch(target, { method: "PUT", body: bytes, headers: { "Content-Type": ref.type } }).then(function (response) {
-          if (!response.ok) throw new Error("blob upload failed");
+        if (reply.outcome !== "applied" || !target) {
+          throw new Error((reply.result && reply.result.message) || failureText("shell.connection.upload_failed", "The file could not be sent to the panel, so nothing was changed. Try again."));
+        }
+        return fetch(target, { method: "PUT", body: bytes, headers: { "Content-Type": ref.type } }).catch(function () { return { ok: false }; }).then(function (response) {
+          if (!response.ok) throw new Error(failureText("shell.connection.upload_failed", "The file could not be sent to the panel, so nothing was changed. Try again."));
           ref.url = target;
           copy.blob = ref;
           return copy;
@@ -750,7 +759,7 @@
       api.request(name, args).then(function (reply) {
         if (reply.outcome === "applied") { location.reload(); return; }
         var body = reply.result || {};
-        var text = body.message || body.error || reply.code || reply.outcome;
+        var text = body.message || failureText("shell.form.refused", "The panel did not confirm this change. Reload this page and check it before you try again.");
         if (status) status.textContent = text; else window.alert(text);
       }, function (error) {
         if (status) status.textContent = String(error && error.message || error); else window.alert(String(error && error.message || error));
