@@ -7,7 +7,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -103,12 +102,10 @@ class ConfigActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.allowContentAccess = false
             settings.allowFileAccess = false
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    NativeLocale.apply(Config(this@ConfigActivity).uiLanguage)
-                }
-            } // keep links + the config-form POST inside this WebView
+            webViewClient = SettingsPageClient(
+                shown = { NativeLocale.apply(Config(this@ConfigActivity).uiLanguage) },
+                close = { finish() },
+            )
         }
         readinessMessage = TextView(this).apply {
             setText(R.string.config_service_starting)

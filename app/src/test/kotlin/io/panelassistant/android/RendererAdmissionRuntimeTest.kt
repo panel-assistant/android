@@ -158,6 +158,10 @@ class RendererAdmissionRuntimeTest {
         assertEquals(false, RendererAdmissionRuntime.current()!!.effectiveDark)
         assertTrue(RendererAdmissionRuntime.setFrontendConnected(owner, true, RendererEvent.CONNECTED))
         assertEquals(false, RendererAdmissionRuntime.current()!!.effectiveDark)
+        // Nor does a theme reading wipe the phase it was read in.
+        assertTrue(RendererAdmissionRuntime.setFrontendConnected(owner, true, RendererEvent.CONNECTED, phase = RendererPhase.CONNECTED))
+        assertTrue(RendererAdmissionRuntime.setEffectiveTheme(owner, true))
+        assertEquals(RendererPhase.CONNECTED, RendererAdmissionRuntime.current()!!.phase)
     }
 
     @Test fun aDisconnectClearsTheEffectiveThemeSoAStaleSchemeIsNeverReported() {
