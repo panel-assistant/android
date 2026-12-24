@@ -99,7 +99,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid issue override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -119,7 +119,7 @@ internal class EntityRoutes(
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
                 val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
-                    return@localPost call.respondText("activation failed: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -132,7 +132,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid policy: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -173,7 +173,7 @@ internal class EntityRoutes(
                         clearFilter = obj.optBoolean("clear_filter", false),
                     )
                 }.getOrElse {
-                    return@localPost call.respondText("reset failed: ${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -213,7 +213,7 @@ internal class EntityRoutes(
                 return
             }
             BoundedBodyReceipt.TimedOut -> {
-                call.respondText("request timeout\n", status = HttpStatusCode.RequestTimeout)
+                call.respondText("The panel did not receive the whole request in time. Check the network connection, then try again.\n", status = HttpStatusCode.RequestTimeout)
                 return
             }
         }

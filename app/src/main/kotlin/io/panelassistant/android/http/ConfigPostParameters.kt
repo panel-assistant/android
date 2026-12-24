@@ -79,7 +79,7 @@ internal fun normalizeConfigPostParameters(
                             // and be silently coerced back on the next read.
                             if (spec.optionRequires.isNotEmpty() && result.normalized !in spec.optionsFor(caps)) {
                                 return ConfigPostParameters.Bad(
-                                    "$name: ${result.normalized} is not available on this panel",
+                                    "$name: ${result.normalized} is not available on this panel. Reload this page to see the choices it has",
                                 )
                             }
                             result.normalized

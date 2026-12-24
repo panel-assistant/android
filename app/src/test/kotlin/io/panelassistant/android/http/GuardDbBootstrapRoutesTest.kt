@@ -301,10 +301,6 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(accepted.bodyAsText().contains("\"role\":\"A\""))
         assertTrue(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A) != null)
         assertTrue(fixture.broker.pending().isEmpty())
-        assertEquals(
-            "guard-db-candidate-staging-finished",
-            JSONObject(InstallProgress.json()).getJSONObject("presentation").getString("code"),
-        )
 
         val consumed = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.Conflict, consumed.status)

@@ -193,7 +193,7 @@ internal class ConfigBundleRoutes(
         val unavailable = unavailableRestoreSettings(accepted, capabilities())
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
-        warn += unavailable.map { "$it: unavailable on this panel" }
+        warn += unavailable.map { settingLine(it, "not imported, because this panel does not have it") }
         if (accepted.isEmpty() && errors.isNotEmpty()) {
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
@@ -314,7 +314,7 @@ internal class ConfigBundleRoutes(
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
         val skipped = unavailableRestoreSettings(accepted, capabilities())
         skipped.forEach { accepted.remove(it) }
-        val warnings = skipped.map { "$it: unavailable on this panel" }
+        val warnings = skipped.map { settingLine(it, "not imported, because this panel does not have it") }
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
                     accepted["dashboard_entity_learning_applied"] == "true"

@@ -59,7 +59,7 @@ internal class ServiceComponentOperations(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "$logLabel failed", e)
-                InstallOperationResult("error: ${e.message}")
+                InstallOperationResult("error: the operation stopped unexpectedly. Reload this page to see the current state, then try again. (${e.message})")
             }
             result = completed.message
             resultPresentation = completed.presentation

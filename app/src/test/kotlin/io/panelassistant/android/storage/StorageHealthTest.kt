@@ -360,14 +360,4 @@ class StorageHealthTest {
         assertEquals("app-state-write", sanitizeDatabaseOperation("app_state"))
         assertEquals("app-state-write", sanitizeDatabaseOperation(sanitizeDatabaseOperation("app_state:link")))
     }
-
-    @Test fun everyKnownOperationReachesTheInstallerWarning() {
-        val refused = (KNOWN_DATABASE_OPERATIONS + "database").filter { operation ->
-            io.panelassistant.android.util.InstallPresentation.create(
-                "status-storage-database-failure",
-                mapOf("failure" to "io", "operation" to operation),
-            )?.params?.get("operation") != operation
-        }
-        assertEquals(emptyList<String>(), refused)
-    }
 }

@@ -8,7 +8,7 @@ import io.panelassistant.android.control.PowerSafetyAdvisoryAction
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.control.zigbeeHealthPresentation
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.formatNamedTemplate
+import io.panelassistant.android.util.InstallPresentation
 
 /** One advisory decided once: the page draws it with [html]; the status `warnings[]` carries [wire] and
  *  `warning_severities[]` carries the severity. Title, detail and action are pre-escaped HTML. */
@@ -49,16 +49,29 @@ internal fun haTimeNotice(
     snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot,
     strings: AppStrings,
 ): NoticeSpec? {
-    if (!enabled || !snapshot.warning) return null
+    if (!enabled) return null
+    val presentation = haTimePresentation(snapshot) ?: return null
+    val key = if (presentation.code == "status-ha-time-zone") "runtime.ha_time.zone" else "runtime.ha_time.clock"
     return NoticeSpec(
         NoticeSeverity.ACTION_NEEDED,
         title = esc(strings.get("runtime.ha_time.title")),
-        detail = esc(formattedString(strings, "runtime.ha_time.detail",
-            "minutes" to ((snapshot.offsetMs ?: 0L) / 60_000L).toString(),
-            "zone" to (snapshot.timeZone ?: "unknown"),
-            "ha_zone" to (snapshot.haTimeZone ?: "unknown"),
-        )),
+        detail = esc(formattedString(strings, key, *presentation.params.toList().toTypedArray())),
     )
+}
+
+/** A wrong timezone also shifts the shown time, so it is named before a clock difference. */
+internal fun haTimePresentation(snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot): InstallPresentation? {
+    if (!snapshot.warning) return null
+    val zone = snapshot.timeZone
+    val haZone = snapshot.haTimeZone
+    return if (zone != null && haZone != null && zone != haZone) {
+        InstallPresentation.create("status-ha-time-zone", mapOf("zone" to zone, "ha_zone" to haZone))
+    } else {
+        InstallPresentation.create(
+            "status-ha-time-clock",
+            mapOf("minutes" to (kotlin.math.abs(snapshot.offsetMs ?: 0L) / 60_000L).toString()),
+        )
+    }
 }
 
 internal fun recoveryNotice(state: PanelStatus.DashboardRecoveryState, strings: AppStrings): NoticeSpec? {
@@ -92,15 +105,18 @@ internal fun storageNotice(storage: HealthAudit.StoragePresentation, strings: Ap
     val (key, severity) = when (presentation.code) {
         "status-storage-warning" -> "install.presentation.status_storage_warning" to NoticeSeverity.WARNING
         "status-storage-critical" -> "install.presentation.status_storage_critical" to NoticeSeverity.ACTION_NEEDED
-        "status-storage-database-failure" -> "install.presentation.status_storage_database_failure" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-database-large" -> "install.presentation.status_storage_database_large" to NoticeSeverity.WARNING
+        "status-storage-failure-full" -> "install.presentation.status_storage_failure_full" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-access" -> "install.presentation.status_storage_failure_access" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-corruption" -> "install.presentation.status_storage_failure_corruption" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-busy" -> "install.presentation.status_storage_failure_busy" to NoticeSeverity.ACTION_NEEDED
         else -> return null
     }
-    val rendered = formatNamedTemplate(strings.get(key), presentation.params)
-    val spec = titled(severity, rendered)
-    // The measured summary and action are English runtime text: appended to the catalogue detail
-    // wherever the page itself is English, so the figures and the escalation step are never lost.
+    val spec = titled(severity, strings.get(key))
+    // The measured summary is English runtime text: appended to the catalogue detail wherever the page
+    // itself is English, so the figures are never lost.
     val english = runCatching { strings.resolve(key).language == AppLocale.ENGLISH }.getOrDefault(true)
-    return if (english) spec.copy(detail = "${spec.detail} ${esc(storage.summary)} ${esc(storage.action)}".trim()) else spec
+    return if (english) spec.copy(detail = "${spec.detail} ${esc(storage.summary)}".trim()) else spec
 }
 
 /** Power safety as one notice whenever the assessment warns. [inlineRepair] picks the repair or

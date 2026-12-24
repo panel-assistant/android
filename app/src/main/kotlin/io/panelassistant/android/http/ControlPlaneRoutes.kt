@@ -186,7 +186,7 @@ internal suspend fun installUploadedApk(
         InstallOutcome.Succeeded -> InstallOperationResult("OK")
         is InstallOutcome.Failure -> InstallOperationResult(
             outcome.message,
-            outcome.presentation?.takeIf { "install_reason" in it.params },
+            outcome.presentation,
         )
     }
 } finally {

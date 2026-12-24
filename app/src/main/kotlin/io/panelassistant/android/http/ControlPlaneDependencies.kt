@@ -89,7 +89,9 @@ internal fun controlPlaneDependencies(
                     }
                 }.getOrElse {
                     apk.delete()
-                    InstallOperationResult("error: ${it.message}")
+                    InstallOperationResult(
+                        "error: the install stopped unexpectedly. Check which version is installed, then try again. (${it.message})",
+                    )
                 }
                 Log.i("ha-paneld/http", "APK upload install: ${result.message}")
                 InstallProgress.finish(progress, result.message, presentation = result.presentation)

@@ -825,7 +825,7 @@ object SettingsRegistry {
             validate = { raw ->
                 if (raw.isBlank()) Validation.Ok("")
                 else normalizeHttpOriginUrl(raw)?.let(Validation::Ok)
-                    ?: Validation.Bad("ha_url: expected an http:// or https:// URL with no embedded credentials")
+                    ?: Validation.Bad("ha_url: enter a complete address such as http://homeassistant.local:8123, without a user name, password or anything after a ? or #")
             },
         ),
         SettingSpec(

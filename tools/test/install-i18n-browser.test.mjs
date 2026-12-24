@@ -33,7 +33,7 @@ const samples = Object.freeze({
   version: '1.2.3', current: '1.0', latest: '1.2', cap: '1.1', current_engine: 'WebView 130',
   target_chromium: '130', from_schema: '8', to_schema: '7', release_url: 'https://example.invalid/release',
   usable_bytes: '1024', total_bytes: '2048', used_percent: '50.0', database_bytes: '512', wal_bytes: '16',
-  failure: 'io', operation: 'database-checkpoint', bound_ip: '192.0.2.1', lan_ip: '192.0.2.2',
+  zone: 'Europe/London', ha_zone: 'Europe/Paris', minutes: '7', bound_ip: '192.0.2.1', lan_ip: '192.0.2.2',
   attempts: '2', reason_code: 'no-response',
 });
 
@@ -42,7 +42,14 @@ const samples = Object.freeze({
 async function presentationCases() {
   const catalogue = JSON.parse(await readFile(`${catalogueDir}/en.json`, 'utf8')).strings;
   const aliases = {
-    'backup-catalog-changed-selection-unchanged': ['install.presentation.restore_partial'],
+    'backup-catalog-changed-selection-unchanged': ['install.restore.profiles_incomplete'],
+    'apk-pending-lost': ['install.apk.dynamic.stale'],
+    'status-ha-time-zone': ['runtime.ha_time.zone'],
+    'status-ha-time-clock': ['runtime.ha_time.clock'],
+    // The reasons a damaged backup is refused share one message; the panel's own reason follows it.
+    ...Object.fromEntries(['archive-entries', 'archive-metadata', 'app-state', 'companion-section', 'entity-object', 'entity-state',
+      'profile-archive', 'profile-catalog', 'profiles-object', 'state-object'].map(part => `restore-${part}-invalid`)
+      .concat('restore-config-missing', 'restore-schema-missing').map(code => [code, ['install.restore.backup_unreadable']])),
     'restore-completed-with-state': ['install.restore.state_values.one', 'install.restore.state_values.other'],
     'destructive-operation-in-progress': ['profiles.result.destructive-operation-in-progress'],
     'profile-restart-unavailable': ['profiles.result.profile-restart-unavailable'],
@@ -60,7 +67,7 @@ async function presentationCases() {
   return Object.entries(codes).map(([code, keys]) => {
     const names = new Set(keys.flatMap(key => catalogue[key].placeholders.map(name => name.slice(1, -1))));
     if (code === 'operation-working') names.add('owner');
-    if (['status-storage-warning', 'status-storage-critical', 'status-storage-database-failure'].includes(code)) {
+    if (code.startsWith('status-storage-')) {
       for (const name of ['usable_bytes', 'total_bytes', 'used_percent', 'database_bytes', 'wal_bytes']) names.add(name);
     }
     for (const name of names) assert.ok(Object.hasOwn(samples, name), `${code}: sample for ${name}`);
@@ -75,7 +82,7 @@ async function rig(t, options = {}) {
   const languages = {};
   for (const { code, keys } of cases) {
     for (const key of keys) {
-      strings[key] ??= `LOC:${code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
+      strings[key] ??= `LOC:${key === 'install.restore.backup_unreadable' ? 'backup-unreadable' : code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
       languages[key] = 'zh-Hans';
     }
   }
@@ -319,31 +326,58 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
     });
     return document.getElementById('bk-msg').textContent;
   });
-  assert.match(restore, /Rollback fehlgeschlagen/);
+  assert.match(restore, /could not be put back|konnte/);
   assert.doesNotMatch(restore, /rollback_failed/);
   assert.equal(await page.getByText(
-    'Profiles: teilweise abgeschlossen · 0 · Wiederherstellung teilweise abgeschlossen',
+    `Profiles: teilweise abgeschlossen · 0 · ${projection.strings['install.restore.profiles_incomplete']}`,
     { exact: true },
   ).count(), 1);
 });
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 118, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 122, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
-    const { code } = cases[index];
-    const messageCode = code === 'backup-catalog-changed-selection-unchanged' ? 'restore-partial' : code;
+    const { code, keys } = cases[index];
+    const messageCode = keys[0] === 'install.restore.backup_unreadable' ? 'backup-unreadable' : code;
     assert.equal(outcome.fallback, false, `${code} unexpectedly fell back`);
     assert.match(outcome.text, new RegExp(`^LOC:${messageCode}:`));
   });
 });
 
-browserTest('Install rejects malformed, unknown, unsafe and untranslated metadata exactly', async (t) => {
+browserTest('Install shows the catalogue English, marked as English, for a message without a translation', async (t) => {
   const { page } = await rig(t, { untranslated: 'managed-up-to-date' });
+  const shown = await page.evaluate(() => {
+    const node = document.createElement('p');
+    window.HaPaneldInstallPresentation.set(node, { code: 'managed-up-to-date', params: { component: 'paneld', current: '1' } }, 'old panel English');
+    const first = [node.textContent, node.getAttribute('lang')];
+    window.HaPaneldInstallPresentation.set(node, { code: 'operation-cancelled', params: {} }, 'old panel English');
+    return [first, [node.textContent, node.getAttribute('lang')]];
+  });
+  assert.match(shown[0][0], /^LOC:managed-up-to-date:.*Panel Assistant/);
+  assert.equal(shown[0][1], 'en');
+  assert.match(shown[1][0], /^LOC:operation-cancelled:/);
+  assert.equal(shown[1][1], null);
+});
+
+browserTest('Install explains the install failures that have their own reason', async (t) => {
+  const { page } = await rig(t, { extraStrings: {
+    'install.failure_reason.signature_mismatch': 'LOC signature', 'install.progress.operation_busy': 'LOC busy',
+  } });
+  const text = (reason) => page.evaluate((install_reason) => window.HaPaneldInstallPresentation.present(
+    { code: 'install-retryable-failure', params: { component: 'apk', install_reason } }, 'raw').text, reason);
+  assert.equal(await text('signature_mismatch'), 'LOC signature');
+  assert.equal(await text('daemon_busy'), 'LOC busy');
+  assert.match(await text('no_space'), /^LOC:install-insufficient-storage:/);
+  assert.match(await text('pm_failed'), /^LOC:install-retryable-failure:/);
+});
+
+browserTest('Install rejects malformed, unknown and unsafe metadata exactly', async (t) => {
+  const { page } = await rig(t);
   const fallback = '<b>exact compatibility</b>';
   const cases = [
-    null, [], {}, { code: 'future-code', params: {} }, { code: 'managed-up-to-date', params: { component: 'paneld', current: '1' } },
+    null, [], {}, { code: 'future-code', params: {} },
     { code: 'managed-apk-missing', params: { component: 'paneld' } },
     { code: 'managed-apk-missing', params: { component: 'paneld', version: '1', extra: 'x' } },
     { code: 'managed-apk-missing', params: { component: 7, version: '1' } },
@@ -395,6 +429,9 @@ browserTest('Install restore result localizes closed outcomes and isolates arbit
       result: {
         config: { status: 'succeeded', items: 3 },
         companion: { status: 'partial', detail: '<img src=x onerror=window.__restoreOwned=1>' },
+        rollback: { status: 'rolled_back' },
+        wake_words: { status: 'succeeded', items: 2 },
+        state: { status: 'partial', items: 4, detail: 'admitted=4; skipped=1; failed=0' },
       },
     });
     const node = document.getElementById('bk-msg');
@@ -409,6 +446,8 @@ browserTest('Install restore result localizes closed outcomes and isolates arbit
   assert.match(outcome.text, /^LOC:restore-completed:/);
   assert.match(outcome.text, /Config: succeeded/);
   assert.match(outcome.text, /Companion: partial/);
+  assert.match(outcome.text, /Panel state: partial · 4$/);
+  assert.doesNotMatch(outcome.text, /Rollback|Wake words/);
   assert.equal(outcome.parentLang, null);
   assert.deepEqual(outcome.english, ['<img src=x onerror=window.__restoreOwned=1>']);
   assert.equal(outcome.images, 0);
@@ -435,7 +474,7 @@ browserTest('Install warning overlay localizes valid entries and preserves exact
   assert.equal(await page.locator('#audit-out i').count(), 1, 'legacy fallback retains its byte-compatible server HTML path');
 });
 
-browserTest('Install plural warnings use approved variants and preserve untranslated compatibility text', async (t) => {
+browserTest('Install plural warnings use approved variants and the catalogue English for an untranslated one', async (t) => {
   const mDns = 'runtime.mdns.unresponsive';
   const companion = 'install.status.companion_url_missing';
   const setupCase = (attempts) => ({ code: 'status-mdns-unresponsive', params: { attempts, reason_code: 'timeout' } });
@@ -450,10 +489,11 @@ browserTest('Install plural warnings use approved variants and preserve untransl
     [mDns + '.many']: 'English fallback {attempts} {reason_code}',
     [mDns + '.other']: 'generic {attempts} {reason_code}',
     [companion + '.few']: 'English fallback {count}',
+    [companion + '.other']: 'English other {count}',
   };
   const languages = {
     [mDns + '.one']: 'uk', [mDns + '.few']: 'uk', [mDns + '.many']: 'en', [mDns + '.other']: 'uk',
-    [companion + '.few']: 'en',
+    [companion + '.few']: 'en', [companion + '.other']: 'en',
   };
   for (const engine of ['Chromium', 'WebKit']) {
     await t.test(engine, async (subtest) => {
@@ -461,9 +501,8 @@ browserTest('Install plural warnings use approved variants and preserve untransl
       await page.evaluate(() => healthAudit({ disabled: false }));
       await page.waitForFunction(() => document.querySelectorAll('#audit-out .notice').length === 4);
       const rows = page.locator('#audit-out .notice-text');
-      assert.deepEqual(await rows.allTextContents(), ['few 22 timeout', 'generic 12 timeout', 'one 21 timeout', 'Exact compatibility text']);
+      assert.deepEqual(await rows.allTextContents(), ['few 22 timeout', 'generic 12 timeout', 'one 21 timeout', 'English other 22']);
       assert.equal(await rows.nth(3).getAttribute('lang'), 'en');
-      assert.equal(await rows.nth(3).locator('b').textContent(), 'Exact compatibility text');
     });
   }
 });
@@ -517,29 +556,21 @@ browserTest('A failed component install stays on the page, and a finished one re
   assert.equal(loads, 3);
 });
 
-browserTest('Install power warnings require matching typed advisory state and retain its dynamic prose as exact evidence', async (t) => {
+browserTest('Install power warnings require matching typed advisory state and name its next step', async (t) => {
   const typed = {
     state: 'caution', warning: true,
-    summary: '<img src=x onerror=window.__powerSummaryOwned=1>',
-    action: '<b>typed acknowledgement action</b>',
+    summary: 'the panel English summary', action: 'the panel English action', acknowledge_available: true,
   };
   const status = {
     warnings: ['<i>legacy power warning</i>'],
     warning_presentations: [{ code: 'status-power-caution', params: {} }],
     power_safety: typed,
   };
-  const { page } = await rig(t, { status });
+  const { page } = await rig(t, { status, extraStrings: { 'runtime.power_safety.action.acknowledgeable': 'LOC next step' } });
   await page.evaluate(() => healthAudit({ disabled: false }));
   await page.waitForFunction(() => document.querySelectorAll('#audit-out .notice').length === 1);
-  const rendered = await page.locator('#audit-out .notice-text').evaluate((node) => ({
-    text: node.textContent,
-    english: Array.from(node.querySelectorAll('[lang="en"]')).map((part) => part.textContent),
-    images: node.querySelectorAll('img').length,
-  }));
-  assert.match(rendered.text, /^LOC:status-power-caution:/);
-  assert.deepEqual(rendered.english, [typed.summary, typed.action]);
-  assert.equal(rendered.images, 0);
-  assert.equal(await page.evaluate(() => typeof window.__powerSummaryOwned), 'undefined');
+  const rendered = await page.locator('#audit-out .notice-text').textContent();
+  assert.match(rendered, /^LOC:status-power-caution:.* LOC next step$/);
 
   const mismatch = await rig(t, { status: { ...status, power_safety: { ...typed, state: 'at_risk' } } });
   await mismatch.page.evaluate(() => healthAudit({ disabled: false }));
@@ -911,14 +942,39 @@ browserTest('Install Restore confirms show preflight refusals after a fresh prev
   }
 });
 
+browserTest('Install says when a downloaded backup is incomplete, and names what a refused backup is missing', async (t) => {
+  let incomplete = true;
+  const { page } = await rig(t, {
+    html: '<input id="bk-pw" value="secret"><button id="backup" onclick="doBackup(this)"></button><input id="rs-pw"><input id="rs-file" type="file" onchange="restorePick(this)"><div id="rs-preview"></div><div id="bk-msg"></div>',
+    route(request, response, url) {
+      const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); return true; };
+      if (url.pathname === '/api/v1/install/status') return send(200, { running: false, presentation: { code: incomplete ? 'backup-ready-state-unavailable' : 'backup-ready', params: {} } });
+      if (url.pathname === '/api/v1/restore') { request.resume(); return send(422, { ok: false, error: 'raw', errors: ['panel_id: expected text'], presentation: { code: 'restore-config-invalid', params: {} } }); }
+      if (url.pathname !== '/api/v1/backup') return false;
+      response.writeHead(200, { 'content-type': 'application/octet-stream' }); response.end('sealed'); return true;
+    },
+  });
+  await page.click('#backup');
+  await page.waitForFunction(() => /LOC:backup-ready-state-unavailable:/.test(document.getElementById('bk-msg').textContent));
+  assert.match(await page.locator('#bk-msg').textContent(), /^Backup downloaded/);
+  incomplete = false;
+  const status = page.waitForResponse(/install\/status/);
+  await page.click('#backup');
+  await status;
+  assert.match(await page.locator('#bk-msg').textContent(), /keep the passphrase\.$/);
+  await page.locator('#rs-file').setInputFiles({ name: 'panel.hpb', mimeType: 'application/octet-stream', buffer: Buffer.from('backup') });
+  await page.waitForFunction(() => /LOC:restore-config-invalid:/.test(document.getElementById('rs-preview').textContent));
+  assert.equal(await page.locator('#rs-preview [lang="en"]').textContent(), 'panel_id: expected text');
+});
+
 browserTest('Install power-safety alerts localize repair and acknowledgement states', async (t) => {
   const source = await readFile(powerAsset, 'utf8');
   const strings = {
     'runtime.power_safety.repair.applying': 'LOC applying',
-    'runtime.power_safety.repair.partial': 'LOC partial',
     'runtime.power_safety.button.hide': 'LOC hide caution',
     'runtime.power_safety.ack.saving': 'LOC saving',
-    'runtime.power_safety.ack.not_hidden': 'LOC not hidden',
+    'runtime.power_safety.ack.changed': 'LOC changed',
+    'runtime.power_safety.action.acknowledgeable': 'LOC may hide',
   };
   const projection = { locale: 'de', strings, languages: Object.fromEntries(Object.keys(strings).map((key) => [key, 'de'])) };
   const calls = [];
@@ -931,7 +987,7 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
     }
     if (path === '/api/v1/power-safety/acknowledge') {
       calls.push(path); response.writeHead(409, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ acknowledged: false, message: 'raw acknowledgement detail' })); return;
+      response.end(JSON.stringify({ acknowledged: false, error: 'stale-assessment', message: 'raw acknowledgement detail' })); return;
     }
     response.writeHead(200, { 'content-type': 'text/html' });
     response.end(`<!doctype html><html lang="de"><head>${i18nBridge(projection)}</head><body>
@@ -949,11 +1005,11 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
   await page.click('button[type="submit"]');
-  await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC partial');
+  await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC may hide');
   assert.equal(await page.locator('button[type="submit"]').textContent(), 'LOC hide caution');
   assert.equal(await page.locator('button[type="submit"]').getAttribute('title'), null);
   await page.click('button[type="submit"]');
-  await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC not hidden');
+  await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC changed');
   assert.deepEqual(calls, ['/api/v1/power-safety/repair', '/api/v1/power-safety/acknowledge']);
 });
 

@@ -90,6 +90,13 @@ internal class RestoreRoutes(
             val receivedFile = File.createTempFile("panel-restore-", ".upload", cacheDir).also(restoreFiles::add)
             val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace)
             val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
+            if (stagingLimit >= MAX_RESTORE_BYTES && declaredBytes != null && declaredBytes > stagingLimit) {
+                return call.respondText(
+                    """{"ok":false,"error":"bundle-too-large"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.PayloadTooLarge,
+                )
+            }
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
                 return call.respondText(
                     """{"ok":false,"error":"insufficient-storage"}""",
@@ -179,6 +186,15 @@ internal class RestoreRoutes(
             // holds both the source text and parsed strings, so keep that compatibility path under a
             // much smaller semantic ceiling. v2 archives carry large payloads as streamed ZIP entries.
             if (archiveManifest == null && plainFile.length() > MAX_LEGACY_BACKUP_JSON_BYTES) {
+                // Only a JSON object can be the older format; any other large file is not a backup at all.
+                if (plainFile.inputStream().use { it.read() } != '{'.code) return call.respondText(
+                    withInstallPresentation(
+                        """{"ok":false,"error":"not a Panel Assistant backup"}""",
+                        InstallPresentation("restore-not-panel-backup"),
+                    ),
+                    ContentType.Application.Json,
+                    HttpStatusCode.BadRequest,
+                )
                 return call.respondText(
                     withInstallPresentation(
                         """{"ok":false,"error":"legacy backup is too large; create a new backup before restoring"}""",
@@ -450,10 +466,7 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             if (profilePayload?.payload != null && profileAdmin == null) return call.respondText(
-                withInstallPresentation(
-                    """{"ok":false,"error":"profile catalog restore is unavailable"}""",
-                    InstallPresentation("restore-profile-restore-unavailable"),
-                ),
+                """{"ok":false,"error":"profile catalog restore is unavailable"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.ServiceUnavailable,
             )
@@ -615,13 +628,13 @@ internal class RestoreRoutes(
             canonicalHaTrustOrigin(archivedHaUrl) != canonicalHaTrustOrigin(current.haUrl)
         val requested = values[key]
         val refusal = if (skippedAddress && requested != null) {
-            "skipped because the backup's Home Assistant address was not restored"
+            "not restored, because the backup's Home Assistant address was not restored"
                 .takeIf { requested.trim() != current.certificates.trim() }
         } else {
             HaTrustedCertificatesAdmission.refusal(origin, values, current)
         }
         val plan = when {
-            refusal != null -> copy(values = values - key, warnings = warnings + "$key: $refusal", skipped = skipped + key)
+            refusal != null -> copy(values = values - key, warnings = warnings + settingLine(key, refusal), skipped = skipped + key)
             skippedAddress -> copy(values = values - key)
             else -> this
         }

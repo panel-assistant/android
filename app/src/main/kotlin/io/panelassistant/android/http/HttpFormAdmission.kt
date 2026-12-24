@@ -25,7 +25,7 @@ internal suspend fun receiveBoundedConfigParameters(
             return null
         }
         BoundedBodyReceipt.TimedOut -> {
-            call.respondText("request timeout\n", status = HttpStatusCode.RequestTimeout)
+            call.respondText("The panel did not receive the whole request in time. Check the network connection, then try again.\n", status = HttpStatusCode.RequestTimeout)
             return null
         }
     }
@@ -70,7 +70,7 @@ internal suspend fun receiveBoundedFormParameters(
             return null
         }
         BoundedBodyReceipt.TimedOut -> {
-            call.respondText("request timeout\n", status = HttpStatusCode.RequestTimeout)
+            call.respondText("The panel did not receive the whole request in time. Check the network connection, then try again.\n", status = HttpStatusCode.RequestTimeout)
             return null
         }
     }

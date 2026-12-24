@@ -72,7 +72,7 @@ internal fun Route.voiceRoutes(
                 call.request.headers["Host"], call.request.headers["Sec-Fetch-Site"],
                 call.request.headers["X-Voice-UI"],
             )) {
-            call.respondText("{\"error\":${Json.str("Tune the microphone from this panel's HTML UI.")}}",
+            call.respondText("{\"error\":${Json.str("Tune the microphone from this panel's Configure page.")}}",
                 ContentType.Application.Json, HttpStatusCode.Forbidden)
             return@post
         }

@@ -46,7 +46,7 @@ internal class ConfigLiveApplyRefused(
     val failedKey: String,
     val appliedKeys: List<String>,
     val pendingKeys: List<String> = emptyList(),
-) : IllegalStateException("$failedKey live apply refused")
+) : IllegalStateException("$failedKey: the panel did not accept this value")
 
 /** Ordered accepted-config commit and renderer effects shared by import, OAuth and restore. */
 internal class AcceptedConfigTransaction(
@@ -131,13 +131,13 @@ internal class AcceptedConfigTransaction(
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
-                "the owning panel operation is no longer active",
+                "The operation ended before the settings were stored. Try again.",
             )
         }
         val configMutationTicket = if (existingOperationTicket == null) {
             InstallProgress.startConfigMutation()
                 ?: return@withContext ApplyAcceptedResult.CompatibilityRefused(
-                    "another panel operation owns configuration admission",
+                    "Another panel operation is running. Try again when it finishes.",
                 )
         } else null
         try {

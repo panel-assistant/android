@@ -174,7 +174,7 @@ class MdnsRebindDrainResponderTest {
                     if (!exhausted) return "retries never ran out: ${health.liveness}"
                     if (health.liveness.reasonCode != MdnsReasonCode.TEARDOWN_FAILED) return "exhausted for ${health.liveness.reasonCode}"
                     val warning = mdnsHealthWarning(health)
-                    if (warning?.contains("automatic recovery stopped after 3 attempts") != true) return "the health warning was: $warning"
+                    if (warning?.contains("3 automatic restarts did not help") != true) return "the health warning was: $warning"
                     if (mdnsHealthPresentation(health)?.code != "status-mdns-unresponsive") return "the typed status was ${mdnsHealthPresentation(health)}"
                     return null
                 }
