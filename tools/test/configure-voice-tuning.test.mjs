@@ -306,6 +306,37 @@ for (const engine of engines) {
     assert.deepEqual(errors, []);
   });
 
+  test(`${engine.name}: a setting can be tried after an earlier try was cancelled, and again once that try has ended`, async (t) => {
+    const { p, h } = await open(t);
+    const tryButton = p.locator('#voice-tuning-try');
+    const compare = async () => {
+      await p.click('#voice-tuning-start');
+      await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+      h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+      await eventually('heard three times', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+      await p.click('#voice-tuning-next');
+      await eventually('the source step', async () => (await text(p, 'voice-tuning-step')) === 'Step 4 of 4: compare settings (optional)' || await text(p, 'voice-tuning-step'));
+      await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
+    };
+    await compare();
+    h.held.write = 'voice_audio_source=mic';
+    await tryButton.click();
+    await eventually('the tried write is pending', async () => h.held.waiting || JSON.stringify(h.writes), 6000);
+    await p.click('#voice-tuning-cancel');
+    h.held.release();
+    await eventually('the wizard is cancelled', async () => (await text(p, 'voice-tuning-status')) === 'Cancelled. The settings are as they were.' || await text(p, 'voice-tuning-status'));
+
+    await compare();
+    assert.equal(await tryButton.isDisabled(), false, 'the cancelled try left the button usable');
+    // The try's last step: until its reply lands a second press would be ignored, so the button stays disabled.
+    h.replies.holdNext.push('wake_test');
+    await tryButton.click();
+    await eventually('the try is starting its wake word test', async () => h.holding('wake_test'), 6000);
+    assert.equal(await tryButton.isDisabled(), true, 'the try has not ended yet');
+    h.answer('wake_test');
+    await eventually('the next setting can be tried', async () => !(await tryButton.isDisabled()));
+  });
+
   test(`${engine.name}: skipping to the suggestions while a tried setting is still being written saves over it`, async (t) => {
     const { p, h } = await open(t);
     const errors = [];
