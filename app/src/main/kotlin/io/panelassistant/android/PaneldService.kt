@@ -319,6 +319,7 @@ class PaneldService internal constructor(
         onPackageChanged = { pkg ->
             vendorSoftware.observe(pkg)
             displayPower.refreshScreenOffRoute(pkg)
+            componentOperations.packageChanged(pkg)
             controls.vendorServiceStarter?.recheckPolicy()
         },
     )
