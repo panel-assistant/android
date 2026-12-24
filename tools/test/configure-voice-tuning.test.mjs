@@ -309,8 +309,19 @@ for (const engine of engines) {
   test(`${engine.name}: a setting can be tried after an earlier try was cancelled, and again once that try has ended`, async (t) => {
     const { p, h } = await open(t);
     const tryButton = p.locator('#voice-tuning-try');
-    const compare = async () => {
+    const offered = () => p.$$eval('#voice-tuning-wizard select, #voice-tuning-wizard button', (all) => all.filter((e) => e.checkVisibility()).map((e) => e.id));
+    // No step has begun until the panel answers the first request, so the wizard offers nothing but Cancel.
+    const startHeld = async (which) => {
+      h.replies.holdNext.push('level');
       await p.click('#voice-tuning-start');
+      await eventually(`the ${which} start is held`, async () => h.holding('level') || JSON.stringify(sent(h)));
+      assert.deepEqual(await offered(), ['voice-tuning-cancel'], `the ${which} start offers only Cancel`);
+      assert.equal(await text(p, 'voice-tuning-step'), '', `the ${which} start names no step`);
+      h.answer('level');
+      await eventually(`the ${which} quiet step`, async () => (await text(p, 'voice-tuning-step')) === 'Step 1 of 4: the room' || await text(p, 'voice-tuning-step'));
+      assert.deepEqual(await offered(), ['voice-tuning-cancel'], `the ${which} quiet step offers only Cancel`);
+    };
+    const compare = async () => {
       await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
       h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
       await eventually('heard three times', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
@@ -318,6 +329,7 @@ for (const engine of engines) {
       await eventually('the source step', async () => (await text(p, 'voice-tuning-step')) === 'Step 4 of 4: compare settings (optional)' || await text(p, 'voice-tuning-step'));
       await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
     };
+    await startHeld('first');
     await compare();
     h.held.write = 'voice_audio_source=mic';
     await tryButton.click();
@@ -326,6 +338,7 @@ for (const engine of engines) {
     h.held.release();
     await eventually('the wizard is cancelled', async () => (await text(p, 'voice-tuning-status')) === 'Cancelled. The settings are as they were.' || await text(p, 'voice-tuning-status'));
 
+    await startHeld('second');
     await compare();
     assert.equal(await tryButton.isDisabled(), false, 'the cancelled try left the button usable');
     // The try's last step: until its reply lands a second press would be ignored, so the button stays disabled.
