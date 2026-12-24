@@ -18,7 +18,7 @@ static int guard_supervised;
 static int guard_supervisor_owner;
 static pid_t guard_supervisor_pid = -1;
 static _Atomic int *guard_worker_retirement;
-static _Atomic int guard_empty_sync_local;
+static _Atomic int guard_empty_sync_local = 1;
 static _Atomic int *guard_empty_sync_shared;
 /* The socket worker owns one unsubmitted permit. The supervisor never inherits it. */
 static char replacement_ticket_nonce[65];
@@ -128,7 +128,7 @@ static _Atomic int *guard_empty_sync_slot(void) {
     return guard_empty_sync_shared ? guard_empty_sync_shared : &guard_empty_sync_local;
 }
 
-static int ensure_shared_empty_sync_slot(void) {
+int guard_empty_sync_ensure_shared(void) {
     if (guard_empty_sync_shared) return 0;
     void *slot = mmap(NULL, sizeof *guard_empty_sync_shared,
                       PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -136,6 +136,18 @@ static int ensure_shared_empty_sync_slot(void) {
     atomic_init((_Atomic int *)slot, atomic_load(&guard_empty_sync_local));
     guard_empty_sync_shared = slot;
     return 0;
+}
+
+int guard_empty_sync_is_pending(void) {
+    return atomic_load(guard_empty_sync_slot()) != 0;
+}
+
+void guard_empty_sync_mark_pending(void) {
+    atomic_store(guard_empty_sync_slot(), 1);
+}
+
+void guard_empty_sync_clear_durable(void) {
+    atomic_store(guard_empty_sync_slot(), 0);
 }
 
 int open_guard_dir(void) {
@@ -165,9 +177,20 @@ int open_guard_dir(void) {
     int ok = dir >= 0 && fstat(dir, &st) == 0 && S_ISDIR(st.st_mode) &&
         st.st_uid == geteuid() && (!created || fsync(parent) == 0);
     close(parent);
-    if (!ok || ((st.st_mode & 07777) != 0700 && (fchmod(dir, 0700) != 0 || fsync(dir) != 0)) ||
-        flock(dir, LOCK_EX) != 0) {
+    if (!ok) {
         if (dir >= 0) close(dir);
+        return -1;
+    }
+    if ((st.st_mode & 07777) != 0700) {
+        int was_pending = atomic_exchange(guard_empty_sync_slot(), 1);
+        if (fchmod(dir, 0700) != 0 || fsync(dir) != 0) {
+            close(dir);
+            return -1;
+        }
+        if (!was_pending) atomic_store(guard_empty_sync_slot(), 0);
+    }
+    if (flock(dir, LOCK_EX) != 0) {
+        close(dir);
         return -1;
     }
     return dir;
@@ -5418,8 +5441,13 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
         int cleaned = (previous_tmp == 0 || unlinkat(parent, GUARD_APP_HELPER_PREVIOUS_TMP, 0) == 0) &&
             (previous == 0 || unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) == 0) &&
             ((previous == 0 && previous_tmp == 0) || fsync(parent) == 0);
-        if (cleaned && (replacement.phase != GUARD_REPLACEMENT_BACKUP_DURABLE || !TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS)) &&
-            unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) result = 0;
+        if (cleaned && (replacement.phase != GUARD_REPLACEMENT_BACKUP_DURABLE || !TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS))) {
+            guard_empty_sync_mark_pending();
+            if (unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) {
+                guard_empty_sync_clear_durable();
+                result = 0;
+            }
+        }
     } else if (same_boot && (replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE ||
         replacement.phase == GUARD_REPLACEMENT_SWAPPED) && new_live && stage == 0 && exact_previous) {
         int durable = 1;
@@ -5433,8 +5461,12 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
             result = 1;
         }
     } else if (same_boot && replacement.phase == GUARD_REPLACEMENT_SWAPPED && new_live && stage == 0 &&
-        previous == 0 && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) {
-        result = 0;
+        previous == 0) {
+        guard_empty_sync_mark_pending();
+        if (unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) {
+            guard_empty_sync_clear_durable();
+            result = 0;
+        }
     }
 reconcile_done:
     if (parent >= 0) close(parent);
@@ -5445,7 +5477,7 @@ reconcile_done:
 
 int guard_maintenance_init(void) {
     pthread_mutex_lock(&guard_lock);
-    if (ensure_shared_empty_sync_slot() != 0) {
+    if (guard_empty_sync_ensure_shared() != 0) {
         pthread_mutex_unlock(&guard_lock);
         return -1;
     }
@@ -5798,11 +5830,11 @@ void guard_maintenance_set_worker_retirement(_Atomic int *retirement) {
 
 void guard_maintenance_set_supervisor_owner(void) {
     pthread_mutex_lock(&guard_lock);
-    (void)ensure_shared_empty_sync_slot();
+    int ready = guard_empty_sync_ensure_shared() == 0;
     pthread_mutex_unlock(&guard_lock);
     guard_supervised = 0;
-    guard_supervisor_owner = 1;
-    guard_supervisor_pid = getpid();
+    guard_supervisor_owner = ready;
+    guard_supervisor_pid = ready ? getpid() : -1;
 }
 
 int guard_maintenance_retire_uninstalled(void) {
@@ -5933,7 +5965,7 @@ void guard_test_reset(void) {
     test_pm_process_state = 0;
     test_app_autonomous_profile = 0;
     guard_initialized = 0;
-    atomic_store(guard_empty_sync_slot(), 0);
+    guard_empty_sync_mark_pending();
     guard_supervised = 0;
     guard_supervisor_owner = 0;
     guard_supervisor_pid = -1;
@@ -5968,7 +6000,7 @@ void guard_test_drop_runtime(void) {
     if (guard_owner_fd >= 0) close(guard_owner_fd);
     guard_owner_fd = -1;
     guard_initialized = 0;
-    atomic_store(guard_empty_sync_slot(), 0);
+    guard_empty_sync_mark_pending();
     pthread_mutex_unlock(&guard_lock);
 }
 #endif

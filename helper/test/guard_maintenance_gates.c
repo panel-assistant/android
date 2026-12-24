@@ -1015,6 +1015,127 @@ static void test_cross_process_empty_sync_durability(void) {
     CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
         "idle supervisor tick stays quiet after cancel recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
         idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 4. Restart with EIO after journal unlink cut: init refuses, and GUARDSTATUS must keep
+    // holding (syncing dir) until fsync succeeds, then subsequent GUARDSTATUS stays quiet.
+    reach_retiring_orphan_journal();
+    guard_test_set_fault(GUARD_TEST_FAULT_RETIRE_JOURNAL_UNLINKED);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    CHECK(access(CUSTODY "/journal.v1", F_OK) != 0,
+        "journal absent after unlink cut before restart EIO\n");
+    guard_test_drop_runtime();
+    guard_maintenance_set_supervised(0);
+    fail_custody_dir_fsync = 1;
+    reset_idle_io_probe(1);
+    int init_rc = guard_maintenance_init();
+    idle_io_probe_active = 0;
+    CHECK(init_rc != 0 && idle_fsync_calls == 1,
+        "startup init refuses when dir fsync fails (rc=%d fsync=%u)\n", init_rc, idle_fsync_calls);
+    reset_idle_io_probe(1);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    idle_io_probe_active = 0;
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0 && idle_fsync_calls == 1,
+        "GUARDSTATUS holds while startup fsync still fails (fsync=%u got '%s')\n",
+        idle_fsync_calls, reply);
+    fail_custody_dir_fsync = 0;
+    reset_idle_io_probe(1);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    idle_io_probe_active = 0;
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0 &&
+          idle_fsync_calls == 1,
+        "GUARDSTATUS syncs once and reports EMPTY when startup EIO lifts (fsync=%u got '%s')\n",
+        idle_fsync_calls, reply);
+    reset_idle_io_probe(1);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    idle_io_probe_active = 0;
+    CHECK(idle_fsync_calls == 0,
+        "post-startup-recovery GUARDSTATUS stays quiet (fsync=%u)\n", idle_fsync_calls);
+
+    // 5. Mode repair under EIO: fchmod mutates in-memory mode to 0700 then fsync(dir) fails;
+    // subsequent GUARDSTATUS (including in a forked worker) must still sync and hold until EIO clears.
+    setup();
+    guard_maintenance_set_supervisor_owner();
+    CHECK(chmod(CUSTODY, 0755) == 0, "set drifted mode before repair EIO check\n");
+    fail_custody_dir_fsync = 1;
+    reset_idle_io_probe(1);
+    int tick_rc = guard_maintenance_supervisor_tick();
+    idle_io_probe_active = 0;
+    CHECK(tick_rc == -1 && idle_fchmod_calls == 1 && idle_fsync_calls == 1,
+        "mode repair under EIO fails closed after fchmod (rc=%d fchmod=%u fsync=%u)\n",
+        tick_rc, idle_fchmod_calls, idle_fsync_calls);
+    reset_idle_io_probe(1);
+    dispatch_once("GUARDSTATUS", reply, sizeof reply);
+    idle_io_probe_active = 0;
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0 && idle_fsync_calls == 1,
+        "GUARDSTATUS holds while mode-repair fsync still fails (fsync=%u got '%s')\n",
+        idle_fsync_calls, reply);
+    run_forked_worker_status(1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "forked worker holds while mode-repair fsync still fails (got '%s')\n", reply);
+    fail_custody_dir_fsync = 0;
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "forked worker reports EMPTY once mode-repair EIO lifts (got '%s')\n", reply);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle tick after mode-repair EIO recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle tick stays quiet after mode-repair EIO recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
+
+    // 6. Replacement abort unlink under EIO: parent_abort unlinks replacement.v1 and fails
+    // fsync(dir); forked worker GUARDSTATUS must hold until fsync succeeds, then stay quiet.
+    setup();
+    static const char old_helper[] = "old-app-helper-binary";
+    static const char new_helper[] = "new-app-helper-binary";
+    char new_sha[65];
+    write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+    write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+    hash_bytes(new_helper, sizeof new_helper - 1, new_sha);
+    guard_maintenance_set_supervisor_owner();
+    int rpeer[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, rpeer) == 0, "create replacement abort socket\n");
+    pid_t rworker = fork();
+    CHECK(rworker >= 0, "fork worker for GUARDRETIRE APP fixture\n");
+    if (rworker == 0) {
+        close(rpeer[1]);
+        char rcmd[512];
+        snprintf(rcmd, sizeof rcmd, "GUARDRETIRE APP %s %s %s",
+            REPLACEMENT_NONCE, new_sha, REPLACEMENT_BUILD);
+        conn_ctx ctx = { .fd = rpeer[0], .subscribed = 0, .caller = test_caller };
+        dispatch(&ctx, rcmd);
+        _exit(99);
+    }
+    close(rpeer[0]);
+    read_line(rpeer[1], reply, sizeof reply);
+    close(rpeer[1]);
+    CHECK(waitpid(rworker, &status, 0) == rworker && WIFEXITED(status) &&
+          WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT &&
+          strcmp(reply, "OK GUARDRETIRE 1 REQUESTED\n") == 0,
+        "replacement abort fixture records REQUESTED journal (got '%s')\n", reply);
+    fail_custody_dir_fsync = 1;
+    CHECK(guard_maintenance_replacement_parent_abort(REPLACEMENT_NONCE) != 0 &&
+          access(CUSTODY "/replacement.v1", F_OK) != 0,
+        "parent_abort fails closed when fsync fails after unlinking replacement.v1\n");
+    fail_custody_dir_fsync = 0;
+    run_forked_worker_status(1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD retirement\n") == 0,
+        "forked worker holds after unsynced replacement parent_abort unlink (got '%s')\n", reply);
+    run_forked_worker_status(0, reply, sizeof reply);
+    CHECK(strcmp(reply,
+          "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n") == 0,
+        "forked worker reports EMPTY once replacement abort EIO lifts (got '%s')\n", reply);
+    reset_idle_io_probe(1);
+    CHECK(guard_maintenance_supervisor_tick() == GUARD_WORK_NONE,
+        "idle tick after replacement abort recovery returns GUARD_WORK_NONE\n");
+    idle_io_probe_active = 0;
+    CHECK(idle_fchmod_calls == 0 && idle_fsync_calls == 0 && idle_mkdirat_calls == 0,
+        "idle tick stays quiet after replacement abort recovery (fchmod=%u fsync=%u mkdirat=%u)\n",
+        idle_fchmod_calls, idle_fsync_calls, idle_mkdirat_calls);
 }
 
 int main(void) {
