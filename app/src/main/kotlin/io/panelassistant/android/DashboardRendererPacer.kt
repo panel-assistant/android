@@ -13,20 +13,24 @@ import io.panelassistant.android.control.BuiltinDashboard
  * WebView lives, it is the one place the process-wide WebView timers pause and resume; the activity's
  * teardown gives them their last thaw.
  *
- * [DashboardActivity] decides everything else from its [RendererPhase] and calls in here at each load,
- * reload, connection change and screen change; this reads the phase and the WebView from the [page] at
+ * [DashboardLoader] decides what each load leads to, and calls in here at each load, reload and connection
+ * change, as [DashboardActivity] does at each screen change; this reads the phase and the WebView from the [page] at
  * call time, never captured, and posts on the activity's own Handler, so the activity's teardown still
  * clears every timer. The rules here are the hardware-proven never-blank ones: the watchdog runs only
  * while the screen is awake, a load started dark runs live through [DARK_SETTLE_MS] before freezing, a due
  * memory reload waits for a screen-off and runs behind it, and nothing retries while a login is refused.
  */
-internal class DashboardRendererPacer(private val main: Handler, private val page: DashboardPage, private val host: Host) {
+internal class DashboardRendererPacer(
+    private val main: Handler,
+    private val page: DashboardPage,
+    /** The screen changed, whether or not a page exists. */
+    private val screenChanged: (Boolean) -> Unit,
+    /** Read at call time: the host is built from this. */
+    private val host: () -> Host,
+) {
     interface Host {
         /** A load is starting in the current WebView: the phase and what the page will carry. */
         fun loadStarting()
-
-        /** The screen changed, whether or not a WebView exists. */
-        fun screenChanged(awake: Boolean)
 
         /** A wake with a WebView up: someone is at the panel. */
         fun woke()
@@ -38,7 +42,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val pag
         fun blockHandshakeMissed()
 
         /** Announce a failed frontend's recovery before any replacement navigation. */
-        fun recoveryStarting() {}
+        fun recoveryStarting()
 
         /** A reload has already failed several times in a row: do more than reload. */
         fun escalate(step: HandshakeRecoveryStep)
@@ -141,13 +145,13 @@ internal class DashboardRendererPacer(private val main: Handler, private val pag
         if (!page.held) return
         val wasAwake = screenAwake
         screenAwake = awake
-        host.screenChanged(awake)
+        screenChanged(awake)
         val w = page.surface ?: return
         val phase = page.phase
         if (awake) {
             main.removeCallbacks(darkSettle)
             w.resumeTimers(); w.onResume()
-            host.woke() // a wake implies presence — don't instantly snap home
+            host().woke() // a wake implies presence — don't instantly snap home
             if (!wasAwake) {
                 frozenMediaCycle++ // a paused page paints nothing: the next sample starts afresh
                 // A repeat "awake" changes nothing: re-arming here would cut a pending backoff or the
@@ -294,7 +298,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val pag
     fun loadStarted(handshakeMs: Long = INITIAL_HANDSHAKE_MS, satisfiesReloadsUpTo: Long = BuiltinDashboard.NO_RELOADS_SATISFIED) {
         awaitingFrontendReconnect = false
         wakeMediaRecovery.invalidate()
-        host.loadStarting()
+        host().loadStarting()
         lastFullLoadAt = SystemClock.elapsedRealtime()
         BuiltinDashboard.recordLoadStart(lastFullLoadAt, satisfiesReloadsUpTo) // TTI origin (first call since process start = cold)
         if (screenAwake) {
@@ -318,7 +322,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val pag
      *  through the settle window with the watchdog off, so a dark panel never reload-loops. */
     fun reload(reason: String) {
         Log.i(TAG, "reload: $reason")
-        if (!host.reloadTarget()) return
+        if (!host().reloadTarget()) return
         loadStarted()
     }
 
@@ -391,20 +395,20 @@ internal class DashboardRendererPacer(private val main: Handler, private val pag
         }
         val step = retryPolicy.onWatchdogFired(screenAwake)
         if (step == HandshakeRecoveryStep.NONE) return
-        if (host.handshakeTimedOut()) {
-            host.blockHandshakeMissed()
+        if (host().handshakeTimedOut()) {
+            host().blockHandshakeMissed()
             return
         }
-        host.recoveryStarting()
+        host().recoveryStarting()
         if (step != HandshakeRecoveryStep.RELOAD) {
-            host.escalate(step)
+            host().escalate(step)
             return
         }
         Log.w(TAG, "frontend handshake watchdog fired (no connection-status:connected) — reloading")
         // The reconnect grace expired: this load now owns recovery, so a later connection callback must
         // not revive the pre-timeout wake ticket against the replacement target.
         wakeMediaRecovery.invalidate()
-        if (!host.reloadTarget()) return
+        if (!host().reloadTarget()) return
         BuiltinDashboard.recordRendererReload(SystemClock.elapsedRealtime()) // involuntary: handshake stalled
         loadStarted(retryPolicy.afterRetry())
     }

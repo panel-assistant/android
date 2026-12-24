@@ -53,7 +53,7 @@ internal class DashboardRendererRig(
     val reloadNotices = mutableListOf<String>()
     /** What the activity asked Home Assistant about its home dashboard, waiting for a test's answer. */
     val homeQuestions = java.util.concurrent.LinkedBlockingQueue<HomeQuestion>()
-    /** Why a screen was put in place of the dashboard for want of a home to open; the JVM has no text to paint one. */
+    /** Why a screen was put in place of the dashboard, by the home or the loader; the JVM has no text to paint one. */
     val blocked = mutableListOf<AdmissionOutcome>()
     /** The page a build puts up there and then, as on a panel whose filter Home Assistant does not manage. */
     var buildsAtOnce: DashboardSurface? = null
@@ -141,7 +141,7 @@ internal class DashboardRendererRig(
         page.owner = owner
         set("page", page)
         setPaged("generation", gate.open())
-        set("embodiment", RendererEmbodiment())
+        set("shownSettings", factory("createShownSettings"))
         set("bridge", bridge)
         set("activityConfig", config)
         set("entityGate", entityGate)
@@ -186,6 +186,12 @@ internal class DashboardRendererRig(
                 homeChoice.pageChosen()
                 homeChoice.aimedAt(path)
             }
+        })
+        set("loader", factory("createLoader"))
+        val loaderHost = DashboardLoader::class.java.getDeclaredField("host").apply { isAccessible = true }
+        val activityHost = loaderHost.get(loader) as DashboardLoader.Host
+        loaderHost.set(loader, object : DashboardLoader.Host by activityHost {
+            override fun block(title: Int, detail: Int, outcome: AdmissionOutcome) { blocked += outcome }
         })
         set("compatibilityAttempts", DashboardV2AttemptGate())
     }
@@ -237,7 +243,7 @@ internal class DashboardRendererRig(
         return suspendCoroutineUninterceptedOrReturn { continuation -> method.invoke(activity, *args, continuation) }
     }
 
-    /** Stand the reconnecting or latch cover over the page, as showReconnecting or the latch page leaves it. */
+    /** Stand the reconnecting or latch cover over the page, as a failed load or a refused login leaves it. */
     fun coverShown() {
         DashboardWebCover::class.java.getDeclaredField("cover").apply { isAccessible = true }
             .set(cover, allocate(StatusSurface::class.java))
@@ -343,11 +349,27 @@ internal class DashboardRendererRig(
         return scripts
     }
 
+    /** The page now loading reports that it has connected, over the bus session it was given. */
+    fun connected() {
+        val session = DashboardFrontendBridge::class.java.getDeclaredField("session").apply { isAccessible = true }.get(bridge)
+        loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, checkNotNull(session as ExternalBusController.Session?) { "no page is loading" })
+    }
+
     /** Put [bridge] in place of the activity's, wherever it is held. */
     fun use(bridge: DashboardFrontendBridge) {
         set("bridge", bridge)
         setHome("bridge", bridge)
         setCover("bridge", bridge)
+        DashboardLoader::class.java.getDeclaredField("bridge").apply { isAccessible = true }.set(loader, bridge)
+    }
+
+    /** How the page loads and recovers, built by the activity's own factory. */
+    val loader: DashboardLoader get() = get("loader") as DashboardLoader
+
+    /** Home Assistant refuses the login for good, as the token refresher reports it. */
+    fun refuseLogin() {
+        repeat(2) { loader.onAuthRejected(generation) }
+        check(page.authLatched) { "the login was not refused" }
     }
 
     /** The panel was last touched [minutes] ago; the JVM's clock reads 0. */

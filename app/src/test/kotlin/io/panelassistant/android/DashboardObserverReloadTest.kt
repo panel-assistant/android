@@ -585,7 +585,7 @@ class DashboardObserverReloadTest {
 
         fun reload() {
             view.calls.clear()
-            rig.call("reloadTarget")
+            rig.loader.reloadTarget()
         }
 
         override fun close() {

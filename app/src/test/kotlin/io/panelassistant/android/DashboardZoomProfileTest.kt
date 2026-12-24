@@ -73,7 +73,7 @@ class DashboardZoomProfileTest {
                 rig.phase = RendererPhase.CONNECTED   // the first page connected
                 if (row.signIn) rig.signInUrl = DashboardRendererRig.HA
                 rig.activity.withDensity(2f)
-                rig.call("applyZoom")   // the first page finishing
+                rig.engineEvents().pageFinished(page)   // which gives the page its scale
 
                 if (row.dashboardFirst) serviceStarts()
                 rig.call("applyZoom")   // a resume, ahead of the queued publication callback
@@ -116,7 +116,7 @@ class DashboardZoomProfileTest {
             ServiceProfileZoom.publish(null)
             Renderer().use { latched ->
                 latched.start(resolved = row.resolved)
-                latched.rig.call("latchAuthFailure", "test: login refused")
+                latched.rig.refuseLogin()
                 latched.rig.shownPage.onCommitVisible(row.committed)
                 latched.settled()
 
@@ -131,7 +131,7 @@ class DashboardZoomProfileTest {
         ServiceProfileZoom.publish(null)
         Renderer().use { latched ->
             latched.start()
-            latched.rig.call("latchAuthFailure", "test: login refused")
+            latched.rig.refuseLogin()
             latched.rig.shownPage.onCommitVisible(BLANK)
             latched.settled()
             Config(latched.rig.store.instance).attachServiceProfile(portal)

@@ -1,8 +1,12 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.config.RendererApply
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.BuiltinDashboard
+
 /**
- * The built-in dashboard renderer's phase: the one state [DashboardActivity] decides its handshake
- * watchdog, covers, reloads and consent from. It replaces three flags that were set and cleared
+ * The built-in dashboard renderer's phase: the one state the handshake watchdog, the covers,
+ * reloads and consent are decided from. It replaces three flags that were set and cleared
  * independently (frontend connected, reconnecting page shown, login refused), whose combinations were
  * where rebuilds went wrong: a reconnecting flag outliving its WebView, so the next page's network error
  * could not raise the cover, or a refused login still reported connected.
@@ -183,6 +187,50 @@ internal class RendererEmbodiment {
 
     /** The keys of [current] whose value is not on screen yet. */
     fun pending(current: Map<String, String>): Set<String> = current.filter { (key, value) -> shown[key] != value }.keys
+}
+
+/**
+ * What the settings pages are told of the dashboard on screen: the renderer settings it does not show yet,
+ * published as [io.panelassistant.android.control.BuiltinDashboard.pendingRendererSettings].
+ */
+internal class DashboardShownSettings(private val page: DashboardPage, private val readConfig: () -> Config) {
+    private val embodiment = RendererEmbodiment()
+    private val sdk get() = android.os.Build.VERSION.SDK_INT
+
+    private fun values(include: (RendererApply) -> Boolean): Map<String, String> =
+        SettingsRegistry.rendererDeferredKeys(sdk).filter { include(SettingsRegistry.rendererApply(it, sdk)) }
+            .associateWith { rendererShownValue(readConfig(), it) }
+
+    fun built() = embodiment.built(values { true })
+
+    fun loadStarted() = embodiment.loadStarted(values { it == RendererApply.RELOAD })
+
+    fun connected() {
+        embodiment.connected()
+        publish()
+    }
+
+    /** The home is known now: where the page goes home is the configured one. */
+    fun homeKnown(config: Config) {
+        embodiment.reconciled(mapOf("home_dashboard" to rendererShownValue(config, "home_dashboard")), connected = page.connected)
+        publish()
+    }
+
+    /** The page already embodies every setting that would rebuild it, except a home still being resolved behind it:
+     *  that one is on screen once its answer lands, not now. */
+    fun nothingToRebuild(homePending: Boolean) {
+        embodiment.reconciled(
+            values { it == RendererApply.REBUILD || it == RendererApply.READMIT }
+                .filterKeys { rendererReconcilesOnChange(it, sdk) && (!homePending || it != "home_dashboard") },
+            connected = page.connected,
+        )
+        publish()
+    }
+
+    fun publish() {
+        if (page.destroyed) return
+        BuiltinDashboard.setPendingRendererSettings(page.owner, embodiment.pending(values { true }))
+    }
 }
 
 /**

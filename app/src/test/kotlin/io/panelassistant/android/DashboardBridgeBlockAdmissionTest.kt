@@ -14,10 +14,11 @@ import org.junit.Test
  * A bridge-phase block (the secure listener cannot attach, or the frontend handshake was missed)
  * replaces the admission verdict with BLOCKED, so the compatibility pass that admitted the URL must stop
  * standing: a relaunch reuses a standing admission instead of re-admitting, and status then keeps naming
- * the block over a dashboard that rendered. `showDashboardBlocked` is the one route that withdraws it, so
- * every bridge-phase block must go through it.
+ * the block over a dashboard that rendered. The activity's `showDashboardBlocked` is the one route that
+ * withdraws it, so every bridge-phase block must go through it; `host.block` is that route from outside the
+ * activity.
  *
- * Source-text reason for the routing check: the sites are unreachable on the JVM: each passes
+ * Source-text reason for the routing check: the route is unreachable on the JVM: every way in passes it
  * `getString(...)`, which the mockable android.jar answers with null, and Kotlin's call-site non-null
  * check throws before the block route is entered, on the base and on the fix alike. The route itself
  * runs, so what the withdrawal changes is checked by behaviour.
@@ -26,11 +27,17 @@ class DashboardBridgeBlockAdmissionTest {
     @Test fun everyBridgePhaseBlockWithdrawsTheStandingAdmission() {
         // BRIDGE_UNAVAILABLE is an admission verdict: nothing stands to withdraw when it is drawn.
         val bridgePhase = setOf(AdmissionOutcome.BRIDGE_ATTACH_FAILED.name, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED.name)
-        val drawing = Regex("""\b(show\w*Block\w*)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bAdmissionOutcome\.(\w+)""")
+        val drawing = Regex("""\b(show\w*Block\w*|host\.block)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bAdmissionOutcome\.(\w+)""")
         val drawnBy = TestSources.productionCode().values
             .flatMap { code -> drawing.findAll(code).map { it.groupValues[2] to it.groupValues[1] }.toList() }
             .filter { (outcome, _) -> outcome in bridgePhase }.toSet()
-        assertEquals("the one route that draws each bridge-phase block", bridgePhase.map { it to "showDashboardBlocked" }.toSet(), drawnBy)
+        assertEquals(
+            "the routes that draw each bridge-phase block",
+            bridgePhase.map { it to "host.block" }.toSet() + (AdmissionOutcome.BRIDGE_ATTACH_FAILED.name to "showDashboardBlocked"),
+            drawnBy,
+        )
+        val hosts = Regex("""override fun block\([^)]*\)\s*([^(]*)\(""").findAll(TestSources.productionCode().values.joinToString("\n"))
+        assertEquals("where every host.block goes", setOf("= showDashboardBlocked"), hosts.map { it.groupValues[1] }.toSet())
     }
 
     /**
