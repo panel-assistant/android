@@ -84,9 +84,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "profiles.result.activation-rolled-back-incompatible" to "f693f5afa79729e2869e2eba6e2bc2ef5745b7602b47d89becba4dd10a7257cc",
     "profiles.result.activation-rolled-back-unresolved" to "8b837640804bd7c728bc2b49109329b4df4b4aba221a92fbfe05b9c5713925bf",
     "profiles.result.destructive-operation-in-progress" to "358ffb5e6d4003b76ec8953d1f30de939ef8a81ccea330528e7e20265b5fe53b",
-    "runtime.mdns.not_running" to "01a513fea56bed79f9fcc15d4eef742b1ca0205a07be76f2c652a9e8c5d2a7d9",
-    "runtime.power_safety.ack.endpoint_failed" to "8db0a9affb0f9ccc6412f17d2e0e8a38c47fd0f4ba8e7692b3031b628a68a4e2",
-    "runtime.power_safety.repair.endpoint_failed" to "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
     "settings.wake_on_wave.help" to "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
     "shell.new_version.installed" to "ba41dd76206c00c1648a9704b306fe5c3904d846b8bed0954010aa897f185f47",
 )

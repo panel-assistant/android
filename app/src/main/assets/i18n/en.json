@@ -20476,6 +20476,20 @@
       "softMaxChars": 64,
       "hardMaxChars": 116
     },
+    "install.apk.dynamic.refused": {
+      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its row on this page or its update in Home Assistant.",
+      "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
+      "surface": "install",
+      "context": "Install page, Install an APK card; the panel's English reason follows as separate evidence.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 176,
+      "hardMaxChars": 252
+    },
     "install.apk.dynamic.signer": {
       "text": "Signer SHA-256",
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
@@ -22322,6 +22336,30 @@
       "softMaxChars": 28,
       "hardMaxChars": 56
     },
+    "install.failure_reason.signature_mismatch": {
+      "text": "The copy of this app already on the panel has a different signature, so Android will not replace it. Nothing was changed. You can keep using the installed app.",
+      "sourceHash": "b23e01bd75f529e0263fc04809c31728e3f17cef721bfd78fd76d11aecd069d9",
+      "surface": "install",
+      "context": "Install page, result of installing an app or a managed component. A signature is the publisher's digital signature on the app.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 202,
+      "hardMaxChars": 290
+    },
+    "install.failure_reason.version_downgrade": {
+      "text": "A newer version of this app is already installed, and Android will not replace it with an older one. Nothing was changed. Keep the installed version, or choose a newer one.",
+      "sourceHash": "b1335964fab95c47ff8532de4db2eb574dff0773f9de3e710de43748d34fd1e9",
+      "surface": "install",
+      "context": "Install page, result of installing an app or a managed component. ",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 219,
+      "hardMaxChars": 314
+    },
     "install.import.apply_question": {
       "text": "Apply now?",
       "sourceHash": "3681133a75776a670ae87e94396cd9789687fd91aab68352223285603b6cdf3e",
@@ -22416,20 +22454,6 @@
       "softMaxChars": 150,
       "hardMaxChars": 215
     },
-    "install.presentation.apk_pending_lost": {
-      "text": "This APK was replaced or expired — choose or fetch it again.",
-      "sourceHash": "3af6c7bf18bf62cb45bc6d3b0edfb340dc24f09ab9a89263156556259e24dbb1",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "APK"
-      ],
-      "softMaxChars": 60,
-      "hardMaxChars": 108
-    },
     "install.presentation.backup_cancelled": {
       "text": "backup cancelled",
       "sourceHash": "c9efd4041c2aa5376169a7d76fee3e12c44045d6357dc8e83212c233e215651f",
@@ -22483,16 +22507,16 @@
       "hardMaxChars": 223
     },
     "install.presentation.backup_import_selection_stage_failed": {
-      "text": "Profile revisions were imported inertly, but selection could not be staged.",
-      "sourceHash": "f14487fd769331c313b786fc7750c13494039dc58f0f0fc7c5c8b0b6ba46b735",
+      "text": "The device profiles in this backup were saved, but this panel could not switch to the one the backup uses. It keeps using its current profile. Try the restore again.",
+      "sourceHash": "54f00b41573c306d2279c2b82c2392c9f44328625b56997e454eb6998f6b13ce",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 75,
-      "hardMaxChars": 135
+      "softMaxChars": 210,
+      "hardMaxChars": 301
     },
     "install.presentation.backup_no_space": {
       "text": "This panel does not have enough free space to build a backup. Free some space on the panel, then try again.",
@@ -22519,16 +22543,16 @@
       "hardMaxChars": 40
     },
     "install.presentation.backup_ready_state_unavailable": {
-      "text": "backup ready without panel state",
-      "sourceHash": "df783634b6ab429676f0459ad7279d1a349b3ba3c6b7857b34df5e2fcc443119",
+      "text": "This backup is incomplete, because the panel could not read part of its own saved data. Its settings are included. Try the backup again.",
+      "sourceHash": "efae19e7c9dcbb4c660684a9dede4ad98761f69cc505bd1ea5f718a28584e923",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator when the backup was created but the panel's stored state could not be read; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 35,
-      "hardMaxChars": 60
+      "softMaxChars": 173,
+      "hardMaxChars": 248
     },
     "install.presentation.backup_restore_rejected_before_mutation": {
       "text": "The device profiles in this backup were not restored, and the profiles on this panel were not changed. Try the restore again.",
@@ -22566,17 +22590,29 @@
       "softMaxChars": 49,
       "hardMaxChars": 89
     },
+    "install.presentation.backup_selection_profile_unusable": {
+      "text": "The device profile in this backup cannot be used on this panel, which keeps its current profile. To copy only the settings, use Export settings on the panel the backup came from, then Import settings… here.",
+      "sourceHash": "e09b329282100868980f678cc526650eeb3809432d3ef98c4583cd311036bc82",
+      "surface": "install",
+      "context": "Detail of the Profiles line in a restore result on the Install page. Export settings and Import settings… are button labels.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 262,
+      "hardMaxChars": 375
+    },
     "install.presentation.backup_selection_restore_failed": {
-      "text": "Profile selection could not be restored.",
-      "sourceHash": "da5f008eb582e2ffe71c82bd960c0b56ddae151f9cdc697f7a864798f4390c15",
+      "text": "This panel could not save the change to the device profile in this backup. It keeps using its current profile. Try the restore again.",
+      "sourceHash": "49f7a4f64fde0cbfa574cfd1108bceddfe8af2e394e0495772f6f08c9528b275",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 40,
-      "hardMaxChars": 72
+      "softMaxChars": 169,
+      "hardMaxChars": 243
     },
     "install.presentation.backup_staging_retained": {
       "text": "The backup was not downloaded, because the panel could not remove its temporary unencrypted copy. Any copy left behind is private to Panel Assistant, which tries to remove it again after its next restart. Try the backup again.",
@@ -22754,54 +22790,6 @@
       "softMaxChars": 23,
       "hardMaxChars": 40
     },
-    "install.presentation.guard_db_arm_not_started": {
-      "text": "Guard DB ARM did not start",
-      "sourceHash": "a291427c80abacc4b3f1eb8c4c4b1477597b45979461dc6d91e741dd9f45fe25",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 26,
-      "hardMaxChars": 47
-    },
-    "install.presentation.guard_db_candidate_discard_finished": {
-      "text": "Guard DB candidate discard finished",
-      "sourceHash": "a5135e9bfba5fb1aabde5e25cbf51d8ae93fab7998c95e6243ee6f2a6bdc10e1",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 35,
-      "hardMaxChars": 63
-    },
-    "install.presentation.guard_db_candidate_staging_finished": {
-      "text": "Guard DB candidate staging finished",
-      "sourceHash": "a45137aa2884b762272a1f6b3e176e53fbed31567ad34626b78549307e79ba69",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 35,
-      "hardMaxChars": 63
-    },
-    "install.presentation.guard_db_retirement_settled": {
-      "text": "Guard DB retirement settled",
-      "sourceHash": "09ab0bf09da7c61e6c34a98873d977a6cfe4489189b47bfde7d3988968f3d9d3",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 27,
-      "hardMaxChars": 49
-    },
     "install.presentation.install_awaiting_confirmation": {
       "text": "Tap Install on the panel to finish the {component} update.",
       "sourceHash": "2217ef7e93344f960eb05be24f7137657ed97a4076bf111baab7095f565ed360",
@@ -22817,8 +22805,8 @@
       "hardMaxChars": 110
     },
     "install.presentation.install_deferred_saving_state": {
-      "text": "The {component} install was deferred while panel state is being saved.",
-      "sourceHash": "f5e5e68129e50b951c9ec4f983c516610ef233d5f5db66615f14277dea5e225a",
+      "text": "Panel Assistant is still saving its own data, so the {component} was not installed. Nothing was changed. Wait a minute, then choose or fetch it again.",
+      "sourceHash": "045e266a5d77f6409520dd27f9c02bcb0d3c03fcfbe4511fb9d04637e71a4e4c",
       "surface": "install",
       "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
       "risk": "setup",
@@ -22827,12 +22815,12 @@
         "{component}"
       ],
       "frozen": [],
-      "softMaxChars": 70,
-      "hardMaxChars": 126
+      "softMaxChars": 191,
+      "hardMaxChars": 273
     },
     "install.presentation.install_download_failed": {
-      "text": "The panel could not download {component}.",
-      "sourceHash": "cb932d29dd04d858898bf01ab1cb53a43030b941b2a3ddc39cc0497b0c2cdc92",
+      "text": "The {component} download did not complete. Nothing was changed. Try again in a few minutes; if it still fails, check the panel's internet connection.",
+      "sourceHash": "b69a61b42930b58d366a397961c8500aafef17f69837cc4b50f7a421b02a468d",
       "surface": "install",
       "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
       "risk": "consequential",
@@ -22841,8 +22829,8 @@
         "{component}"
       ],
       "frozen": [],
-      "softMaxChars": 41,
-      "hardMaxChars": 74
+      "softMaxChars": 190,
+      "hardMaxChars": 272
     },
     "install.presentation.install_download_too_large": {
       "text": "The {component} download is larger than the panel accepts.",
@@ -22859,8 +22847,8 @@
       "hardMaxChars": 105
     },
     "install.presentation.install_durable_rejection": {
-      "text": "The {component} install was refused by a durable safety check.",
-      "sourceHash": "9db26fbbcef40ecc31fdf592e4bc29ffc05ab027fb642ce568ab02f9a7805b07",
+      "text": "{component} was not installed because the file did not pass the panel's safety checks. Nothing was changed. Choose another version, or try again later.",
+      "sourceHash": "ab4f1ea9ecf1a312fb7f561e4ef7401742d0964868f04f74695ce469c2036ee9",
       "surface": "install",
       "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
       "risk": "setup",
@@ -22869,8 +22857,8 @@
         "{component}"
       ],
       "frozen": [],
-      "softMaxChars": 62,
-      "hardMaxChars": 112
+      "softMaxChars": 192,
+      "hardMaxChars": 275
     },
     "install.presentation.install_guard_db_owned": {
       "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, use Send to the developer on the Dashboard tab.",
@@ -22885,6 +22873,18 @@
       "frozen": [],
       "softMaxChars": 282,
       "hardMaxChars": 405
+    },
+    "install.presentation.install_helper_unreachable": {
+      "text": "The panel's helper did not answer, so nothing was installed. Try again in a minute.",
+      "sourceHash": "70ddb2a307eae22091a29e916eee89a7924b46b56cc0c1db2406cf98d43c4771",
+      "surface": "install",
+      "context": "Install page, result of installing an app or a managed component. The helper is a small program that installs apps for Panel Assistant.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 106,
+      "hardMaxChars": 152
     },
     "install.presentation.install_insufficient_storage": {
       "text": "There is not enough free space on the panel to install {component}. Nothing was changed. Free some space, for example by removing an app you no longer need, then try again.",
@@ -22915,8 +22915,8 @@
       "hardMaxChars": 304
     },
     "install.presentation.install_retryable_failure": {
-      "text": "The {component} install failed and can be retried.",
-      "sourceHash": "5985a879d82b24f59582a258f4ecb2ee3d198b07e01972d4479098da336e1c49",
+      "text": "The panel could not confirm that {component} was installed. Reload this page, then try again if the new version is not there.",
+      "sourceHash": "9ba573b7f1447ffc76a92430cffdfab76a97356533032335b175b54979ade157",
       "surface": "install",
       "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
       "risk": "consequential",
@@ -22925,8 +22925,8 @@
         "{component}"
       ],
       "frozen": [],
-      "softMaxChars": 50,
-      "hardMaxChars": 90
+      "softMaxChars": 159,
+      "hardMaxChars": 228
     },
     "install.presentation.install_staging_failed": {
       "text": "The panel could not save the {component} download to its storage. Nothing was changed. Check Storage on the Dashboard tab, then try again.",
@@ -22958,22 +22958,6 @@
       ],
       "softMaxChars": 57,
       "hardMaxChars": 103
-    },
-    "install.presentation.managed_attempt_recorded": {
-      "text": "The {component} {version} attempt was already recorded for installed version {current}.",
-      "sourceHash": "a6f21db34260241e20331a4677549009928105b1e2306d7f59e5f90320afdf6d",
-      "surface": "install",
-      "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [
-        "{component}",
-        "{version}",
-        "{current}"
-      ],
-      "frozen": [],
-      "softMaxChars": 87,
-      "hardMaxChars": 157
     },
     "install.presentation.managed_downgrade_committed": {
       "text": "Downgraded {component} to {version}.",
@@ -23020,35 +23004,6 @@
       "frozen": [],
       "softMaxChars": 204,
       "hardMaxChars": 292
-    },
-    "install.presentation.managed_no_newer": {
-      "text": "No newer {component} release is available than {current}.",
-      "sourceHash": "9ab5109b5b1c32835f225bb075f701cf5552e1aae250501e1a3c6b4732bd501d",
-      "surface": "install",
-      "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [
-        "{component}",
-        "{current}"
-      ],
-      "frozen": [],
-      "softMaxChars": 57,
-      "hardMaxChars": 103
-    },
-    "install.presentation.managed_no_recommendation": {
-      "text": "No managed {component} release is configured.",
-      "sourceHash": "ec4d429ec067b2c8f7838d14801bfc40e69d9338b9ac4f1036418826a1400c38",
-      "surface": "install",
-      "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [
-        "{component}"
-      ],
-      "frozen": [],
-      "softMaxChars": 45,
-      "hardMaxChars": 81
     },
     "install.presentation.managed_pinned": {
       "text": "{component} {current} is retained: latest {latest} exceeds safety cap {cap}.",
@@ -23196,56 +23151,6 @@
       "softMaxChars": 21,
       "hardMaxChars": 40
     },
-    "install.presentation.profile_catalog_restore_unavailable": {
-      "text": "Profile catalogue restore is unavailable.",
-      "sourceHash": "281ccaff65a716c71a7375fd8aa2fb7e3f9cc1ff3b81f1e0c325987bc23a5d96",
-      "surface": "install",
-      "context": "Install operation result shown to the panel administrator.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 39,
-      "hardMaxChars": 71
-    },
-    "install.presentation.restore_app_state_invalid": {
-      "text": "invalid app_state payload",
-      "sourceHash": "ebe236ea5430ffd9de73f7ff34091f03da5ab8502f86ff15c5a8ef97b82d1b1f",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "app_state"
-      ],
-      "softMaxChars": 25,
-      "hardMaxChars": 45
-    },
-    "install.presentation.restore_archive_entries_invalid": {
-      "text": "backup archive contains missing or unexpected files",
-      "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 51,
-      "hardMaxChars": 92
-    },
-    "install.presentation.restore_archive_metadata_invalid": {
-      "text": "invalid backup archive metadata",
-      "sourceHash": "6ffe50cd9f252c5ebcd3e6fa40b1e28cffed6aa320fb0c86d2a9a71ea914abbd",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 31,
-      "hardMaxChars": 56
-    },
     "install.presentation.restore_companion_helper_required": {
       "text": "This backup includes the Home Assistant Companion login, and the panel's helper is not ready to restore it. Nothing was restored. Update Panel Assistant on this panel and try again, or choose a backup made without that login.",
       "sourceHash": "97c43c2d8f64b52ab07eee6af7765c204ab0accdda1bf41b24db4bc391237277",
@@ -23260,20 +23165,6 @@
       ],
       "softMaxChars": 286,
       "hardMaxChars": 410
-    },
-    "install.presentation.restore_companion_section_invalid": {
-      "text": "Invalid Home Assistant Companion restore section",
-      "sourceHash": "e87d282d31818ce18e8c874d5c30eec690cf5ca7ac3a5469dd7a42667a49eaf2",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
-      "softMaxChars": 33,
-      "hardMaxChars": 60
     },
     "install.presentation.restore_completed": {
       "text": "Restore completed",
@@ -23299,43 +23190,29 @@
       "softMaxChars": 55,
       "hardMaxChars": 100
     },
+    "install.presentation.restore_completed_with_skips": {
+      "text": "The backup was restored, except for some items this panel did not use. The lines below give the details. Check Configure for any setting you still need.",
+      "sourceHash": "e3897fa751733d7f10cd29476d0489683ba62e728ee1beb3af8e4121ae7604f5",
+      "surface": "install",
+      "context": "Result of a backup restore on the Install page. Configure is the name of a tab.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 194,
+      "hardMaxChars": 277
+    },
     "install.presentation.restore_config_invalid": {
-      "text": "invalid backup config",
-      "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
+      "text": "This panel cannot use some of the settings in this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+      "sourceHash": "af20345a7af0416822b0bc4dd729f7af31195ae7432539dd16b5c940a1b55e59",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 21,
-      "hardMaxChars": 40
-    },
-    "install.presentation.restore_config_missing": {
-      "text": "backup contains no config object",
-      "sourceHash": "962d91f91c159609946bea90a455438cb41c4f84438b0d3236d20b83fc83a74d",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 32,
-      "hardMaxChars": 58
-    },
-    "install.presentation.restore_entity_object_invalid": {
-      "text": "invalid entity_state object",
-      "sourceHash": "77e8c96b9b8843a8d9dbcbda9e8422437bef98c7b05d1ee8074d6ad9b61423d9",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "entity_state"
-      ],
-      "softMaxChars": 27,
-      "hardMaxChars": 49
+      "softMaxChars": 271,
+      "hardMaxChars": 388
     },
     "install.presentation.restore_entity_owner_missing": {
       "text": "This backup does not say which Home Assistant its dashboard entity choices belong to, so nothing was changed. Choose a newer backup, or download a new one from the panel it came from.",
@@ -23351,41 +23228,41 @@
       "softMaxChars": 233,
       "hardMaxChars": 334
     },
-    "install.presentation.restore_entity_state_invalid": {
-      "text": "invalid owner-scoped entity state",
-      "sourceHash": "d37884f1c791f1128fdbe31f512a5d10e331e465210528177c89a65440e23fa9",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 33,
-      "hardMaxChars": 60
-    },
     "install.presentation.restore_failed": {
-      "text": "Restore failed",
-      "sourceHash": "b8476ceedfdd95b004d8b76a5a5d72c71686fe7e232d1b595bc0dc6941fe093b",
+      "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, use Send to the developer on the Dashboard tab.",
+      "sourceHash": "6bf50e3f0fed552b368b234e12c83c37035a5eb5608b34d7b1f3a76a7e41b24e",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 20,
-      "hardMaxChars": 40
+      "softMaxChars": 216,
+      "hardMaxChars": 310
+    },
+    "install.presentation.restore_interrupted": {
+      "text": "An earlier restore did not finish on this panel. Some settings or panel state from the backup may be missing. Restore the same backup again.",
+      "sourceHash": "8f7fa6727e7616d91fcce1d2dcee127ee676d1b855c121c61c6a62899d9891b7",
+      "surface": "install",
+      "context": "Install page, after the app restarts and finds that an earlier backup restore never finished.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 178,
+      "hardMaxChars": 255
     },
     "install.presentation.restore_legacy_too_large": {
-      "text": "legacy backup is too large; create a new backup before restoring",
-      "sourceHash": "ebf134ca6c3afdbecf848bbce058c27770f8f3a4513ddd22f6f5d4652b52e72b",
+      "text": "This backup is in an older format and is too large for the panel to restore. Nothing was changed. Update Panel Assistant on the panel it came from, download a new backup there, then choose that one.",
+      "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 64,
-      "hardMaxChars": 116
+      "softMaxChars": 252,
+      "hardMaxChars": 361
     },
     "install.presentation.restore_not_panel_backup": {
       "text": "This file could not be read as a Panel Assistant backup. Nothing was changed. Choose the original .hpb or .zip file saved by Download backup.",
@@ -23401,41 +23278,53 @@
       "softMaxChars": 180,
       "hardMaxChars": 257
     },
+    "install.presentation.restore_not_started": {
+      "text": "The restore did not start because the panel could not write to its storage. Nothing was restored. Use Run health audit on this page to check the storage, then try again.",
+      "sourceHash": "027e6843b04d495b0e1146f9711dd610d891e37254407af1570d94a52e3b0767",
+      "surface": "install",
+      "context": "Result of a backup restore on the Install page. Run health audit is a button on the same page.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 215,
+      "hardMaxChars": 308
+    },
     "install.presentation.restore_partial": {
-      "text": "Restore partially completed",
-      "sourceHash": "010d07c111632fb5a6625202ca7f1606c3e0d4070fd5e8003893d1cac9bb6339",
+      "text": "The backup was not fully restored. The lines below show what happened to each part. Restore the same backup again to try the rest.",
+      "sourceHash": "aa3db5a95bcdc2b62a9e656561134225c5f691ba6f1464740972258d36227685",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 27,
-      "hardMaxChars": 49
+      "softMaxChars": 166,
+      "hardMaxChars": 237
     },
     "install.presentation.restore_passphrase_or_bundle_invalid": {
-      "text": "wrong passphrase or corrupt bundle",
-      "sourceHash": "f5e093d1a2d72e397d77e02e1264afc864939df6842fd0c26a616c3d02f71fe5",
+      "text": "The panel could not open this backup with that passphrase. Nothing was changed. Enter the passphrase again, then choose the backup again; if it still fails, the file may be damaged.",
+      "sourceHash": "a0ac0bf7815f0265f30ae5747be91cd7f61f2baa9a17a97d7966d82ade892867",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 34,
-      "hardMaxChars": 62
+      "softMaxChars": 230,
+      "hardMaxChars": 330
     },
     "install.presentation.restore_passphrase_required": {
-      "text": "this bundle is encrypted — enter its passphrase",
-      "sourceHash": "65e1c3cbcb8bae55b95b030ed102d523f4fc2a4ae008f701101eaf2790e3952a",
+      "text": "This backup is encrypted. Enter its passphrase, then choose the backup again.",
+      "sourceHash": "d47668b67862d426cc66e821c245ced2a73171f2e01b93f92b6572c9fbda98cd",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 47,
-      "hardMaxChars": 85
+      "softMaxChars": 98,
+      "hardMaxChars": 141
     },
     "install.presentation.restore_preview_complete": {
       "text": "Restore preview complete",
@@ -23449,65 +23338,17 @@
       "softMaxChars": 24,
       "hardMaxChars": 44
     },
-    "install.presentation.restore_profile_archive_invalid": {
-      "text": "invalid profile archive entry",
-      "sourceHash": "10cab69571e1de516046ca2faeb84bf84f3fb1e2f2340b3e6e7fe5b9d94a747f",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 29,
-      "hardMaxChars": 53
-    },
-    "install.presentation.restore_profile_catalog_invalid": {
-      "text": "invalid profile catalogue",
-      "sourceHash": "0ca72a657b69b22015cbf34e1b0fc409d5989f7a9cc4c729563d0d4aed7880ba",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 23,
-      "hardMaxChars": 42
-    },
     "install.presentation.restore_profile_catalog_not_restorable": {
-      "text": "profile catalogue is not restorable",
-      "sourceHash": "06cd72961b4ab2d80e91e651292dd9dcd8ce77b9831201d4d18cf09e2595b9d7",
+      "text": "This panel cannot use the device profiles in this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+      "sourceHash": "a706cc27c98511c24f4ab9b9509b2f07706ce3883d50028749691dba41c75258",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 33,
-      "hardMaxChars": 60
-    },
-    "install.presentation.restore_profile_restore_unavailable": {
-      "text": "profile catalogue restore is unavailable",
-      "sourceHash": "0f27fddeaa5f28c4b5edcdf0cd89ab5839b42eb8eeb1f5d6d354930eb6966da1",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 38,
-      "hardMaxChars": 69
-    },
-    "install.presentation.restore_profiles_object_invalid": {
-      "text": "invalid profiles object",
-      "sourceHash": "d78738aebcd5ea1dfc4defcd4d0993450538457477490c07f5b2bad23b8ffe5f",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 23,
-      "hardMaxChars": 42
+      "softMaxChars": 270,
+      "hardMaxChars": 386
     },
     "install.presentation.restore_request_rejected": {
       "text": "Restore request rejected",
@@ -23521,29 +23362,17 @@
       "softMaxChars": 24,
       "hardMaxChars": 44
     },
-    "install.presentation.restore_schema_missing": {
-      "text": "backup contains no valid schema",
-      "sourceHash": "8e0d25c2cf57c5e07a14e064064dffda3a3ea6259565727744cf1fb42fe78086",
+    "install.presentation.restore_settings_pending": {
+      "text": "The backup was restored, but some settings are still waiting to be applied. The lines below name them. The panel applies them by itself when it can.",
+      "sourceHash": "a429a009f45907c97ed6a766828b2ec93aba96a7f27652472fefbc21bac5f979",
       "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
+      "context": "Result of a backup restore on the Install page. The owner need not restore again.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 31,
-      "hardMaxChars": 56
-    },
-    "install.presentation.restore_state_object_invalid": {
-      "text": "invalid state object",
-      "sourceHash": "4d8d22f9fa4bd06a614b3f860d8b2bf582cefb5f80aafa2ede6e0344c45478a0",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 20,
-      "hardMaxChars": 40
+      "softMaxChars": 188,
+      "hardMaxChars": 270
     },
     "install.presentation.status_builtin_renderer_retries_stopped": {
       "text": "The built-in dashboard could not stay open — this panel has paused reopening it for up to 10 minutes. Press Reload on the Dashboard tab to try now. If it happens again, download the Diagnostics dump from the same tab and open an issue on GitHub.",
@@ -23571,6 +23400,18 @@
       "softMaxChars": 233,
       "hardMaxChars": 334
     },
+    "install.presentation.status_dashboard_app_missing": {
+      "text": "The chosen dashboard app is not installed — this panel has no dashboard to show. Install the app, or choose another Dashboard app in Configure → Dashboard.",
+      "sourceHash": "b16ee2df48af6bd23eb8e41cf336389124bfa5667aac04124ba1768129208053",
+      "surface": "install",
+      "context": "Install tab, Health audit row. The app selected in the Dashboard app setting is missing from the panel. Dashboard app and Configure → Dashboard are on-screen labels.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 197,
+      "hardMaxChars": 283
+    },
     "install.presentation.status_external_renderer_crash_loop": {
       "text": "The dashboard app does not stay open — Panel Assistant reopened it four times and now waits 30 minutes before trying again. Press Reload on the Dashboard tab to try now. If it closes again, update the app or choose another Dashboard app in Configure → Dashboard.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
@@ -23584,50 +23425,48 @@
       "hardMaxChars": 477
     },
     "install.presentation.status_no_renderer": {
-      "text": "ℹ Next: choose a dashboard renderer. Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package.",
-      "sourceHash": "44a5d66a4b690d54991c04796dc9988317c6cb239f200bd59f42f02c429d2073",
+      "text": "This panel has no dashboard to show yet — it does not have your Home Assistant address. Set it in Configure → Home Assistant connection.",
+      "sourceHash": "e05324418db9c45cdc16550015e1035b132ed1f109c153489d63ae26fff88b24",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant",
         "Home Assistant"
       ],
-      "softMaxChars": 176,
-      "hardMaxChars": 317
+      "softMaxChars": 173,
+      "hardMaxChars": 248
     },
     "install.presentation.status_power_at_risk": {
-      "text": "⛔ Panel power safety: at risk — the panel can suspend or enter Doze after screen-off, making HTTP and background work unreachable.",
-      "sourceHash": "a3f8aaaa456a60f075bd44a1ac2c962af937b55eb11d342f58f97d3b1142ea53",
+      "text": "This panel may go to sleep when its screen turns off — Home Assistant would then lose contact with it.",
+      "sourceHash": "edae887d55aad3c2cfa6e15fe24bba57c3b0d1ed0a30dac71185af4513064ac0",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "HTTP",
-        "Doze"
+        "Home Assistant"
       ],
-      "softMaxChars": 137,
-      "hardMaxChars": 247
+      "softMaxChars": 130,
+      "hardMaxChars": 186
     },
     "install.presentation.status_power_caution": {
-      "text": "⚠ Panel power safety: caution — panel reachability currently depends on only one observed power guard.",
-      "sourceHash": "273989e72a98d72372d95ba1d2feaf622938b7d790190778fe97601d39eb31f2",
+      "text": "Only one of two protections is keeping this panel reachable while its screen is off — it works now, but has no fallback.",
+      "sourceHash": "c5d4b543fbd2f94a152f05c9e58ed66ac050adf078704263243be18a7a025ada",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 102,
-      "hardMaxChars": 184
+      "softMaxChars": 153,
+      "hardMaxChars": 219
     },
     "install.presentation.status_power_unknown": {
-      "text": "⚠ Panel power safety: unknown — power safety could not be established because one or more Android power probes were unavailable or ambiguous.",
-      "sourceHash": "4860f8deecc3d0e600a76ea9939ee63a388c57f725018c5fdcef7e2a4d102a94",
+      "text": "Panel Assistant could not check whether this panel stays reachable while its screen is off — Android did not report all its power settings.",
+      "sourceHash": "3fc9460b70e267a6f620825fddf136ce26d2c2c950616857598ce712a625fc3d",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "setup",
@@ -23636,8 +23475,8 @@
       "frozen": [
         "Android"
       ],
-      "softMaxChars": 141,
-      "hardMaxChars": 254
+      "softMaxChars": 177,
+      "hardMaxChars": 253
     },
     "install.presentation.status_schema_rollback": {
       "text": "⚠ Newer database preserved after a version downgrade ({from_schema} → {to_schema}) — this build opened a fresh state store because its schema is older; some settings may have reset. The previous database is preserved on the panel for recovery. Check Configure or restore a backup.",
@@ -23655,43 +23494,88 @@
       "hardMaxChars": 504
     },
     "install.presentation.status_storage_critical": {
-      "text": "⛔ Storage pressure: critical — storage or database-file pressure is critical. Recover storage headroom or address WAL growth now, and avoid updates or settings changes until health recovers.",
-      "sourceHash": "295fe783455c31f34bc6b768f65d3186ddd758063b80d481ff37778dcf1b096d",
+      "text": "Storage is almost full — settings changes and updates may fail. Remove apps you no longer need from the panel, then press Run health audit on the Install tab. Panel Assistant already clears its own temporary files once a day.",
+      "sourceHash": "3ae4ccdb34a6235545356c574a9ebd251971e86b4c07f2069e3debb53ad8496d",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 190,
-      "hardMaxChars": 342
+      "softMaxChars": 286,
+      "hardMaxChars": 410
     },
-    "install.presentation.status_storage_database_failure": {
-      "text": "⛔ Database storage failure — a database {failure} failure occurred during {operation}; recovery is not yet verified. Preserve the database, resolve the storage fault, and wait for a clean health check before retrying.",
-      "sourceHash": "083234acb19d795bc53258a435bc2da8d7461c6cae434d8c50439f545a26eca8",
+    "install.presentation.status_storage_database_large": {
+      "text": "Panel Assistant's database has grown large — the panel still works, and it tidies the database by itself once a day. If this notice is still here in two days, download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+      "sourceHash": "41cf4c190a957fb31ed92254c9698cec07b32ece0f43d58f395606a9b8a6bef9",
       "surface": "install",
-      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
+      "context": "Dashboard banner and Install tab Health audit row. Text before the dash is the title in the banner. Diagnostics dump is a link on the Dashboard tab.",
       "risk": "consequential",
       "siblings": [],
-      "placeholders": [
-        "{failure}",
-        "{operation}"
-      ],
+      "placeholders": [],
       "frozen": [],
-      "softMaxChars": 217,
-      "hardMaxChars": 391
+      "softMaxChars": 305,
+      "hardMaxChars": 437
+    },
+    "install.presentation.status_storage_failure_access": {
+      "text": "The panel had trouble reading or writing its database — recent changes may be missing. Download a backup under Backup & restore on the Install tab. If this notice stays, download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+      "sourceHash": "9bc4f974483939aefa5d170867b78ca2ee230858dfbd44be7c5755edc9b49592",
+      "surface": "install",
+      "context": "Dashboard banner and Install tab Health audit row. Text before the dash is the title in the banner. Backup & restore is a card title and Diagnostics dump a link label.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 319,
+      "hardMaxChars": 457
+    },
+    "install.presentation.status_storage_failure_busy": {
+      "text": "The panel's database was too busy to finish a task — a recent change may be missing. The panel checks again by itself within a minute. If this notice stays, check your latest settings change and save it again.",
+      "sourceHash": "59a33ff30991ae83a711a61c2d66274cfab730ec8143b672d9e1b19668bd96b9",
+      "surface": "install",
+      "context": "Dashboard banner and Install tab Health audit row. Text before the dash is the title in the banner. Temporary contention inside the panel, not damage.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 266,
+      "hardMaxChars": 381
+    },
+    "install.presentation.status_storage_failure_corruption": {
+      "text": "The panel's database reports damage — some settings or history may be missing or wrong. Download a backup under Backup & restore on the Install tab. Then download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+      "sourceHash": "0455107e801474712b4ee9530f374ddaedddab9d2f08d0bfd3caf5f514ae2dd0",
+      "surface": "install",
+      "context": "Dashboard banner and Install tab Health audit row. Text before the dash is the title in the banner. Backup & restore is a card title and Diagnostics dump a link label.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 299,
+      "hardMaxChars": 428
+    },
+    "install.presentation.status_storage_failure_full": {
+      "text": "The panel ran out of storage while saving — recent changes may be missing. Remove apps you no longer need from the panel, then press Run health audit on the Install tab. After that, check your latest settings change.",
+      "sourceHash": "c8cccddf4bb0acb86b3e13baf0baa0a3fb732f88820deea95bd444cd0bc62ec0",
+      "surface": "install",
+      "context": "Dashboard banner and Install tab Health audit row. Text before the dash is the title in the banner. Run health audit is a button label.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 275,
+      "hardMaxChars": 394
     },
     "install.presentation.status_storage_warning": {
-      "text": "⚠ Storage pressure: warning — storage or database-file pressure is elevated. Review free space and WAL/database-file growth before the next update or settings change.",
-      "sourceHash": "39871e542befdb986c95c290b2a6ba66c318d7dcdf7ca65f15480d49200c5b69",
+      "text": "Storage is running low — the panel still works, but updates may not fit. Remove apps you no longer need from the panel. Panel Assistant already clears its own temporary files once a day.",
+      "sourceHash": "9864c24e85470b6a97c5735e2d0f8f5a0bccfc7c0b29a3033f976781a16327be",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 166,
-      "hardMaxChars": 299
+      "softMaxChars": 237,
+      "hardMaxChars": 339
     },
     "install.presentation.status_update_available": {
       "text": "⬆ {component} {latest} is available (installed {current}) — download: {release_url}",
@@ -24470,6 +24354,54 @@
       "softMaxChars": 104,
       "hardMaxChars": 208
     },
+    "install.restore.backup_unreadable": {
+      "text": "Panel Assistant could not read all of this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+      "sourceHash": "b54087deb4cf5810b25df81384f385855a9b040ea9d6c217710258ea55758ec4",
+      "surface": "install",
+      "context": "Install page, Backup & restore card, after the panel refused a backup file. A technical English reason follows.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 261,
+      "hardMaxChars": 374
+    },
+    "install.restore.profiles_incomplete": {
+      "text": "Restoring the device profiles stopped part way; the profile in use was not changed.",
+      "sourceHash": "20ef50f4ea5206682cdbce29737e65e16d9c9422368857b368a2ee68017173e4",
+      "surface": "install",
+      "context": "Detail at the end of the Profiles line in a restore result on the Install page.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 106,
+      "hardMaxChars": 152
+    },
+    "install.restore.result.component.state": {
+      "text": "Panel state",
+      "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",
+      "surface": "install",
+      "context": "Label before a colon in the restore result list. Panel state means data the panel keeps besides its settings.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 20,
+      "hardMaxChars": 40
+    },
+    "install.restore.result.component.wake_words": {
+      "text": "Wake words",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
+      "surface": "install",
+      "context": "Label before a colon in the restore result list.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 20,
+      "hardMaxChars": 40
+    },
     "install.restore.state_values.few": {
       "text": "Restore completed ({count} panel-state values restored)",
       "sourceHash": "882f5a25b20ebede1a5e18886df93e4d9568aa19ab67e4d21b8e5cc443aa6070",
@@ -24561,27 +24493,27 @@
       "hardMaxChars": 40
     },
     "install.restore_outcome.rollback_failed": {
-      "text": "rollback failed",
-      "sourceHash": "67a01f103707765d98805b52ae1f65d91466f93d89bf4b6b23045a724de4ef4e",
+      "text": "could not be put back",
+      "sourceHash": "7cbe91c7f96acce9eb3540c3041057ca719b37064c103888fc2745ad5ffa02b0",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 20,
+      "softMaxChars": 27,
       "hardMaxChars": 40
     },
     "install.restore_outcome.rolled_back": {
-      "text": "rolled back",
-      "sourceHash": "d17977b7ecfc6018ea268ad1988199c54e59239386430f2b90c258a2f90a260a",
+      "text": "put back as it was",
+      "sourceHash": "c7de98d26400036f1fb2741d8c267af3c2f2d5454a1777b2190c9b52fcc13831",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 20,
+      "softMaxChars": 23,
       "hardMaxChars": 40
     },
     "install.restore_outcome.skipped": {
@@ -31575,28 +31507,21 @@
       "softMaxChars": 80,
       "hardMaxChars": 150
     },
-    "runtime.ha_time.detail": {
-      "text": "Automatic correction could not resolve a clock or timezone mismatch. Clock difference: {minutes} min (panel minus Home Assistant). Panel timezone: {zone}; Home Assistant timezone: {ha_zone}. Check Android date and time settings. The existing NTP server and automatic time settings have been kept.",
-      "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
+    "runtime.ha_time.clock": {
+      "text": "This panel's clock is {minutes} min different from Home Assistant's, and the panel could not correct it automatically. On the panel, open Android Settings and check the date and time.",
+      "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
       "surface": "dashboard",
-      "context": "Configure System row for per-panel clock and timezone alignment. Runtime warnings describe a measured unresolved mismatch.",
+      "context": "Banner detail under the title \"Panel time differs from Home Assistant\", and Install tab Health audit row. ",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [
-        "{minutes}",
-        "{zone}",
-        "{ha_zone}"
+        "{minutes}"
       ],
       "frozen": [
-        "{minutes}",
-        "{zone}",
-        "{ha_zone}",
-        "Home Assistant",
-        "Android",
-        "NTP"
+        "Home Assistant"
       ],
-      "softMaxChars": 306,
-      "hardMaxChars": 592
+      "softMaxChars": 233,
+      "hardMaxChars": 334
     },
     "runtime.ha_time.title": {
       "text": "Panel time differs from Home Assistant",
@@ -31611,6 +31536,23 @@
       ],
       "softMaxChars": 80,
       "hardMaxChars": 120
+    },
+    "runtime.ha_time.zone": {
+      "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+      "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+      "surface": "dashboard",
+      "context": "Banner detail under the title \"Panel time differs from Home Assistant\", and Install tab Health audit row. {zone} and {ha_zone} are timezone names such as Europe/London.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [
+        "{zone}",
+        "{ha_zone}"
+      ],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 237,
+      "hardMaxChars": 339
     },
     "runtime.mdns.attempts.few": {
       "text": "{attempts} recovery attempts",
@@ -31679,19 +31621,18 @@
       "hardMaxChars": 51
     },
     "runtime.mdns.not_running": {
-      "text": "⚠ Panel discovery (mDNS) is not running — this panel will not appear in other panels' switcher menus or Home Assistant discovery. Reconnect the panel to the network or restart Panel Assistant.",
-      "sourceHash": "01a513fea56bed79f9fcc15d4eef742b1ca0205a07be76f2c652a9e8c5d2a7d9",
+      "text": "Panel discovery is off — Home Assistant may not find this panel. The dashboard is not affected. Run the health audit again in a minute. If this message is still there, restart the panel.",
+      "sourceHash": "e1413a9d729f34890288cc535892de8b034ad0e53c8374f9a66860755b68eb12",
       "surface": "install",
       "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant",
         "Home Assistant"
       ],
-      "softMaxChars": 186,
-      "hardMaxChars": 335
+      "softMaxChars": 237,
+      "hardMaxChars": 339
     },
     "runtime.mdns.recovering": {
       "text": "Panel discovery is restarting — it stopped working, so Home Assistant may not find this panel for now. The dashboard is not affected. The panel keeps trying; run the health audit again in 20 minutes to check. ({reason_code})",
@@ -31800,29 +31741,41 @@
       "softMaxChars": 237,
       "hardMaxChars": 339
     },
+    "runtime.power_safety.ack.changed": {
+      "text": "The panel's state has changed since this page was loaded, so the caution was not hidden. Reload this page to see the current state.",
+      "sourceHash": "c7496703b485950bb3806dedb52a6de8b1b6471d37162e9185196d6ac40129a0",
+      "surface": "install",
+      "context": "Power safety banner, after Hide this caution was refused because the panel now reports something else.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 167,
+      "hardMaxChars": 239
+    },
     "runtime.power_safety.ack.endpoint_failed": {
-      "text": "Could not save the acknowledgement; the caution remains visible.",
-      "sourceHash": "8db0a9affb0f9ccc6412f17d2e0e8a38c47fd0f4ba8e7692b3031b628a68a4e2",
+      "text": "This page got no answer, so the caution may or may not have been hidden. Reload this page. If the caution is still there, select Hide this caution again.",
+      "sourceHash": "df6c877aadb79537695b76fe779d6a8d76e591fdec8d4a3c5ea3250f9bee4382",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 64,
-      "hardMaxChars": 116
+      "softMaxChars": 195,
+      "hardMaxChars": 279
     },
     "runtime.power_safety.ack.not_hidden": {
-      "text": "The caution was not hidden.",
-      "sourceHash": "22efebad2c925ed794bc9f7c1e8a8b7153b125aa6d3e4386dfa0cbdf4b50d4d6",
+      "text": "The caution was not hidden. Reload this page and try again.",
+      "sourceHash": "b9a4bbdd798e8a7a04dcbebf92d8cebfbda7e128e1db5ae37046805b39181b16",
       "surface": "install",
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 27,
-      "hardMaxChars": 49
+      "softMaxChars": 75,
+      "hardMaxChars": 108
     },
     "runtime.power_safety.ack.saving": {
       "text": "Saving acknowledgement…",
@@ -31917,8 +31870,8 @@
       "hardMaxChars": 359
     },
     "runtime.power_safety.action.repair_direct": {
-      "text": "Use Repair power safety to enable and verify the app and Android power guards. The repair never reboots the panel.",
-      "sourceHash": "859f3c8f143b1312e483dad2877843a088142206381cb2164b6027605c0d7ff0",
+      "text": "Select Repair power safety to switch on the protections in Panel Assistant and in Android. The repair never reboots the panel.",
+      "sourceHash": "543419079d90e51cd4d6710a7c11a8eee60a688db69b2de05f594b0934cddf36",
       "surface": "install",
       "context": "Power-safety runtime action or control; preserve the operational limits and no-reboot guarantee.",
       "risk": "consequential",
@@ -31934,8 +31887,8 @@
       "frozen": [
         "Android"
       ],
-      "softMaxChars": 114,
-      "hardMaxChars": 206
+      "softMaxChars": 161,
+      "hardMaxChars": 230
     },
     "runtime.power_safety.action.repair_limited": {
       "text": "Select Repair power safety to switch on the protections Panel Assistant controls. It cannot change Android's own power settings on this panel. The repair never reboots the panel.",
@@ -32078,20 +32031,20 @@
       "hardMaxChars": 42
     },
     "runtime.power_safety.repair.endpoint_failed": {
-      "text": "Could not reach the repair endpoint; no repair was confirmed.",
-      "sourceHash": "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
+      "text": "This page got no answer, so the repair may or may not have finished. Reload this page. If the message is still there, select Repair power safety again.",
+      "sourceHash": "b2f161c3510e588de0a63e8e443056fcda9a68feb3b88d08ae12b0efeaf0d443",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator.",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 61,
-      "hardMaxChars": 110
+      "softMaxChars": 192,
+      "hardMaxChars": 275
     },
     "runtime.power_safety.repair.failed_no_reboot": {
-      "text": "Power safety repair failed; no reboot was attempted.",
-      "sourceHash": "4f9550b9a3f819c26ddf0f94f0c843cc6f752c35deec4dba4831c46ade784a16",
+      "text": "Power safety repair failed. Try again. If it fails again, use Send to the developer on the Dashboard tab.",
+      "sourceHash": "13013f4bb3362fa2dc15c223ce85b712ddff8d5dd6c8e5d8d0f4cf44b5bc04de",
       "surface": "install",
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
@@ -32101,12 +32054,12 @@
       ],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 52,
-      "hardMaxChars": 94
+      "softMaxChars": 134,
+      "hardMaxChars": 192
     },
     "runtime.power_safety.repair.partial": {
-      "text": "Power safety repair was partial. No reboot was attempted.",
-      "sourceHash": "bb01ca3de49cb0c0aaa0b86eda7c04f16fe98dddeceaefaea5934fe75b07d374",
+      "text": "Power safety repair was only partly successful. What worked stays switched on. Try again. If the result is the same, reload this page to see what is still missing.",
+      "sourceHash": "c32910fa4d7ef83fb222620151de381bd0e6207a0da407cb7b592cd4d99e1aea",
       "surface": "install",
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
@@ -32116,8 +32069,8 @@
       ],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 57,
-      "hardMaxChars": 103
+      "softMaxChars": 208,
+      "hardMaxChars": 297
     },
     "runtime.power_safety.repair.refreshing": {
       "text": "Refreshing…",

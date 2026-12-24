@@ -5728,6 +5728,11 @@
    "sourceHash": "94b29c22f81a4fb058f97e6a2ed88e332f6575e69035634cc878135c1b53ad6c",
    "state": "machine-cross-checked"
   },
+  "install.apk.dynamic.refused": {
+   "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its row on this page or its update in Home Assistant.",
+   "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
+   "state": "english-fallback"
+  },
   "install.apk.dynamic.signer": {
    "text": "SHA-256 podpisującego",
    "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
@@ -6133,11 +6138,6 @@
    "sourceHash": "f64d6122a6863eeb7e92750b10ec10aa95bbd839ce976fe59ee4ec41fec7aca7",
    "state": "machine-cross-checked"
   },
-  "install.presentation.apk_pending_lost": {
-   "text": "Ten plik APK został zastąpiony lub wygasł — wybierz go lub pobierz ponownie.",
-   "sourceHash": "3af6c7bf18bf62cb45bc6d3b0edfb340dc24f09ab9a89263156556259e24dbb1",
-   "state": "machine-cross-checked"
-  },
   "install.presentation.backup_cancelled": {
    "text": "kopia zapasowa anulowana",
    "sourceHash": "c9efd4041c2aa5376169a7d76fee3e12c44045d6357dc8e83212c233e215651f",
@@ -6159,9 +6159,9 @@
    "state": "english-fallback"
   },
   "install.presentation.backup_import_selection_stage_failed": {
-   "text": "Wersje profili zaimportowano bez aktywacji, ale nie udało się przygotować wyboru.",
-   "sourceHash": "f14487fd769331c313b786fc7750c13494039dc58f0f0fc7c5c8b0b6ba46b735",
-   "state": "machine-cross-checked"
+   "text": "The device profiles in this backup were saved, but this panel could not switch to the one the backup uses. It keeps using its current profile. Try the restore again.",
+   "sourceHash": "54f00b41573c306d2279c2b82c2392c9f44328625b56997e454eb6998f6b13ce",
+   "state": "english-fallback"
   },
   "install.presentation.backup_no_space": {
    "text": "This panel does not have enough free space to build a backup. Free some space on the panel, then try again.",
@@ -6188,10 +6188,15 @@
    "sourceHash": "d94b476fd2b42af19cab1b6767bcf3eac56b7ce69971d5728ba9e67d3ff86d6c",
    "state": "machine-cross-checked"
   },
+  "install.presentation.backup_selection_profile_unusable": {
+   "text": "The device profile in this backup cannot be used on this panel, which keeps its current profile. To copy only the settings, use Export settings on the panel the backup came from, then Import settings… here.",
+   "sourceHash": "e09b329282100868980f678cc526650eeb3809432d3ef98c4583cd311036bc82",
+   "state": "english-fallback"
+  },
   "install.presentation.backup_selection_restore_failed": {
-   "text": "Nie udało się przywrócić wyboru profilu.",
-   "sourceHash": "da5f008eb582e2ffe71c82bd960c0b56ddae151f9cdc697f7a864798f4390c15",
-   "state": "machine-cross-checked"
+   "text": "This panel could not save the change to the device profile in this backup. It keeps using its current profile. Try the restore again.",
+   "sourceHash": "49f7a4f64fde0cbfa574cfd1108bceddfe8af2e394e0495772f6f08c9528b275",
+   "state": "english-fallback"
   },
   "install.presentation.backup_staging_retained": {
    "text": "The backup was not downloaded, because the panel could not remove its temporary unencrypted copy. Any copy left behind is private to Panel Assistant, which tries to remove it again after its next restart. Try the backup again.",
@@ -6258,40 +6263,20 @@
    "sourceHash": "6766142073447a1effd8d5fbc92dd19e96bdb315d5b71097d2734f0a12a7ff29",
    "state": "english-fallback"
   },
-  "install.presentation.guard_db_arm_not_started": {
-   "text": "Guard DB ARM nie uruchomił się",
-   "sourceHash": "a291427c80abacc4b3f1eb8c4c4b1477597b45979461dc6d91e741dd9f45fe25",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.guard_db_candidate_discard_finished": {
-   "text": "Zakończono odrzucanie kandydata Guard DB",
-   "sourceHash": "a5135e9bfba5fb1aabde5e25cbf51d8ae93fab7998c95e6243ee6f2a6bdc10e1",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.guard_db_candidate_staging_finished": {
-   "text": "Zakończono przygotowanie kandydata Guard DB",
-   "sourceHash": "a45137aa2884b762272a1f6b3e176e53fbed31567ad34626b78549307e79ba69",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.guard_db_retirement_settled": {
-   "text": "Wycofanie Guard DB zakończone",
-   "sourceHash": "09ab0bf09da7c61e6c34a98873d977a6cfe4489189b47bfde7d3988968f3d9d3",
-   "state": "machine-cross-checked"
-  },
   "install.presentation.install_awaiting_confirmation": {
    "text": "Dotknij „Zainstaluj” na panelu, aby dokończyć aktualizację {component}.",
    "sourceHash": "2217ef7e93344f960eb05be24f7137657ed97a4076bf111baab7095f565ed360",
    "state": "machine-cross-checked"
   },
   "install.presentation.install_deferred_saving_state": {
-   "text": "Instalacja {component} została odroczona na czas zapisywania stanu panelu.",
-   "sourceHash": "f5e5e68129e50b951c9ec4f983c516610ef233d5f5db66615f14277dea5e225a",
-   "state": "machine-cross-checked"
+   "text": "Panel Assistant is still saving its own data, so the {component} was not installed. Nothing was changed. Wait a minute, then choose or fetch it again.",
+   "sourceHash": "045e266a5d77f6409520dd27f9c02bcb0d3c03fcfbe4511fb9d04637e71a4e4c",
+   "state": "english-fallback"
   },
   "install.presentation.install_download_failed": {
-   "text": "Panel nie mógł pobrać {component}.",
-   "sourceHash": "cb932d29dd04d858898bf01ab1cb53a43030b941b2a3ddc39cc0497b0c2cdc92",
-   "state": "machine-cross-checked"
+   "text": "The {component} download did not complete. Nothing was changed. Try again in a few minutes; if it still fails, check the panel's internet connection.",
+   "sourceHash": "b69a61b42930b58d366a397961c8500aafef17f69837cc4b50f7a421b02a468d",
+   "state": "english-fallback"
   },
   "install.presentation.install_download_too_large": {
    "text": "Plik {component} do pobrania jest większy, niż akceptuje panel.",
@@ -6299,13 +6284,18 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.install_durable_rejection": {
-   "text": "Instalacja {component} została odrzucona przez trwałą kontrolę bezpieczeństwa.",
-   "sourceHash": "9db26fbbcef40ecc31fdf592e4bc29ffc05ab027fb642ce568ab02f9a7805b07",
-   "state": "machine-cross-checked"
+   "text": "{component} was not installed because the file did not pass the panel's safety checks. Nothing was changed. Choose another version, or try again later.",
+   "sourceHash": "ab4f1ea9ecf1a312fb7f561e4ef7401742d0964868f04f74695ce469c2036ee9",
+   "state": "english-fallback"
   },
   "install.presentation.install_guard_db_owned": {
    "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, use Send to the developer on the Dashboard tab.",
    "sourceHash": "88b0f6319a1e10b7229ba979fc52c24872bf9000ea4907b1b3fd37870cb906c7",
+   "state": "english-fallback"
+  },
+  "install.presentation.install_helper_unreachable": {
+   "text": "The panel's helper did not answer, so nothing was installed. Try again in a minute.",
+   "sourceHash": "70ddb2a307eae22091a29e916eee89a7924b46b56cc0c1db2406cf98d43c4771",
    "state": "english-fallback"
   },
   "install.presentation.install_insufficient_storage": {
@@ -6319,9 +6309,9 @@
    "state": "english-fallback"
   },
   "install.presentation.install_retryable_failure": {
-   "text": "Instalacja {component} nie powiodła się; można spróbować ponownie.",
-   "sourceHash": "5985a879d82b24f59582a258f4ecb2ee3d198b07e01972d4479098da336e1c49",
-   "state": "machine-cross-checked"
+   "text": "The panel could not confirm that {component} was installed. Reload this page, then try again if the new version is not there.",
+   "sourceHash": "9ba573b7f1447ffc76a92430cffdfab76a97356533032335b175b54979ade157",
+   "state": "english-fallback"
   },
   "install.presentation.install_staging_failed": {
    "text": "The panel could not save the {component} download to its storage. Nothing was changed. Check Storage on the Dashboard tab, then try again.",
@@ -6331,11 +6321,6 @@
   "install.presentation.managed_apk_missing": {
    "text": "Wydanie {component} {version} nie zawiera pliku APK do zainstalowania.",
    "sourceHash": "cd41f0caa468f58d054916f98e2f3e83a51a6ba6d60cb2bbe7380617a61a561f",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.managed_attempt_recorded": {
-   "text": "Próba {component} {version} została już zarejestrowana dla zainstalowanej wersji {current}.",
-   "sourceHash": "a6f21db34260241e20331a4677549009928105b1e2306d7f59e5f90320afdf6d",
    "state": "machine-cross-checked"
   },
   "install.presentation.managed_downgrade_committed": {
@@ -6352,16 +6337,6 @@
    "text": "{component} {current} is newer than {cap}, the newest version known to work on this panel. Nothing was changed. If your dashboard works, there is nothing to do.",
    "sourceHash": "1da5e93677233480cf0e7debbaa750b215ff7f01a658bd7bf97aad879254ffec",
    "state": "english-fallback"
-  },
-  "install.presentation.managed_no_newer": {
-   "text": "Brak nowszego wydania {component} niż {current}.",
-   "sourceHash": "9ab5109b5b1c32835f225bb075f701cf5552e1aae250501e1a3c6b4732bd501d",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.managed_no_recommendation": {
-   "text": "Nie skonfigurowano zarządzanego wydania {component}.",
-   "sourceHash": "ec4d429ec067b2c8f7838d14801bfc40e69d9338b9ac4f1036418826a1400c38",
-   "state": "machine-cross-checked"
   },
   "install.presentation.managed_pinned": {
    "text": "{component} {current} zostaje zachowane: najnowsze {latest} przekracza limit bezpieczeństwa {cap}.",
@@ -6413,35 +6388,10 @@
    "sourceHash": "764b9132371477aefbe7b9f4dce1c5b9cb9116c1dae3d541623b4ea9069636a8",
    "state": "machine-cross-checked"
   },
-  "install.presentation.profile_catalog_restore_unavailable": {
-   "text": "Przywracanie katalogu profili jest niedostępne.",
-   "sourceHash": "281ccaff65a716c71a7375fd8aa2fb7e3f9cc1ff3b81f1e0c325987bc23a5d96",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_app_state_invalid": {
-   "text": "nieprawidłowa treść app_state",
-   "sourceHash": "ebe236ea5430ffd9de73f7ff34091f03da5ab8502f86ff15c5a8ef97b82d1b1f",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_archive_entries_invalid": {
-   "text": "w archiwum kopii zapasowej brakuje plików albo znajdują się w nim nieoczekiwane pliki",
-   "sourceHash": "05160b8fa6ac6f7af161dc55f176491aae6c19ec889c921e906f10882782e671",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_archive_metadata_invalid": {
-   "text": "nieprawidłowe metadane archiwum kopii zapasowej",
-   "sourceHash": "6ffe50cd9f252c5ebcd3e6fa40b1e28cffed6aa320fb0c86d2a9a71ea914abbd",
-   "state": "machine-cross-checked"
-  },
   "install.presentation.restore_companion_helper_required": {
    "text": "This backup includes the Home Assistant Companion login, and the panel's helper is not ready to restore it. Nothing was restored. Update Panel Assistant on this panel and try again, or choose a backup made without that login.",
    "sourceHash": "97c43c2d8f64b52ab07eee6af7765c204ab0accdda1bf41b24db4bc391237277",
    "state": "english-fallback"
-  },
-  "install.presentation.restore_companion_section_invalid": {
-   "text": "Nieprawidłowa sekcja przywracania Home Assistant Companion",
-   "sourceHash": "e87d282d31818ce18e8c874d5c30eec690cf5ca7ac3a5469dd7a42667a49eaf2",
-   "state": "machine-cross-checked"
   },
   "install.presentation.restore_completed": {
    "text": "Przywracanie zakończone",
@@ -6449,104 +6399,74 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.restore_config_invalid": {
-   "text": "błędna konfiguracja kopii zapasowej",
-   "sourceHash": "dcd891bdf459f53bf7457d82777ce818c15000e0a4b0e3cce1be201fc5e0484c",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_config_missing": {
-   "text": "kopia zapasowa nie zawiera obiektu konfiguracyjnego",
-   "sourceHash": "962d91f91c159609946bea90a455438cb41c4f84438b0d3236d20b83fc83a74d",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_entity_object_invalid": {
-   "text": "nieprawidłowy obiekt entity_state",
-   "sourceHash": "77e8c96b9b8843a8d9dbcbda9e8422437bef98c7b05d1ee8074d6ad9b61423d9",
-   "state": "machine-cross-checked"
+   "text": "This panel cannot use some of the settings in this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+   "sourceHash": "af20345a7af0416822b0bc4dd729f7af31195ae7432539dd16b5c940a1b55e59",
+   "state": "english-fallback"
   },
   "install.presentation.restore_entity_owner_missing": {
    "text": "This backup does not say which Home Assistant its dashboard entity choices belong to, so nothing was changed. Choose a newer backup, or download a new one from the panel it came from.",
    "sourceHash": "ba725800673202651f241297022c59611d7d3a78982aff70b409d6effca672ec",
    "state": "english-fallback"
   },
-  "install.presentation.restore_entity_state_invalid": {
-   "text": "nieprawidłowy stan encji w zakresie właściciela",
-   "sourceHash": "d37884f1c791f1128fdbe31f512a5d10e331e465210528177c89a65440e23fa9",
-   "state": "machine-cross-checked"
-  },
   "install.presentation.restore_failed": {
-   "text": "Przywracanie nie powiodło się",
-   "sourceHash": "b8476ceedfdd95b004d8b76a5a5d72c71686fe7e232d1b595bc0dc6941fe093b",
-   "state": "machine-cross-checked"
+   "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, use Send to the developer on the Dashboard tab.",
+   "sourceHash": "6bf50e3f0fed552b368b234e12c83c37035a5eb5608b34d7b1f3a76a7e41b24e",
+   "state": "english-fallback"
+  },
+  "install.presentation.restore_interrupted": {
+   "text": "An earlier restore did not finish on this panel. Some settings or panel state from the backup may be missing. Restore the same backup again.",
+   "sourceHash": "8f7fa6727e7616d91fcce1d2dcee127ee676d1b855c121c61c6a62899d9891b7",
+   "state": "english-fallback"
   },
   "install.presentation.restore_legacy_too_large": {
-   "text": "kopia zapasowa w starym formacie jest za duża; przed przywróceniem utwórz nową kopię zapasową",
-   "sourceHash": "ebf134ca6c3afdbecf848bbce058c27770f8f3a4513ddd22f6f5d4652b52e72b",
-   "state": "machine-cross-checked"
+   "text": "This backup is in an older format and is too large for the panel to restore. Nothing was changed. Update Panel Assistant on the panel it came from, download a new backup there, then choose that one.",
+   "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
+   "state": "english-fallback"
   },
   "install.presentation.restore_not_panel_backup": {
    "text": "This file could not be read as a Panel Assistant backup. Nothing was changed. Choose the original .hpb or .zip file saved by Download backup.",
    "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
    "state": "english-fallback"
   },
+  "install.presentation.restore_not_started": {
+   "text": "The restore did not start because the panel could not write to its storage. Nothing was restored. Use Run health audit on this page to check the storage, then try again.",
+   "sourceHash": "027e6843b04d495b0e1146f9711dd610d891e37254407af1570d94a52e3b0767",
+   "state": "english-fallback"
+  },
   "install.presentation.restore_partial": {
-   "text": "Przywracanie zakończone częściowo",
-   "sourceHash": "010d07c111632fb5a6625202ca7f1606c3e0d4070fd5e8003893d1cac9bb6339",
-   "state": "machine-cross-checked"
+   "text": "The backup was not fully restored. The lines below show what happened to each part. Restore the same backup again to try the rest.",
+   "sourceHash": "aa3db5a95bcdc2b62a9e656561134225c5f691ba6f1464740972258d36227685",
+   "state": "english-fallback"
   },
   "install.presentation.restore_passphrase_or_bundle_invalid": {
-   "text": "błędne hasło lub uszkodzony pakiet",
-   "sourceHash": "f5e093d1a2d72e397d77e02e1264afc864939df6842fd0c26a616c3d02f71fe5",
-   "state": "machine-cross-checked"
+   "text": "The panel could not open this backup with that passphrase. Nothing was changed. Enter the passphrase again, then choose the backup again; if it still fails, the file may be damaged.",
+   "sourceHash": "a0ac0bf7815f0265f30ae5747be91cd7f61f2baa9a17a97d7966d82ade892867",
+   "state": "english-fallback"
   },
   "install.presentation.restore_passphrase_required": {
-   "text": "ten pakiet jest zaszyfrowany — wpisz hasło",
-   "sourceHash": "65e1c3cbcb8bae55b95b030ed102d523f4fc2a4ae008f701101eaf2790e3952a",
-   "state": "machine-cross-checked"
+   "text": "This backup is encrypted. Enter its passphrase, then choose the backup again.",
+   "sourceHash": "d47668b67862d426cc66e821c245ced2a73171f2e01b93f92b6572c9fbda98cd",
+   "state": "english-fallback"
   },
   "install.presentation.restore_preview_complete": {
    "text": "Podgląd przywracania zakończony",
    "sourceHash": "2ad8296900534435c3f354df4c2e22e90d06c3488000a061c13dd92995b53d6c",
    "state": "machine-cross-checked"
   },
-  "install.presentation.restore_profile_archive_invalid": {
-   "text": "nieprawidłowy wpis w archiwum profilu",
-   "sourceHash": "10cab69571e1de516046ca2faeb84bf84f3fb1e2f2340b3e6e7fe5b9d94a747f",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_profile_catalog_invalid": {
-   "text": "nieprawidłowy katalog profili",
-   "sourceHash": "0ca72a657b69b22015cbf34e1b0fc409d5989f7a9cc4c729563d0d4aed7880ba",
-   "state": "machine-cross-checked"
-  },
   "install.presentation.restore_profile_catalog_not_restorable": {
-   "text": "katalogu profili nie da się przywrócić",
-   "sourceHash": "06cd72961b4ab2d80e91e651292dd9dcd8ce77b9831201d4d18cf09e2595b9d7",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_profile_restore_unavailable": {
-   "text": "przywracanie katalogu profili jest niedostępne",
-   "sourceHash": "0f27fddeaa5f28c4b5edcdf0cd89ab5839b42eb8eeb1f5d6d354930eb6966da1",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_profiles_object_invalid": {
-   "text": "nieprawidłowy obiekt profili",
-   "sourceHash": "d78738aebcd5ea1dfc4defcd4d0993450538457477490c07f5b2bad23b8ffe5f",
-   "state": "machine-cross-checked"
+   "text": "This panel cannot use the device profiles in this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+   "sourceHash": "a706cc27c98511c24f4ab9b9509b2f07706ce3883d50028749691dba41c75258",
+   "state": "english-fallback"
   },
   "install.presentation.restore_request_rejected": {
    "text": "Odrzucono żądanie przywrócenia",
    "sourceHash": "64ddbd6fc50543ab1864168d8cc4d9b31651a7398a21b69e5bb35c4edf0ae07f",
    "state": "machine-cross-checked"
   },
-  "install.presentation.restore_schema_missing": {
-   "text": "kopia zapasowa nie zawiera prawidłowego schematu",
-   "sourceHash": "8e0d25c2cf57c5e07a14e064064dffda3a3ea6259565727744cf1fb42fe78086",
-   "state": "machine-cross-checked"
-  },
-  "install.presentation.restore_state_object_invalid": {
-   "text": "nieprawidłowy obiekt stanu",
-   "sourceHash": "4d8d22f9fa4bd06a614b3f860d8b2bf582cefb5f80aafa2ede6e0344c45478a0",
-   "state": "machine-cross-checked"
+  "install.presentation.restore_settings_pending": {
+   "text": "The backup was restored, but some settings are still waiting to be applied. The lines below name them. The panel applies them by itself when it can.",
+   "sourceHash": "a429a009f45907c97ed6a766828b2ec93aba96a7f27652472fefbc21bac5f979",
+   "state": "english-fallback"
   },
   "install.presentation.status_builtin_renderer_retries_stopped": {
    "text": "The built-in dashboard could not stay open — this panel has paused reopening it for up to 10 minutes. Press Reload on the Dashboard tab to try now. If it happens again, download the Diagnostics dump from the same tab and open an issue on GitHub.",
@@ -6558,30 +6478,35 @@
    "sourceHash": "4c7197fede4b1d597065e5d36fc5bd392528723757fff104d7aceee8753a8ebe",
    "state": "english-fallback"
   },
+  "install.presentation.status_dashboard_app_missing": {
+   "text": "The chosen dashboard app is not installed — this panel has no dashboard to show. Install the app, or choose another Dashboard app in Configure → Dashboard.",
+   "sourceHash": "b16ee2df48af6bd23eb8e41cf336389124bfa5667aac04124ba1768129208053",
+   "state": "english-fallback"
+  },
   "install.presentation.status_external_renderer_crash_loop": {
    "text": "The dashboard app does not stay open — Panel Assistant reopened it four times and now waits 30 minutes before trying again. Press Reload on the Dashboard tab to try now. If it closes again, update the app or choose another Dashboard app in Configure → Dashboard.",
    "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
    "state": "english-fallback"
   },
   "install.presentation.status_no_renderer": {
-   "text": "ℹ Dalej: wybierz renderer pulpitu. Wybierz wbudowany renderer Panel Assistant, zainstaluj aplikację Home Assistant Companion lub skonfiguruj inny pakiet pulpitu.",
-   "sourceHash": "44a5d66a4b690d54991c04796dc9988317c6cb239f200bd59f42f02c429d2073",
-   "state": "machine-cross-checked"
+   "text": "This panel has no dashboard to show yet — it does not have your Home Assistant address. Set it in Configure → Home Assistant connection.",
+   "sourceHash": "e05324418db9c45cdc16550015e1035b132ed1f109c153489d63ae26fff88b24",
+   "state": "english-fallback"
   },
   "install.presentation.status_power_at_risk": {
-   "text": "⛔ Bezpieczeństwo zasilania panelu: zagrożone — panel może zawiesić działanie lub przejść w tryb Doze po wyłączeniu ekranu, przez co HTTP i zadania w tle stają się nieosiągalne.",
-   "sourceHash": "a3f8aaaa456a60f075bd44a1ac2c962af937b55eb11d342f58f97d3b1142ea53",
-   "state": "machine-cross-checked"
+   "text": "This panel may go to sleep when its screen turns off — Home Assistant would then lose contact with it.",
+   "sourceHash": "edae887d55aad3c2cfa6e15fe24bba57c3b0d1ed0a30dac71185af4513064ac0",
+   "state": "english-fallback"
   },
   "install.presentation.status_power_caution": {
-   "text": "⚠ Bezpieczeństwo zasilania panelu: uwaga — dostępność panelu zależy obecnie tylko od jednego wykrytego zabezpieczenia zasilania.",
-   "sourceHash": "273989e72a98d72372d95ba1d2feaf622938b7d790190778fe97601d39eb31f2",
-   "state": "machine-cross-checked"
+   "text": "Only one of two protections is keeping this panel reachable while its screen is off — it works now, but has no fallback.",
+   "sourceHash": "c5d4b543fbd2f94a152f05c9e58ed66ac050adf078704263243be18a7a025ada",
+   "state": "english-fallback"
   },
   "install.presentation.status_power_unknown": {
-   "text": "⚠ Bezpieczeństwo zasilania panelu: nieznane — nie udało się ustalić bezpieczeństwa zasilania, ponieważ co najmniej jeden test zasilania systemu Android był niedostępny lub niejednoznaczny.",
-   "sourceHash": "4860f8deecc3d0e600a76ea9939ee63a388c57f725018c5fdcef7e2a4d102a94",
-   "state": "machine-cross-checked"
+   "text": "Panel Assistant could not check whether this panel stays reachable while its screen is off — Android did not report all its power settings.",
+   "sourceHash": "3fc9460b70e267a6f620825fddf136ce26d2c2c950616857598ce712a625fc3d",
+   "state": "english-fallback"
   },
   "install.presentation.status_schema_rollback": {
    "text": "⚠ Nowsza baza danych została zachowana po obniżeniu wersji ({from_schema} → {to_schema}) — ta kompilacja otworzyła nowy magazyn stanu, ponieważ jej schemat jest starszy; niektóre ustawienia mogły zostać zresetowane. Poprzednia baza danych jest zachowana na panelu na potrzeby odzyskiwania. Sprawdź zakładkę „Konfiguracja” lub przywróć kopię zapasową.",
@@ -6589,19 +6514,39 @@
    "state": "machine-cross-checked"
   },
   "install.presentation.status_storage_critical": {
-   "text": "⛔ Obciążenie pamięci masowej: krytyczne — obciążenie pamięci masowej lub plików bazy danych jest krytyczne. Odzyskaj wolne miejsce na dysku lub zajmij się wzrostem pliku WAL już teraz i unikaj aktualizacji lub zmian ustawień, dopóki stan nie wróci do normy.",
-   "sourceHash": "295fe783455c31f34bc6b768f65d3186ddd758063b80d481ff37778dcf1b096d",
-   "state": "machine-cross-checked"
+   "text": "Storage is almost full — settings changes and updates may fail. Remove apps you no longer need from the panel, then press Run health audit on the Install tab. Panel Assistant already clears its own temporary files once a day.",
+   "sourceHash": "3ae4ccdb34a6235545356c574a9ebd251971e86b4c07f2069e3debb53ad8496d",
+   "state": "english-fallback"
   },
-  "install.presentation.status_storage_database_failure": {
-   "text": "⛔ Awaria pamięci masowej bazy danych — podczas operacji {operation} wystąpił błąd bazy danych typu {failure}; odzyskanie nie zostało jeszcze zweryfikowane. Zabezpiecz bazę danych, usuń usterkę pamięci masowej i przed ponowną próbą poczekaj na pomyślną kontrolę stanu.",
-   "sourceHash": "083234acb19d795bc53258a435bc2da8d7461c6cae434d8c50439f545a26eca8",
-   "state": "machine-cross-checked"
+  "install.presentation.status_storage_database_large": {
+   "text": "Panel Assistant's database has grown large — the panel still works, and it tidies the database by itself once a day. If this notice is still here in two days, download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+   "sourceHash": "41cf4c190a957fb31ed92254c9698cec07b32ece0f43d58f395606a9b8a6bef9",
+   "state": "english-fallback"
+  },
+  "install.presentation.status_storage_failure_access": {
+   "text": "The panel had trouble reading or writing its database — recent changes may be missing. Download a backup under Backup & restore on the Install tab. If this notice stays, download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+   "sourceHash": "9bc4f974483939aefa5d170867b78ca2ee230858dfbd44be7c5755edc9b49592",
+   "state": "english-fallback"
+  },
+  "install.presentation.status_storage_failure_busy": {
+   "text": "The panel's database was too busy to finish a task — a recent change may be missing. The panel checks again by itself within a minute. If this notice stays, check your latest settings change and save it again.",
+   "sourceHash": "59a33ff30991ae83a711a61c2d66274cfab730ec8143b672d9e1b19668bd96b9",
+   "state": "english-fallback"
+  },
+  "install.presentation.status_storage_failure_corruption": {
+   "text": "The panel's database reports damage — some settings or history may be missing or wrong. Download a backup under Backup & restore on the Install tab. Then download the Diagnostics dump from the Dashboard tab and open an issue on GitHub.",
+   "sourceHash": "0455107e801474712b4ee9530f374ddaedddab9d2f08d0bfd3caf5f514ae2dd0",
+   "state": "english-fallback"
+  },
+  "install.presentation.status_storage_failure_full": {
+   "text": "The panel ran out of storage while saving — recent changes may be missing. Remove apps you no longer need from the panel, then press Run health audit on the Install tab. After that, check your latest settings change.",
+   "sourceHash": "c8cccddf4bb0acb86b3e13baf0baa0a3fb732f88820deea95bd444cd0bc62ec0",
+   "state": "english-fallback"
   },
   "install.presentation.status_storage_warning": {
-   "text": "⚠ Obciążenie pamięci masowej: ostrzeżenie — obciążenie pamięci masowej lub plików bazy danych jest podwyższone. Sprawdź ilość wolnego miejsca oraz wzrost plików WAL/bazy danych przed kolejną aktualizacją lub zmianą ustawień.",
-   "sourceHash": "39871e542befdb986c95c290b2a6ba66c318d7dcdf7ca65f15480d49200c5b69",
-   "state": "machine-cross-checked"
+   "text": "Storage is running low — the panel still works, but updates may not fit. Remove apps you no longer need from the panel. Panel Assistant already clears its own temporary files once a day.",
+   "sourceHash": "9864c24e85470b6a97c5735e2d0f8f5a0bccfc7c0b29a3033f976781a16327be",
+   "state": "english-fallback"
   },
   "install.presentation.status_update_available": {
    "text": "⬆ {component} {latest} jest dostępny (zainstalowany {current}) — pobierz: {release_url}",
@@ -6809,14 +6754,14 @@
    "state": "machine-cross-checked"
   },
   "install.restore_outcome.rollback_failed": {
-   "text": "cofnięcie nie powiodło się",
-   "sourceHash": "67a01f103707765d98805b52ae1f65d91466f93d89bf4b6b23045a724de4ef4e",
-   "state": "machine-cross-checked"
+   "text": "could not be put back",
+   "sourceHash": "7cbe91c7f96acce9eb3540c3041057ca719b37064c103888fc2745ad5ffa02b0",
+   "state": "english-fallback"
   },
   "install.restore_outcome.rolled_back": {
-   "text": "cofnięto",
-   "sourceHash": "d17977b7ecfc6018ea268ad1988199c54e59239386430f2b90c258a2f90a260a",
-   "state": "machine-cross-checked"
+   "text": "put back as it was",
+   "sourceHash": "c7de98d26400036f1fb2741d8c267af3c2f2d5454a1777b2190c9b52fcc13831",
+   "state": "english-fallback"
   },
   "install.restore_outcome.skipped": {
    "text": "pominięto",
@@ -8513,6 +8458,11 @@
    "sourceHash": "21d05437fb5bf4d6620ad3feb0a477b311e4fe078083dd371c526972feaeef5c",
    "state": "machine-cross-checked"
   },
+  "runtime.ha_time.clock": {
+   "text": "This panel's clock is {minutes} min different from Home Assistant's, and the panel could not correct it automatically. On the panel, open Android Settings and check the date and time.",
+   "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
+   "state": "english-fallback"
+  },
   "runtime.mdns.attempts.one": {
    "text": "{attempts} próba przywrócenia",
    "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -8524,9 +8474,9 @@
    "state": "machine-cross-checked"
   },
   "runtime.mdns.not_running": {
-   "text": "⚠ Wykrywanie paneli (mDNS) nie działa — ten panel nie pojawi się w menu przełączania innych paneli ani w wykrywaniu Home Assistant. Podłącz panel ponownie do sieci lub uruchom ponownie Panel Assistant.",
-   "sourceHash": "01a513fea56bed79f9fcc15d4eef742b1ca0205a07be76f2c652a9e8c5d2a7d9",
-   "state": "machine-cross-checked"
+   "text": "Panel discovery is off — Home Assistant may not find this panel. The dashboard is not affected. Run the health audit again in a minute. If this message is still there, restart the panel.",
+   "sourceHash": "e1413a9d729f34890288cc535892de8b034ad0e53c8374f9a66860755b68eb12",
+   "state": "english-fallback"
   },
   "runtime.mdns.recovering": {
    "text": "Panel discovery is restarting — it stopped working, so Home Assistant may not find this panel for now. The dashboard is not affected. The panel keeps trying; run the health audit again in 20 minutes to check. ({reason_code})",
@@ -8558,15 +8508,20 @@
    "sourceHash": "3d1d63a9228fd096042fe55739e54a67732d4a2ab70a1568d28f5c43b37d73e4",
    "state": "english-fallback"
   },
+  "runtime.power_safety.ack.changed": {
+   "text": "The panel's state has changed since this page was loaded, so the caution was not hidden. Reload this page to see the current state.",
+   "sourceHash": "c7496703b485950bb3806dedb52a6de8b1b6471d37162e9185196d6ac40129a0",
+   "state": "english-fallback"
+  },
   "runtime.power_safety.ack.endpoint_failed": {
-   "text": "Nie udało się zapisać potwierdzenia; ostrzeżenie pozostaje widoczne.",
-   "sourceHash": "8db0a9affb0f9ccc6412f17d2e0e8a38c47fd0f4ba8e7692b3031b628a68a4e2",
-   "state": "machine-cross-checked"
+   "text": "This page got no answer, so the caution may or may not have been hidden. Reload this page. If the caution is still there, select Hide this caution again.",
+   "sourceHash": "df6c877aadb79537695b76fe779d6a8d76e591fdec8d4a3c5ea3250f9bee4382",
+   "state": "english-fallback"
   },
   "runtime.power_safety.ack.not_hidden": {
-   "text": "Ostrzeżenie nie zostało ukryte.",
-   "sourceHash": "22efebad2c925ed794bc9f7c1e8a8b7153b125aa6d3e4386dfa0cbdf4b50d4d6",
-   "state": "machine-cross-checked"
+   "text": "The caution was not hidden. Reload this page and try again.",
+   "sourceHash": "b9a4bbdd798e8a7a04dcbebf92d8cebfbda7e128e1db5ae37046805b39181b16",
+   "state": "english-fallback"
   },
   "runtime.power_safety.ack.saving": {
    "text": "Zapisywanie potwierdzenia…",
@@ -8594,9 +8549,9 @@
    "state": "english-fallback"
   },
   "runtime.power_safety.action.repair_direct": {
-   "text": "Użyj opcji „Napraw zabezpieczenia zasilania”, żeby włączyć i zweryfikować zabezpieczenia zasilania aplikacji i systemu Android. Naprawa nigdy nie restartuje panelu.",
-   "sourceHash": "859f3c8f143b1312e483dad2877843a088142206381cb2164b6027605c0d7ff0",
-   "state": "machine-cross-checked"
+   "text": "Select Repair power safety to switch on the protections in Panel Assistant and in Android. The repair never reboots the panel.",
+   "sourceHash": "543419079d90e51cd4d6710a7c11a8eee60a688db69b2de05f594b0934cddf36",
+   "state": "english-fallback"
   },
   "runtime.power_safety.action.repair_limited": {
    "text": "Select Repair power safety to switch on the protections Panel Assistant controls. It cannot change Android's own power settings on this panel. The repair never reboots the panel.",
@@ -8644,19 +8599,19 @@
    "state": "machine-cross-checked"
   },
   "runtime.power_safety.repair.endpoint_failed": {
-   "text": "Nie udało się połączyć z punktem końcowym naprawy; nie potwierdzono żadnej naprawy.",
-   "sourceHash": "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
-   "state": "machine-cross-checked"
+   "text": "This page got no answer, so the repair may or may not have finished. Reload this page. If the message is still there, select Repair power safety again.",
+   "sourceHash": "b2f161c3510e588de0a63e8e443056fcda9a68feb3b88d08ae12b0efeaf0d443",
+   "state": "english-fallback"
   },
   "runtime.power_safety.repair.failed_no_reboot": {
-   "text": "Naprawa zabezpieczeń zasilania nie powiodła się; nie podjęto próby ponownego uruchomienia.",
-   "sourceHash": "4f9550b9a3f819c26ddf0f94f0c843cc6f752c35deec4dba4831c46ade784a16",
-   "state": "machine-cross-checked"
+   "text": "Power safety repair failed. Try again. If it fails again, use Send to the developer on the Dashboard tab.",
+   "sourceHash": "13013f4bb3362fa2dc15c223ce85b712ddff8d5dd6c8e5d8d0f4cf44b5bc04de",
+   "state": "english-fallback"
   },
   "runtime.power_safety.repair.partial": {
-   "text": "Naprawa zabezpieczeń zasilania była częściowa. Nie podjęto próby ponownego uruchomienia.",
-   "sourceHash": "bb01ca3de49cb0c0aaa0b86eda7c04f16fe98dddeceaefaea5934fe75b07d374",
-   "state": "machine-cross-checked"
+   "text": "Power safety repair was only partly successful. What worked stays switched on. Try again. If the result is the same, reload this page to see what is still missing.",
+   "sourceHash": "c32910fa4d7ef83fb222620151de381bd0e6207a0da407cb7b592cd4d99e1aea",
+   "state": "english-fallback"
   },
   "runtime.power_safety.repair.refreshing": {
    "text": "Odświeżanie…",
@@ -11408,20 +11363,35 @@
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
+  "install.failure_reason.signature_mismatch": {
+   "text": "The copy of this app already on the panel has a different signature, so Android will not replace it. Nothing was changed. You can keep using the installed app.",
+   "sourceHash": "b23e01bd75f529e0263fc04809c31728e3f17cef721bfd78fd76d11aecd069d9",
+   "state": "english-fallback"
+  },
+  "install.failure_reason.version_downgrade": {
+   "text": "A newer version of this app is already installed, and Android will not replace it with an older one. Nothing was changed. Keep the installed version, or choose a newer one.",
+   "sourceHash": "b1335964fab95c47ff8532de4db2eb574dff0773f9de3e710de43748d34fd1e9",
+   "state": "english-fallback"
+  },
   "install.lock.root_required": {
    "text": "Controls that need system access are off — Panel Assistant has not found working system access on this panel. {detail}",
    "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
    "state": "english-fallback"
   },
   "install.presentation.backup_ready_state_unavailable": {
-   "text": "kopia zapasowa gotowa bez stanu panelu",
-   "sourceHash": "df783634b6ab429676f0459ad7279d1a349b3ba3c6b7857b34df5e2fcc443119",
-   "state": "machine-cross-checked"
+   "text": "This backup is incomplete, because the panel could not read part of its own saved data. Its settings are included. Try the backup again.",
+   "sourceHash": "efae19e7c9dcbb4c660684a9dede4ad98761f69cc505bd1ea5f718a28584e923",
+   "state": "english-fallback"
   },
   "install.presentation.restore_completed_state_unavailable": {
    "text": "Przywracanie zakończone; ta kopia zapasowa nie zawierała stanu panelu",
    "sourceHash": "634e79faec27e14712a5c81b756955e808723baecd2c66159561ef8722a138fb",
    "state": "machine-cross-checked"
+  },
+  "install.presentation.restore_completed_with_skips": {
+   "text": "The backup was restored, except for some items this panel did not use. The lines below give the details. Check Configure for any setting you still need.",
+   "sourceHash": "e3897fa751733d7f10cd29476d0489683ba62e728ee1beb3af8e4121ae7604f5",
+   "state": "english-fallback"
   },
   "install.radio.configure_join": {
    "text": "Konfiguracja → Dołącz do sieci Zigbee",
@@ -11537,6 +11507,26 @@
    "text": "Nie wykryto żadnych problemów z konfiguracją — ten panel wygląda na gotowy.",
    "sourceHash": "dc58e98e6af15e943f469a0545cdc4eebe7a6d6e3a38ab96d11f60ffccbf1eac",
    "state": "machine-cross-checked"
+  },
+  "install.restore.backup_unreadable": {
+   "text": "Panel Assistant could not read all of this backup, so nothing was changed. If the backup came from a newer version, update Panel Assistant on this panel and try again. Otherwise, choose a different backup.",
+   "sourceHash": "b54087deb4cf5810b25df81384f385855a9b040ea9d6c217710258ea55758ec4",
+   "state": "english-fallback"
+  },
+  "install.restore.profiles_incomplete": {
+   "text": "Restoring the device profiles stopped part way; the profile in use was not changed.",
+   "sourceHash": "20ef50f4ea5206682cdbce29737e65e16d9c9422368857b368a2ee68017173e4",
+   "state": "english-fallback"
+  },
+  "install.restore.result.component.state": {
+   "text": "Panel state",
+   "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",
+   "state": "english-fallback"
+  },
+  "install.restore.result.component.wake_words": {
+   "text": "Wake words",
+   "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
+   "state": "english-fallback"
   },
   "install.shared.close": {
    "text": "Zamknij",
@@ -13233,15 +13223,15 @@
    "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
    "state": "machine-cross-checked"
   },
-  "runtime.ha_time.detail": {
-   "text": "Automatyczna korekta nie usunęła rozbieżności czasu lub strefy czasowej. Różnica czasu: {minutes} min (panel minus Home Assistant). Strefa czasowa panelu: {zone}; strefa czasowa Home Assistant: {ha_zone}. Sprawdź ustawienia daty i czasu systemu Android. Zachowano dotychczasowy serwer NTP i ustawienia automatycznego czasu.",
-   "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
-   "state": "machine-cross-checked"
-  },
   "runtime.ha_time.title": {
    "text": "Czas panelu różni się od Home Assistant",
    "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
    "state": "machine-cross-checked"
+  },
+  "runtime.ha_time.zone": {
+   "text": "This panel uses the timezone {zone} but Home Assistant uses {ha_zone}, and the panel could not change it automatically. On the panel, open Android Settings and choose the right timezone.",
+   "sourceHash": "0566085c4a8ae1cff70aedb75949189c7e5a01e3e51a123b61f48838a57b22d7",
+   "state": "english-fallback"
   },
   "settings.ha_time_sync.help": {
    "text": "Co pięć minut sprawdza czas Home Assistant przez istniejące połączenie. Stosuje zmiany czasu i strefy czasowej, gdy pozwalają na to uprawnienia systemu Android lub istniejący dostęp root. Błędy są zapisywane w dzienniku; duża pozostała różnica czasu lub rozbieżność strefy czasowej powoduje wyświetlenie ostrzeżenia. Ustawienia automatycznego czasu systemu Android i skonfigurowany serwer NTP zostają zachowane. Wyłącz tę opcję, aby pozostawić zarządzanie czasem systemowi Android. Zegar uniemożliwiający bezpieczne połączenie może wymagać ręcznej korekty.",
