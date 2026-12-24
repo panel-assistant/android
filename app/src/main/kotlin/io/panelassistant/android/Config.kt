@@ -1746,9 +1746,7 @@ class Config private constructor(
     }
     /** An INT setting clamped to its spec's range, so the range is declared once, in the registry. */
     internal fun intPrefInRange(key: String): Int = clampToSpec(key, intPref(key))
-    private fun clampToSpec(key: String, value: Int): Int = specOf(key).let { spec ->
-        value.coerceIn(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt())
-    }
+    private fun clampToSpec(key: String, value: Int): Int = value.coerceIn(specOf(key).intRange)
 
     /** Current raw string value for a registry key (the active profile's default if unset). */
     fun getRaw(spec: SettingSpec): String = when (spec.type) {

@@ -86,7 +86,7 @@ internal object AutoSleepPolicyReducer {
             sources = sourceIds.associateWith { AutoSleepSourceState.UNAVAILABLE },
             learnedLeaseMs = config.learnedLeaseMs.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS),
             proximityExtensionMs = config.qualifiedProximityExtensionMs.coerceIn(0L, MAX_PROXIMITY_EXTENSION_MS),
-            fixedLeaseMs = config.fixedLeaseMs?.coerceIn(5_000L, 86_400_000L),
+            fixedLeaseMs = config.fixedLeaseMs,
             startsAsleep = config.startsAsleep,
         )
     }

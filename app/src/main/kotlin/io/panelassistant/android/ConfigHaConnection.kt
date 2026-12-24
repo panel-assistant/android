@@ -504,7 +504,7 @@ fun Config.setBorrowedRendererSettings(
     setHaClientId(clientId)
     zoom?.let { borrowed ->
         val spec = specOf("dashboard_zoom")
-        setDashboardZoom(borrowed.coerceIn(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt()))
+        setDashboardZoom(borrowed.coerceIn(spec.intRange))
     }
     edit { putBoolean("renderer_launch_pending", true) }
 }
