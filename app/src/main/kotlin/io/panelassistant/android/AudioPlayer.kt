@@ -117,9 +117,11 @@ internal class DownloadedAudioRun(
     private val preparation: AudioPlaybackPreparation? = null,
 ) : AudioPlaybackRun {
     override suspend fun execute() {
-        val file = withContext(dispatcher) { createTemp() }
+        // Set where the file is made: a run stopped at that moment never gets it back, but must still delete it.
+        var temp: File? = null
         var prepared: File? = null
         try {
+            val file = withContext(dispatcher) { createTemp().also { temp = it } }
             withContext(dispatcher) { transfer.download(url, file) }
             coroutineContext.ensureActive()
             if (preparation != null) {
@@ -136,7 +138,7 @@ internal class DownloadedAudioRun(
                 runCatching { transfer.close() }
                 runCatching { clip.close() }
                 prepared?.delete()
-                file.delete()
+                temp?.delete()
             }
         }
     }

@@ -6,6 +6,7 @@ import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.util.ByteLimitExceeded
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -181,6 +182,23 @@ class AudioPlayerTest {
         job.cancelAndJoin()
         assertTrue(cancelled)
         assertFalse(clip.started.isCompleted)
+        assertTrue(temporary.root.listFiles()!!.isEmpty())
+    }
+
+    /** An announcement replaced while its file is being made must not leave that file behind. */
+    @Test fun aRunStoppedAsItsFileIsMadeStillDeletesIt() = runTest {
+        lateinit var job: Job
+        val run = DownloadedAudioRun(
+            "http://example/audio",
+            {
+                File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, temporary.root)
+                    .also { job.cancel() }
+            },
+            FakeTransfer(), FakeClip(), StandardTestDispatcher(testScheduler),
+        )
+        job = launch { run.execute() }
+        job.join()
+        assertTrue(job.isCancelled)
         assertTrue(temporary.root.listFiles()!!.isEmpty())
     }
 
