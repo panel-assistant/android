@@ -1238,6 +1238,35 @@ class PanelAssistantLogsTest {
         } finally { directory.deleteRecursively() }
     }
 
+    /** Panel Assistant refuses a batch whose count passes a 32-bit integer, and the same batch would be sent for ever. */
+    @Test fun lossesNeverPassWhatPanelAssistantAccepts() {
+        PanelLogSpool().apply {
+            repeat(2) { append(emptyList(), invalid = Int.MAX_VALUE, lost = Int.MAX_VALUE.toLong()) }
+            val batch = select(0)!!
+            assertTrue("$batch", batch.getLong("dropped") in 1..Int.MAX_VALUE.toLong())
+            assertTrue(acknowledge(batch.getString("stream"), batch.getLong("sequence")))
+            assertNull("what was reported is not reported again", select(1_000))
+        }
+    }
+
+    /** The app before this one kept counting past the limit and saved the total. */
+    @Test fun aSavedLossCountPastTheLimitIsReportedAndCleared() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-old-count").toFile()
+        try {
+            PanelLogSpool(directory).apply { authority("owner"); policy(mapOf("app" to 5)) }
+            val journal = java.io.File(directory, "journal")
+            val saved = JSONObject(journal.readLines().last())
+            saved.getJSONObject("meta").put("overflow", 2_147_483_648L).put("dropped", 2_147_483_648L)
+            journal.writeText("$saved\n")
+            PanelLogSpool(directory).apply {
+                val batch = select(0)!!
+                assertTrue("$batch", batch.getLong("dropped") in 1..Int.MAX_VALUE.toLong())
+                assertTrue(acknowledge(batch.getString("stream"), batch.getLong("sequence")))
+                assertNull("reported once", select(1_000))
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun aNewLossAloneIsNotWorthAWrite() {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-new-loss").toFile()
         var syncs = 0

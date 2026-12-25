@@ -135,8 +135,8 @@ internal class PanelLogSpool(
             if (item.getLong("id") in evictedNew) continue
             additions.put(item); liveAdded += live[index]
         }
-        val meta = copyMeta().put("overflow", metadata.getLong("overflow") + overflow)
-            .put("dropped", metadata.getLong("dropped") + invalid)
+        val meta = copyMeta().put("overflow", (metadata.getLong("overflow") + overflow).coerceAtMost(LOSS_LIMIT))
+            .put("dropped", (metadata.getLong("dropped") + invalid).coerceAtMost(LOSS_LIMIT))
         commit(meta, remove.filter { it !in evictedNew }, additions.takeIf { it.length() > 0 }, liveAdded)
     }
 
@@ -208,7 +208,9 @@ internal class PanelLogSpool(
     private fun losses() = metadata.getLong("dropped") + metadata.getLong("overflow")
     /** The queue's state for a process that cannot know which sequences this one used. */
     private fun renewed() = fresh(metadata.optString("authority")).put("grant", metadata.optJSONObject("grant") ?: JSONObject())
-        .put("dropped", metadata.optLong("dropped")).put("overflow", metadata.optLong("overflow"))
+        // An older version of the app could save more than [LOSS_LIMIT].
+        .put("dropped", metadata.optLong("dropped").coerceAtMost(LOSS_LIMIT))
+        .put("overflow", metadata.optLong("overflow").coerceAtMost(LOSS_LIMIT))
 
     private fun commit(meta: JSONObject, remove: List<Long> = emptyList(), add: JSONArray? = null, live: List<Boolean> = emptyList()) =
         apply(operation(meta, remove, add), live)
@@ -283,6 +285,8 @@ internal class PanelLogSpool(
         const val PAYLOAD_BYTES = 2_097_152
         const val COUNT_LIMIT = 8_192
         private const val FILE_LIMIT = 4_194_304L
+        /** Panel Assistant refuses a batch whose losses, both kinds together, pass a 32-bit integer; it would be sent for ever. */
+        private const val LOSS_LIMIT = Int.MAX_VALUE / 2L
         private const val MAX_SEQUENCE = 9_007_199_254_740_991L
         private fun newStream(): String = UUID.randomUUID().toString().replace("-", "")
         private fun fresh(authority: String) = JSONObject().put("authority", authority).put("stream", newStream())
