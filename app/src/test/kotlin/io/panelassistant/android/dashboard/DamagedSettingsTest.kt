@@ -14,6 +14,7 @@ import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +76,21 @@ class DamagedSettingsTest {
         ConfigVault.generations(File(directory, ConfigVault.VAULT_DIRECTORY)).first().writeText("damaged")
         assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = true) }
         assertEquals(listOf(older), EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = false)?.rows)
+    }
+
+    /** Settings copied without their older values would become the newest copy, and those values would be lost. */
+    @Test fun `an older copy that cannot be read just now stops the start instead of being left out`() {
+        vault(older)
+        val copy = ConfigVault.generations(File(directory, ConfigVault.VAULT_DIRECTORY)).single()
+        val bytes = copy.readBytes()
+        RandomAccessFile(copy, "rw").use { it.setLength(3L shl 30) }
+        val volume = row("config", "volume", "5", "int")
+        fun copyWithoutUrl() = EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(volume), 2_000, lost = setOf("config" to "ha_url"))
+        assertThrows(ConfigVault.NotReadableNow::class.java) { copyWithoutUrl() }
+        assertThrows(ConfigVault.NotReadableNow::class.java) { EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = false) }
+        copy.writeBytes(bytes)
+        assertTrue(copyWithoutUrl())
+        assertEquals(setOf(volume, older), vaulted()?.toSet())
     }
 
     /** The index that names the lost settings can be damaged too. */

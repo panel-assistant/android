@@ -259,7 +259,11 @@ class DamagedDatabaseTest {
 
     /** The copy can turn unreadable after the check before opening, while the new database is being created. */
     @Test fun noDatabaseIsCreatedWhileTheCopiedSettingsCannotBeRead() {
-        val pages = configuredPanel()
+        val pages = configuredPanel { store ->
+            assertTrue(save(store, "older"))
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            assertTrue(save(store, SETTINGS.getValue(URL)))
+        }
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
         EntityCatalogStorePreOpen.clearedToOpen.clear()
         EntityCatalogStorePreOpen.reconcileSchema(context)
@@ -271,6 +275,34 @@ class DamagedDatabaseTest {
         }
         // The start after that takes the settings from the damaged file again.
         assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    /** On a full disk the damaged file was emptied, so an older copy is all that is left. */
+    @Test fun aLostCopyOfAnEmptiedFileRefusesOneStartAndThenTheOlderCopyIsUsed() {
+        val pages = configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
+        EntityCatalogStorePreOpen.reconcileSchema(context)
+        ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).first().writeText("damaged")
+        File(database.path + ".damaged-1.saved").writeBytes(ByteArray(0))
+        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    /** Nothing in the damaged file is left to copy, so the only settings are in a copy that a later start can read. */
+    @Test fun aCopyThatCannotBeReadJustNowIsWaitedFor() {
+        val pages = configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        damagePage(pages, pages.rootOf("app_state"))
+        val copy = ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).single()
+        val bytes = copy.readBytes()
+        RandomAccessFile(copy, "rw").use { it.setLength(3L shl 30) }
+        repeat(2) { assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp()) }
+        SQLiteDatabase.create(null).use { db ->
+            EntityCatalogSchema.createTables(db)
+            assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.restoreConfigurationInto(db, context) }
+        }
+        copy.writeBytes(bytes)
         assertStartsAgainWith(SETTINGS)
     }
 

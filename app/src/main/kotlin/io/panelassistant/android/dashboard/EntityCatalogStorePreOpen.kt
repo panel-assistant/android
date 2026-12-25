@@ -317,10 +317,14 @@ internal object EntityCatalogStorePreOpen {
             }
             val unattended = resumed is DatabaseRestoreResult.Absent && !guardDbSessionPresent(context)
             val damaged = damagedFiles(context)
-            fun withVault(found: DatabaseCompatibilityObservation) = if (
-                found.primary == PrimaryDatabaseObservation.Missing && unattended && damaged.present() &&
-                ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null
-            ) found.copy(settingsInVault = true) else found
+            fun withVault(found: DatabaseCompatibilityObservation) = try {
+                if (
+                    found.primary == PrimaryDatabaseObservation.Missing && unattended && damaged.present() &&
+                    ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null
+                ) found.copy(settingsInVault = true) else found
+            } catch (failure: ConfigVault.NotReadableNow) {
+                found.copy(primary = PrimaryDatabaseObservation.Unreadable(failure.message))
+            }
             val observation = withVault(
                 if (unattended && target.path !in clearedToOpen) {
                     damaged.observeKeepingDamage { DatabaseCompatibility.observe(context, boundary) }
@@ -629,10 +633,10 @@ internal object EntityCatalogStorePreOpen {
      * is kept anyway because restoring *over* live configuration is the one genuinely dangerous
      * direction and must be impossible rather than merely unreachable. Only a generation whose digest
      * verifies is considered, and a failure leaves the fresh database untouched rather than
-     * half-populated — losing a recovery is recoverable, corrupting one is not. Two failures are thrown: a
-     * profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]), and any failure while
-     * the settings of a damaged database wait in the vault. The creation then fails and rolls back, so the next
-     * open restores again.
+     * half-populated — losing a recovery is recoverable, corrupting one is not. Three failures are thrown: a
+     * profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]), a vault that cannot be
+     * read just now, and any failure while the settings of a damaged database wait in it. The creation then fails and
+     * rolls back, so the next open restores again.
      *
      * On first install the vault is absent and this is a no-op. Clearing app data removes the vault
      * along with the database, so a deliberate reset stays a reset.
@@ -672,7 +676,7 @@ internal object EntityCatalogStorePreOpen {
 
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure {
-            if (copied || it is ProfileRecoveryUnrecorded) throw it
+            if (copied || it is ConfigVault.NotReadableNow || it is ProfileRecoveryUnrecorded) throw it
             retainDatabaseFailure("database-vault-restore", it)
         }
     }

@@ -6,10 +6,13 @@ import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +44,24 @@ class ConfigVaultTest {
         val restored = ConfigVault.newestValid(dir)
         assertEquals(original.rows.sortedBy { it.key }, restored?.rows?.sortedBy { it.key })
         assertEquals(original.profiles, restored?.profiles)
+    }
+
+    /** A file too large for memory stands for every failure that may pass. */
+    @Test fun aGenerationThatCannotBeReadJustNowIsNotTakenForAMissingOne() {
+        ConfigVault.write(dir, export("ha_url" to "older"), 1_000)
+        val newest = checkNotNull(ConfigVault.write(dir, export("ha_url" to "newest"), 2_000))
+        RandomAccessFile(newest, "rw").use { it.setLength(3L shl 30) }
+        assertThrows(ConfigVault.NotReadableNow::class.java) { ConfigVault.newest(dir) }
+        assertThrows(ConfigVault.NotReadableNow::class.java) { ConfigVault.newestValid(dir) }
+        newest.writeText("damaged")
+        assertEquals("damage never keeps the panel off", "older", ConfigVault.newestValid(dir)?.rows?.single()?.valueText)
+    }
+
+    @Test fun onlyAShortageMayPass() {
+        for (text in listOf("open failed: EMFILE (Too many open files)", "File table overflow", "Out of memory", "Cannot allocate memory")) {
+            assertTrue(text, ConfigVault.mayPass(IOException(text)))
+        }
+        for (text in listOf("read failed: EIO (I/O error)", "Permission denied", null)) assertFalse("$text", ConfigVault.mayPass(IOException(text)))
     }
 
     /** Imported profiles live outside the database, so no whole-database snapshot covers them. */

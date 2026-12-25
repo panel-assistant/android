@@ -4,6 +4,8 @@ import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.replace
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /**
@@ -42,6 +44,9 @@ object ConfigVault {
 
     data class Export(val rows: List<StateRow>, val profiles: Map<String, String>)
 
+    /** A later start may read what this one could not. Never thrown for damage, which would keep the panel off for good. */
+    class NotReadableNow(cause: Throwable) : IOException("the saved settings cannot be read now", cause)
+
     /**
      * Writes a new generation, which survives a power cut once this returns it. Returns null when there is genuinely
      * nothing to protect or the storage refuses, never because space was tight. An empty row set is refused so a
@@ -70,16 +75,16 @@ object ConfigVault {
         }.getOrNull()
     }
 
-    /** Generations newest first. Unreadable or corrupt files are skipped, never returned. */
+    /** Generations newest first, whether or not they verify. */
     fun generations(vaultDir: File): List<File> =
-        (vaultDir.listFiles() ?: emptyArray())
+        unlessPassing { Files.newDirectoryStream(vaultDir.toPath()).use { files -> files.map { it.toFile() } } }.orEmpty()
             .filter { it.isFile && it.name.startsWith("config-") && it.name.endsWith(".vault") }
             .sortedByDescending { stamp(it) }
 
-    /** The newest generation, or null when it cannot be read or does not verify, whatever the older ones hold. */
+    /** The newest generation, or null when it is damaged, whatever the older ones hold. Throws [NotReadableNow]. */
     fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.let { decode(it.readTextOrNull()) }
 
-    /** The newest generation that verifies, or null when none does. */
+    /** The newest generation that verifies, or null when none does. Throws [NotReadableNow]. */
     fun newestValid(vaultDir: File): Export? =
         generations(vaultDir).asSequence().mapNotNull { decode(it.readTextOrNull()) }.firstOrNull()
 
@@ -155,7 +160,15 @@ object ConfigVault {
     private fun stamp(file: File): Long =
         file.name.removePrefix("config-").removeSuffix(".vault").toLongOrNull() ?: 0L
 
-    private fun File.readTextOrNull(): String? = runCatching { readText() }.getOrNull()
+    private fun File.readTextOrNull(): String? = unlessPassing { String(Files.readAllBytes(toPath()), Charsets.UTF_8) }
+
+    private fun <T> unlessPassing(read: () -> T): T? =
+        runCatching(read).getOrElse { if (mayPass(it)) throw NotReadableNow(it) else null }
+
+    /** By the system's own words: java.nio reports the error only as text. */
+    internal fun mayPass(failure: Throwable): Boolean = failure is OutOfMemoryError ||
+        listOf("Too many open files", "File table overflow", "Out of memory", "Cannot allocate memory")
+            .any { it in failure.message.orEmpty() }
 
     private fun digest(payload: String): String =
         MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
