@@ -322,9 +322,12 @@ internal class GeckoDashboardSurface(
         override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
             // The app's own loads were decided before they started; the system WebView asks only for others.
             if (request.isDirectNavigation) return GeckoResult.allow()
-            // This surface opens no other window, so a link for a new one is not a load of this page.
-            if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) return GeckoResult.deny()
             if (!events.loadAllowed(this@GeckoDashboardSurface, request.uri, mainFrame = true)) return GeckoResult.deny()
+            // This surface has no other window: a link for a new one opens here, as in the system WebView.
+            if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
+                loadUrl(request.uri)
+                return GeckoResult.deny()
+            }
             // A load the page starts uses the registered set; register the current one first.
             if (commits.settled) return GeckoResult.allow()
             val decision = GeckoResult<AllowOrDeny>()

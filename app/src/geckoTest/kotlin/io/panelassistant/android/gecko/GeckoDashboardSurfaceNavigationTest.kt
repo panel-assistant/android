@@ -5,6 +5,7 @@ import android.os.Looper
 import io.panelassistant.android.DashboardRendererRig
 import io.panelassistant.android.DashboardSurfaceEvents
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.geckoview.AllowOrDeny
@@ -32,7 +33,7 @@ class GeckoDashboardSurfaceNavigationTest {
     @Test fun aRefusedLinkLeavesThePageAsItWas() = inFreshGecko(RefusedLinkCheck::class.java)
     @Test fun aFileIsReportedAndItsBytesLetGo() = inFreshGecko(FileCheck::class.java)
     @Test fun aPageBeingReplacedIsNoLongerHeard() = inFreshGecko(LeavingPageCheck::class.java)
-    @Test fun aLinkForANewWindowStartsNoLoad() = inFreshGecko(NewWindowCheck::class.java)
+    @Test fun aLinkForANewWindowOpensInThisOne() = inFreshGecko(NewWindowCheck::class.java)
 }
 
 internal abstract class NavigationCheck : Runnable {
@@ -92,7 +93,7 @@ internal abstract class NavigationCheck : Runnable {
 
     protected fun delegate(name: String) =
         GeckoDashboardSurface::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(surface)
-    private fun set(name: String, value: Any) =
+    protected fun set(name: String, value: Any) =
         GeckoDashboardSurface::class.java.getDeclaredField(name).apply { isAccessible = true }.set(surface, value)
 
     companion object { const val HA = "http://ha.local:8123" }
@@ -174,9 +175,26 @@ internal class LeavingPageCheck : NavigationCheck() {
 
 internal class NewWindowCheck : NavigationCheck() {
     override fun check() {
-        assertEquals(AllowOrDeny.DENY, ask("$HA/local/manual.pdf", where = 3))
-        assertEquals("the app is not told of a load that will not happen", emptyList<String>(), heard)
-        assertEquals("a link in this window still loads", AllowOrDeny.ALLOW, ask("$HA/config", where = 1))
+        val loads = DashboardRendererRig.allocate(RecordingSession::class.java)
+        set("session", loads)
+        assertEquals("no other window opens", AllowOrDeny.DENY, ask("$HA/local/page.html", where = 3))
+        assertEquals("the app is asked once", listOf("loadAllowed $HA/local/page.html true"), heard)
+        assertEquals("$HA/local/page.html", loads.opened)
+
+        heard.clear()
+        loads.opened = null
+        assertEquals(AllowOrDeny.DENY, ask("https://example.com/", where = 3))
+        assertEquals("only asked about", listOf("loadAllowed https://example.com/ true"), heard)
+        assertNull("the panel has no browser", loads.opened)
+
+        heard.clear()
+        assertEquals("a link in this window loads by itself", AllowOrDeny.ALLOW, ask("$HA/config", where = 1))
         assertEquals(listOf("loadAllowed $HA/config true"), heard)
+        assertNull(loads.opened)
+    }
+
+    class RecordingSession : GeckoSession() {
+        var opened: String? = null
+        override fun loadUri(uri: String) { opened = uri }
     }
 }
