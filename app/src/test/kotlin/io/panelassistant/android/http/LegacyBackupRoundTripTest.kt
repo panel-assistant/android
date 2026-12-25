@@ -124,6 +124,12 @@ class LegacyBackupRoundTripTest {
             targetOrigin = "https://new-origin.test",
             warning = "The panel's managed Home Assistant sign-in was kept")
 
+    @Test fun anExpiredBackupSignInKeepsTheLiveOneAndSaysSo() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceExpiry = 1L, warning = "had expired")
+
+    @Test fun aBackupWithoutASignInKeepsTheLiveOneAndNamesNoExpiry() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceSignedIn = false)
+
     @Test fun lanRestoreKeepsCertificateAtTheRetainedManagedAddress() {
         val key = HaServerTrust.SETTING_KEY
         fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
@@ -209,6 +215,7 @@ class LegacyBackupRoundTripTest {
         legacyManagedArchive: Boolean = false,
         warning: String? = null,
         cutoverDuringRestore: Boolean = false,
+        sourceSignedIn: Boolean = true,
         afterRestore: (Config) -> Unit = {},
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -217,7 +224,8 @@ class LegacyBackupRoundTripTest {
                 val source = fixture.config
                 val sourceUid = source.ensureDeviceUid { "original-installation" }
                 source.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Backup source")
-                seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
+                if (sourceSignedIn) seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
+                else assertTrue(source.setHaConnection(sourceOrigin, null))
                 val builder = fixture.backupBuilder(
                     wakeWords = null,
                     exportState = {
