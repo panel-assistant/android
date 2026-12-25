@@ -1,5 +1,6 @@
 package io.panelassistant.android.dashboard
 
+import android.database.Cursor
 import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import java.io.File
@@ -10,14 +11,23 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.LinkOption
 import io.panelassistant.android.device.profile.PROFILE_PLACEMENT
 import android.content.Context
+import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
+import android.database.sqlite.SQLiteOutOfMemoryException
+import android.database.sqlite.SQLiteTableLockedException
 import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.persistence.StateBackupPolicy
+import io.panelassistant.android.persistence.decodeStateValue
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.createDirectoriesDurably
+import io.panelassistant.android.util.guardDbSessionPresent
 
 internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED, PRESERVED_FRESH }
 
@@ -264,12 +274,23 @@ internal object EntityCatalogStorePreOpen {
     /** Beside the generations; [ConfigVault] reads only its own `config-*.vault` names. */
     private const val PROFILE_RESTORE_PENDING = "profile-restore-pending"
 
+    private const val SELECT_STATE_ROWS = "SELECT namespace,state_key,value_type,value_text,updated_at FROM app_state"
+
+    /** SQLite needs a few pages for the log's index; with this much free, an I/O error is not for lack of space. */
+    private const val LOG_INDEX_BYTES = 1L * 1024 * 1024
+
     // ---- Schema downgrade safety net (Tier-2). See reconcilePreOpen() below. ----
     internal val DATABASE_RESTORE_OPEN_LEASE = DatabaseRestoreOpenLease()
 
     private fun retainDatabaseFailure(operation: String, failure: Throwable) {
         if (failure is SQLException) StorageHealthRuntime.recordDatabaseFailure(operation, failure)
     }
+
+    /**
+     * Databases, by path, that a store of this process has been cleared to open. From then on a connection may exist,
+     * so a corrupt file is refused and left where it is. Read and written under the open lease.
+     */
+    internal val clearedToOpen = mutableSetOf<String>()
 
     /** Outcome of the most recent pre-open schema reconciliation, for health reporting. */
     @Volatile
@@ -294,7 +315,23 @@ internal object EntityCatalogStorePreOpen {
             if (resumed is DatabaseRestoreResult.Hold) {
                 throw DatabaseRestoreHoldException(resumed.reason)
             }
-            val observation = DatabaseCompatibility.observe(context, boundary)
+            val unattended = resumed is DatabaseRestoreResult.Absent && !guardDbSessionPresent(context)
+            val damaged = damagedFiles(context)
+            fun withVault(found: DatabaseCompatibilityObservation) = try {
+                if (
+                    found.primary == PrimaryDatabaseObservation.Missing && unattended && damaged.present() &&
+                    ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null
+                ) found.copy(settingsInVault = true) else found
+            } catch (failure: ConfigVault.NotReadableNow) {
+                found.copy(primary = PrimaryDatabaseObservation.Unreadable(failure.message))
+            }
+            val observation = withVault(
+                if (unattended && target.path !in clearedToOpen) {
+                    damaged.observeKeepingDamage { DatabaseCompatibility.observe(context, boundary) }
+                } else {
+                    DatabaseCompatibility.observe(context, boundary)
+                },
+            )
             (observation.primary as? PrimaryDatabaseObservation.Unreadable)?.let { unreadable ->
                 val failure = SQLException(unreadable.detail ?: "database observation unreadable")
                 retainDatabaseFailure("database-version-read", failure)
@@ -305,11 +342,12 @@ internal object EntityCatalogStorePreOpen {
                 observation,
                 checkpoint = ::checkpointDatabaseFile,
                 vaultConfig = { database -> vaultConfiguration(context, database) },
-                revalidateObservation = { DatabaseCompatibility.observe(context, boundary) },
+                revalidateObservation = { withVault(DatabaseCompatibility.observe(context, boundary)) },
                 stageRecovery = { recovery -> stageValidatedRecovery(recovery, context.cacheDir) },
                 restoreTransaction = restore,
             )
             lastSchemaReconcile = retainFirstSchemaReconcile(lastSchemaReconcile, outcome)
+            clearedToOpen += target.path
             outcome
         } catch (failure: Throwable) {
             retainDatabaseFailure("database-preopen-reconcile", failure)
@@ -317,25 +355,37 @@ internal object EntityCatalogStorePreOpen {
         }
     }
 
+    private fun damagedFiles(context: Context) = DamagedDatabaseFiles(
+        context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
+        saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
+        copyReadable = { ConfigVault.newest(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null },
+        checkpoint = ::checkpointDatabaseFile,
+        clearCache = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } },
+    ) { StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it) }
+
+    /** The rows of a database nobody has open. Only reads: Android's default handler would delete a corrupt file. */
+    private fun readAppStateRows(database: File): List<ConfigVault.StateRow> =
+        openForReading(database).use { db -> readAppStateRows(db) }
+
+    private fun openForReading(database: File): SQLiteDatabase = SQLiteDatabase.openDatabase(
+        database.path,
+        null,
+        SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+    ) { }
+
     /** Every `app_state` row as the vault and the backup archive store it. */
     internal fun readAppStateRows(db: SQLiteDatabase): List<ConfigVault.StateRow> = db.rawQuery(
-        "SELECT namespace,state_key,value_type,value_text,updated_at FROM app_state",
+        SELECT_STATE_ROWS,
         emptyArray(),
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                add(
-                    ConfigVault.StateRow(
-                        namespace = cursor.getString(0),
-                        key = cursor.getString(1),
-                        type = cursor.getString(2),
-                        valueText = if (cursor.isNull(3)) null else cursor.getString(3),
-                        updatedAt = cursor.getLong(4),
-                    ),
-                )
-            }
-        }
-    }
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(stateRow(cursor)) } }
+
+    private fun stateRow(cursor: Cursor) = ConfigVault.StateRow(
+        namespace = cursor.getString(0),
+        key = cursor.getString(1),
+        type = cursor.getString(2),
+        valueText = if (cursor.isNull(3)) null else cursor.getString(3),
+        updatedAt = cursor.getLong(4),
+    )
 
     /**
      * Copies configuration and imported device profiles into the vault before the structure changes.
@@ -347,13 +397,8 @@ internal object EntityCatalogStorePreOpen {
      */
     private fun vaultConfiguration(context: Context, database: File) {
         if (!database.isFile) return
-        val rows = runCatching {
-            SQLiteDatabase.openDatabase(
-                database.path,
-                null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-            ).use { db -> readAppStateRows(db) }
-        }.onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
+        val rows = runCatching { readAppStateRows(database) }
+            .onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
 
         vaultGeneration(context.filesDir, rows, System.currentTimeMillis())
     }
@@ -372,6 +417,113 @@ internal object EntityCatalogStorePreOpen {
             .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
             .getOrElse { return null }
         return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
+    }
+
+    /**
+     * What a damaged database still gives. [lost] names the settings that only its index still knows. It is null when
+     * rows are missing and the index cannot say which.
+     */
+    internal class DamagedSettings(val rows: List<ConfigVault.StateRow>, val lost: Set<Pair<String, String>>? = emptySet())
+
+    /** False when the file does not give its settings. Throws when that is not certain, or the storage refuses the copy. */
+    internal fun saveSettingsOf(
+        damaged: File,
+        filesDir: File,
+        freeSpace: Long = damaged.usableSpace,
+        read: (File, (Throwable) -> Boolean) -> DamagedSettings = ::readDamagedSettings,
+    ): Boolean {
+        val passing = { failure: Throwable -> mayPass(failure, freeSpace) }
+        val settings = runCatching { read(damaged, passing) }.getOrElse { if (passing(it)) throw it else return false }
+        return saveDamagedSettings(filesDir, settings.rows, System.currentTimeMillis(), lost = settings.lost)
+    }
+
+    /**
+     * Whether a later start may read what this one could not. The file is deleted once a new database works, so only
+     * damage may count as unreadable. SQLite also reports an I/O error for a full disk, where it cannot grow the log's
+     * index. With space left it is a bad place in the flash, and waiting for it would keep the panel off for good.
+     */
+    private fun mayPass(failure: Throwable, freeSpace: Long): Boolean = when (failure) {
+        is SQLiteDiskIOException -> freeSpace < LOG_INDEX_BYTES
+        is OutOfMemoryError, is SQLiteOutOfMemoryException, is SQLiteFullException, is SQLiteCantOpenDatabaseException,
+        is SQLiteDatabaseLockedException, is SQLiteTableLockedException,
+        -> true
+        // By name: Android had this class from the start, but apps may only name it from Android 13.
+        else -> failure.javaClass.name == "android.database.CursorWindowAllocationException"
+    }
+
+    /**
+     * Row by row when the table cannot be read in one go: one bad page or value must not cost the settings beside it.
+     * An index only says where to look, since it can be damaged too: a row names itself.
+     */
+    internal fun readDamagedSettings(database: File, passing: (Throwable) -> Boolean): DamagedSettings = openForReading(database).use { db ->
+        fun <T> unlessPassing(read: () -> T): Result<T> = runCatching(read).onFailure { if (passing(it)) throw it }
+        unlessPassing { DamagedSettings(readAppStateRows(db)) }.getOrElse {
+            val names = unlessPassing {
+                db.rawQuery("SELECT rowid,namespace,state_key FROM app_state ORDER BY namespace,state_key", emptyArray()).use { index ->
+                    buildList { while (index.moveToNext()) add(index.getLong(0) to (index.getString(1) to index.getString(2))) }
+                }
+            }.getOrNull()
+            // The index in this order had another name before schema 14, so the order selects it.
+            val byTime = unlessPassing {
+                db.rawQuery("SELECT rowid FROM app_state ORDER BY namespace,updated_at", emptyArray())
+                    .use { index -> buildList { while (index.moveToNext()) add(index.getLong(0)) } }
+            }.getOrDefault(emptyList())
+            val places = names.orEmpty().map { (place, _) -> place }.union(byTime)
+            val rows = places.mapNotNull { place -> unlessPassing { readRow(db, place) }.getOrNull() }
+                .distinctBy { it.namespace to it.key }
+            DamagedSettings(rows, names?.let { all -> all.map { (_, name) -> name }.toSet() - rows.map { it.namespace to it.key }.toSet() })
+        }
+    }
+
+    private fun readRow(db: SQLiteDatabase, place: Long): ConfigVault.StateRow? =
+        db.rawQuery("$SELECT_STATE_ROWS NOT INDEXED WHERE rowid=$place", emptyArray()).use { if (it.moveToFirst()) stateRow(it) else null }
+
+    /**
+     * Makes the rows of a damaged database the newest vault generation, which fills the new database. A value that does
+     * not parse would stop the panel from reading its whole group, so it counts as lost, and a lost setting takes its
+     * value from the last generation. When [lost] is null, every setting of that generation that [rows] lacks does.
+     * False when nothing is left, or when only the last generation names a Home Assistant. Throws when the storage
+     * refuses the copy, because a database created now would be filled with older settings.
+     */
+    internal fun saveDamagedSettings(
+        filesDir: File,
+        rows: List<ConfigVault.StateRow>,
+        now: Long,
+        files: DurableFiles = DeviceFiles,
+        lost: Set<Pair<String, String>>? = emptySet(),
+    ): Boolean {
+        val (usable, garbled) = rows.partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
+        val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
+        val newest = ConfigVault.newestValid(vaultDir)
+        val inOlder = newest?.rows.orEmpty().map { it.namespace to it.key }
+        val missing = (lost ?: inOlder) + garbled.map { it.namespace to it.key } - usable.map { it.namespace to it.key }.toSet()
+        val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
+        val lasting = lasting(usable + older)
+        fun connected(settings: List<ConfigVault.StateRow>) =
+            settings.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
+        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty()))) return false
+        // The same storage may refuse to read a profile. The files stay where they are, so the last copy will do.
+        val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
+            .getOrElse { newest?.profiles.orEmpty() }
+        ConfigVault.write(vaultDir, ConfigVault.Export(lasting, profiles), now, files = files)
+            ?: throw IOException("could not copy the settings of a damaged database")
+        return true
+    }
+
+    /** Without what must start clean: start counters, and commands that a newer choice of the owner has replaced. */
+    private fun lasting(rows: List<ConfigVault.StateRow>) =
+        rows.filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
+
+    /**
+     * What a new database is filled from: the newest copy that verifies, or null without one. With [copied], the newest
+     * copy holds what a damaged database gave, and an older one or none would lose that, so it throws instead.
+     */
+    internal fun settingsForNewDatabase(filesDir: File, copied: Boolean): ConfigVault.Export? {
+        val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
+        val export = if (copied) {
+            ConfigVault.newest(vaultDir) ?: throw IOException("the settings of a damaged database cannot be read back")
+        } else ConfigVault.newestValid(vaultDir) ?: return null
+        return export.copy(rows = lasting(export.rows))
     }
 
     /** Imported device profiles, which live outside the database, as the vault carries them. */
@@ -481,17 +633,18 @@ internal object EntityCatalogStorePreOpen {
      * is kept anyway because restoring *over* live configuration is the one genuinely dangerous
      * direction and must be impossible rather than merely unreachable. Only a generation whose digest
      * verifies is considered, and a failure leaves the fresh database untouched rather than
-     * half-populated — losing a recovery is recoverable, corrupting one is not. The one failure that is thrown
-     * is a profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]): the creation
-     * then fails and rolls back, so the next open restores again.
+     * half-populated — losing a recovery is recoverable, corrupting one is not. Three failures are thrown: a
+     * profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]), a vault that cannot be
+     * read just now, and any failure while the settings of a damaged database wait in it. The creation then fails and
+     * rolls back, so the next open restores again.
      *
      * On first install the vault is absent and this is a no-op. Clearing app data removes the vault
      * along with the database, so a deliberate reset stays a reset.
      */
     internal fun restoreConfigurationInto(db: SQLiteDatabase, context: Context) {
+        val copied = damagedFiles(context).settingsCopied()
         runCatching {
-            val vaultDir = File(context.filesDir, ConfigVault.VAULT_DIRECTORY)
-            val export = ConfigVault.newestValid(vaultDir) ?: return
+            val export = settingsForNewDatabase(context.filesDir, copied) ?: return
             if (countRows(db, "app_state") != 0) return
 
             val unrestored = restoreProfilesAroundRows(context.filesDir, export.profiles) {
@@ -523,7 +676,7 @@ internal object EntityCatalogStorePreOpen {
 
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure {
-            if (it is ProfileRecoveryUnrecorded) throw it
+            if (copied || it is ConfigVault.NotReadableNow || it is ProfileRecoveryUnrecorded) throw it
             retainDatabaseFailure("database-vault-restore", it)
         }
     }

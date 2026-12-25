@@ -9,8 +9,7 @@ import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
-import io.panelassistant.android.util.guardDbPreparedArmStore
-import io.panelassistant.android.util.guardDbSentinelStore
+import io.panelassistant.android.util.guardDbSessionPresent
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -37,7 +36,7 @@ internal class SupersededDatabaseBackups(
         target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
         inspectRecovery = { inspectRecoveryDatabaseIsolated(it, context.cacheDir)?.inspection },
         observe = { DatabaseCompatibility.observe(context, EntityCatalogSchema.DATABASE_COMPATIBILITY) },
-        guardActive = { guardDbPreparedArmStore(context).present() || guardDbSentinelStore(context).present() },
+        guardActive = { guardDbSessionPresent(context) },
         lease = EntityCatalogStorePreOpen.DATABASE_RESTORE_OPEN_LEASE,
     )
 

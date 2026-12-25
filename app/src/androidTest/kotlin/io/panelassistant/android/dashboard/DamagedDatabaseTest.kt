@@ -12,9 +12,11 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.CoreInstrumentation
 import io.panelassistant.android.control.AmbientHistoryKey
 import io.panelassistant.android.control.AmbientMinuteAggregate
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.storage.WalCheckpointResult
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -77,22 +79,96 @@ class DamagedDatabaseTest {
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_UNREADABLE)
     }
 
-    /** The refused start is what deletes the file: Android's default handler removes a database whose check fails to finish. */
-    @Test fun aDamagedSettingsPageIsRefusedOnceAndDeletedSoTheNextStartIsFreshAndEmpty() {
+    /** The check before opening cannot finish on such a page. Android's default handler would delete the file for that. */
+    @Test fun aDamagedSettingsPageCostsOnlyTheSettingsOnIt() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        assertRefusedAndDeleted()
-        // Loses: every setting, although only one page of them was damaged.
-        assertEquals(FRESH_AND_EMPTY, startApp())
+        // Loses: the settings on that page, about one in eighteen, and the history.
+        assertStartsAgainWithMostSettings()
     }
 
-    /** The page's own header is intact, so the check finishes and reports the damage, and nothing is deleted. */
+    /** Every index entry still looks sound, but one names a setting that does not exist. */
+    @Test fun aSettingIsNeverRestoredUnderAnotherName() {
+        val pages = configuredPanel()
+        val bytes = String(database.readBytes(), Charsets.ISO_8859_1)
+        val leaf = pages.offsetOf(pages.middleLeafOf(INDEX_OF_NAMES))
+        val entry = bytes.indexOf("setting_", leaf)
+        assertTrue("precondition: the name is on that page", entry in leaf until leaf + pages.size)
+        damage(database, entry, 1)
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        assertStartsAgainWithMostSettings()
+    }
+
+    /** With the index of the names damaged too, the other index still says where the rows are. */
+    @Test fun aDamagedSettingsPageAndADamagedIndexCostOnlyTheSettingsOnThePage() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_NAMES))
+        // Loses: the settings on that page, and the history.
+        assertStartsAgainWithMostSettings()
+    }
+
+    /** The file is deleted later, so a failure that may pass must reach the start, wherever it comes up. */
+    @Test fun aFailureThatMayPassIsNeverTakenForDamage() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        // The last question is about the first row, and with both indexes damaged about the second index.
+        for (index in listOf(INDEX_OF_NAMES, "ix_app_state_updated")) {
+            damagePage(pages, pages.middleLeafOf(index))
+            for (first in 0..2) {
+                var asked = 0
+                assertThrows(SQLiteDatabaseCorruptException::class.java) {
+                    EntityCatalogStorePreOpen.readDamagedSettings(database) { asked++ == first }
+                }
+                assertEquals(first + 1, asked)
+            }
+        }
+        assertTrue(database.exists())
+    }
+
+    /** Without the table's first page nothing leads to its rows. */
+    @Test fun aDamagedFirstSettingsPageLeavesAnEmptyPanelAndNoFile() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.rootOf("app_state"))
+        // Loses: every setting.
+        assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+        assertEquals(Start(OPENED, emptyMap<String, String>()), startApp())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
+    /** One changed type marker turns the text into bytes, which Android refuses to hand out as text. */
+    @Test fun aSettingWhoseTypeIsDamagedCostsOnlyThatSetting() {
+        val pages = configuredPanel { store ->
+            store.writableDatabase.execSQL("UPDATE app_state SET value_text=x'00ff' WHERE state_key='$MIDDLE_SETTING'")
+        }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        // Loses: that setting and the history.
+        assertStartsAgainWith(SETTINGS - MIDDLE_SETTING)
+    }
+
+    @Test fun aSaveThatIsStillInTheLogOfADamagedDatabaseComesBackToo() {
+        val pages = configuredPanel(powerCut = true) { store -> assertTrue(save(store, "saved into the log")) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertStartsAgainWith(SETTINGS + (URL to "saved into the log"))
+    }
+
+    @Test fun aDamagedDatabaseStaysWhereItIsWhileGuardMayBeWorkingOnIt() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        for (record in listOf("guard-db-prepared-arm.v1", "guard-db-maintenance.v1")) {
+            val session = File(context.noBackupFilesDir, record).apply { writeText("a session in progress") }
+            assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_UNREADABLE)
+            assertTrue(session.delete())
+        }
+    }
+
+    /** The page's own header is intact, so the check finishes and reports the damage, and the file stays where it is. */
     @Test fun aSettingsPageWithDamagedEntriesIsRefusedAtEveryStartAndTheFileIsKeptSinceAndroid9() {
         val pages = configuredPanel()
         damage(database, pages.offsetOf(pages.middleLeafOf("app_state")) + 12, 20)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            // Loses: every setting. The older SQLite stops at this damage too, and Android deletes the file.
-            assertRefusedAndDeleted()
+            // Loses: the damaged settings and the history. The older SQLite stops at this damage too.
+            assertStartsAgainWithMostSettings()
             return
         }
         // Loses: the whole panel, although most settings are intact.
@@ -115,23 +191,138 @@ class DamagedDatabaseTest {
         assertArrayEquals("the file is unchanged", before, database.readBytes())
     }
 
-    @Test fun aDamagedHistoryPageIsRefusedOnceAndDeletedSoTheNextStartIsFreshAndEmpty() {
+    @Test fun aDamagedHistoryPageCostsOnlyTheHistory() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
-        assertEquals("every setting can still be read", SETTINGS, settingsInTheFile())
-        assertRefusedAndDeleted()
-        // Loses: every setting, for a few damaged minutes of light history.
-        assertEquals(FRESH_AND_EMPTY, startApp())
+        // Loses: the history.
+        assertStartsAgainWith(SETTINGS)
+        EntityCatalogStore(context).use { store ->
+            assertTrue(store.ambientHistory("room", "panel", 0).isEmpty())
+        }
     }
 
-    /** An upgraded panel has a snapshot beside its database, which the deletion leaves behind. */
-    @Test fun aDamagedSettingsPageBesideASnapshotIsDeletedAndEveryLaterStartIsRefused() {
+    /** An upgraded panel has a snapshot beside its database, and a missing database beside one is refused. */
+    @Test fun aDamagedHistoryPageBesideASnapshotCostsOnlyTheHistoryToo() {
         val pages = configuredPanel()
         snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertStartsAgainWith(SETTINGS)
+        assertTrue(snapshot.exists())
+    }
+
+    /** An upgrade also writes the settings to the vault, so a panel with a snapshot has both. */
+    @Test fun aDamagedSettingsPageTakesItsSettingsFromTheLastUpgrade() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        snapshotFromTheLastUpgrade()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        assertRefusedAndDeleted()
+        // Loses: the history, and what was saved since the upgrade on the damaged page alone.
+        assertStartsAgainWith(SETTINGS + (URL to "saved after the upgrade"))
+    }
+
+    /** Nothing says which settings were on the page, so each one that was not read takes its older value. */
+    @Test fun aDamagedSettingsPageAndADamagedIndexTakeTheirSettingsFromTheLastUpgradeToo() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_NAMES))
+        assertStartsAgainWith(SETTINGS + (URL to "saved after the upgrade"))
+    }
+
+    @Test fun aDamagedFirstSettingsPageBesideASnapshotStartsWithTheSettingsOfTheLastUpgrade() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.rootOf("app_state"))
+        // Loses: the history, and every setting saved since the upgrade.
+        assertKeptUnderANewNameAnd(Start("fresh", SETTINGS))
+        assertEquals(Start(OPENED, SETTINGS), startApp())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
+    /** The copy of an upgrade holds every row, also a command that was still waiting then. */
+    @Test fun aCommandFromBeforeTheLastUpgradeIsNotRunAgain() {
+        val pages = configuredPanel { store ->
+            assertTrue(SqliteStatePreferences(store, JOURNAL).edit().putString("command", "old").commit())
+            assertTrue(store.writeVerifiedConfigurationBackup())
+        }
+        damagePage(pages, pages.rootOf("app_state"))
+        assertEquals(Start("fresh", SETTINGS), startApp())
+        EntityCatalogStore(context).use { assertEquals(emptyMap<String, Any>(), SqliteStatePreferences(it, JOURNAL).all) }
+    }
+
+    /** The copy can turn unreadable after the check before opening, while the new database is being created. */
+    @Test fun noDatabaseIsCreatedWhileTheCopiedSettingsCannotBeRead() {
+        val pages = configuredPanel { store ->
+            assertTrue(save(store, "older"))
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            assertTrue(save(store, SETTINGS.getValue(URL)))
+        }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
+        EntityCatalogStorePreOpen.reconcileSchema(context)
+        val copy = ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).first()
+        copy.writeText("damaged")
+        SQLiteDatabase.create(null).use { db ->
+            EntityCatalogSchema.createTables(db)
+            assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.restoreConfigurationInto(db, context) }
+        }
+        // The start after that takes the settings from the damaged file again.
+        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    /** On a full disk the damaged file was emptied, so an older copy is all that is left. */
+    @Test fun aLostCopyOfAnEmptiedFileRefusesOneStartAndThenTheOlderCopyIsUsed() {
+        val pages = configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
+        EntityCatalogStorePreOpen.reconcileSchema(context)
+        ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).first().writeText("damaged")
+        File(database.path + ".damaged-1.saved").writeBytes(ByteArray(0))
+        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    /** Nothing in the damaged file is left to copy, so the only settings are in a copy that a later start can read. */
+    @Test fun aCopyThatCannotBeReadJustNowIsWaitedFor() {
+        val pages = configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        damagePage(pages, pages.rootOf("app_state"))
+        val copy = ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).single()
+        val bytes = copy.readBytes()
+        RandomAccessFile(copy, "rw").use { it.setLength(3L shl 30) }
+        repeat(2) { assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp()) }
+        SQLiteDatabase.create(null).use { db ->
+            EntityCatalogSchema.createTables(db)
+            assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.restoreConfigurationInto(db, context) }
+        }
+        copy.writeBytes(bytes)
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    @Test fun aDamagedFirstSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
+        val pages = configuredPanel()
+        snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.rootOf("app_state"))
         // Loses: the whole panel, although the snapshot holds the settings as they were at the upgrade.
+        assertKeptUnderANewNameAnd(Start("refused PRIMARY_MISSING_WITH_RECOVERY", null))
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+    }
+
+    @Test fun aSecondDamagedDatabaseGivesItsSettingsAndNoSetIsLeft() {
+        var pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertEquals(Start("fresh", SETTINGS), startApp())
+        // Damaged again before the start that would have deleted the first set.
+        pages = configuredPanel { store -> assertTrue(save(store, "saved in the second")) }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        assertStartsAgainWith(SETTINGS + (URL to "saved in the second"))
     }
 
     @Test fun aGarbledSettingsIndexIsRefusedAtEveryStartAndTheFileIsKept() {
@@ -214,6 +405,20 @@ class DamagedDatabaseTest {
         assertFalse(database.exists())
     }
 
+    /** Only damage that a start put aside explains a missing database, and never while Guard may be working on it. */
+    @Test fun aMissingDatabaseBesideASnapshotIsRefusedEvenWithASettingsVault() {
+        configuredPanel { store -> assertTrue(store.writeVerifiedConfigurationBackup()) }
+        snapshotFromTheLastUpgrade()
+        removeMainFiles()
+        assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+
+        File(database.path + ".damaged-1.saved").writeText("put aside")
+        val session = File(context.noBackupFilesDir, "guard-db-prepared-arm.v1").apply { writeText("a session in progress") }
+        assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
+        assertTrue(session.delete())
+        assertEquals(Start("fresh", SETTINGS), startApp())
+    }
+
     @Test fun aMissingDatabaseBesideItsLogIsRefusedAtEveryStartAndTheLogIsKept() {
         configuredPanelWithThreeSavesInTheLog()
         assertTrue(database.delete())
@@ -272,6 +477,18 @@ class DamagedDatabaseTest {
         assertEquals(FRESH_AND_EMPTY, startApp())
     }
 
+    /** Every status request and backup opens one more store. The settings owner must go on saving into the real file. */
+    @Test fun damageThatALaterOpenOfTheRunningAppFindsLeavesTheDatabaseInPlace() {
+        val pages = configuredPanel()
+        runningApp { settings, _, _ ->
+            damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+            assertThrows(DatabaseCompatibilityException::class.java) { EntityCatalogStore(context) }
+            assertTrue(save(settings, "saved afterwards"))
+            assertTrue(database.exists())
+        }
+        assertStartsAgainWith(SETTINGS + (URL to "saved afterwards"))
+    }
+
     @Test fun savingOntoADamagedSettingsPageWhileRunningDeletesTheDatabase() {
         val pages = configuredPanel()
         runningApp { _, _, preferences ->
@@ -300,9 +517,10 @@ class DamagedDatabaseTest {
     /** What a start decided, and the settings it then reads; none when it is refused. */
     private data class Start(val decision: String, val settings: Map<String, *>?)
 
-    /** Opens the store as the app does and reads the settings as its typed callers do. */
+    /** Opens the store as a new process does and reads the settings as its typed callers do. */
     private fun startApp(): Start {
         EntityCatalogStorePreOpen.lastSchemaReconcile = null
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
         return try {
             EntityCatalogStore(context).use { store ->
                 val from = checkNotNull(EntityCatalogStorePreOpen.lastSchemaReconcile).fromVersion
@@ -321,10 +539,33 @@ class DamagedDatabaseTest {
         before.forEach { (name, bytes) -> assertArrayEquals("$name is unchanged", bytes, after[name]) }
     }
 
-    private fun assertRefusedAndDeleted() {
-        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
-        assertFalse("the refusing start deletes the file", database.exists())
+    /** One start is enough: the damaged file keeps every byte, and [start] is what the panel then does without it. */
+    private fun assertKeptUnderANewNameAnd(start: Start) {
+        val before = database.readBytes()
+        assertEquals(start, startApp())
+        assertArrayEquals(before, File(database.path + ".damaged-1").readBytes())
     }
+
+    /** The first start fills a new database with [settings]; the next one finds it whole and deletes the damaged file. */
+    private fun assertStartsAgainWith(settings: Map<String, String>) {
+        assertEquals(Start("fresh", settings), startApp())
+        assertEquals("until the new database is known to work", 1, damagedMainFiles().size)
+        assertEquals(Start(OPENED, settings), startApp())
+        assertTrue("${fileBytes().keys}", fileBytes().keys.none { ".damaged-" in it })
+    }
+
+    /** The same, when a damaged page of settings had no older copy. */
+    private fun assertStartsAgainWithMostSettings() {
+        val start = startApp()
+        val settings = checkNotNull(start.settings)
+        assertEquals("fresh", start.decision)
+        assertTrue("${settings.size} of ${SETTINGS.size} settings", settings.size in SETTINGS.size * 9 / 10 until SETTINGS.size)
+        assertTrue(SETTINGS.entries.containsAll(settings.entries))
+        assertEquals(Start(OPENED, settings), startApp())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
+    private fun damagedMainFiles() = fileBytes().keys.filter { ".damaged-" in it && !it.contains(Regex("-(wal|shm|journal)$")) }
 
     private fun fileBytes() = checkNotNull(database.parentFile?.listFiles()).associate { it.name to it.readBytes() }
 
@@ -449,8 +690,10 @@ class DamagedDatabaseTest {
 
         fun offsetOf(page: Int) = (page - 1) * size
 
+        fun rootOf(name: String) = roots.getValue(name)
+
         fun middleLeafOf(name: String): Int {
-            val leaves = leaves(roots.getValue(name))
+            val leaves = leaves(rootOf(name))
             assertTrue("$name must have several pages", leaves.size >= 2)
             return leaves[leaves.size / 2]
         }
@@ -496,6 +739,10 @@ class DamagedDatabaseTest {
         const val OPENED = "opened schema ${EntityCatalogSchema.CURRENT_VERSION}"
         const val URL = "ha_url"
         const val MIDDLE_SETTING = "setting_150"
+        const val JOURNAL = "live-setting-journal"
+
+        /** SQLite's own index for the key of the settings table. */
+        const val INDEX_OF_NAMES = "sqlite_autoindex_app_state_1"
         val FRESH_AND_EMPTY = Start("fresh", emptyMap<String, String>())
         val NOW = System.currentTimeMillis()
         val SETTINGS = mapOf(URL to "https://ha.example.test") +

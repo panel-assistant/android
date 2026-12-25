@@ -1,6 +1,11 @@
 package io.panelassistant.android.persistence
 
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /**
@@ -23,6 +28,7 @@ import java.security.MessageDigest
 object ConfigVault {
     const val VAULT_DIRECTORY = "config-vault"
     const val DEFAULT_GENERATIONS = 50
+    private const val GENERATIONS_WHEN_FULL = 3
 
     private const val FORMAT = "hapaneld-config-vault/1"
     private const val HASH_PREFIX = "sha256:"
@@ -38,35 +44,49 @@ object ConfigVault {
 
     data class Export(val rows: List<StateRow>, val profiles: Map<String, String>)
 
+    /** A later start may read what this one could not. Never thrown for damage, which would keep the panel off for good. */
+    class NotReadableNow(cause: Throwable) : IOException("the saved settings cannot be read now", cause)
+
     /**
-     * Writes a new generation. Returns the file, or null when there is genuinely nothing to protect —
-     * never because space was tight. An empty row set is refused so a database that failed to open
-     * cannot quietly overwrite good generations with an empty one.
+     * Writes a new generation, which survives a power cut once this returns it. Returns null when there is genuinely
+     * nothing to protect or the storage refuses, never because space was tight. An empty row set is refused so a
+     * database that failed to open cannot quietly overwrite good generations with an empty one.
      */
-    fun write(vaultDir: File, export: Export, atMillis: Long, keep: Int = DEFAULT_GENERATIONS): File? {
+    internal fun write(
+        vaultDir: File,
+        export: Export,
+        atMillis: Long,
+        keep: Int = DEFAULT_GENERATIONS,
+        files: DurableFiles = DeviceFiles,
+    ): File? {
         if (export.rows.isEmpty()) return null
         return runCatching {
-            vaultDir.mkdirs()
-            val body = encode(export)
-            val file = File(vaultDir, "config-$atMillis.vault")
-            val temporary = File(vaultDir, file.name + ".partial")
-            // Write then rename: a torn write must never be visible as a candidate for restore.
-            temporary.writeText(body)
-            temporary.renameTo(file)
-            prune(vaultDir, keep)
-            file.takeIf { it.isFile }
+            // A restore takes the newest name, and a panel's clock can start years behind.
+            val newest = generations(vaultDir).firstOrNull()?.let(::stamp) ?: 0L
+            val file = File(vaultDir, "config-${maxOf(atMillis, newest + 1)}.vault")
+            val body = encode(export).toByteArray(Charsets.UTF_8)
+            runCatching { files.replace(file, body) }.getOrElse {
+                // The storage may be full, and these copies are the only space this file can give back.
+                prune(vaultDir, GENERATIONS_WHEN_FULL, files)
+                files.replace(file, body)
+            }
+            prune(vaultDir, keep, files)
+            file
         }.getOrNull()
     }
 
-    /** Generations newest first. Unreadable or corrupt files are skipped, never returned. */
+    /** Generations newest first, whether or not they verify. */
     fun generations(vaultDir: File): List<File> =
-        (vaultDir.listFiles() ?: emptyArray())
+        unlessPassing { Files.newDirectoryStream(vaultDir.toPath()).use { files -> files.map { it.toFile() } } }.orEmpty()
             .filter { it.isFile && it.name.startsWith("config-") && it.name.endsWith(".vault") }
             .sortedByDescending { stamp(it) }
 
-    /** The newest generation that verifies, or null when none does. */
+    /** The newest generation, or null when it is damaged, whatever the older ones hold. Throws [NotReadableNow]. */
+    fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.exportOrNull()
+
+    /** The newest generation that verifies, or null when none does. Throws [NotReadableNow]. */
     fun newestValid(vaultDir: File): Export? =
-        generations(vaultDir).asSequence().mapNotNull { decode(it.readTextOrNull()) }.firstOrNull()
+        generations(vaultDir).firstNotNullOfOrNull { it.exportOrNull() }
 
     /**
      * Parses and verifies a generation. Returns null for anything unrecognised, truncated or whose
@@ -127,17 +147,29 @@ object ConfigVault {
         return "$FORMAT\n$HASH_PREFIX${digest(payload)}\n$payload"
     }
 
-    private fun prune(vaultDir: File, keep: Int) {
-        generations(vaultDir).drop(keep.coerceAtLeast(1)).forEach { runCatching { it.delete() } }
-        // Abandoned partial writes are never restore candidates; do not let them accumulate.
-        (vaultDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".partial") }
-            .forEach { runCatching { it.delete() } }
+    private fun prune(vaultDir: File, keep: Int, files: DurableFiles) {
+        val generations = generations(vaultDir)
+        val usable = generations.firstOrNull { it.exportOrNull() != null }
+        (generations.drop(keep.coerceAtLeast(1)) - setOfNotNull(usable)).forEach { runCatching { files.delete(it) } }
+        // Abandoned partial writes are never restore candidates; do not let them accumulate. Older versions of the app
+        // named theirs `.partial`.
+        (vaultDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".partial") || it.name.startsWith(".config-") }
+            .forEach { runCatching { files.delete(it) } }
     }
 
     private fun stamp(file: File): Long =
         file.name.removePrefix("config-").removeSuffix(".vault").toLongOrNull() ?: 0L
 
-    private fun File.readTextOrNull(): String? = runCatching { readText() }.getOrNull()
+    /** Not by java.nio: on Android that fails in an interrupted thread, and a good copy would look damaged. */
+    private fun File.exportOrNull(): Export? = unlessPassing { decode(String(readBytes(), Charsets.UTF_8)) }
+
+    private fun <T> unlessPassing(read: () -> T): T? =
+        runCatching(read).getOrElse { if (mayPass(it)) throw NotReadableNow(it) else null }
+
+    /** By the system's own words: java.nio reports the error only as text. */
+    internal fun mayPass(failure: Throwable): Boolean = failure is OutOfMemoryError ||
+        listOf("Too many open files", "File table overflow", "Out of memory", "Cannot allocate memory")
+            .any { it in failure.message.orEmpty() }
 
     private fun digest(payload: String): String =
         MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))

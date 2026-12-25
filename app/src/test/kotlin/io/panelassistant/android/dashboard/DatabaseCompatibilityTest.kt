@@ -269,6 +269,28 @@ class DatabaseCompatibilityTest {
         }
     }
 
+    /** An upgraded panel always has a snapshot. It must not keep a panel off whose settings were rescued. */
+    @Test fun settingsInTheVaultLetADamagedPanelStartBesideASnapshotButNotBesideAnUnfinishedRestore() {
+        val directory = scratchDirectory("compat-settings-in-vault").toFile()
+        try {
+            val target = File(directory, "ha-paneld.db")
+            File(directory, "ha-paneld.db.v14.premigrate").writeText("snapshot")
+            fun decide(owner: DatabaseOwnerState = DatabaseOwnerState.RUNTIME_STARTUP) = DatabaseCompatibility.decide(
+                boundary,
+                observeDatabaseCompatibility(target, inspectDatabase = { null }).copy(settingsInVault = true),
+                owner,
+            )
+            assertEquals(DatabaseCompatibilityDecision.Fresh, decide())
+            assertEquals(
+                refused(DatabaseCompatibilityRefusal.PRIMARY_MISSING_NOT_PROVEN_FRESH), decide(DatabaseOwnerState.PACKAGE_PRESENT),
+            )
+            File(target.path + ".restore.tmp").writeText("unfinished")
+            assertEquals(refused(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY), decide())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun incompleteOrTemporaryRecoveryStateCannotMasqueradeAsFresh() {
         val directory = scratchDirectory("compat-partial-recovery").toFile()
         try {

@@ -1004,7 +1004,7 @@ private class SqliteNamespacePersistence(
     }
 }
 
-private fun decodeStateValue(type: String, text: String?): Any = when (type) {
+internal fun decodeStateValue(type: String, text: String?): Any = when (type) {
     "string" -> text.orEmpty()
     "int" -> text.orEmpty().toInt()
     "long" -> text.orEmpty().toLong()
