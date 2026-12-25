@@ -12116,12 +12116,12 @@
     "settings.voice_wake_chime.label": {
       "text": "Sunet de activare",
       "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_chime.summary": {
       "text": "Dezactivează pentru a vorbi imediat după cuvântul de activare. Semnalul vizual rămâne.",
       "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_clips_until.help": {
       "text": "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most 25 clips while Home Assistant cannot take them, and saves nothing more until they are collected.",

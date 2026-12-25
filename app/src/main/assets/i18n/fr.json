@@ -11176,12 +11176,12 @@
     "settings.voice_wake_chime.label": {
       "text": "Son d’activation",
       "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_chime.summary": {
-      "text": "Désactivez le son pour parler juste après le mot d’éveil. Le signal visuel reste actif.",
+      "text": "Coupez le son pour parler juste après le mot d’activation. Le signal visuel reste actif.",
       "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_words.help": {
       "sourceHash": "37cd4d65e9c9c982c2c938663ae0863a2a8545f81d0b5165e73d5ad0f56cfbc2",

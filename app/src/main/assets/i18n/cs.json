@@ -11204,14 +11204,14 @@
       "state": "machine-cross-checked"
     },
     "settings.voice_wake_chime.label": {
-      "text": "Zvuk probuzení",
+      "text": "Aktivační tón",
       "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_chime.summary": {
-      "text": "Po vypnutí můžete hned po probouzecím slově mluvit. Animace zůstane.",
+      "text": "Vypněte tón a mluvte hned po aktivačním slově. Vizuální signál zůstane.",
       "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
-      "state": "machine-draft"
+      "state": "machine-cross-checked"
     },
     "settings.voice_wake_words.help": {
       "text": "Aktivační slova, kterým se naslouchá: dodaná Okay Nabu, Hey Jarvis, Hey Mycroft a Alexa a všechna, která níže importujete.",
