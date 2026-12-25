@@ -7,6 +7,7 @@ import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicPurpose
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneSource
+import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
@@ -95,8 +96,9 @@ class StopWordTest {
     private val started = CopyOnWriteArrayList<String>()
     private val cancelled = CopyOnWriteArrayList<String>()
     private val audio = AudioPlaybackCoordinator(
-        AudioPlaybackRunFactory { url ->
-            object : AudioPlaybackRun {
+        object : AudioPlaybackRunFactory {
+            override fun createStream(streamId: String, kind: SpeechKind) = create("$kind:$streamId")
+            override fun create(url: String) = object : AudioPlaybackRun {
                 private val done = CompletableDeferred<Unit>()
                 override suspend fun execute() {
                     started += url
@@ -265,6 +267,17 @@ class StopWordTest {
         pump()
         assertEquals("Home Assistant hears the reply is over", 1, sentOf(PanelAssistantVoice.COMMAND_VOICE_PLAYED).count { !it.has("announce_id") })
         assertEquals("and cancels the pipeline", runId, sentOf("unsubscribe_events").single().getLong("subscription"))
+    }
+
+    @Test fun `a broadcast reaches the speaker as one, and stop ends it as any other sound`() {
+        eventually("the wake word is armed") { wake != null }
+        assertTrue(coordinator.announceStreamedMedia("https://ha.example/live", "live", broadcast = true))
+        eventually("the broadcast is playing") { started.contains("BROADCAST:live") && state.current() == VoiceState.RESPONDING }
+        hear(1_600, saying = false)
+        hear(100, saying = true)
+        assertStopped("BROADCAST:live")
+        assertTrue(coordinator.announceStreamedMedia("https://ha.example/tts", "plain", broadcast = false))
+        eventually("an unmarked stream plays as an announcement") { started.contains("SPEECH:plain") }
     }
 
     @Test fun `a stop heard as the reply arrives, before its sound is submitted, still silences it`() {

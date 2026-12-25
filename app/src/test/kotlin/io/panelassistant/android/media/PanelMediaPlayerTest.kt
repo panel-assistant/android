@@ -21,6 +21,7 @@ class PanelMediaPlayerTest {
         val streams = mutableListOf<FakeStream>()
         val announced = mutableListOf<String>()
         val streamed = mutableListOf<String?>()
+        val broadcasts = mutableListOf<String?>()
         var cancelled = 0
         var ownerStops = 0
         var muted = false
@@ -28,7 +29,7 @@ class PanelMediaPlayerTest {
         val player = PanelMediaPlayer(
             streams = { url, prepared, ended -> FakeStream(url, prepared, ended).also { it.durationMs = duration; streams += it } },
             post = { it() },
-            announce = { url, stream -> announced += url; streamed += stream; true },
+            announce = { url, stream, broadcast -> announced += url; streamed += stream; if (broadcast) broadcasts += stream; true },
             cancelAnnouncement = { cancelled++ },
             ownerStopped = { assertEquals("told before the sound is cancelled", ownerStops, cancelled); ownerStops++ },
             muted = { muted },
@@ -182,6 +183,23 @@ class PanelMediaPlayerTest {
         assertTrue("a streamed announcement opens no media stream", h.streams.isEmpty())
     }
 
+    @Test fun aBroadcastIsMarkedOnlyOnAStreamedAnnouncement() {
+        fun parse(fields: String) = PanelMediaCommand.parse(JSONObject("""{"action":"play","url":"$url",$fields}"""))
+        val streamed = """"announce":true,"stream":true,"stream_id":"s1""""
+        val live = PanelMediaCommand.Play(url, announce = true, stream = "s1", broadcast = true)
+        assertEquals(live, parse("""$streamed,"broadcast":true"""))
+        assertEquals(live.copy(broadcast = false), parse("""$streamed,"broadcast":false"""))
+        assertEquals(PanelMediaCommand.Play(url, announce = true), parse(""""announce":true,"broadcast":true"""))
+        assertEquals(PanelMediaCommand.Play(url, announce = false), parse(""""announce":false,"broadcast":true"""))
+        listOf("\"yes\"", "1", "null").forEach { assertNull(it, parse("""$streamed,"broadcast":$it""")) }
+
+        val h = Harness()
+        assertTrue(h.player.command(live))
+        assertTrue(h.player.command(live.copy(stream = "s2", broadcast = false)))
+        assertEquals(listOf("s1", "s2"), h.streamed)
+        assertEquals("only the marked one reaches the lane as a broadcast", listOf("s1"), h.broadcasts)
+    }
+
     @Test fun commandsParseExactlyTheSection18Shapes() {
         fun parse(json: String) = PanelMediaCommand.parse(JSONObject(json))
         assertEquals(PanelMediaCommand.Play(url, true), parse("""{"action":"play","url":"$url","announce":true}"""))
@@ -226,7 +244,7 @@ class PanelMediaPlayerTest {
                 }
             },
             post = { it() },
-            announce = { _, _ -> true },
+            announce = { _, _, _ -> true },
             cancelAnnouncement = {},
             ownerStopped = {},
             muted = { false },
