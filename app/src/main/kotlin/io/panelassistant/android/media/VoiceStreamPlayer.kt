@@ -525,6 +525,12 @@ internal class VoiceStreamPlayer(
         handle?.call(Unit) { native.wake(it) }
     }
 
+    /** With nobody to read its frames the session takes none, and a reply is told its output is declined. */
+    private fun notStarted(mine: Long, why: String) {
+        Log.w(TAG, why)
+        synchronized(streams) { if (session.get() == mine) inbound = null }
+    }
+
     private fun runSession(mine: Long, grant: PanelAssistantVoiceStreamGrant, incoming: InboundSession, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
         if (session.get() != mine) return
         val psk = grant.psk()
@@ -533,15 +539,9 @@ internal class VoiceStreamPlayer(
         } finally {
             psk.fill(0)
         }
-        if (!written) {
-            Log.w(TAG, "voice stream pairing record was not stored")
-            return
-        }
+        if (!written) return notStarted(mine, "voice stream pairing record was not stored")
         val raw = native.create(stateDir.path, name(), softwareVersion, REQUIRED_LEAD_MS)
-        if (raw == 0L) {
-            Log.w(TAG, "voice stream client did not start")
-            return
-        }
+        if (raw == 0L) return notStarted(mine, "voice stream client did not start")
         val handle = SendspinHandle(raw, native::destroy)
         synchronized(streams) { incoming.handle = handle }
         var verified = false
