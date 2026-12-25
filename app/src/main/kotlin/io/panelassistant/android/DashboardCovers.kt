@@ -168,8 +168,9 @@ internal class DashboardCovers(
                 notice.line(activity.getString(R.string.sign_in_rejected_title)),
                 notice.footer(activity.getString(R.string.sign_in_rejected_terminal_detail)),
                 configure,
-                // The fix names the address, so it is offered only with the address it names.
-                phoneUrl?.let { notice.footer(activity.getString(R.string.sign_in_rejected_fix, it.substringBefore('#'))) },
+                // Without an address a phone can open, the fix is on this screen, behind Configure.
+                notice.footer(phoneUrl?.let { activity.getString(R.string.sign_in_rejected_fix, it.substringBefore('#')) }
+                    ?: activity.getString(R.string.ha_sign_in_needed_detail)),
             )
         }
     }
@@ -206,7 +207,7 @@ internal class DashboardCovers(
                 activity.getString(R.string.notice_pill_reconnecting),
                 hero,
                 notice.line(activity.getString(R.string.dashboard_reconnecting)),
-                notice.footer(activity.getString(R.string.dashboard_unreachable_retry, pacer.retryPolicy.initialRetryMs / 1_000L, pacer.retryPolicy.maxRetryMs / 1_000L)),
+                notice.footer(activity.getString(R.string.dashboard_connection_advice)),
                 notice.footer(detail, small = true),
             )
         }

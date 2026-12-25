@@ -72,6 +72,8 @@ class InstallPresentation(
             "backup-cancelled",
             "backup-companion-too-large",
             "backup-staging-retained",
+            "backup-no-space",
+            "backup-companion-failed",
             "restore-preview-complete",
             "restore-request-rejected",
             "restore-completed",
@@ -79,12 +81,12 @@ class InstallPresentation(
             "restore-completed-state-unavailable",
             "restore-partial",
             "restore-failed",
+            "restore-not-started",
+            "restore-interrupted",
+            "restore-settings-pending",
+            "restore-completed-with-skips",
             "package-uninstalled",
             "package-uninstall-failed",
-            "guard-db-retirement-settled",
-            "guard-db-candidate-discard-finished",
-            "guard-db-candidate-staging-finished",
-            "guard-db-arm-not-started",
             "managed-release-unresolved",
             "managed-apk-missing",
             "managed-up-to-date",
@@ -95,27 +97,25 @@ class InstallPresentation(
             "managed-safety-cap-refused",
             "managed-manual-downgrade-required",
             "managed-play-managed",
-            "managed-no-recommendation",
-            "managed-no-newer",
-            "managed-attempt-recorded",
             "install-no-permitted-route",
             "install-awaiting-confirmation",
             "install-download-too-large",
             "install-insufficient-storage",
             "install-staging-failed",
+            "install-helper-unreachable",
             "install-download-failed",
             "install-deferred-saving-state",
             "install-guard-db-owned",
             "install-durable-rejection",
             "install-retryable-failure",
             "component-not-present",
-            "profile-catalog-restore-unavailable",
             "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",
             "backup-selection-restore-failed",
             "backup-import-selection-stage-failed",
+            "backup-selection-profile-unusable",
             "backup-restore-rejected-before-mutation",
             "destructive-operation-in-progress",
             "profile-restart-unavailable",
@@ -151,10 +151,10 @@ class InstallPresentation(
             "restore-profile-archive-invalid",
             "restore-profile-catalog-invalid",
             "restore-profile-catalog-not-restorable",
-            "restore-profile-restore-unavailable",
             "restore-companion-helper-required",
             "status-webview-old",
             "status-no-renderer",
+            "status-dashboard-app-missing",
             "status-update-available",
             "status-schema-rollback",
             "status-builtin-renderer-retries-stopped",
@@ -169,10 +169,16 @@ class InstallPresentation(
             "status-zigbee-legacy-watchdog",
             "status-storage-warning",
             "status-storage-critical",
-            "status-storage-database-failure",
+            "status-storage-database-large",
+            "status-storage-failure-full",
+            "status-storage-failure-access",
+            "status-storage-failure-corruption",
+            "status-storage-failure-busy",
             "status-power-at-risk",
             "status-power-caution",
             "status-power-unknown",
+            "status-ha-time-zone",
+            "status-ha-time-clock",
             "status-mdns-not-running",
             "status-mdns-stale-address",
             "status-mdns-unresponsive",
@@ -194,14 +200,12 @@ class InstallPresentation(
             "managed-safety-cap-refused" to setOf("component", "version", "cap"),
             "managed-manual-downgrade-required" to setOf("component", "current", "cap"),
             "managed-play-managed" to setOf("component"),
-            "managed-no-recommendation" to setOf("component"),
-            "managed-no-newer" to setOf("component", "current"),
-            "managed-attempt-recorded" to setOf("component", "version", "current"),
             "install-no-permitted-route" to setOf("component"),
             "install-awaiting-confirmation" to setOf("component"),
             "install-download-too-large" to setOf("component"),
             "install-insufficient-storage" to setOf("component"),
             "install-staging-failed" to setOf("component"),
+            "install-helper-unreachable" to setOf("component"),
             "install-download-failed" to setOf("component"),
             "install-deferred-saving-state" to setOf("component"),
             "install-guard-db-owned" to setOf("component"),
@@ -212,7 +216,8 @@ class InstallPresentation(
             "status-update-available" to setOf("component", "current", "latest", "release_url"),
             "status-schema-rollback" to setOf("from_schema", "to_schema"),
             "status-companion-url-missing" to setOf("count"),
-            "status-storage-database-failure" to setOf("failure", "operation"),
+            "status-ha-time-zone" to setOf("zone", "ha_zone"),
+            "status-ha-time-clock" to setOf("minutes"),
             "status-mdns-stale-address" to setOf("bound_ip", "lan_ip"),
             "status-mdns-unresponsive" to setOf("attempts", "reason_code"),
             "status-mdns-recovering" to setOf("reason_code"),
@@ -232,7 +237,11 @@ class InstallPresentation(
             "status-webview-old" to setOf("guide_url"),
             "status-storage-warning" to STORAGE_PARAMS,
             "status-storage-critical" to STORAGE_PARAMS,
-            "status-storage-database-failure" to STORAGE_PARAMS,
+            "status-storage-database-large" to STORAGE_PARAMS,
+            "status-storage-failure-full" to STORAGE_PARAMS,
+            "status-storage-failure-access" to STORAGE_PARAMS,
+            "status-storage-failure-corruption" to STORAGE_PARAMS,
+            "status-storage-failure-busy" to STORAGE_PARAMS,
         )
 
         private val OWNERS = setOf(
@@ -253,37 +262,6 @@ class InstallPresentation(
             "version_downgrade", "invalid_apk", "pm_failed", "unknown_reply", "daemon_busy",
         )
         private val CHANNELS = setOf("stable", "prerelease")
-        private val FAILURES = setOf("storage-full", "io", "corruption", "busy")
-        internal val OPERATIONS = setOf(
-            "app-state-write",
-            "ambient-history",
-            "ambient-history-reset",
-            "ambient-history-seed",
-            "backup-read",
-            "catalog-access-history",
-            "catalog-issue-override",
-            "catalog-maintenance",
-            "catalog-metric-history",
-            "catalog-overrides",
-            "catalog-reset",
-            "catalog-scope-migration",
-            "catalog-status",
-            "catalog-sync",
-            "dashboard-performance-history",
-            "database-checkpoint",
-            "database-create",
-            "database-downgrade-tripwire",
-            "database-preopen-reconcile",
-            "database-upgrade",
-            "database-vault-read",
-            "database-vault-restore",
-            "database-version-read",
-            "proximity-history",
-            "proximity-history-reset",
-            "quick-check",
-            "storage-health-read",
-            "database",
-        )
         private val REASONS = setOf(
             "own-advertisement-absent",
             "multicast-socket-failed",
@@ -301,15 +279,14 @@ class InstallPresentation(
             "component" -> value in COMPONENTS
             "install_reason" -> value in INSTALL_REASONS
             "channel" -> value in CHANNELS
-            "count", "from_schema", "to_schema", "attempts" -> COUNT.matches(value)
+            "count", "from_schema", "to_schema", "attempts", "minutes" -> COUNT.matches(value)
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)
             "release_url", "guide_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
             "usable_bytes", "total_bytes", "database_bytes", "wal_bytes" -> LARGE_COUNT.matches(value)
             "used_percent" -> PERCENT.matches(value)
-            "failure" -> value in FAILURES
-            "operation" -> value in OPERATIONS
+            "zone", "ha_zone" -> value.isNotEmpty() && value.length <= 128
             "bound_ip", "lan_ip" -> value.isNotEmpty() && value.length <= 45
             "reason_code" -> value in REASONS
             else -> false

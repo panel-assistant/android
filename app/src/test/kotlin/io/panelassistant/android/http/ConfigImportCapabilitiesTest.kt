@@ -133,7 +133,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                         assertEquals("partial", result.getJSONObject("config").getString("status"))
                         assertEquals(1, result.getJSONObject("config").getInt("items"))
                         assertTrue(result.getJSONObject("config").optString("detail").contains("pending: kiosk_lock"))
-                        assertEquals("restore-partial", status.getJSONObject("presentation").getString("code"))
+                        assertEquals("restore-settings-pending", status.getJSONObject("presentation").getString("code"))
                     }
                 } finally {
                     runtime.sysfs.blockRelease.countDown()

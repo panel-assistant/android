@@ -243,10 +243,10 @@ object DiagReader {
             ScreenOff.SCREEN_TIMEOUT -> when {
                 canWriteSettings && !stayOnDefeatsTimeout -> androidSleep("android_timeout")
                 deviceAdminActive -> androidSleep("device_admin_lock")
-                else -> dimOnly("dim_android_sleep_grant")
+                else -> dimOnly(if (stayOnDefeatsTimeout) "dim_stay_awake" else "dim_android_sleep_grant")
             }
             ScreenOff.DEVICE_ADMIN ->
-                if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_android_sleep_grant")
+                if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_device_admin")
             ScreenOff.ACCESSIBILITY_LOCK -> when {
                 accessibilityLockReady -> androidSleep("accessibility_lock")
                 deviceAdminActive -> androidSleep("device_admin_lock")

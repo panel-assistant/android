@@ -527,18 +527,18 @@ class EntityLearningManager(
     @Synchronized fun activate(confirm: Boolean): String {
         requireLocalFilterAuthority()
         ensureInitialized()
-        require(config.dashboardEntityLearningEnabled) { "automatic learning is not enabled" }
+        require(config.dashboardEntityLearningEnabled) { "Automatic learning is off for this panel." }
         require(canActivateLearnedEntitySet(config.dashboardEntityDefaultResolverRebootstrapPending)) {
-            "a fresh default-dashboard scan must complete before activation"
+            "Run Scan dashboard now and wait for it to finish, then apply again."
         }
         require(store.snapshot(instance(), dashboardPath()).blockingIssueCount == 0) {
-            "automatic activation is blocked by dashboard configuration issues"
+            "Some dashboard checks still need a choice. Allow or fix them on this page, then apply again."
         }
         if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
         val active = desiredIds(System.currentTimeMillis())
         val preview = subscriptionPreview(active)
         check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
-            "failed to commit learned entity set"
+            "The panel could not store the change. Try again."
         }
         invalidateEffects()
         if (preview.streamChange) onFilterChanged()
@@ -1258,7 +1258,7 @@ class EntityLearningManager(
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
             ensureInitialized()
             requireSavedOverridesVisible()
-            check(syncJob?.isActive != true) { "synchronization is running" }
+            check(syncJob?.isActive != true) { "A scan is still running. Wait for it to finish, then reset again." }
             val preferenceSnapshot = config.dashboardEntityBackupState()
             val previousBootstrapPending = resetBootstrapPending
             runEntityEvidenceResetTransaction(
@@ -1311,7 +1311,7 @@ class EntityLearningManager(
             runtimeRefs = runtimeRefs,
             activeEntityIds = active.takeIf { changed },
             applied = applied,
-        )) { "failed to commit promotion policy" }
+        )) { "The panel could not store the Automatic promotion choice. Try again." }
         invalidateEffects(reopensAutoScope = false)
         if (changed) onFilterChanged()
         return JSONObject().put("ok", true).put("auto_static", staticRefs)
@@ -1346,10 +1346,11 @@ class EntityLearningManager(
             // reason is what it waits for, and the stream is what Home Assistant actually sends.
             val rendererHold = RendererEntityHold.snapshot()
             val released = rendererHold?.released == true
+            val problem = classifyEntityBootstrapProblem(s.state, s.error)
             val holdReason = entityBootstrapHoldReason(
                 held = entityLearningHold(config),
                 blockingIssues = s.blockingIssueCount,
-                problem = classifyEntityBootstrapProblem(s.state, s.error),
+                problem = problem,
             )
             val desired = desiredIds(
                 System.currentTimeMillis(), currentInstance, currentPath,
@@ -1392,7 +1393,7 @@ class EntityLearningManager(
                 .put("stream_entity_count", when { held -> 0; filtered && !released -> filterIds.size; else -> s.catalogCount })
                 .put("stream_filter_hash", if (filtered && !released) EntityFilterProtocol.hash(filterIds) else "")
                 .put("unresolved_count", s.unresolvedCount)
-                .put("error", s.error).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
+                .put("error", s.error).put("problem", problem?.name?.lowercase() ?: JSONObject.NULL).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
                 .toString()
         } catch (error: Exception) {
             span.outcome(FeatureCostOutcome.FAILURE)
@@ -1446,7 +1447,7 @@ class EntityLearningManager(
         val targetPath = dashboardPath()
         invalidateEffects()
         require(store.setIssueIgnored(targetInstance, targetPath, fingerprint, ignored, System.currentTimeMillis())) {
-            "dashboard issue is no longer present"
+            "This check has changed since the page loaded, so your choice was not saved. Choose again if it is still in the list."
         }
         bootstrapBlockingIssues = store.snapshot(targetInstance, targetPath).blockingIssueCount
         val syncStarted = syncNow(if (ignored) "ignore-issue" else "restore-issue")
@@ -2476,11 +2477,9 @@ internal class StatesNoticeSlot {
 /** The Entities page line for a catalogue read around a failed `/api/states`. Home Assistant's WebSocket
  *  dashboard connection logs each entity it cannot send, which is the owner's way to the fault. */
 internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
-    "Home Assistant answered /api/states with HTTP ${failure.status}" +
-        (if (failure.reason.isBlank()) "" else " ${failure.reason}") +
-        ", so Panel Assistant read the entities over its WebSocket instead. This usually means an entity " +
-        "has an attribute Home Assistant cannot convert to JSON; its log names the entity in a line that " +
-        "starts \"Unable to serialize to JSON\"."
+    "The entities were read, but Home Assistant failed on its own list of them. Look in Home Assistant's log " +
+        "for a line that starts \"Unable to serialize to JSON\": it usually names the entity to fix. " +
+        "(/api/states: HTTP ${failure.status}" + (if (failure.reason.isBlank()) "" else " ${failure.reason}") + ")"
 
 /**
  * One page of states after entity id `after`, in entity id order, written in the shape of `/api/states` so that
@@ -2575,7 +2574,7 @@ internal fun runEntityEvidenceResetTransaction(
     restorePreferences: () -> Boolean,
     afterSuccess: () -> Unit,
 ) {
-    check(commitPreferences()) { "entity evidence reset preference commit failed" }
+    check(commitPreferences()) { "The panel could not store the reset. Try again." }
     try {
         resetStore()
     } catch (failure: Throwable) {

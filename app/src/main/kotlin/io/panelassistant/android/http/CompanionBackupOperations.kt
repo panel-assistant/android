@@ -35,12 +35,12 @@ internal class CompanionBackupOperations(
     /** Capture descriptor-opened raw files, then checkpoint only the private-cache SQLite copy. */
     fun capture(): CapturedCompanion {
         val pkg = installedCompanionPackage()
-            ?: throw CompanionBackupUnavailable("HA Companion is not installed")
+            ?: throw captureUnavailable("HA Companion is not installed")
         if (pkg !in CompanionInstaller.SUPPORTED_PACKAGES || !AndroidInput.isPackage(pkg)) {
-            throw CompanionBackupUnavailable("HA Companion package is not supported")
+            throw captureUnavailable("HA Companion package is not supported")
         }
         if (!ensureCompanionHelper()) {
-            throw CompanionBackupUnavailable("HA Companion backup needs the current Panel Assistant helper")
+            throw captureUnavailable("HA Companion backup needs the current Panel Assistant helper")
         }
         val lease = when (
             val acquisition = CompanionDataLease.acquireArmed(
@@ -51,9 +51,9 @@ internal class CompanionBackupOperations(
         ) {
             is CompanionDataLease.Acquisition.Acquired -> acquisition.lease
             CompanionDataLease.Acquisition.GateBusy ->
-                throw CompanionBackupUnavailable("Another Companion data operation is running")
+                throw captureUnavailable("Another Companion data operation is running")
             CompanionDataLease.Acquisition.MarkerFailed ->
-                throw CompanionBackupUnavailable("Companion operation safety marker could not be persisted")
+                throw captureUnavailable("Companion operation safety marker could not be persisted")
         }
         // Until the helper replies, assume it may still hold Companion data.
         var backup: CompanionHelperProtocol.BackupResult = CompanionHelperProtocol.BackupResult.Indeterminate
@@ -66,24 +66,24 @@ internal class CompanionBackupOperations(
                     needsCompanionRecovery = !it.relaunched
                 }
                 CompanionHelperProtocol.BackupResult.Busy ->
-                    throw CompanionBackupUnavailable("Companion helper is busy")
+                    throw captureUnavailable("Companion helper is busy")
                 CompanionHelperProtocol.BackupResult.NotSubmitted ->
-                    throw CompanionBackupUnavailable("Companion helper is unavailable")
+                    throw captureUnavailable("Companion helper is unavailable")
                 is CompanionHelperProtocol.BackupResult.Failed -> {
                     needsCompanionRecovery = result.relaunchFailed
-                    throw CompanionBackupUnavailable(
+                    throw captureUnavailable(
                         if (result.relaunchFailed) "Companion capture failed and relaunch was not confirmed"
                         else "Companion capture failed",
                     )
                 }
                 CompanionHelperProtocol.BackupResult.Indeterminate ->
-                    throw CompanionBackupUnavailable("Companion capture result was indeterminate")
+                    throw captureUnavailable("Companion capture result was indeterminate")
             }
             helperCapture = capture
             val database = capture.files[CompanionRestore.DATABASE_FILE]
-                ?: throw CompanionBackupUnavailable("Companion login database was not captured")
+                ?: throw captureUnavailable("Companion login database was not captured")
             if (!checkpoint(capture, database)) {
-                throw CompanionBackupUnavailable("Companion login database could not be checkpointed safely")
+                throw captureUnavailable("Companion login database could not be checkpointed safely")
             }
 
             val captured = CompanionRestore.ALLOWED_FILES.mapNotNull { relative ->
@@ -93,9 +93,9 @@ internal class CompanionBackupOperations(
             if (captured.none { it.relativePath == CompanionRestore.DATABASE_FILE } ||
                 captured.any { it.file.length() !in 1..CompanionRestore.maxBytes(it.relativePath) } ||
                 total > MAX_COMPANION_BACKUP_BYTES
-            ) throw CompanionBackupUnavailable("Companion capture exceeded portable backup bounds")
+            ) throw captureUnavailable("Companion capture exceeded portable backup bounds")
             if (!capture.relaunched) {
-                throw CompanionBackupUnavailable("Companion was captured but helper relaunch failed")
+                throw captureUnavailable("Companion was captured but helper relaunch failed")
             }
             helperCapture = null
             return CapturedCompanion(pkg, captured, capture)
@@ -490,3 +490,7 @@ internal data class CompanionApplyResult(
     val ok: Boolean,
     val component: InstallProgress.ComponentResult,
 )
+
+/** Every capture failure has one remedy, so they share one message; [reason] stays the exact detail. */
+private fun captureUnavailable(reason: String) =
+    CompanionBackupUnavailable(reason, InstallPresentation("backup-companion-failed"))

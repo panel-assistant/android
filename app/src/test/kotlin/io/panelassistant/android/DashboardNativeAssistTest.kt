@@ -112,14 +112,16 @@ class DashboardNativeAssistTest {
         assertEquals(null, DashboardAssist.notice(VoiceTestTrigger.Result.Accepted))
         assertEquals("the running turn's overlay is on screen", null,
             DashboardAssist.notice(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.BUSY_REASON)))
-        assertEquals(R.string.dashboard_assist_other_assistant,
+        assertEquals(R.string.dashboard_assist_cannot_choose_assistant,
             DashboardAssist.notice(VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)))
+        assertEquals(R.string.dashboard_assist_muted,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Unavailable(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON)))
+        assertEquals(R.string.dashboard_assist_page_using_microphone,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON)))
         listOf(
-            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON),
-            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON),
             VoiceTestTrigger.Result.Refused("the voice assistant is not listening"),
             VoiceTestTrigger.Result.Unavailable("the voice assistant is not running"),
-        ).forEach { assertEquals("$it says so", R.string.dashboard_assist_unavailable, DashboardAssist.notice(it)) }
+        ).forEach { assertEquals("$it says so", R.string.dashboard_assist_not_started, DashboardAssist.notice(it)) }
     }
 
     // ---- the frontend bus -------------------------------------------------------------------------

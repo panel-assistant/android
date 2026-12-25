@@ -96,8 +96,7 @@ class ZigbeeController(
         joinGeneration++
         val open = lastJoin ?: return@synchronized
         lastJoin = when (open.outcome) {
-            ZigbeeJoinOutcome.SEARCHING -> open.copy(outcome = ZigbeeJoinOutcome.SEARCH_ENDED)
-            ZigbeeJoinOutcome.WAITING -> open.copy(outcome = ZigbeeJoinOutcome.UNOBSERVED)
+            ZigbeeJoinOutcome.SEARCHING, ZigbeeJoinOutcome.WAITING -> open.copy(outcome = ZigbeeJoinOutcome.CANCELLED)
             else -> open
         }
     }
@@ -260,9 +259,9 @@ class ZigbeeController(
         }
         val outcome = when {
             reading.network != null -> ZigbeeJoinOutcome.JOINED
-            // Answered false, its countdown ran out, or the router was turned off while it searched.
-            reading.pairing != null -> ZigbeeJoinOutcome.SEARCH_ENDED
-            !expired -> ZigbeeJoinOutcome.UNOBSERVED // the look stopped early: router off or app stopping
+            reading.pairing == false -> ZigbeeJoinOutcome.SEARCH_ENDED
+            !expired -> ZigbeeJoinOutcome.CANCELLED // the look stopped early: router off or app stopping
+            reading.pairing == true -> ZigbeeJoinOutcome.SEARCH_ENDED // its countdown ran out
             !lastReadOk -> ZigbeeJoinOutcome.UNOBSERVED // the log could not be read at the end of the wait
             reading.received -> ZigbeeJoinOutcome.NO_REPLY
             else -> ZigbeeJoinOutcome.NOT_RECEIVED

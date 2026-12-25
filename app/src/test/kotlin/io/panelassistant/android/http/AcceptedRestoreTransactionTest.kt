@@ -865,10 +865,7 @@ class AcceptedRestoreTransactionTest {
                     val result = status.getJSONObject("result")
                     assertTrue(status.toString(), result.optBoolean("interrupted"))
                     assertEquals(if (configSaved) "partial" else "failed", result.getString("status"))
-                    assertEquals(
-                        if (configSaved) "restore-partial" else "restore-failed",
-                        status.getJSONObject("presentation").getString("code"),
-                    )
+                    assertEquals("restore-interrupted", status.getJSONObject("presentation").getString("code"))
                 }
                 val next = requireNotNull(InstallProgress.start("WebView"))
                 InstallProgress.finish(next, "done")
@@ -917,7 +914,7 @@ class AcceptedRestoreTransactionTest {
                 assertEquals(emptyList<String>(), wakeWordCatalog(models).exportImported().map { it.id })
                 assertEquals(before, persistence.initialize()["panel_id"])
                 assertEquals("failed", failed.getJSONObject("result").getString("status"))
-                assertEquals("restore-failed", failed.getJSONObject("presentation").getString("code"))
+                assertEquals("restore-not-started", failed.getJSONObject("presentation").getString("code"))
                 assertFalse(failed.getBoolean("running"))
 
                 check(obstruction.delete())
@@ -983,7 +980,7 @@ class AcceptedRestoreTransactionTest {
                 assertTrue(pending.toString(), requestedNetworkAdb)
                 assertEquals(pending.toString(), "partial", pending.getJSONObject("result").getString("status"))
                 assertEquals("partial", pending.getJSONObject("result").getJSONObject("config").getString("status"))
-                assertEquals("restore-partial", pending.getJSONObject("presentation").getString("code"))
+                assertEquals("restore-settings-pending", pending.getJSONObject("presentation").getString("code"))
                 assertTrue(pending.optBoolean("restore_interrupted"))
                 assertTrue(journal.reportInterrupted())
 
@@ -991,7 +988,7 @@ class AcceptedRestoreTransactionTest {
                 assertEquals("partial", completed.getJSONObject("result").getString("status"))
                 assertEquals("restored-panel", fixture.config.panelId)
                 assertEquals("partial", completed.getJSONObject("result").getJSONObject("config").getString("status"))
-                assertEquals("restore-partial", completed.getJSONObject("presentation").getString("code"))
+                assertEquals("restore-completed-with-skips", completed.getJSONObject("presentation").getString("code"))
                 assertFalse(completed.optBoolean("restore_interrupted"))
                 assertFalse(journal.reportInterrupted())
             } finally {

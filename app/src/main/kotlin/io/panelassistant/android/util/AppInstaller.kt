@@ -122,12 +122,17 @@ object AppInstaller {
             }
         withStagedFiles { staged ->
             staged.stage(apk)
-            when (download(url, apk, downloadLimit)) {
+            var cause = "failed"
+            when (download(url, apk, downloadLimit, cause = { cause = it })) {
                 DownloadResult.Succeeded -> Unit
+                // Below the fixed ceiling, the limit was this panel's free space.
+                DownloadResult.TooLarge -> return@withStagedFiles if (downloadLimit < MAX_APK_DOWNLOAD_BYTES) {
+                    retryable("insufficient storage for this download", "install-insufficient-storage", component)
+                } else retryable("download too large", "install-download-too-large", component)
                 DownloadResult.DiskFull -> return@withStagedFiles retryable(
                     "insufficient storage (no free space)", "install-insufficient-storage", component,
                 )
-                else -> return@withStagedFiles retryable("download failed", "install-download-failed", component)
+                else -> return@withStagedFiles retryable("download failed ($cause)", "install-download-failed", component)
             }
             val why = verifyApk(context, apk.absolutePath, pin)
             if (why != null) {
@@ -750,11 +755,11 @@ object AppInstaller {
             if (!actual.equals(expected, ignoreCase = true)) return "APK checksum mismatch"
         }
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val info = pm.getPackageArchiveInfo(apkPath, flags) ?: return "unreadable APK"
-        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            info.signingInfo?.apkContentsSigners else info.signatures
+        val info = pm.getPackageArchiveInfo(apkPath, archiveSignatureFlags(Build.VERSION.SDK_INT)) ?: return "unreadable APK"
+        val sigs = archiveSigners(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners else null,
+            info.signatures,
+        )
         val md = MessageDigest.getInstance("SHA-256")
         return pinRefusal(
             info.packageName,

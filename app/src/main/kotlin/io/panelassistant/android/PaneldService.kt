@@ -972,12 +972,11 @@ class PaneldService internal constructor(
                     updateForegroundStatus(nativeString(R.string.listening_on_port, config.httpPort))
                 }
                 ServiceStartupDisposition.PROFILE_ACTIVATION_ROLLBACK -> {
-                    updateForegroundStatus(nativeString(R.string.degraded_profile_startup))
+                    updateForegroundStatus(nativeString(R.string.profile_startup_undoing))
                     Log.e(TAG, "profile activation startup failed; scheduling rollback restart")
                     profileRestart.request()
                 }
                 ServiceStartupDisposition.DEGRADED -> {
-                    updateForegroundStatus(nativeString(R.string.degraded_startup))
                     val now = android.os.SystemClock.elapsedRealtime()
                     val decision = startupRecoveryDecision(
                         startupRecoveryPrefs.getInt("attempts", 0),
@@ -988,6 +987,7 @@ class PaneldService internal constructor(
                         .putInt("attempts", decision.nextAttempt)
                         .putLong("last_at", now)
                         .commit()
+                    updateForegroundStatus(nativeString(if (decision.restart) R.string.starting else R.string.startup_failed))
                     if (decision.restart && recoveryRestart.request()) {
                         Log.e(TAG, "service startup failed; scheduling bounded recovery restart ${decision.nextAttempt}/3")
                     } else {

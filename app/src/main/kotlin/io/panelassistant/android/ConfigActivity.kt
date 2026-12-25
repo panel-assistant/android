@@ -244,7 +244,7 @@ class ConfigActivity : AppCompatActivity() {
                 web.loadUrl(pageUrl)
             } else {
                 readinessProgress.visibility = View.GONE
-                readinessMessage.setText(R.string.config_service_not_ready)
+                readinessMessage.setText(R.string.config_page_not_opened)
                 retryButton.visibility = View.VISIBLE
                 retryButton.isEnabled = true
             }

@@ -182,15 +182,31 @@
     if (message) cfg.announce(message);
   }
 
+  function unconfirmedText() {
+    return cfg.i18nText("configure.save.unconfirmed", "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.");
+  }
+
+  // One request sends one change, so a partial save that lists only a follow-up step as failed did store it.
+  function onlyEffectFailed(body) {
+    return body.status === "saved-partial" && Array.isArray(body.rejected) &&
+      /^(renderer|\w+_effect)$/.test(body.rejected.join());
+  }
+
   function refusal(reply, body) {
+    if (onlyEffectFailed(body)) return cfg.i18nText("configure.save.partial", "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.");
+    if (body.status === "commit-failed" || body.status === "saved-partial" || typeof reply.result === "string" && reply.result.trim() === "configuration commit failed") {
+      return cfg.i18nText("configure.save.not_applied", "Not saved. The panel could not make this change. Try again; if it keeps failing, open an issue and attach the Diagnostics dump from the Dashboard tab.");
+    }
     // A page that did not know the row was locked (opened before its origin changed) still gets the reason in its language.
     var reason = body.error === "owner-only-setting" ?
       cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") :
+      body.error === "auto-sleep-prerequisite-unavailable" ? cfg.i18nText("configure.auto_sleep.area_check_failed", "This panel does not know its Home Assistant Area yet. Check that it is connected under Configure → Home Assistant connection, and that Panel Assistant is running in Home Assistant.") :
+      body.error === "auto-sleep-sign-in-refused" ? cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.") :
       (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })
-      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.status || reply.code || reply.outcome });
+      : unconfirmedText();
   }
 
   // Sends one finished gesture. [queued] is a gesture finished while an earlier one was in flight: it carries
@@ -229,7 +245,8 @@
     if (!hold || hold.call !== call) return;
     hold.flight = false;
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
-    var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
+    // A dashboard choice still waiting for the renderer is stored, but listed only as pending.
+    var partial = onlyEffectFailed(body) && (body.applied || []).concat(body.pending || []).indexOf(id) >= 0;
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
@@ -255,7 +272,7 @@
     }
     delete holds[id];
     if (!applied) {
-      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)") : refusal(reply, body));
+      showRowMessage(key, !reply ? unconfirmedText() : refusal(reply, body));
       restore(key, expose);
       return;
     }
@@ -303,7 +320,7 @@
         ? cfg.i18nText("configure.validation.whole_range", "{label} must be a whole number between {min} and {max}.", { label: field.label, min: field.min, max: field.max })
         : field.min != null && field.max != null
         ? cfg.i18nText("configure.validation.range", "{label} must be between {min} and {max}.", { label: field.label, min: field.min, max: field.max })
-        : cfg.i18nText("configure.validation.invalid", "{label} has an invalid value.", { label: field.label });
+        : control.validationMessage;   // only a Custom dashboard path, which words its own rule
     }
     return "";
   }
@@ -364,7 +381,7 @@
       showRowMessage(key, refusal(reply, body));
       renderWhenIdle();
     }, function () {
-      showRowMessage(key, cfg.i18nText("configure.error.network", "Failed (network)"));
+      showRowMessage(key, unconfirmedText());
       renderWhenIdle();
     });
   };
@@ -419,7 +436,6 @@
         if (state === "known" && body && typeof body === "object") adopt(body);
       });
     }).catch(function (e) {
-      document.getElementById("cfg-status").textContent = cfg.i18nText("configure.load_failed", "Could not load settings ({error}).", { error: e });
       if (!Array.isArray(cfg.schema) || !cfg.schema.some(function (field) { return document.getElementById("cfg-" + field.key); })) window.HaI18n.pageFailure("config.schema / config · " + e);
     });
   }
@@ -440,7 +456,7 @@
   function applyPendingStatusText(key) {
     return cfg.applyStalled[key] === true
       ? cfg.i18nText("configure.save.hardware_unavailable", "Saved. This panel has no way to apply it yet; it will be applied if that changes.")
-      : cfg.i18nText("configure.save.hardware_pending", "Saved desired value; hardware application is pending.");
+      : cfg.i18nText("configure.save.hardware_pending", "Saved, but the panel has not applied this yet. It tries again each time it starts, so if this note stays, restart the panel.");
   }
 
   cfg.applyPendingStatusText = applyPendingStatusText;

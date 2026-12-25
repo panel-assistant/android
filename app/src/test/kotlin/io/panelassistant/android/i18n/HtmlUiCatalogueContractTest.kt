@@ -109,8 +109,8 @@ class HtmlUiCatalogueContractTest {
             "dashboard.controls.admin_launcher" to setOf(
                 "dashboard.controls.no_separate_launcher",
             ),
-            "configure.group.dashboard" to setOf(
-                "setup.renderer.failure.explanation",
+            "setup.dashboard.action.follow_default" to setOf(
+                "setup.dashboard.fetch_failed.continue",
             ),
             "shell.nav.dashboard" to setOf(
                 "setup.proof.dashboard_help",
@@ -121,7 +121,8 @@ class HtmlUiCatalogueContractTest {
             val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             fun isHeld(key: String, string: TargetString): Boolean =
                 EarlyAccessReviewHold.holds(locale, key, string) || (
-                    approvedClassCSourceHold(locale, key, string) && string.text == source.strings.getValue(key).text
+                    string.state == TranslationState.ENGLISH_FALLBACK && releaseReady(locale, key, string) &&
+                        string.text == source.strings.getValue(key).text
                 )
 
             for ((labelKey, referenceKeys) in internalReferences) {
@@ -227,7 +228,6 @@ class HtmlUiCatalogueContractTest {
             "shell.runtime.duration_minutes",
             "shell.runtime.ha_network_evidence_no_probes",
             "shell.runtime.ha_network_evidence_no_answer",
-            "shell.runtime.ha_network_evidence_no_reply_no_misses",
             "shell.runtime.ha_network_evidence_no_reply_missed",
             "shell.runtime.ha_network_evidence_p95_no_misses",
             "shell.runtime.ha_network_evidence_p95_missed",

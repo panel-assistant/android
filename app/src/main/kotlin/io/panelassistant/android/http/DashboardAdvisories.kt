@@ -44,7 +44,7 @@ internal class DashboardAdvisories(
         } else ""
         val proximityState = JSONObject(sensors.proximityJson())
         val proximityLearning = ProximityStatusBanner.titleKey(
-            enabled = config.wakeOnWave,
+            enabled = config.wakeOnWave && sensors.hasProximity(),
             present = proximityState.optBoolean("present", false),
             phase = proximityState.optString("phase"),
             health = proximityState.optString("health"),

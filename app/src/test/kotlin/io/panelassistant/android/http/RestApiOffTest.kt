@@ -244,6 +244,7 @@ class RestApiOffTest {
                 { false },
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
                 collaborator("rendererPreparation") as io.panelassistant.android.util.RendererPreparationCoordinator,
+                { false },
             )
             field("setupState").set(fixture.server, setup)
             field("haOAuth").set(fixture.server, HaOAuthRuntime(

@@ -523,7 +523,7 @@ internal class ProximityCalibrationRuntime(
         closed || !sourceProven || !view.available -> "Proximity source unavailable"
         view.active -> "Follow proximity setup on the panel"
         view.calibration == null && readFailed -> STORAGE_UNREADABLE_MESSAGE
-        view.calibration == null -> "Proximity is not set up. It is optional; touch always wakes the panel."
+        view.calibration == null -> "Proximity is not set up on this panel. Setup is optional."
         else -> "Calibrated proximity · ${view.mode?.name?.lowercase(Locale.ROOT)}"
     }
 
@@ -566,6 +566,16 @@ internal class ProximityCalibrationRuntime(
             // Why the last session ended, when the panel ended it: the Configure card shows it in place of
             // "Setup cancelled". Empty for a Cancel the owner pressed, which needs no reason.
             put("endReason", if (state.active || state.stage == null) "" else endReason)
+            // The same reason as a word the card translates.
+            put("endCode", if (state.active || state.stage == null) "" else when (endReason) {
+                "" -> ""
+                ProximityCalibrationEngine.TIMED_OUT_MESSAGE -> "timed_out"
+                ProximityCalibrationEngine.SAVE_FAILED_MESSAGE -> "save_failed"
+                BROWSER_LOST_MESSAGE -> "browser_lost"
+                NOT_SHOWN_MESSAGE, SCREEN_CLOSED_MESSAGE -> "not_shown"
+                NO_READING_MESSAGE -> "no_reading"
+                else -> "failed"
+            })
             put("mode", mode)
             put("signalMode", mode)
             put("rangedEligible", (state.mode ?: observedSourceMode) == ProximityCalibrationEngine.Mode.RANGED)
@@ -633,9 +643,9 @@ internal class ProximityCalibrationRuntime(
         if (!view.active) return
         val reason = when {
             now < startedAt || now - startedAt >= SESSION_TIMEOUT_MS -> ProximityCalibrationEngine.TIMED_OUT_MESSAGE
-            now < browserAt || now - browserAt > BROWSER_LEASE_MS -> "The setup browser disconnected. Your previous calibration is unchanged."
-            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> "Could not show setup on the panel. Your previous calibration is unchanged."
-            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> "The panel setup screen closed. Your previous calibration is unchanged."
+            now < browserAt || now - browserAt > BROWSER_LEASE_MS -> BROWSER_LOST_MESSAGE
+            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> NOT_SHOWN_MESSAGE
+            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> SCREEN_CLOSED_MESSAGE
             view.stage == ProximityCalibrationEngine.Stage.INTRO && !(sourceProven && view.available) &&
                 now - startedAt >= NO_READING_TIMEOUT_MS -> NO_READING_MESSAGE
             else -> null
@@ -889,6 +899,7 @@ internal class ProximityCalibrationRuntime(
         private const val ADOPT_FRACTION = .1f
         const val LEGACY_STORAGE_VERSION = 1001
         const val SESSION_TIMEOUT_MS = 300_000L
+        const val NOT_SHOWN_MESSAGE = "The setup screen did not open on the panel. Your previous settings are unchanged. Start setup again; if it still does not open, restart the panel."
         const val BROWSER_LEASE_MS = 30_000L
         const val LOCAL_VISIBILITY_MS = 5_000L
         const val LAUNCH_TIMEOUT_MS = 15_000L
@@ -897,6 +908,9 @@ internal class ProximityCalibrationRuntime(
         const val NO_READING_MESSAGE = "The proximity sensor sent no reading in 30 seconds. Check that nothing covers it, " +
             "such as tape, film or a case over the edge of the screen, then start setup again. " +
             "If it still shows no reading, restart the panel. Your previous calibration is unchanged."
+
+        const val BROWSER_LOST_MESSAGE = "Setup stopped because the page that started it closed or lost its connection to the panel. Your previous settings are unchanged. Start setup again and keep that page open until it finishes."
+        const val SCREEN_CLOSED_MESSAGE = "The setup screen on the panel closed or stopped responding before setup finished. Your previous settings are unchanged. Start setup again and keep that screen open until it finishes."
 
         private const val TAG = "ha-paneld/proximity"
         const val STORAGE_UNREADABLE_MESSAGE = "The saved proximity calibration could not be read. It has not been changed."

@@ -10,14 +10,22 @@ class ProximityStatusBannerTest {
         ProximityStatusBanner.titleKey(enabled, present, phase, health, active, ready)
 
     @Test fun unavailableSourceNeverClaimsLearningEvenWithSavedReadiness() {
-        assertEquals("configure.proximity.setup.unavailable", title("source_unavailable"))
+        assertEquals("configure.proximity.setup.unavailable", title("source_unavailable", health = "source_unavailable"))
         assertEquals("configure.proximity.setup.unavailable", title("ready", health = "source_unavailable", ready = true))
         assertEquals("configure.proximity.setup.unavailable", title("unavailable", present = false))
+    }
+
+    @Test fun aHealthySensorWithAnUnreadableCalibrationIsNotCalledUnavailable() {
+        assertEquals("configure.proximity.setup.unreadable", title("source_unavailable"))
     }
 
     @Test fun onlyAnExplicitSessionReportsSetupRunning() {
         assertEquals("configure.proximity.setup.calibrating", title("calibrating", health = "source_unavailable", active = true))
         assertEquals("configure.proximity.setup.required", title("calibration_required"))
+    }
+
+    @Test fun learningFromTouchesIsNotReportedAsAFailure() {
+        assertEquals("configure.proximity.setup.learning", title("learning"))
     }
 
     @Test fun completedPresenceOnlySetupDoesNotClaimWaveLearning() {

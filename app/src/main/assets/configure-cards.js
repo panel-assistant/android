@@ -61,9 +61,13 @@
     }).then(function (reply) {
       return Promise.resolve(reply.result && typeof reply.result === "object" ? reply.result : {}).then(function (body) {
         if (reply.outcome !== "applied" || !body.authorization_url) {
+          // A frame that was lost or timed out settles as failed with no body.
+          if (reply.outcome === "failed" && !reply.result) throw new Error("no answer");
           var failure = new Error(body && body.error === "invalid-ha-url"
             ? cfg.i18nText("configure.oauth.valid_url_first", "Enter a valid Home Assistant URL first.")
-            : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."));
+            : body.error === "ha-binding-owner-required" || body.error === "rest_api_off"
+            ? cfg.i18nText("configure.oauth.start_elsewhere", "Sign-in cannot start from this page while the REST API is off. Start it on the panel, or from this panel's Configure page in Panel Assistant.")
+            : cfg.i18nText("configure.oauth.start_failed", "Sign-in could not start. Try again, or sign in on the panel."));
           failure.localizedMessage = failure.message;
           throw failure;
         }
@@ -81,7 +85,7 @@
       if (signInWindow && !signInWindow.closed) signInWindow.close();
       setHaOauthStatus(error && error.localizedMessage
         ? error.localizedMessage
-        : cfg.i18nText("configure.oauth.start_failed", "Could not start sign-in."));
+        : cfg.i18nText("configure.oauth.start_unanswered", "The panel did not answer, so sign-in has not started. Check that the panel is on and connected, then try again."));
     }).then(function () { syncHaOAuthAvailability(); });
   }
 
@@ -92,8 +96,8 @@
         : cfg.i18nText("configure.oauth.connected", "Connected");
     }
     if (cfg.haUserStatus.phase === "rejected") return cfg.i18nText("configure.oauth.rejected", "Sign-in rejected — reconnect to Home Assistant");
-    if (cfg.haUserStatus.phase === "unavailable") {
-      return cfg.i18nText("configure.oauth.status_unavailable", "{method} · status unavailable", {
+    if (cfg.haUserStatus.phase === "unavailable" && cfg.haAuth.configured) {
+      return cfg.i18nText("configure.oauth.status_unavailable", "{method}. The sign-in could not be checked just now. Reload this page to check again.", {
         method: cfg.haAuth.oauth ? cfg.i18nText("configure.oauth.method_oauth", "OAuth configured") : cfg.i18nText("configure.oauth.method_token", "Long-lived token configured")
       });
     }
@@ -177,7 +181,7 @@
     copyButton.addEventListener("click", function () {
       copyText(cfg.haOauthAuthorizationUrl).then(function () {
         setHaOauthStatus(cfg.i18nText("configure.oauth.link_copied", "Sign-in link copied."));
-      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "Could not copy the link.")); });
+      }).catch(function () { setHaOauthStatus(cfg.i18nText("configure.oauth.copy_failed", "The browser did not copy the link. Press and hold or right-click Open sign-in, then copy the link from there.")); });
     });
     cfg.haOauthLinks = cfg.el("div", { class: "ha-oauth-links" }, [openLink, copyButton]);
     cfg.haOauthLinks.hidden = !cfg.haOauthAuthorizationUrl;
@@ -225,9 +229,11 @@
     if (reason === "suppressed_by_profile") {
       text = cfg.i18nText("configure.camera.suppressed", "This panel's device profile sets hardware.camera to false, so the camera is not offered. Edit the profile to offer it.");
     } else if (reason === "undetermined") {
-      text = cfg.i18nText("configure.camera.undetermined", "The panel is still checking whether it has a camera. This is not yet an answer about the hardware.");
+      text = cfg.i18nText("configure.camera.undetermined", "This panel is still checking whether it has a camera. Reload this page in a few minutes.");
+    } else if (reason === "not_enumerated") {
+      text = cfg.i18nText("configure.camera.not_enumerated", "Android lists no camera on this panel, so there are no camera settings here. Changing the device profile cannot add one.");
     } else {
-      text = cfg.i18nText("configure.camera.not_enumerated", "This panel reports no camera. If it has one, declare hardware.camera in its device profile, alongside an LED the panel can light while the camera is open.");
+      text = cfg.i18nText("configure.camera.not_offered", "This panel does not offer a camera. If no reason appears here, reload this page.");
     }
     return cfg.el("div", { class: "camera-unavailable", role: "status", text: text });
   }
@@ -281,7 +287,11 @@
     window.PaneldTransport.request("radio.join")
       .then(function (r) {
         var body = r.result && typeof r.result === "object" ? r.result : {};
-        if (r.outcome !== "applied") throw (body.status || r.code || r.outcome);
+        if (r.outcome !== "applied") {
+          var refused = new Error("join");
+          refused.status = body.status || (r.outcome === "refused" ? r.code : "");
+          throw refused;
+        }
         return body;
       })
       .then(function () {
@@ -294,7 +304,10 @@
       })
       .catch(function (e) {
         btn.disabled = false;
-        alert(cfg.i18nText("configure.zigbee.join_failed", "Join request failed ({error}).", { error: e }));
+        // Without a status the panel gave no answer, whichever way the transport reported it.
+        alert(!e || !e.status ? cfg.i18nText("configure.zigbee.join_unanswered", "No answer came from the panel, so it may or may not have started joining. Check that it is on and connected, then try again.")
+          : e.status === "disabled" ? cfg.i18nText("configure.zigbee.enable_first", "Turn on the Zigbee router switch first.")
+          : cfg.i18nText("configure.zigbee.join_failed", "The panel did not start joining. Reload this page, then try again. Details: {error}", { error: e.status }));
       });
   }
 
@@ -306,7 +319,7 @@
     var request = cfg.el("button", { class: "pbtn", type: "button", text: cfg.i18nText("configure.zigbee.request_join", "Request join") });
     request.disabled = !enabled || joined || coolingDown;
     request.title = joined ? cfg.i18nText("configure.zigbee.already_joined", "This Zigbee router is already joined.")
-      : !enabled ? cfg.i18nText("configure.zigbee.enable_first", "Turn on the Zigbee router switch and save first.")
+      : !enabled ? cfg.i18nText("configure.zigbee.enable_first", "Turn on the Zigbee router switch first.")
       : coolingDown ? cfg.i18nText("configure.zigbee.recent_request", "A join request was sent recently.")
       : cfg.i18nText("configure.zigbee.request_help", "Request Repeater mode while Permit join is enabled on your coordinator.");
     request.onclick = function () { requestJoin(request); };
@@ -326,6 +339,7 @@
   function loadHomeDashboards() {
     if (cfg.haAuth.configured !== true) return;
     var request = ++cfg.homeDashboardRequest;
+    cfg.homeDashboardFailed = false;
     window.PaneldTransport.request("config.home_dashboards").then(function (r) {
       if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
       return r.result;
@@ -350,13 +364,19 @@
           dashboard.icon !== previous.icon || dashboard.group !== previous.group;
       }) || nextDefault.explicit !== cfg.homeDashboardDefault.explicit || nextDefault.path !== cfg.homeDashboardDefault.path ||
         nextQueried !== cfg.homeDashboardQueried;
-      if (!changed) return;
+      cfg.homeDashboardFailed = !nextQueried;
+      if (!changed && nextQueried) return;
       cfg.homeDashboardItems = next;
       cfg.homeDashboardDefault = nextDefault;
       cfg.homeDashboardQueried = nextQueried;
       cfg.render();
       cfg.configCardGeometryChanged();
-    }).catch(function () {});
+    }).catch(function () {
+      if (request !== cfg.homeDashboardRequest) return;
+      cfg.homeDashboardFailed = true;
+      cfg.render();
+      cfg.configCardGeometryChanged();
+    });
   }
 
   // Fetched once per Home Assistant connection; a 503 (no Home Assistant connection, or the coordinator
@@ -366,8 +386,12 @@
   function loadVoicePipelines() {
     if (cfg.voicePipelinesCatalog !== null) return;
     var request = ++cfg.voicePipelinesRequest;
+    cfg.voicePipelinesError = "";
     window.PaneldTransport.request("voice.pipelines").then(function (r) {
-      if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
+      if (r.outcome !== "applied") {
+        if (request === cfg.voicePipelinesRequest) cfg.voicePipelinesError = r.result && r.result.error || "";
+        throw new Error(r.code || r.outcome);
+      }
       return r.result;
     }).then(function (body) {
       if (request !== cfg.voicePipelinesRequest) return;
@@ -476,8 +500,10 @@
 
   // Asks the panel to fetch the picked model and shows what it said; a refused download changes nothing.
   function downloadVoiceWakeWord(entry) {
+    var name = String(entry.wake_word || entry.id);
+    var unanswered = cfg.i18nText("configure.voice.download_unanswered", "The panel did not confirm the download, so {wake_word} may still be installed. Reload this page in a minute and check the list of wake words.", { wake_word: name });
     cfg.voiceWakeWordDownloading = true;
-    cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.downloading", "Downloading {wake_word}…", { wake_word: String(entry.wake_word || entry.id) });
+    cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.downloading", "Downloading {wake_word}…", { wake_word: name });
     cfg.announce(cfg.voiceWakeWordDownloadStatus);
     cfg.render();
     window.PaneldTransport.request("voice.wake_words.set", { download: entry.id }).then(function (r) {
@@ -485,13 +511,15 @@
       var body = r.result && typeof r.result === "object" ? r.result : {};
       cfg.voiceWakeWordDownloadStatus = r.outcome === "applied"
         ? cfg.i18nText("configure.voice.download_done", "Downloaded {wake_word}.", { wake_word: String(body.wake_word || body.id || "") })
-        : cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: String(body.error || "") });
+        : !body.error ? unanswered
+        : body.code === "incomplete" ? cfg.i18nText("configure.voice.download_incomplete", "The download of {wake_word} did not finish, so nothing was installed. Check this panel's internet connection, then select Download again.", { wake_word: name })
+        : cfg.i18nText("configure.voice.download_failed", "{wake_word} was not installed, and the wake words on this panel are unchanged. Choose another one, or try again later. Reason: {reason}", { wake_word: name, reason: String(body.error) });
       cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
       cfg.voiceWakeWordDownloading = false;
-      cfg.voiceWakeWordDownloadStatus = cfg.i18nText("configure.voice.download_failed", "Download failed: {reason}", { reason: "" });
+      cfg.voiceWakeWordDownloadStatus = unanswered;
       cfg.announce(cfg.voiceWakeWordDownloadStatus);
       cfg.render();
     });
@@ -535,6 +563,12 @@
   // Reads the two files, sends them to the panel, and shows what the panel said. A model the panel's
   // engine refuses is not added, and one of the same name that was already there stays as it was.
   function importVoiceWakeWord(manifestFile, modelFile) {
+    function failure(body) {
+      if (!body.error) return cfg.i18nText("configure.voice.import_unanswered", "The panel did not confirm the import. Reload this page and check the list of wake words before importing again.");
+      if (body.code === "name") return cfg.i18nText("configure.voice.import_name_refused", "This panel cannot use the name of the .tflite file, so nothing was added. Rename the file so that it starts with a letter from a to z and is not the name of a built-in wake word, then import it again.");
+      if (body.code === "files" || body.error === "too-large") return cfg.i18nText("configure.voice.import_files_refused", "This panel cannot use these files, so nothing was added. Choose the .json manifest and .tflite model from the same microWakeWord training. Reason: {reason}", { reason: String(body.error) });
+      return cfg.i18nText("configure.voice.import_failed", "This wake word was not added, and the ones on this panel are unchanged. Check the reason, then try the import again. Reason: {reason}", { reason: String(body.error) });
+    }
     Promise.all([manifestFile.text(), modelFile.arrayBuffer()]).then(function (parts) {
       var bytes = new Uint8Array(parts[1]), binary = "";
       for (var i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -544,12 +578,12 @@
     }).then(function (result) {
       cfg.voiceWakeWordImportStatus = result.ok
         ? cfg.i18nText("configure.voice.import_done", "Imported {wake_word}.", { wake_word: String(result.body.wake_word || result.body.id || "") })
-        : cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: String(result.body.error || "") });
+        : failure(result.body);
       cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.voiceWakeWordsCatalog = null;
       loadVoiceWakeWords();
     }).catch(function () {
-      cfg.voiceWakeWordImportStatus = cfg.i18nText("configure.voice.import_failed", "Import failed: {reason}", { reason: "" });
+      cfg.voiceWakeWordImportStatus = failure({});
       cfg.announce(cfg.voiceWakeWordImportStatus);
       cfg.render();
     });
@@ -710,17 +744,17 @@
     : cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
     if (!locked) stop.addEventListener("click", function () { setWakeClipsUntil(0); });
     var notes = [cfg.el("div", { class: "camera-unavailable", role: "status" }, [
-      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Keeping the sound of each wake until {time}.", { time: wakeClipTime(until) }) + " " }),
+      cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Until {time}, the sound of each wake word that starts a conversation is saved in Home Assistant.", { time: wakeClipTime(until) }) + " " }),
       stop
     ])];
     var paused = status && status.paused, text = null;
     if (paused === "queue_full") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_full", "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them.", { count: String(status.queued) });
+      text = cfg.i18nText("configure.voice.wake_clips.paused_full", "{count} clips are waiting on this panel, the most it holds, so saving is paused until Home Assistant collects them. If this lasts, check in Home Assistant that Panel Assistant is connected to this panel.", { count: String(status.queued) });
       if (status.last_handover) text += " " + cfg.i18nText("configure.voice.wake_clips.last_handover", "Home Assistant last collected a clip {time}.", { time: wakeClipTime(status.last_handover) });
     } else if (paused === "storage_pressure") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_storage", "Saving is paused while the panel is short of storage.");
+      text = cfg.i18nText("configure.voice.wake_clips.paused_storage", "Clips are not being saved because the panel is short of storage. This does not stop voice control, and saving starts again by itself when there is enough space.");
     } else if (paused === "not_granted") {
-      text = cfg.i18nText("configure.voice.wake_clips.paused_not_granted", "Saving is paused until Panel Assistant is connected and accepts wake clips.");
+      text = cfg.i18nText("configure.voice.wake_clips.paused_not_granted", "No clips are being saved, because Panel Assistant has not accepted them from this panel yet. Check in Home Assistant that Panel Assistant is up to date and connected to this panel; saving then starts by itself.");
     }
     if (text) notes.push(cfg.el("div", { class: "camera-unavailable", role: "status", text: text }));
     return notes;
@@ -732,9 +766,10 @@
     // Panel Assistant pages at most 50 clips a read.
     window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : null;
-      wakeClipList = r.outcome === "applied" && body && Array.isArray(body.clips) ? body : { refused: true, clips: [] };
+      wakeClipList = r.outcome === "applied" && body && Array.isArray(body.clips) ? body
+        : r.outcome === "refused" ? { refused: true, clips: [] } : { failed: true, clips: [] };
     }).catch(function () {
-      wakeClipList = { refused: true, clips: [] };
+      wakeClipList = { failed: true, clips: [] };
     }).then(function () {
       wakeClipLoading = false;
       cfg.render();
@@ -742,6 +777,7 @@
   }
 
   function wakeClipAction(op, args) {
+    wakeClipMessage = "";
     return window.PaneldTransport.request(op, args).then(function (r) {
       if (r.outcome !== "applied") throw new Error(r.code || r.outcome);
       return r.result && typeof r.result === "object" ? r.result : {};
@@ -750,15 +786,20 @@
 
   function refreshWakeClips() { wakeClipList = null; loadWakeClips(); }
 
+  var wakeClipMessage = "";
+  function wakeClipFailed(text) { wakeClipMessage = text; cfg.render(); }
+  function wakeClipGetFailed() { wakeClipFailed(cfg.i18nText("configure.voice.wake_clips.get_failed", "The clip could not be played or downloaded. Try again; if it keeps failing, reload this page.")); }
+  function wakeClipDeleteFailed() { wakeClipFailed(cfg.i18nText("configure.voice.wake_clips.delete_failed", "Home Assistant did not confirm the deletion, so the clips may still be there. Reload this page and check the list.")); }
+
   function playWakeClip(id, button) {
     button.disabled = true;
     // Panel Assistant answers with a short-lived signed link, so the audio never rides a logged WebSocket frame.
     wakeClipAction("voice.wake_clips.get", { clip: id }).then(function (body) {
-      if (!body.url) { button.disabled = false; return; }
+      if (!body.url) throw new Error("no link");
       var audio = new Audio(String(body.url));
       audio.onended = audio.onerror = function () { button.disabled = false; };
       return audio.play();
-    }).catch(function () { button.disabled = false; });
+    }).catch(function () { button.disabled = false; wakeClipGetFailed(); });
   }
 
   // Under the Keep wake clips row: the clip list in Panel Assistant, the queue on the panel's own page.
@@ -771,14 +812,17 @@
       return cfg.el("div", { class: "frow adv" }, [cfg.el("div", { class: "flabel" }, [cfg.el("small", { class: "fsum", text: parts.join(" ") })])]);
     }
     if (!wakeClipList) { loadWakeClips(); return null; }
-    if (wakeClipList.refused) return null;
+    if (wakeClipList.refused) return null; // A Panel Assistant that keeps no clips.
+    if (wakeClipList.failed) return cfg.el("div", { class: "frow adv voice-wake-clips" }, [cfg.el("div", { class: "flabel" }, [
+      cfg.el("small", { class: "fsum", role: "status", text: cfg.i18nText("configure.voice.wake_clips.list_failed", "The wake clips could not be read from Home Assistant. Reload this page to try again.") })])]);
     var clips = wakeClipList.clips, count = Number(wakeClipList.count) || clips.length;
     var box = cfg.el("div", { class: "frow adv voice-wake-clips" });
     var list = cfg.el("div", { class: "flabel" }, [
       cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.title", "Wake clips") }),
       cfg.el("small", { class: "fsum", text: count ? cfg.i18nText("configure.voice.wake_clips.count", "{count} in Home Assistant", { count: String(count) })
-        : cfg.i18nText("configure.voice.wake_clips.empty", "No clips yet. A clip is saved each time the panel wakes.") })
+        : cfg.i18nText("configure.voice.wake_clips.empty", "No clips yet. While Keep wake clips is on, one is saved each time the wake word starts a conversation.") })
     ]);
+    if (wakeClipMessage) list.appendChild(cfg.el("small", { class: "fsum", role: "status", text: wakeClipMessage }));
     box.appendChild(list);
     clips.slice(0, wakeClipShown).forEach(function (c) {
       var play = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.play", "Play") });
@@ -786,7 +830,7 @@
       var del = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete", "Delete") });
       del.addEventListener("click", function () {
         del.disabled = true;
-        wakeClipAction("voice.wake_clips.delete", { clips: [c.clip] }).then(refreshWakeClips, function () { del.disabled = false; });
+        wakeClipAction("voice.wake_clips.delete", { clips: [c.clip] }).then(refreshWakeClips, wakeClipDeleteFailed);
       });
       var detail = String(c.phrase || c.wake_word || "") + " · " + cfg.i18nText("configure.voice.wake_clips.score", "score {score}, needed {cutoff}", {
         score: Number(c.score || 0).toFixed(2), cutoff: Number(c.cutoff || 0).toFixed(2)
@@ -810,15 +854,15 @@
       download.addEventListener("click", function () {
         // A link click rather than window.open, which Safari blocks once the request has been awaited.
         wakeClipAction("voice.wake_clips.download", {}).then(function (body) {
-          if (!body.url) return;
+          if (!body.url) throw new Error("no link");
           var link = cfg.el("a", { href: String(body.url), download: "wake-clips.zip" });
           document.body.appendChild(link); link.click(); link.remove();
-        });
+        }).catch(wakeClipGetFailed);
       });
       var deleteAll = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete_all", "Delete all") });
       deleteAll.addEventListener("click", function () {
         if (!window.confirm(cfg.i18nText("configure.voice.wake_clips.delete_all_confirm", "Delete all {count} wake clips of this panel from Home Assistant?", { count: String(count) }))) return;
-        wakeClipAction("voice.wake_clips.delete", { all: true }).then(refreshWakeClips, refreshWakeClips);
+        wakeClipAction("voice.wake_clips.delete", { all: true }).then(refreshWakeClips, function () { wakeClipDeleteFailed(); refreshWakeClips(); });
       });
       list.appendChild(cfg.el("div", { class: "frow frow-action" }, [
         cfg.el("div", { class: "flabel" }, [cfg.el("small", { class: "fsum", text: cfg.i18nText("configure.voice.wake_clips.download_help", "Each clip is the sound the wake word detector heard, before any gain. Downloads are WAV files with a list of times, wake words and scores.") })]),
@@ -843,7 +887,7 @@
     "two_double_tap", "hold_top_left", "hold_top_right", "hold_bottom_left", "hold_bottom_right", "wave"];
 
   function gesturesUnavailableText() {
-    return cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel.");
+    return cfg.i18nText("configure.gestures.unavailable", "The All panels gestures could not be read from this panel. Reload this page to try again.");
   }
 
   function loadGestures() {

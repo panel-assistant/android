@@ -89,15 +89,39 @@
     });
   }
 
+  function unreachableText() {
+    return i18nText("setup.error.panel_unreachable", "Couldn’t reach the panel — check the connection and try again.");
+  }
+
+  function managedText() {
+    return i18nText("setup.error.managed", "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.");
+  }
+
+  /* What a step that was not applied says, from the panel's own code where it sent one. */
+  function refusalText(name, fields, r) {
+    // The sidebar answers a lost connection with a bare "failed"; a refusal by the panel carries its status.
+    if (r.outcome === "failed" && !r.status) return unreachableText();
+    var body = r.result && typeof r.result === "object" ? r.result : {};
+    if (body.error === "rest_api_off" || body.error === "ha-binding-owner-required") return managedText();
+    if (body.status === "operation-busy") return i18nText("setup.error.busy", "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again.");
+    if (body.status === "configuration-stale") return i18nText("setup.error.changed", "The panel’s settings changed while this step was being saved. Try again.");
+    var detail = (typeof r.result === "string" ? r.result.trim() : body.message || body.error) ||
+      (r.status ? "HTTP " + r.status : r.code || r.outcome);
+    if (r.status >= 500) return i18nText("setup.error.not_finished", "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}", { detail: detail });
+    if (r.status === 400 && name === "settings" && fields.dashboard_entity_learning === undefined) {
+      return i18nText("setup.error.invalid_value", "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}", { detail: detail });
+    }
+    return i18nText("setup.error.http_refused", "The panel did not accept this step. Reload this page and try again. Details: {status}", { status: detail });
+  }
+
   function postForm(name, fields) {
     return postFormAttempt(name, fields, 2);
   }
 
   function postFormAttempt(name, fields, retriesLeft) {
     return transport.request(name, fields).then(function (r) {
-      var body = r.result && typeof r.result === "object" ? r.result : {};
-      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.status || r.code || r.outcome }) };
-      return body;
+      if (r.outcome !== "applied") throw { message: refusalText(name, fields, r) };
+      return r.result && typeof r.result === "object" ? r.result : {};
     }, function (networkError) {
       // A network-level failure rejects the fetch itself with a TypeError whose text is browser-specific
       // (Safari and Chrome word it differently) — never show that raw. It means the request never
@@ -109,7 +133,7 @@
         return new Promise(function (resolve) { setTimeout(resolve, delay); })
           .then(function () { return postFormAttempt(name, fields, retriesLeft - 1); });
       }
-      throw { message: i18nText("setup.error.panel_unreachable", "Couldn’t reach the panel — check the connection and try again.") };
+      throw { message: unreachableText() };
     });
   }
 
@@ -175,9 +199,9 @@
   /* Back-navigation: a hash naming a COMPLETED step forces that card; anything else — future steps,
    * unknown names, repair mode — is ignored in favour of the journey's real next. */
   var HASH_OF_DOT = { 0: "name", 1: "server", 2: "signin", 3: "dash", 4: "optimize" };
-  var KEY_OF_HASH = { name: "identity", server: "renderer", signin: "signin",
+  var KEY_OF_HASH = { name: "identity", server: "ha_url", signin: "signin",
     dash: "home_dashboard", optimize: "entity_filter" };
-  var DOT_OF_KEY = { identity: 0, renderer: 1, signin: 2, home_dashboard: 3, entity_filter: 4 };
+  var DOT_OF_KEY = { identity: 0, ha_url: 1, signin: 2, home_dashboard: 3, entity_filter: 4 };
   var lastRealNext; // clears a revisit automatically once a re-save moves the real journey
 
   function forcedRevisitKey() {
@@ -190,6 +214,15 @@
 
   function clearRevisit() {
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+  }
+
+  /* Continue the known journey just like the revisit link, even when its next step is unchanged or the
+   * follow-up read fails. Ordinary polls still preserve the card. */
+  function finishRevisit(key) {
+    if (forcedRevisitKey() !== key) return;
+    clearRevisit();
+    renderedKey = "";
+    render();
   }
 
   /* ---------- shared step scaffolding ---------- */
@@ -246,11 +279,12 @@
   function show(kids, key) {
     renderedKey = key;
     stepHost.textContent = "";
+    // A healthy panel passes through "proof" after every restart, so that card carries no such notice.
     // The single most important anti-factory-reset signal: a returning user seeing a step card must be
     // told their settings survived BEFORE they see an empty-looking password field and conclude a wipe.
-    if (journey && journey.repair && key !== "done") {
+    if (journey && journey.repair && key !== "done" && key !== "proof") {
       stepHost.appendChild(window.HaNotice.row("note",
-        i18nText("setup.repair.title", "This panel has stopped working fully."),
+        i18nText("setup.repair.title", "This panel has a setup step to finish."),
         i18nText("setup.repair.explanation", "Its settings are still here — nothing has been reset. One thing needs attention below.")));
     }
     if (journey.webview) {
@@ -262,7 +296,7 @@
         { found: String(wv.found), needed: String(wv.needed) }));
       if (wv.play) lines.push(i18nText("setup.webview.play", "This panel updates its engine through Google Play: on the panel, open the Play Store and update Android System WebView."));
       // The note promises the page moves on to the Home Assistant address, true only up to that step.
-      if (key === "identity" || key === "renderer" || key === "ha_url") {
+      if (key === "identity" || key === "ha_url") {
         lines.push(i18nText("setup.webview.after_update", "After the update the panel restarts its app. Keep this page open: it carries on to the Home Assistant address by itself."));
       }
       var updateLink = wv.steps ? el("a", { href: wv.steps, target: "_blank", rel: "noopener",
@@ -319,14 +353,14 @@
   function saveIdentity() {
     var fields = {};
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "The panel needs a name — letters and digits.")); return; }
+    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "Enter a Panel ID with at least one letter or digit.")); return; }
     if (typed.panel_id !== undefined) fields.panel_id = typed.panel_id;
     if (typed.friendly_name !== undefined) fields.friendly_name = typed.friendly_name;
     var startKey = renderedKey;
     lockStep(true);
     (Object.keys(fields).length ? postForm("settings", fields) : Promise.resolve({}))
       .then(function () { return postForm("setup.identity", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("identity"); refresh(); })
       // A save can resolve after the poll has already advanced the step (server committed, response lost);
       // don't paint this step's stale error onto the next one.
       .catch(function (e) { lockStep(false); if (renderedKey === startKey) stepErr(e.message); });
@@ -340,35 +374,12 @@
       return window.HaNotice.row("note", "", i18nText("setup.discovery.found", "Found on your network: {value}. Change it if that’s not right.", { value: discovery[forField] }));
     }
     if (d.outcome === "unavailable") {
-      var reasons = {
-        mdns_not_running: ["setup.discovery.unavailable.mdns_not_running", "We couldn’t find this automatically — this panel’s network discovery service is not running. That’s normal on some networks — type it below; it works exactly the same."],
-        no_multicast_lock: ["setup.discovery.unavailable.no_multicast_lock", "We couldn’t find this automatically — this panel cannot receive network discovery traffic. That’s normal on some networks — type it below; it works exactly the same."],
-        no_responses_at_all: ["setup.discovery.unavailable.no_responses_at_all", "We couldn’t find this automatically — nothing answered this panel’s discovery request, so Home Assistant may be on another network segment or discovery traffic may be blocked. That’s normal on some networks — type it below; it works exactly the same."],
-        error: ["setup.discovery.unavailable.error", "We couldn’t find this automatically — this panel’s network discovery attempt failed. That’s normal on some networks — type it below; it works exactly the same."]
-      };
-      var reasonCopy = reasons[d.reason];
-      return window.HaNotice.row("note", "", reasonCopy
-        ? i18nText(reasonCopy[0], reasonCopy[1])
-        : i18nText("setup.discovery.unavailable.generic", "We couldn’t find this automatically. That’s normal on some networks — type it below; it works exactly the same."));
+      return window.HaNotice.row("note", "", i18nText("setup.discovery.unavailable.generic", "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way."));
     }
     return null;
   }
 
-  /* ---------- step 3: renderer (only when genuinely blocked — Auto resolves this for almost everyone) */
-
-  function rendererCard() {
-    var r = step("renderer");
-    show([card(i18nText("setup.renderer.title", "Choose what shows on this screen"), null, [
-      failBanner(i18nText("setup.renderer.failure.title", "The selected dashboard app isn’t available."), [
-        r.detail ? i18nText("setup.renderer.failure.package_missing", "“{package}” is set as the dashboard app but isn’t installed on this panel.", { package: r.detail }) :
-          i18nText("setup.renderer.failure.unresolved", "No dashboard app could be resolved for this panel."),
-        i18nText("setup.renderer.failure.explanation", "Pick Panel Assistant’s built-in renderer (or another installed app) in the Dashboard card of All settings, then return here."),
-      ]),
-      el("p", {}, [el("a", { class: "pbtn", href: internalHref("configure#cfg-dashboard_package"), text: i18nText("setup.renderer.action.open_dashboard_setting", "Open the Dashboard setting") })]),
-    ])], "renderer");
-  }
-
-  /* ---------- step 3½: Home Assistant URL ---------- */
+  /* ---------- step 3: Home Assistant URL ---------- */
 
   /* Why the handed-over address the panel already tried outranks the mDNS suggestion here: reaching this
    * card at all means it did NOT answer, so the user is correcting a specific wrong address rather than
@@ -382,10 +393,9 @@
   function handoverReasonText(reason) {
     switch (reason) {
       case "unresolvable": return i18nText("setup.ha_url.handover.unresolvable", "This panel could not look up that address on its network.");
-      case "unreachable": return i18nText("setup.ha_url.handover.unreachable", "Nothing answered at that address from this panel’s network.");
       case "timeout": return i18nText("setup.ha_url.handover.timeout", "That address did not answer in time.");
-      case "tls": return i18nText("setup.ha_url.handover.tls", "That address uses HTTPS with a certificate this panel cannot verify.");
-      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but it was not Home Assistant.");
+      case "tls": return i18nText("setup.ha_url.handover.tls", "This panel could not make a secure connection to that address.");
+      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but not the way Home Assistant does.");
       default: return i18nText("setup.ha_url.handover.generic", "This panel could not reach Home Assistant at that address.");
     }
   }
@@ -399,9 +409,9 @@
         [
           i18nText("setup.ha_url.handover.attempted", "Home Assistant said it is at {url}.", { url: failed.url }),
           handoverReasonText(failed.reason),
-          i18nText("setup.ha_url.handover.explanation", "That is usually the address Home Assistant knows for itself rather than one this panel can reach. Enter the address you open Home Assistant at from this network."),
+          i18nText("setup.ha_url.handover.explanation", "Change the address below to the one you use to open Home Assistant on this network."),
         ]));
-    } else {
+    } else if (!savedHaUrl()) {
       kids.push(discoveryNote("ha_url"));
     }
     kids.push(el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
@@ -418,7 +428,13 @@
   function haUrlSuggestion() {
     var failed = handoverFailure();
     if (failed) return failed.url;
-    return discovery && discovery.ha_url || "";
+    return savedHaUrl() || discovery && discovery.ha_url || "";
+  }
+
+  /* The address in use, which a return to this step shows rather than whatever discovery found. */
+  function savedHaUrl() {
+    var saved = step("ha_url");
+    return saved.status === "satisfied" ? saved.detail : "";
   }
 
   function saveHaUrl() {
@@ -428,7 +444,7 @@
     lockStep(true);
     setLive(i18nText("setup.state.saving", "Saving…"));
     postForm("settings", { ha_url: url })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("ha_url"); refresh(); })
       .catch(function (e) { lockStep(false); if (renderedKey === startKey) { setLive(""); stepErr(e.message); } });
   }
 
@@ -661,7 +677,7 @@
       host.appendChild(window.HaNotice.row("note",
         i18nText("setup.dashboard.fetch_failed.title", "Couldn’t fetch the dashboard list from Home Assistant yet."),
         i18nText("setup.dashboard.fetch_failed.explanation", "That can happen right after signing in.") + " " +
-          i18nText("setup.dashboard.fetch_failed.continue", "Continue with the account’s default below."),
+          i18nText("setup.dashboard.fetch_failed.continue", "To carry on without the list, choose “Follow the account’s default” below."),
         el("a", { href: "#", text: i18nText("setup.dashboard.fetch_failed.retry", "Try again"), onclick: function (ev) {
           ev.preventDefault();
           host.textContent = "";
@@ -671,7 +687,7 @@
     } else if (!items.length) {
       host.appendChild(window.HaNotice.row("action_needed",
         i18nText("setup.dashboard.none_accessible.title", "This account cannot access any Home Assistant dashboards."),
-        i18nText("setup.dashboard.none_accessible.explanation", "Create a dashboard or grant this account access, then try again.")));
+        i18nText("setup.dashboard.none_accessible.explanation", "In Home Assistant, create a dashboard or give this account access to one, then reload this page.")));
     }
     var current = typed.home_dashboard !== undefined ? typed.home_dashboard
       : (journey.home_dashboard && journey.home_dashboard.value || "");
@@ -716,7 +732,7 @@
     sel.appendChild(el("option", { value: CUSTOM_DASHBOARD, text: i18nText("setup.dashboard.option.custom", "Custom — enter a dashboard path…") }));
     if (customActive) { hdCustom = true; typed.home_dashboard = preselect; }
     if (hdCustom) sel.value = CUSTOM_DASHBOARD;
-    if (preselect === null) {
+    if (preselect === null && items.length) {
       host.appendChild(el("p", { class: "wiz-consequence", text: i18nText("setup.dashboard.no_default", "This account has no default dashboard set — pick the dashboard this panel should show.") }));
     }
     host.appendChild(sel);
@@ -741,7 +757,7 @@
       var root = dashboardRootOf(path);
       var unknown = !malformed && root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
       var noteText = unknown
-        ? i18nText("setup.dashboard.path.unknown", "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.", { root: root })
+        ? i18nText("setup.dashboard.path.unknown", "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.", { root: root })
         : malformed ? i18nText("setup.dashboard.error.path_required", "Enter a dashboard path, for example /dashboard-name/tab-name.")
         : i18nText("setup.dashboard.path.help", "A path on this Home Assistant, starting with a dashboard from the list.");
       if (noteText === shownNote) return;   // the note is announced, so typing on must not repeat it
@@ -823,13 +839,7 @@
       })
       .then(function () {
         typed = {};
-        if (forcedRevisitKey() === "home_dashboard") {
-          // Continue the known journey just like the revisit link, even when its next step
-          // is unchanged or the follow-up read fails. Ordinary polls still preserve the card.
-          clearRevisit();
-          renderedKey = "";
-          render();
-        }
+        finishRevisit("home_dashboard");
         refresh();
       })
       .catch(function (e) {
@@ -1000,7 +1010,7 @@
       // changing its mind — so it stays provisional and says so until the scan finishes.
       basis.className = "ef-basis counting";
       setText(tag, i18nText("setup.filter.confidence.counting", "Counting"));
-      setText(text, i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation will settle when the count finishes."));
+      setText(text, i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting."));
     } else {
       basis.className = "ef-basis " + (ef.confidence === "measured" ? "measured" : "estimated");
       setText(tag, ef.confidence === "measured" ? i18nText("setup.filter.confidence.measured", "Measured") : i18nText("setup.filter.confidence.estimated", "Estimated"));
@@ -1027,7 +1037,7 @@
     button.textContent = enable ? i18nText("setup.filter.action.enabling", "Turning on filtering…") : i18nText("setup.filter.action.loading", "Loading the dashboard…");
     postForm("settings", { dashboard_entity_learning: enable ? "true" : "false" })
       .then(function () { return postForm("setup.entity_filter", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("entity_filter"); refresh(); })
       .catch(function (e) {
         lockStep(false);
         button.disabled = false;
@@ -1054,6 +1064,9 @@
       top.push(el("p", { class: "muted", text: i18nText("setup.done.filter_note", "Entity filter is on — it’s learning which entities to show; review the list any time on the Entities tab. The panel’s dashboard may reload a few times in the first minutes while that settles — nothing is wrong.") }));
     }
     top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.configure_note", "Everything else — brightness, sleep, sounds, behaviour — is on the Configure tab, and the defaults are sensible, so there’s nothing you have to change.") }));
+    if (journey.voice_on) {
+      top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.voice_note", "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.") }));
+    }
     // The two things a new owner actually wants next, as prominent buttons rather than quiet links: keep
     // configuring, or look at the panel overview. Labels match the nav tabs so they’re recognisable.
     top.push(el("p", { class: "wiz-cta" }, [
@@ -1116,7 +1129,6 @@
     if (journey.complete) return "done";
     switch (journey.next) {
       case "identity": return "identity";
-      case "renderer": return "renderer";
       case "ha_url": return "ha_url";
       case "ha_credentials": return "signin";
       case "home_dashboard": return "home_dashboard";
@@ -1133,7 +1145,6 @@
     switch (key) {
       case "identity": return identityCard();
       case "entity_filter": return entityFilterCard();
-      case "renderer": return rendererCard();
       case "ha_url": return haUrlCard();
       case "signin": return signinCard(step("ha_credentials").status === "in_flight");
       case "home_dashboard": return homeDashboardCard();
@@ -1186,7 +1197,12 @@
       journey = j;
       render();
       follow();
-    }).catch(follow);
+    }).catch(function (e) {
+      // The first read failed, so there is no card yet: say why. A later read that succeeds replaces this.
+      if (!journey) stepHost.textContent = e && e.result && e.result.error === "rest_api_off" ? managedText()
+        : i18nText("setup.error.load_unreachable", "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network.");
+      follow();
+    });
   }
 
   function follow() {

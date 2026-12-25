@@ -99,7 +99,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid issue override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -119,7 +119,7 @@ internal class EntityRoutes(
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
                 val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
-                    return@localPost call.respondText("activation failed: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -132,7 +132,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid policy: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -173,7 +173,7 @@ internal class EntityRoutes(
                         clearFilter = obj.optBoolean("clear_filter", false),
                     )
                 }.getOrElse {
-                    return@localPost call.respondText("reset failed: ${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
+                    return@localPost call.respondText("${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -185,7 +185,10 @@ internal class EntityRoutes(
     private fun OpRoutes.localPost(path: String, name: String? = null, body: suspend OpContext.() -> Unit) {
         post(path, name) {
             if (config.dashboardEntityServerManaged) {
-                call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
+                call.respondText(
+                    """{"error":"managed_by_panel_assistant","message":"entity filter is managed by Panel Assistant"}""",
+                    ContentType.Application.Json, HttpStatusCode.Conflict,
+                )
             } else body()
         }
     }
@@ -210,7 +213,7 @@ internal class EntityRoutes(
                 return
             }
             BoundedBodyReceipt.TimedOut -> {
-                call.respondText("request timeout\n", status = HttpStatusCode.RequestTimeout)
+                call.respondText("The panel did not receive the whole request in time. Check the network connection, then try again.\n", status = HttpStatusCode.RequestTimeout)
                 return
             }
         }
@@ -259,7 +262,7 @@ internal class EntityRoutes(
     /**
      * [read]'s value, or null once the learner's failure has been answered. The learner opens its
      * catalogue and binds its target lazily, on the request thread, so a throw there reached the page
-     * as a bare 500 with no body: an empty status, empty lists and "Scan failed to start." with
+     * as a bare 500 with no body: an empty status, empty lists and a scan that did not start, with
      * nothing to say why. The answer names the failure, and the log keeps its stack.
      */
     private suspend fun <T> OpCall.learner(read: () -> T): T? = try {

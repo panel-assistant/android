@@ -301,7 +301,7 @@ class PaneldServer internal constructor(
     private val setupState = SetupState(
         config, system, entityLearning, profile, appContext, haOAuth::pendingCount,
         { lastHaDiscovery }, { pageHealth.webViewOnce },
-        ::effectiveDashboardIsBuiltin, scope, rendererPreparation,
+        ::effectiveDashboardIsBuiltin, scope, rendererPreparation, ::microphoneOffered,
     )
     // The process-wide loader the dashboard's chips also use, so the catalogue is parsed once per process.
     private val catalogueLoader: CatalogueLoader get() = sharedCatalogueLoader(appContext)
@@ -352,7 +352,7 @@ class PaneldServer internal constructor(
         webViewPolicy = { profile.webViewPolicy },
         observeWebView = { io.panelassistant.android.util.AndroidWebViewUpdateIo.observe(appContext, profile.id) },
     ).copy(
-        wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
+        wakeWords = { wakeWords.takeIf { microphoneOffered() } },
         wakeWordsChanged = onWakeWordsChanged,
         restore = { call, fetched -> handleRestore(call, fetched) },
     )
@@ -410,6 +410,7 @@ class PaneldServer internal constructor(
                 restApiProof = restApiProof,
                 directPeer = directPeer,
                 goneCounts = goneCounts,
+                requestStrings = ::requestStrings,
             ) {
                 haCertificateRecoveryRoute(restApiProof, directPeer, config::restApiAuthorization, ::applyManagedSettings)
                 serveOperations(manageTable)
@@ -539,7 +540,7 @@ class PaneldServer internal constructor(
                     proximityRoutes(sensors::hasProximity, sensors::proximityJson, onProximityCalibration)
                     sensorValuesRoute(appContext, sensors, { volume.getPercent() }, { effectiveBrightness() })
                     voiceRoutes(
-                        hasMicrophone = { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered },
+                        hasMicrophone = ::microphoneOffered,
                         microphone = {
                             voiceMicrophone()
                                 ?: io.panelassistant.android.audio.MicrophoneStatus(
@@ -840,6 +841,9 @@ class PaneldServer internal constructor(
     /** Ranged proximity is learned from live samples and can change between cached hardware probes.
      *  Overlay that cheap live fact so stale-while-revalidate can never expose wake UI for one request
      *  after eligibility is lost. Other capabilities retain their bounded cached probe semantics. */
+    private fun microphoneOffered(): Boolean =
+        liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered
+
     private fun liveCapabilities(cached: Capabilities): Capabilities =
         cached.copy(
             hasProximity = sensors.hasProximity(),
@@ -1123,7 +1127,7 @@ class PaneldServer internal constructor(
                 // only while this reconcile owns configuration admission and the value is still due. Either refused,
                 // nothing happens here and the retry tries again.
                 val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
-                    ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+                    ?: return ApplyAcceptedResult.CompatibilityRefused("Another panel operation is running. Try again when it finishes.")
                 val opened = try {
                     withContext(Dispatchers.IO) {
                         if (!config.synchronizedTransaction { group.stillDue(config, key, normalized) }) {
@@ -1140,7 +1144,7 @@ class PaneldServer internal constructor(
         }
         val spec = requireNotNull(SettingsRegistry.spec(key))
         val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
-            ?: return ApplyAcceptedResult.CompatibilityRefused("another panel operation owns configuration admission")
+            ?: return ApplyAcceptedResult.CompatibilityRefused("Another panel operation is running. Try again when it finishes.")
         val result = try {
             withContext(Dispatchers.IO) {
                 config.synchronizedTransaction {

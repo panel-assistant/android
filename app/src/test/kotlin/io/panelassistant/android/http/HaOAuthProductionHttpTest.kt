@@ -260,10 +260,10 @@ class HaOAuthProductionHttpTest {
             val callback = "/api/v1/ha/oauth/callback?state=$state&error=access_denied"
             val cancelled = client.get(callback) { header(HttpHeaders.Host, "127.0.0.1:8888") }
             assertEquals(HttpStatusCode.BadRequest, cancelled.status)
-            assertTrue(cancelled.bodyAsText().contains("Home Assistant sign-in was cancelled."))
+            assertTrue(cancelled.bodyAsText().contains("Home Assistant ended this sign-in before it was complete."))
             assertTrue(cancelled.bodyAsText().contains("Back to Setup"))
             val replay = client.get(callback) { header(HttpHeaders.Host, "127.0.0.1:8888") }
-            assertTrue(replay.bodyAsText().contains("expired or was already used"))
+            assertTrue(replay.bodyAsText().contains("sign-in link is no longer valid"))
             assertEquals(0, exchanges.size)
             assertEquals("", fixture.config.haToken)
             assertEquals("", fixture.config.haUrl)

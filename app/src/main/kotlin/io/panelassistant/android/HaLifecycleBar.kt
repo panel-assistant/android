@@ -151,7 +151,7 @@ internal fun haLifecycleCard(
  */
 @StringRes
 internal fun haLifecycleDetail(card: HaLifecycleCard): Int = when {
-    card.step == null -> if (card.offlineMs != null) R.string.ha_unreachable_retrying else R.string.ha_offline
+    card.step == null -> if (card.offlineMs != null) R.string.ha_unreachable_retrying else R.string.ha_connection_trouble
     card.usable -> R.string.ha_dashboard_ready
     card.overdueMs != null -> R.string.ha_past_usual
     card.step == HaRestartStep.RELOADING -> R.string.ha_reloading_detail
@@ -318,7 +318,7 @@ internal class HaLifecycleBar private constructor(
             HaLifecycleReason.UNKNOWN -> R.string.ha_reason_unknown
         })
         footer.text = when {
-            card.step == null -> ""
+            card.step == null -> context.getString(R.string.dashboard_connection_advice)
             card.startingIntegrations.isNotEmpty() -> startingText(card)
             card.restartedInMs != null ->
                 context.getString(R.string.ha_restarted_in, exact(card.restartedInMs))

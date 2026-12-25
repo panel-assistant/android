@@ -219,7 +219,18 @@ internal class DirectConfigPost(
                     )
                     return
                 }
-                HaPanelAreaPrerequisitePhase.AUTH_FAILED, HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
+                HaPanelAreaPrerequisitePhase.AUTH_FAILED -> {
+                    call.respondText(
+                        autoSleepConfigErrorJson(
+                            "auto-sleep-sign-in-refused",
+                            "Home Assistant refused this panel's sign-in. Select Reconnect under Configure → Home Assistant connection.",
+                        ),
+                        ContentType.Application.Json,
+                        status = HttpStatusCode.ServiceUnavailable,
+                    )
+                    return
+                }
+                HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
                     call.respondText(
                         autoSleepConfigErrorJson(
                             "auto-sleep-prerequisite-unavailable",
@@ -282,7 +293,7 @@ internal class DirectConfigPost(
             !DashboardIdleReturnPolicy.appliesTo(dashboardPackage ?: config.dashboardPackage)
         ) {
             call.respondText(
-                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return is available only for the built-in renderer."}""",
+                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return works only with the built-in renderer. Choose it under Dashboard app first."}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )

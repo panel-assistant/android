@@ -71,7 +71,7 @@ internal class RestoreJournal(private val directory: () -> File) {
                 ),
                 interrupted = true,
             ),
-            presentation = InstallPresentation(if (outcome == InstallProgress.Outcome.PARTIAL) "restore-partial" else "restore-failed"),
+            presentation = InstallPresentation("restore-interrupted"),
         )
         if (reported) Log.w(TAG, "restore: an earlier restore was interrupted ($stage)")
         return reported

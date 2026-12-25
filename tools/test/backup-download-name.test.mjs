@@ -65,6 +65,6 @@ return Promise.reject(new Error(op));}};</script><script src="/install.js"></scr
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
     const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.doBackup(document.createElement('button')))]);
     assert.match(download.suggestedFilename(), /^Hall[ _]sidebar-backup-\d{8}T\d{9}Z\.hpb$/);
-    assert.deepEqual((await page.evaluate(() => window.asked)).filter((op) => op !== 'radio'), ['backup', 'config.values']);
+    assert.deepEqual((await page.evaluate(() => window.asked)).filter((op) => op !== 'radio'), ['backup', 'config.values', 'install.status']);
   });
 }

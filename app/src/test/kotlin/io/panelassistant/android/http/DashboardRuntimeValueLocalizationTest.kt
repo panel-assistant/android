@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.RendererAdmissionPresentation
 import io.panelassistant.android.i18n.Strings
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.testsupport.packagedCatalogues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +22,17 @@ class DashboardRuntimeValueLocalizationTest {
             assertFalse(row, row.contains("href="))
         }
     }
+    @Test fun everyProximitySummaryUsesTheSelectedCatalogue() {
+        listOf(
+            "Proximity source unavailable" to "unavailable",
+            "Follow proximity setup on the panel" to "calibrating",
+            ProximityCalibrationRuntime.STORAGE_UNREADABLE_MESSAGE to "unreadable",
+            "Proximity is not set up. It is optional; touch always wakes the panel." to "required",
+            "Calibrated proximity · binary" to "ready",
+        ).forEach { (raw, key) ->
+            assertEquals(raw, zh.get("configure.proximity.setup.$key"), localizedProximitySummary(raw, zh))
+        }
+    }
     @Test fun everyOrdinaryBuiltInRendererStateUsesTheSelectedCatalogue() {
         data class Case(val source: String, val key: String, val age: String? = null, val theme: Boolean = false)
         val cases = listOf(
@@ -37,7 +49,7 @@ class DashboardRuntimeValueLocalizationTest {
                 "5m12s",
             ),
             Case("admitted; the dashboard has not connected yet", "dashboard.runtime.renderer.admitted_waiting", "9s"),
-            Case("checking Home Assistant compatibility", "dashboard.runtime.renderer.checking", "3s"),
+            Case("checking Home Assistant compatibility", "dashboard.runtime.renderer.checking"),
             Case("no admission observed for the current renderer", "dashboard.runtime.renderer.unobserved"),
             Case("dashboard rendered", "dashboard.runtime.renderer.rendered", theme = true),
             Case("dashboard rendered", "dashboard.runtime.renderer.rendered", "1h2m", theme = true),

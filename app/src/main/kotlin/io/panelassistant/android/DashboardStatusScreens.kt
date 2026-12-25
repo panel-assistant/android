@@ -542,7 +542,7 @@ internal class DashboardStatusScreens(
 
     fun localizedHaUnavailableDetail(blocked: DashboardV2ProbeResult.Unavailable): String =
         activity.getString(
-            R.string.cannot_reach_ha_detail,
+            R.string.cannot_check_ha_detail,
             activity.localizedHaTransportFault(blocked.evidence.fault),
             blocked.detail,
         )

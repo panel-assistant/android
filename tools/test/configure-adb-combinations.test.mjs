@@ -217,8 +217,8 @@ for (const engine of engines) {
       const keep = await rowReads(p, 'adb_keep_off');
       expectRow(network, c.network, text('settings.network_adb.summary'), 'Network ADB');
       expectRow(keep, c.keep, text('settings.adb_keep_off.summary'), 'Keep ADB off');
-      assert.equal(/hardware application is pending/.test(network.text), c.network.pending === true, 'Network ADB pending line');
-      assert.equal(/hardware application is pending/.test(keep.text), c.keep.pending === true, 'Keep ADB off pending line');
+      assert.equal(/has not applied this yet/.test(network.text), c.network.pending === true, 'Network ADB pending line');
+      assert.equal(/has not applied this yet/.test(keep.text), c.keep.pending === true, 'Keep ADB off pending line');
       if (out && engine.name === 'chromium') {
         mkdirSync(out, { recursive: true });
         const top = await p.locator('#cfg-network_adb').boundingBox();

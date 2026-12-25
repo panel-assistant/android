@@ -46,7 +46,7 @@ internal class DashboardSubstituteChip private constructor(
             val config = runCatching { Config(context) }.getOrNull()
             val strings = CatalogueLoader.assets(context).strings(CatalogueLoader.nativeLocale(config?.uiLanguage))
             val chip = CompactNotice(context, config?.dashboardThemeDark ?: true, inline = false, onDismiss = null)
-            chip.detail.maxLines = 2
+            chip.detail.maxLines = 3
             val margin = (12 * context.resources.displayMetrics.density).toInt()
             root.addView(
                 chip.view,

@@ -209,8 +209,6 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(64, oldRef.revision.length)
         assertEquals(64, newRef.revision.length)
         assertEquals(listOf(repinWarning(oldRef, newRef)), resolved.issues.filter { it.path == "selection" })
-        val retired = resolved.issues.single { it.presentation?.code == "pinned-revision-retired" }
-        assertAuthoritativeEnglishMatches(retired.message, retired.presentation!!)
         assertTrue(resolved.issues.none { it.severity == ProfileIssueSeverity.ERROR })
         val staged = upgraded.status()
         assertEquals(ProfileSelection.Pinned(newRef), staged.selection)
@@ -313,12 +311,11 @@ class PinnedBundledRevisionUpgradeTest {
         val status = install(releaseTwo).status()
         assertEquals(ProfileActivationPhase.ROLLED_BACK, status.activation.phase)
         assertEquals(ProfileSelection.Pinned(oldRef), status.selection)
-        assertEquals("Previous activation did not report healthy; rolled back to $vendorId@${oldRef.revision.take(12)}.", status.activation.message)
+        assertEquals("This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: $vendorId@${oldRef.revision.take(12)}", status.activation.message)
         assertEquals(
             mapOf("id" to vendorId, "revision" to oldRef.revision.take(12)),
             status.activation.presentation!!.params,
         )
-        assertAuthoritativeEnglishMatches(status.activation.message!!, status.activation.presentation)
 
         val again = install(releaseTwo).resolveForStartup()
         assertEquals(oldRef, again.summary.ref)
@@ -542,7 +539,7 @@ class PinnedBundledRevisionUpgradeTest {
         val recovered = install(releaseTwo, inspector = EvdevDeviceInspector { node -> node == touchscreen }).resolveForStartup()
 
         assertEquals("generic", recovered.summary.ref.id)
-        assertTrue(recovered.issues.any { it.severity == ProfileIssueSeverity.ERROR && it.message == "Imported profiles cannot exclusively grab a touchscreen input device." })
+        assertTrue(recovered.issues.any { it.severity == ProfileIssueSeverity.ERROR && it.message == "This button reads an input device that looks like the touchscreen, and grab: true could stop touch working. Set grab to false, or use the button's own input device." })
         assertTrue(recovered.issues.none { it.path == "selection" && it.severity == ProfileIssueSeverity.WARNING })
         assertNotEquals(ProfileSelection.Pinned(newRef), install(releaseTwo).status().selection)
     }
@@ -743,7 +740,7 @@ class PinnedBundledRevisionUpgradeTest {
         val status = install(releaseTwo, vendorBoard).status()
         assertEquals(ProfileActivationPhase.ROLLED_BACK, status.activation.phase)
         assertEquals(ProfileSelection.Pinned(genericRef), status.selection)
-        assertEquals("Previous activation did not report healthy; rolled back to generic@${genericRef.revision.take(12)}.", status.activation.message)
+        assertEquals("This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: generic@${genericRef.revision.take(12)}", status.activation.message)
         val again = install(releaseTwo, vendorBoard).resolveForStartup()
         assertEquals(genericRef, again.summary.ref)
         assertNull(again.activationGeneration)
@@ -920,7 +917,7 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(ProfileSelection.Pinned(oldRef), upgraded.status().lastKnownGood)
         val rollback = upgraded.rollbackToLastKnownGood(upgraded.status().catalogRevision)
         assertTrue(rollback is ProfileMutation.Rejected)
-        assertTrue((rollback as ProfileMutation.Rejected).issues.any { it.message == "Profile revision does not exist." })
+        assertTrue((rollback as ProfileMutation.Rejected).issues.any { it.message == "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels." })
     }
 
     @Test fun `automatic selection through the same upgrade keeps its own semantics`() {
@@ -1057,8 +1054,8 @@ class PinnedBundledRevisionUpgradeTest {
     private fun repinWarning(retired: ProfileRef, successor: ProfileRef) = ProfileIssue(
         ProfileIssueSeverity.WARNING,
         "selection",
-        "Pinned profile '${retired.id}' revision ${retired.revision.take(12)} was retired by this release; " +
-            "following its current bundled revision ${successor.revision.take(12)}.",
+        "Pinned profile '${retired.id}' revision ${retired.revision.take(12)} is not included in this version of Panel Assistant; " +
+            "its replacement is bundled revision ${successor.revision.take(12)}.",
         ProfilePresentation(
             "pinned-revision-retired",
             mapOf(

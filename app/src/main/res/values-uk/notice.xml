@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Читання ваших сутностей</string>
     <string name="notice_line_reading_entities_total">Читання ваших сутностей — %1$s із приблизно %2$s</string>
     <string name="notice_line_building_filter">Формування відфільтрованого набору</string>
-    <string name="notice_line_entities_need_decision">сутностей чекають рішення, перш ніж відкриється інформаційна панель</string>
     <string name="notice_line_sign_in_needed">Нічого не завантажиться, доки в панелі немає входу в Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Збережений вхід перестав працювати.</string>
     <string name="notice_line_setup_question">На цій панелі ще лишилося одне запитання щодо налаштування</string>
-    <string name="notice_attention_explanation">З Home Assistant усе гаразд. Панелі потрібна відповідь щодо перевірок безпеки, виявлених під час читання ваших сутностей, перш ніж вона зможе відкрити інформаційну панель.</string>
     <string name="notice_qr_sign_in">Скануйте, щоб увійти з телефона</string>
     <string name="notice_qr_sign_in_again">Скануйте, щоб увійти знову з телефона</string>
     <string name="notice_qr_set_up">Скануйте, щоб налаштувати цю панель з телефона</string>

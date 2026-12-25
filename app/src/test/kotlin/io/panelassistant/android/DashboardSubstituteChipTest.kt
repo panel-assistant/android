@@ -43,7 +43,7 @@ class DashboardSubstituteChipTest {
 
         assertEquals(View.VISIBLE, view.visibility)
         assertEquals(
-            "Dashboard not found. /missing?x={shown} is not on this Home Assistant, so the panel shows /lovelace.",
+            "Dashboard not found. This panel cannot open /missing?x={shown}, so it shows /lovelace. Choose a dashboard in Configure → Dashboard.",
             view.contentDescription,
         )
         chip.update("/missing?x={shown}", substitute)

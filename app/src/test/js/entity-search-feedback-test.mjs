@@ -308,7 +308,7 @@ failFilters = new Set(['candidate']);
 totals.subscribed = 2; totals.review = 2;
 await type('kitchen light');
 await debounce();
-assert.equal(searchStatus.textContent, 'Search results are temporarily unavailable.');
+assert.equal(searchStatus.textContent, 'The search did not finish, so some lists below may show earlier results. Reload this page and search again.');
 assert.equal(scrolls.length, beforeFailure, 'a failed section must not move the page');
 failFilters = new Set();
 

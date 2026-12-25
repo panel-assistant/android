@@ -18,6 +18,7 @@ import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.HardwareSerial
 import io.panelassistant.android.control.NetworkMacs
 import io.panelassistant.android.control.PowerSafetyAdvisory
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.InstallPresentation
@@ -124,7 +125,7 @@ internal fun managementStatusJson(
     val recoveryState = health.recovery()
     addNotice(recoveryNotice(recoveryState, english), dashboardRecoveryPresentation(recoveryState))
     val timeSnapshot = haTime()
-    addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), null)
+    addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), haTimePresentation(timeSnapshot))
     // Same companion internal-URL decision as the dashboard/Install banner (CompanionDb.warning); this
     // surface presents it as bare JSON strings (no Ignore/repair buttons), so the copy stays distinct.
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, management.privilege.directSuReady)) {
@@ -154,13 +155,14 @@ internal fun managementStatusJson(
     val mdns = runCatching(health.mdns).getOrNull()
     addWarning(NoticeSeverity.WARNING, mdns?.first, mdns?.second)
     val rollback = health.rollback()
+    val separateDashboardApp = config.dashboardPackage.let { it.isNotBlank() && it != SystemController.BUILTIN_DASHBOARD }
     findings.forEach { observed ->
         val finding = if (observed.kind == HealthAudit.Kind.WEBVIEW_OLD && vendorMetadata != null) {
             observed.copy(detail = publicWebViewDisplay(observed.detail, vendorMetadata) ?: "?")
         } else observed
         addWarning(
             statusWarningSeverity(finding),
-            statusWarning(finding, profileId, webViewPolicy),
+            statusWarning(finding, separateDashboardApp, profileId, webViewPolicy),
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
@@ -170,6 +172,7 @@ internal fun managementStatusJson(
                 guideUrl = if (finding.kind == HealthAudit.Kind.WEBVIEW_OLD) {
                     webViewUpdateSteps(profileId(), webViewPolicy())
                 } else null,
+                separateDashboardApp = separateDashboardApp,
             ),
         )
     }
@@ -284,6 +287,7 @@ internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata)
 
 private fun statusWarning(
     f: HealthAudit.Finding,
+    separateDashboardApp: Boolean,
     profileId: () -> String,
     webViewPolicy: () -> io.panelassistant.android.device.WebViewPolicy = {
         io.panelassistant.android.device.WebViewPolicy.EMPTY
@@ -293,7 +297,13 @@ private fun statusWarning(
         "⚠ <b>System WebView is too old</b> (${esc(f.detail)}) — the Home Assistant dashboard may render blank. " +
             "<a href=\"${webViewUpdateSteps(profileId(), webViewPolicy())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
     HealthAudit.Kind.NO_RENDERER ->
-        "ℹ <b>Next: choose a dashboard renderer.</b> Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package."
+        if (separateDashboardApp) {
+            "<b>The chosen dashboard app is not installed</b> — this panel has no dashboard to show. " +
+                "Install the app, or choose another Dashboard app in Configure → Dashboard."
+        } else {
+            "<b>This panel has no dashboard to show yet</b> — it does not have your Home Assistant address. " +
+                "Set it in Configure → Home Assistant connection."
+        }
     HealthAudit.Kind.UPDATE -> f.update!!.let { u ->
         "⬆ <b>${esc(u.label)}</b> ${esc(u.latestVersion)} is available (installed ${esc(u.currentVersion)}) — " +
             "<a href=\"${esc(u.releaseUrl)}\" target=\"_blank\" rel=\"noopener\">download</a>"

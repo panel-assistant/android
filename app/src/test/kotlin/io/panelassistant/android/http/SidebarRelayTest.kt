@@ -193,13 +193,13 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                         suspend fun callback(url: Url, host: String = panelHost) = client.get(
                             "$HA_OAUTH_CALLBACK_PATH?state=${url.parameters["state"]}&code=fixture-code",
                         ) { header(HttpHeaders.Host, host) }
-                        assertTrue(callback(superseded).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(superseded).bodyAsText().contains("sign-in link is no longer valid"))
                         assertTrue(callback(current, "wrong-panel.local:8888").bodyAsText().contains("different panel address"))
-                        assertTrue(callback(current).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(current).bodyAsText().contains("sign-in link is no longer valid"))
                         assertTrue(exchanges.isEmpty())
                         val usable = start("oauth-usable")
                         assertTrue(callback(usable).bodyAsText().contains("did not accept this sign-in"))
-                        assertTrue(callback(usable).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(usable).bodyAsText().contains("sign-in link is no longer valid"))
                         assertEquals(listOf("fixture-code|$panelOrigin/"), exchanges.toList())
                         val direct = client.submitForm("/api/v1/ha/oauth/start", Parameters.build {
                             append("ha_url", "http://ha.example:8123")
