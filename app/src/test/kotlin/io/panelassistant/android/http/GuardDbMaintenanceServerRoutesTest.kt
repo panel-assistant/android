@@ -628,6 +628,18 @@ class GuardDbMaintenanceServerRoutesTest {
         }
     }
 
+    @Test fun `an unproven refusal is reported without asking for approval`() = testApplication {
+        val fixture = fixture().apply {
+            transport.currentStatus = waitARefusal()
+            refusalProven = false
+        }
+        install(fixture)
+        val refused = postRefusal(generationBody(fixture.session, 7L), DIRECT_PEER)
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertTrue(refused.bodyAsText().contains("exact-a-refusal-not-proven"))
+        assertTrue(fixture.broker.pending().isEmpty())
+    }
+
     private fun ApplicationTestBuilder.install(fixture: Fixture) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
@@ -687,6 +699,7 @@ class GuardDbMaintenanceServerRoutesTest {
         var exactFinal = true
         var exactFinalCalls = 0
         var refusalProofCalls = 0
+        var refusalProven = true
         var proof = GuardDbExactARefusalProof(aSha, 568L, bSha, 569L, "8".repeat(64))
         val proofReplies = ArrayDeque<GuardDbExactARefusalProof>()
         var exactManifestCalls = 0
@@ -816,7 +829,11 @@ class GuardDbMaintenanceServerRoutesTest {
             },
             refusalProof = {
                 refusalProofCalls++
-                if (proofReplies.isEmpty()) proof else proofReplies.removeFirst()
+                when {
+                    !refusalProven -> null
+                    proofReplies.isEmpty() -> proof
+                    else -> proofReplies.removeFirst()
+                }
             },
             exactFinalStatus = { exactFinalCalls++; exactFinal },
         )
