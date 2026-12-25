@@ -70,6 +70,18 @@ internal object VoiceAttention {
         muteShown?.invoke(now, announce)
     }
 
+    /** Set by the dashboard while it is resumed: [broadcastFrom] changed. */
+    @Volatile
+    var broadcastShown: (() -> Unit)? = null
+
+    /** Who is speaking in the broadcast playing now, or null while none plays. */
+    @Volatile
+    var broadcastFrom: String? = null
+        set(value) {
+            field = value
+            broadcastShown?.invoke()
+        }
+
     private var pool: SoundPool? = null
 
     @Volatile

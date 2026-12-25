@@ -285,6 +285,8 @@ internal class VoiceStreamPlayer(
     private val native: SendspinApi = SendspinNative,
     private val openOutput: (rate: Int, channels: Int) -> VoiceOutput = ::AudioTrackOutput,
     private val writerJoinMs: Long = WRITER_JOIN_MS,
+    /** Whether the speaker can be heard at all: not muted, and neither the volume nor the speech gain at zero. */
+    private val audible: () -> Boolean = { true },
 ) : PanelAssistantVoiceStreamPeer {
     /**
      * One task at a time, each running a native client from start to stop. Its thread ends when no task is
@@ -319,6 +321,7 @@ internal class VoiceStreamPlayer(
         private val owners = ArrayDeque<FrameOwner>()
         private val pendingRetirements = LinkedHashSet<String>()
         private val declinedOutputs = LinkedHashSet<String>()
+        private val silentOutputs = LinkedHashSet<String>()
         var pendingPermission: OutputPermission? = null
         var outputPermission: OutputPermission? = null
         private var lastReceiveUs = 0L
@@ -349,6 +352,13 @@ internal class VoiceStreamPlayer(
         }
 
         fun outputDeclined(streamId: String): Boolean = streamId in declinedOutputs
+
+        fun openedSilent(streamId: String) {
+            silentOutputs.add(streamId)
+            if (silentOutputs.size > STREAM_HISTORY_SIZE) silentOutputs.remove(silentOutputs.first())
+        }
+
+        fun outputSilent(streamId: String): Boolean = streamId in silentOutputs
 
         fun nativeEnded(streamId: String): Boolean = owners.lastOrNull { it.streamId == streamId }?.ended == true
 
@@ -446,6 +456,9 @@ internal class VoiceStreamPlayer(
 
     override fun outputDeclined(streamId: String): Boolean =
         synchronized(streams) { inbound?.outputDeclined(streamId) != false }
+
+    override fun outputSilent(streamId: String): Boolean =
+        synchronized(streams) { inbound?.outputSilent(streamId) == true }
 
     override fun nativeEnded(streamId: String): Boolean =
         synchronized(streams) { inbound?.nativeEnded(streamId) == true }
@@ -807,6 +820,9 @@ internal class VoiceStreamPlayer(
                         synchronized(outputStart) {
                             if (!silenced && !aborted) speaker.play()
                         }
+                        if (streamId != null && !runCatching(audible).getOrDefault(true)) {
+                            synchronized(streams) { if (session.get() == sessionId) inbound?.openedSilent(streamId) }
+                        }
                     }
                     if (silenced) {
                         output?.let { releaseOutput(it, discard = true) }
@@ -931,10 +947,11 @@ internal class VoiceStreamPlayer(
         private const val STREAM_HISTORY_SIZE = 64
 
         /** The service's player: state beside the app's files, named for the device. */
-        fun forService(context: android.content.Context, softwareVersion: String) = VoiceStreamPlayer(
+        fun forService(context: android.content.Context, softwareVersion: String, audible: () -> Boolean) = VoiceStreamPlayer(
             stateDir = File(context.filesDir, "sendspin"),
             name = { android.os.Build.MODEL.orEmpty().ifBlank { "Panel" } },
             softwareVersion = softwareVersion,
+            audible = audible,
         )
     }
 }

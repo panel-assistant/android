@@ -538,6 +538,16 @@ class ConnectionMessagesTest {
         add("voice_stream_stop", stream.next(24))
         player.closed()
         add("voice_stream_reset", stream.next(25))
+        listOf("voice_stream_result" to {}, "voice_stream_result, silent" to { player.silent = true }, "voice_stream_result, failed" to { player.declined = true })
+            .forEachIndexed { index, (name, speaker) ->
+                speaker()
+                stream.open(SESSION, PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32), playbackReceipt = true))
+                val streamId = STREAM.replaceFirst('0', 'a' + index)
+                stream.accept(streamId)
+                scope.launch { stream.play(streamId) }
+                stream.onFrame(JSONObject("""{"id":1,"type":"event","event":{"kind":"voice_stream_end","stream_id":"$streamId","outcome":"played"}}"""), 1)
+                add(name, stream.next(43L + index)?.replace(streamId, STREAM))
+            }
     }
 
     private fun requests(add: (String, String?) -> Unit) {
@@ -704,6 +714,10 @@ class ConnectionMessagesTest {
         lateinit var send: (ByteArray, Boolean) -> Unit
         lateinit var closed: () -> Unit
         var received = 0
+        var silent = false
+        var declined = false
+        override fun outputSilent(streamId: String) = silent
+        override fun outputDeclined(streamId: String) = declined
         override fun clientId() = null
         override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
             this.closed = closed
@@ -742,7 +756,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "6f973e196e4606394fc2f161dc898547dc30c8ec35810e0167dec50e02f14824"
+        const val SHA256 = "fa32489aba89b7b1bd78231d2dd3740fed7bc1f4e75205aa2aceff2bafa20ad7"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

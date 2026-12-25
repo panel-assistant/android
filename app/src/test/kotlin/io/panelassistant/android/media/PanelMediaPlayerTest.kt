@@ -182,6 +182,19 @@ class PanelMediaPlayerTest {
         assertTrue("a streamed announcement opens no media stream", h.streams.isEmpty())
     }
 
+    @Test fun aBroadcastSenderIsReadAndABadOneOnlyLosesTheName() {
+        fun sender(value: String?): String? {
+            val sent = if (value == null) "" else ""","sender":$value"""
+            val play = PanelMediaCommand.parse(JSONObject("""{"action":"play","url":"$url","announce":true,"stream":true,"stream_id":"s1"$sent}"""))
+            assertEquals("the sound still plays", "s1", (play as PanelMediaCommand.Play).stream)
+            return play.sender
+        }
+        assertEquals("Alex", sender("\"Alex\""))
+        assertEquals("x".repeat(64), sender("\"${"x".repeat(64)}\""))
+        assertEquals("a character is not a UTF-16 unit", "\uD83C\uDFE0".repeat(64), sender("\"${"\uD83C\uDFE0".repeat(64)}\""))
+        for (bad in listOf(null, "null", "7", "true", "{}", "\"\"", "\" \"", "\"${"x".repeat(65)}\"")) assertNull("$bad", sender(bad))
+    }
+
     @Test fun commandsParseExactlyTheSection18Shapes() {
         fun parse(json: String) = PanelMediaCommand.parse(JSONObject(json))
         assertEquals(PanelMediaCommand.Play(url, true), parse("""{"action":"play","url":"$url","announce":true}"""))
