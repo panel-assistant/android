@@ -75,8 +75,6 @@ internal data class SleepSettings(
  * [AutoSleepSequenceDefectTest] replays each. That test fails once the app keeps the rule; its entry here goes then.
  */
 internal enum class SleepDefect {
-    /** A new process lights the screen it finds dark when Home Assistant's presence device gives no reading. */
-    RESTART_LIGHTS_WITHOUT_A_READING,
     /** When a lost feed returns, the screen goes off although a room light came on in the meantime. */
     RETURNING_FEED_IGNORES_A_LIGHT,
     /** An off that is refused on a screen that is dark already leaves it so that no touch and no "on" lights it. */
@@ -339,7 +337,7 @@ internal class AutoSleepOwnerView(
                     return Wake.MAY
                 }
                 if (settings.on && presence() == Presence.SOMEONE) return Wake.MAY
-                return if (unreadable()) Wake.MAY else Wake.NO
+                return Wake.NO
             }
         }
     }
@@ -350,7 +348,6 @@ internal class AutoSleepOwnerView(
         homeAssistantHeard = homeAssistant
         val automatic = dark == Dark.BY_AUTO_SLEEP || dark == Dark.TAKEN_OVER
         val otherwise = if (dark == Dark.OPEN || dark == Dark.LEFT_BEHIND) Wake.MAY else Wake.NO
-        if (unreadable()) return Wake.MAY
         if (!settings.on || settings.watching != Watching.HOME_ASSISTANT || was == homeAssistant) return otherwise
         mayRestart(after)
         return when (homeAssistant) {
@@ -360,10 +357,6 @@ internal class AutoSleepOwnerView(
             Presence.NOBODY -> otherwise
         }
     }
-
-    /** See [SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING]. */
-    private fun unreadable() = dark == Dark.TAKEN_OVER && !usesTouchDelay && settings.watching == Watching.HOME_ASSISTANT &&
-        feed == Feed.LIVE && homeAssistant == Presence.UNKNOWN && SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING in passedOver
 
     /** Whether a new process has had the time to take over, or light, a screen it found dark. */
     private fun settled(now: Long) = now >= steadySince + SETTLED_MS

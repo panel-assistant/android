@@ -816,7 +816,8 @@ internal class AutoSleepController private constructor(
         acceptedManagerGeneration = next.managerGeneration
         aggregate = next
         val startsAsleep = inheritedEpoch != null && inheritedEpoch == automaticEpoch && screen.isIntendedOff()
-        inheritedEpoch = null
+        val hasFreshActivity = marker != null && (sourceChanged || marker != previous?.activityMarker)
+        if (states.values.any { it != AutoSleepSourceState.UNAVAILABLE } || hasFreshActivity) inheritedEpoch = null
         if (sourceChanged) {
             partition = buildString {
                 append(normalizedHaUrl(configured.haUrl))
@@ -1038,7 +1039,9 @@ internal class AutoSleepController private constructor(
                 }
             }
             // A hold by room lights alone never wakes: only a light's observed off-to-on does ([wakeForLight]).
+            // An unknown presence reading after a restart is not a reason to wake an inherited dark screen.
             next.output != AutoSleepOutput.ALLOW_SLEEP && next.reason != AutoSleepReason.ROOM_LIGHT_ON &&
+                !(next.output == AutoSleepOutput.INHIBITED && automaticEpoch != null && automaticEpoch == inheritedEpoch) &&
                 screen.isIntendedOff() && !usesPanelPresence -> {
                 val epoch = automaticEpoch
                 if (epoch == null) {
@@ -1142,6 +1145,7 @@ internal class AutoSleepController private constructor(
                 manualSuppression = false
                 suppressionSawAllOff = false
                 lightWakePending = true
+                policy = policy?.copy(startsAsleep = false)
                 onScreenChanged(true)
             }
             WakeOutcome.STALE_GENERATION, WakeOutcome.ALREADY_ON -> if (epoch != null) automaticEpoch = null

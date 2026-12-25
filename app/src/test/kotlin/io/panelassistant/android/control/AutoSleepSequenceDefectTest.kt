@@ -9,11 +9,6 @@ import org.junit.Test
  * longer shows the fault; remove it then, together with its [SleepDefect].
  */
 class AutoSleepSequenceDefectTest {
-    @Test fun `a restart lights the screen while the presence device gives no reading`() = shows(
-        SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING, "stays off until there is a reason to come on",
-        SleepStep.OwnerOff, SleepStep.HomeAssistantSees(Presence.UNKNOWN), SleepStep.AppKilled, watching = Watching.HOME_ASSISTANT,
-    )
-
     @Test fun `a returning feed turns the screen off under a room light that came on meanwhile`() = shows(
         SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT, "stays on while it should",
         SleepStep.FeedLost, SleepStep.RoomLight(0, Lamp.ON), SleepStep.Wait(605), SleepStep.FeedBack,

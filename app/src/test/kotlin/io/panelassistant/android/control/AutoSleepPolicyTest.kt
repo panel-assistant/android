@@ -594,6 +594,86 @@ class AutoSleepPolicyTest {
         assertEquals(20 * MINUTE, wake.decision.nextDeadlineMs)
     }
 
+    @Test
+    fun `startsAsleep survives an initial unavailable reading until presence clears or wakes`() {
+        val initial = AutoSleepPolicyReducer.initial(
+            setOf("one"), AutoSleepPolicyConfig(startsAsleep = true),
+        )
+        val unknown = AutoSleepPolicyReducer.reduce(
+            initial,
+            AutoSleepEvent.SourcesHydrated(
+                0L, mapOf("one" to AutoSleepSourceState.UNAVAILABLE), AutoSleepFeedPosition(1L, 1L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.INHIBITED, unknown.decision.output)
+
+        val cleared = AutoSleepPolicyReducer.reduce(
+            unknown.state,
+            AutoSleepEvent.SourcesHydrated(
+                MINUTE, mapOf("one" to AutoSleepSourceState.OFF), AutoSleepFeedPosition(1L, 2L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.ALLOW_SLEEP, cleared.decision.output)
+        assertNull(cleared.decision.nextDeadlineMs)
+
+        val woken = AutoSleepPolicyReducer.reduce(unknown.state, AutoSleepEvent.ScreenWoken(MINUTE))
+        val afterWakeClear = AutoSleepPolicyReducer.reduce(
+            woken.state,
+            AutoSleepEvent.SourcesHydrated(
+                20 * MINUTE, mapOf("one" to AutoSleepSourceState.OFF), AutoSleepFeedPosition(1L, 2L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.HOLD_AWAKE, afterWakeClear.decision.output)
+        assertEquals(30 * MINUTE, afterWakeClear.decision.nextDeadlineMs)
+
+        val coalescedArrival = AutoSleepPolicyReducer.reduce(
+            unknown.state,
+            AutoSleepEvent.SourcesHydrated(
+                2_000L,
+                mapOf("one" to AutoSleepSourceState.OFF),
+                AutoSleepFeedPosition(1L, 2L),
+                activityMarker = AutoSleepActivityMarker(1L, 1_000L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.HOLD_AWAKE, coalescedArrival.decision.output)
+        assertEquals(AutoSleepReason.SOURCE_ACTIVITY_LEASE, coalescedArrival.decision.reason)
+        assertEquals(1_000L + MIN_AUTO_SLEEP_LEASE_MS, coalescedArrival.decision.nextDeadlineMs)
+
+        val initialArrival = AutoSleepPolicyReducer.reduce(
+            initial,
+            AutoSleepEvent.SourcesHydrated(
+                2_000L,
+                mapOf("one" to AutoSleepSourceState.OFF),
+                AutoSleepFeedPosition(1L, 1L),
+                activityMarker = AutoSleepActivityMarker(1L, 1_000L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.HOLD_AWAKE, initialArrival.decision.output)
+        assertEquals(1_000L + MIN_AUTO_SLEEP_LEASE_MS, initialArrival.decision.nextDeadlineMs)
+
+        val coalescedUnavailable = AutoSleepPolicyReducer.reduce(
+            unknown.state,
+            AutoSleepEvent.SourcesHydrated(
+                2_000L,
+                mapOf("one" to AutoSleepSourceState.UNAVAILABLE),
+                AutoSleepFeedPosition(1L, 2L),
+                activityMarker = AutoSleepActivityMarker(1L, 1_000L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.INHIBITED, coalescedUnavailable.decision.output)
+        val afterUnavailableOff = AutoSleepPolicyReducer.reduce(
+            coalescedUnavailable.state,
+            AutoSleepEvent.SourcesHydrated(
+                3_000L,
+                mapOf("one" to AutoSleepSourceState.OFF),
+                AutoSleepFeedPosition(1L, 3L),
+                activityMarker = AutoSleepActivityMarker(1L, 1_000L),
+            ),
+        )
+        assertEquals(AutoSleepOutput.HOLD_AWAKE, afterUnavailableOff.decision.output)
+        assertEquals(3_000L + MIN_AUTO_SLEEP_LEASE_MS, afterUnavailableOff.decision.nextDeadlineMs)
+    }
+
     private fun source(atMs: Long, state: AutoSleepSourceState) = AutoSleepEvent.SourcesHydrated(
         atMs,
         mapOf("binary_sensor.activity" to state),
