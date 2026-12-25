@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import android.content.Context
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
+import io.panelassistant.android.LegacyAdbHoldAdoption
 import io.panelassistant.android.control.ManagedNetworkAdb
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.control.Su
@@ -88,6 +89,7 @@ internal class LocalAdbRuntime(
     // True while an optional upgrade give-back is still due and no durable OFF instruction supersedes it.
     private val migrationDue: () -> Boolean = { true },
     private val migrationComplete: () -> Unit = {},
+    private val adoptLegacyHold: () -> LegacyAdbHoldAdoption = { LegacyAdbHoldAdoption.INELIGIBLE },
     private val ownerOff: () -> Boolean = { false },
     private val leaseCustody: AdbLeaseCustody? = null,
     // How long an owner's press made while the helper is answering waits for its own result.
@@ -111,6 +113,7 @@ internal class LocalAdbRuntime(
     @Volatile private var recoveryOwnerSeen = false
     // Only accessed under effects. STATUS does not disclose the nonce required for renewal.
     private var armedNonce: String? = null
+    private var armPending = false
     private var loadedCustody = false
     @Volatile private var acceptedSession: String? = null
     @Volatile private var sessionEndedAt: Long? = null
@@ -163,12 +166,13 @@ internal class LocalAdbRuntime(
             var heldOwnerOffLease = false
             try { withEffects {
                 if (generation.get() != current) return@withEffects
+                if (!retainExistingLease) armPending = false
                 if (!granted) {
                     // A session that does not grant local ADB cannot arm; a lease the owner wants kept is kept.
                     if (ownerOff() && !keepOff()) {
                         heldOwnerOffLease = ownerLeaseNonce() != null
                         if (heldOwnerOffLease && healthy()) maintainOwnerOffLocked(current, readOwnerState()) { leaseOperation = it }
-                    } else returnLegacyLease(current)
+                    } else returnLegacyLease(current, state = readOwnerState())
                     publish()
                     return@withEffects
                 }
@@ -179,15 +183,21 @@ internal class LocalAdbRuntime(
                     if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
                     if (ownerOff()) {
                         if (ownerLeaseNonce() != null && healthy()) maintainOwnerOffLocked(current, state) { leaseOperation = it }
-                    } else if (state != null) returnLegacyLease(current)
+                    } else returnLegacyLease(current, state = state, fresh = fresh, canArm = healthy())
                     publish()
-                } else if (generation.get() == current && state != null && healthy()) {
-                    leaseOperation = "arm"
-                    armLocked(current, fresh)
-                    leaseOperation = "publish"
-                    publish()
-                } else if (state == null) leaseDiagnostics.skip("state_unavailable", "startup")
-                  else if (generation.get() == current) leaseDiagnostics.skip("unhealthy", "startup")
+                } else if (generation.get() == current) {
+                    if (!retainExistingLease && (state == null || state.managed)) armPending = true
+                    when {
+                        state != null && healthy() -> {
+                            leaseOperation = "arm"
+                            armLocked(current, fresh)
+                            leaseOperation = "publish"
+                            publish()
+                        }
+                        state == null -> leaseDiagnostics.skip("state_unavailable", "startup")
+                        else -> leaseDiagnostics.skip("unhealthy", "startup")
+                    }
+                }
             } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (_: Exception) {
                   if (leaseOperation != "publish") leaseDiagnostics.skip("socket_error", leaseOperation)
@@ -229,14 +239,15 @@ internal class LocalAdbRuntime(
         when {
             !keepOff() && ownerOff() -> maintainOwnerOffLocked(current, state, operation)
             state == null -> {
+                if (!keepOff()) returnLegacyLease(current, state = null)
                 // Structural su failure can coexist with an installed helper. A helper that has answered
                 // in this runtime can become temporarily unavailable, and its outages still matter.
                 val noRecoveryOwner = periodic && !recoveryOwnerSeen &&
                     (rootKnownUnusable() || !hasExecutableSu())
                 leaseDiagnostics.skip("state_unavailable", record = !noRecoveryOwner)
             }
-            !keepOff() -> returnLegacyLease(current)
-            !state.managed && granted -> {
+            !keepOff() -> returnLegacyLease(current, state = state, fresh = if (granted) fresh else null, canArm = granted)
+            !state.managed || armPending -> if (granted) {
                 operation("arm")
                 armLocked(current, fresh)
                 operation("publish")
@@ -279,6 +290,7 @@ internal class LocalAdbRuntime(
     private fun forgetLeaseNonce() {
         loadedCustody = true
         armedNonce = null
+        armPending = false
         leaseCustody?.clear()
     }
 
@@ -291,6 +303,7 @@ internal class LocalAdbRuntime(
         if (armed) {
             loadedCustody = true
             armedNonce = fresh
+            armPending = false
             leaseCustody?.remember(fresh)
             leaseDiagnostics.arm()
             runCatching { helperOpened(false) }
@@ -304,12 +317,37 @@ internal class LocalAdbRuntime(
             true
         } }
         // An absent acknowledgement cannot distinguish a rejected nonce from a connection loss.
-        if (renewed) leaseDiagnostics.beat() else leaseDiagnostics.skip("beat_false", "beat")
+        if (renewed) leaseDiagnostics.beat() else {
+            if (armedNonce != fresh) armPending = true
+            leaseDiagnostics.skip("beat_false", "beat")
+        }
     }
 
-    private fun returnLegacyLease(current: Long) {
+    private fun returnLegacyLease(
+        current: Long,
+        state: LocalAdbState?,
+        fresh: String? = null,
+        canArm: Boolean = false,
+    ) {
         fun stillDue() = generation.get() == current && ownerChoices() == 0L && !keepOff() && !ownerOff() && migrationDue()
-        if (stillDue() && giveBackLocked(::stillDue) && stillDue()) migrationComplete()
+        if (!stillDue()) return
+        val heldPre104 = if (state != null) state.managed && !state.recoveryHold
+        else daemon.incumbentAdbLeaseManaged() == true
+        if (heldPre104) {
+            val adoption = RemoteDebugSecurityTransitionGate.withLock {
+                if (!stillDue()) null else adoptLegacyHold()
+            } ?: return
+            when (adoption) {
+                LegacyAdbHoldAdoption.ADOPTED -> {
+                    armPending = true
+                    if (state != null && fresh != null && canArm && keepOff()) armLocked(current, fresh)
+                    return
+                }
+                LegacyAdbHoldAdoption.PERSIST_FAILED -> return
+                LegacyAdbHoldAdoption.INELIGIBLE -> Unit
+            }
+        }
+        if (state != null && giveBackLocked(::stillDue) && stillDue()) migrationComplete()
     }
 
     /**
@@ -704,8 +742,17 @@ internal class LocalAdbRuntime(
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             val leaseDiagnostics = LocalAdbLeaseDiagnostics()
             LocalAdbLeaseDiagnosticHolder.install(leaseDiagnostics)
+            // Stock firmware can report EACCES from PATH lookup even when no su is executable.
+            val hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } }
             return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon, leaseDiagnostics::custody), staging::prepare, {
-                daemon.supportsAdbRecovery()
+                refreshBundledHelperForKeepOff(
+                    keepOff = { config.adbKeepOff },
+                    canInstallBundledHelper = { !Su.rootKnownUnusable() && hasExecutableSu() },
+                    incumbentManaged = { daemon.incumbentAdbLeaseManaged() },
+                    incumbentListening = { daemon.adbState()?.listener },
+                    ensureBundledHelper = { io.panelassistant.android.util.BundledHelperInstaller.ensureCurrent(context) },
+                    currentHelperServing = { daemon.supportsAdbRecovery() },
+                )
             }, dispatcher = dispatcher, healthy = {
                 kotlinx.coroutines.withTimeoutOrNull(1_000L) {
                     kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { acknowledgement ->
@@ -718,11 +765,11 @@ internal class LocalAdbRuntime(
                 ownerChoices = { Config.adbOwnerChoiceEpoch.get() },
                 migrationDue = { config.adbLeaseMigrationDue() && !adb.hasPendingDisable() },
                 migrationComplete = { config.completeAdbLeaseMigration() },
+                adoptLegacyHold = { config.adoptPre104AdbHoldIfEligible() },
                 ownerOff = { config.networkAdbExplicitOff },
                 leaseCustody = AdbLeaseCustody(context.applicationContext.noBackupFilesDir),
                 recoveryAsset = staging,
-                // Stock firmware can report EACCES from PATH lookup even when no su is executable.
-                hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } },
+                hasExecutableSu = hasExecutableSu,
                 beforePrepare = {
                     refreshDirectRootHelperBeforePrepare(
                         currentHelperServing = { daemon.supportsAdbRecovery() },
@@ -740,6 +787,41 @@ internal fun refreshDirectRootHelperBeforePrepare(
     ensureBundledHelper: () -> Unit,
 ) {
     if (!currentHelperServing()) runCatching { ensureBundledHelper() }
+}
+
+/**
+ * Once a deferred released helper's lease has lapsed (so port 5555 is open and
+ * [io.panelassistant.android.util.BundledHelperInstaller.ensureCurrent] is no longer deferred),
+ * replace it on a direct-root panel so Keep ADB off can arm the bundled helper.
+ */
+internal fun refreshBundledHelperForKeepOff(
+    keepOff: () -> Boolean,
+    canInstallBundledHelper: () -> Boolean,
+    incumbentManaged: () -> Boolean?,
+    incumbentListening: () -> Boolean?,
+    ensureBundledHelper: () -> Unit,
+    currentHelperServing: () -> Boolean,
+): Boolean {
+    if (keepOff() && canInstallBundledHelper() && incumbentManaged() == false && incumbentListening() != false) {
+        runCatching { ensureBundledHelper() }
+    }
+    return currentHelperServing()
+}
+
+/**
+ * Preserve a pre-1.0.4 automatic hold before helper replacement or before a session arrives,
+ * reading only the incumbent helper's read-only STATUS.
+ */
+internal fun adoptPre104AdbHoldFromIncumbent(
+    config: Config,
+    daemon: Daemon = HelperClient,
+    hasOwnerChoice: () -> Boolean = { false },
+): LegacyAdbHoldAdoption {
+    if (hasOwnerChoice() || !config.isPre104AdbHoldEligible()) return LegacyAdbHoldAdoption.INELIGIBLE
+    if (daemon.incumbentAdbLeaseManaged() != true) return LegacyAdbHoldAdoption.INELIGIBLE
+    return RemoteDebugSecurityTransitionGate.withLock {
+        if (hasOwnerChoice()) LegacyAdbHoldAdoption.INELIGIBLE else config.adoptPre104AdbHoldIfEligible()
+    }
 }
 
 private val UNAVAILABLE = Regex("UNAVAILABLE ([a-z][a-z_]{0,31})")

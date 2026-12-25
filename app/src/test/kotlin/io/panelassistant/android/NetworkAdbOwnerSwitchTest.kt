@@ -226,6 +226,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             session = request != Request.MIGRATION_GIVE_BACK && request != Request.SESSION_ARM,
             before = { if (request == Request.MIGRATION_GIVE_BACK) it.holdLeftByEarlierVersion() },
             settlesInstantly = true,
+            initialPreferences = if (request == Request.MIGRATION_GIVE_BACK) mapOf("device_local_hardened_security" to true) else emptyMap(),
         ) { rig, helper, runtime ->
             when (request) {
                 Request.MIGRATION_GIVE_BACK, Request.KEEP_ADB_OFF_ON_ARM -> Unit
@@ -407,6 +408,7 @@ internal abstract class NetworkAdbOwnerSwitchRig : PanelRuntimeRig() {
             ownerChoices = { Config.adbOwnerChoiceEpoch.get() - choicesAtStart },
             migrationDue = { config.adbLeaseMigrationDue() && !rig.adb.hasPendingDisable() },
             migrationComplete = { config.completeAdbLeaseMigration() },
+            adoptLegacyHold = { config.adoptPre104AdbHoldIfEligible() },
             ownerOff = { config.networkAdbExplicitOff },
             leaseCustody = AdbLeaseCustody(rig.tmp) { custodyBootIdentity },
             healthy = healthy,
@@ -459,7 +461,12 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse("the later Network ADB OFF leaves the switch off", rig.adb.isPersisted())
     }
 
-    @Test fun anOwnersOffDuringTheMigrationReplyStaysOffAndClosesAdb() = panel(session = false, pressWaitMs = 500, settlesInstantly = true) { rig, helper, runtime ->
+    @Test fun anOwnersOffDuringTheMigrationReplyStaysOffAndClosesAdb() = panel(
+        session = false,
+        pressWaitMs = 500,
+        settlesInstantly = true,
+        initialPreferences = mapOf("device_local_hardened_security" to true),
+    ) { rig, helper, runtime ->
         helper.holdLeftByEarlierVersion()
         // The owner turns Network ADB off from Home Assistant after the helper reopened ADB, before its reply lands.
         helper.afterRecoverSubmit = {
@@ -592,7 +599,11 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
     }
 
     @Test fun aPanelAnEarlierVersionClosedShowsNetworkAdbOnOnceItIsBackAndItsOffClosesIt() =
-        panel(before = { it.holdLeftByEarlierVersion() }, settlesInstantly = true) { rig, helper, _ ->
+        panel(
+            before = { it.holdLeftByEarlierVersion() },
+            settlesInstantly = true,
+            initialPreferences = mapOf("device_local_hardened_security" to true),
+        ) { rig, helper, _ ->
             assertTrue("the give-back reopened ADB", helper.listening)
             assertTrue("the switch reads what the panel now does", rig.adb.isPersisted())
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "off"))
@@ -1082,6 +1093,27 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse(rig.config.adbKeepOff)
     }
 
+    @Test fun restoredKeepAdbOffAfterPre104UpgradeStillAllowsOwnerNetworkAdbOn() = panel(
+        before = { it.holdLeftByEarlierVersion() },
+        settlesInstantly = true,
+    ) { rig, helper, runtime ->
+        advanceTimeBy(65_000)
+        assertTrue(rig.config.adbKeepOff)
+        assertTrue(ManagedNetworkAdb.managed)
+        assertFalse(helper.listening)
+        assertEquals(0, helper.recovers)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
+        assertFalse(rig.config.adbKeepOff)
+        assertTrue(rig.config.networkAdbEnabled)
+        assertTrue(helper.listening)
+        runtime.session("reconnected", true)
+        runCurrent()
+        advanceTimeBy(95_000)
+        assertTrue(helper.listening)
+        assertFalse(rig.config.adbKeepOff)
+    }
+
     @Test fun upgradingWithAnExplicitKeepAdbOffChoiceKeepsItUntilTheOwnerTurnsNetworkAdbOn() = panel(
         before = { it.holdLeftByEarlierVersion() },
         initialPreferences = mapOf("device_local_hardened_security" to true, "adb_keep_off" to true),
@@ -1318,9 +1350,13 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         }
     }
 
-    @Test fun anImportCarryingKeepAdbOffOffNeverTurnsItOnOverALeaseNobodyChose() = panel(firmwareOpen = false, before = {
-        it.holdLeftByEarlierVersion(); it.refuseRecovery = true
-    }) { rig, _, _ ->
+    @Test fun anImportCarryingKeepAdbOffOffNeverTurnsItOnOverALeaseNobodyChose() = panel(
+        firmwareOpen = false,
+        before = {
+            it.holdLeftByEarlierVersion(); it.refuseRecovery = true
+        },
+        initialPreferences = mapOf("device_local_hardened_security" to true),
+    ) { rig, _, _ ->
         assertTrue("the migration give-back was refused, so a lease nobody chose still holds", ManagedNetworkAdb.managed)
         assertFalse(rig.config.adbKeepOff)
         unattended(rig, "adb_keep_off", "false")

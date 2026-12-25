@@ -648,6 +648,36 @@ internal class IdentityAdmittingHelperClient(
         return session.use { it.adbRecoveryExchange(header, payload, timeoutMs, submit) }
     }
 
+    /**
+     * Read-only recovery STATUS probe for an incumbent protocol 1.16+ helper with any valid 64-hex
+     * BUILDID. Mutations remain gated by [openAdbRecoverySession] on [expectedBuildId].
+     */
+    override fun incumbentAdbLeaseManaged(): Boolean? = runCatching {
+        val deadline = newDeadline()
+        val session = transport.open(deadline) ?: return null
+        session.use {
+            val version = version(it, deadline) as? HelperBootstrapReply.Line ?: return null
+            val identity = parseHelperIdentity(version.value) ?: return null
+            if (deadline.remainingMs() == 0L || identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR ||
+                identity.protocolMinor < 16
+            ) return null
+            val build = it.bootstrap("BUILDID", deadline) as? HelperBootstrapReply.Line ?: return null
+            val buildId = parseHelperBuildId(build.value) ?: return null
+            if (deadline.remainingMs() == 0L) return null
+            val reply = it.adbRecoveryExchange("STATUS", byteArrayOf(), 5_000) { submit -> submit(); true } ?: return null
+            parseIncumbentAdbLeaseManaged(reply, buildId)
+        }
+    }.getOrNull()
+
+    private fun parseIncumbentAdbLeaseManaged(reply: ByteArray, buildId: String): Boolean? {
+        val line = asciiLine(reply, 160) ?: return null
+        val fields = line.split(' ')
+        if (fields.size != 6 || fields[0] != "READY" || fields[1] != "1" || fields[2] != buildId ||
+            fields[3] !in listOf("0", "1") || fields[4] !in listOf("0", "1") || fields[5] !in listOf("0", "1")
+        ) return null
+        return fields[3] == "1" && fields[4] == "0"
+    }
+
     override fun supportsAdbRecoveryEnsure(): Boolean = adbRecoveryEnsure(submit = false)
 
     override fun ensureAdbRecovery(): Boolean = adbRecoveryEnsure(submit = true)
