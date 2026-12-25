@@ -397,6 +397,9 @@ class WifiOutageTrackerTest {
         }
         assertEquals(10, t.counts().last24h)
         assertTrue(t.statusText() != null)
+        assertTrue("episodes were dropped, so the count is a floor", t.counts().saturated)
+        clock.advance(WifiOutageTracker.WINDOW_MS)
+        assertFalse("a drop ages out a day after it, whatever the clock said", t.counts().saturated)
     }
 
     @Test fun anOversizedRecordKeepsItsLowerBoundProvenance() {

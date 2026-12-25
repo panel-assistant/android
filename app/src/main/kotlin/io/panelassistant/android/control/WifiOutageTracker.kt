@@ -298,6 +298,8 @@ internal class WifiOutageTracker(
             // can admit it is a floor for as long as a dropped episode could still be in-window.
             newestDroppedWallMs = maxOf(newestDroppedWallMs, episodeStartsWallMs.removeAt(0))
         }
+        // One dated ahead of the clock would otherwise hold the floor until that date.
+        newestDroppedWallMs = placeableDropMarker(newestDroppedWallMs, wallClockMs())
         // Persisted as it is counted: a restart must never lose an episode the panel already counted.
         store?.save(WifiOutageRecord(episodeStartsWallMs.toList(), newestDroppedWallMs))
     }
