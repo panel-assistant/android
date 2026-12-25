@@ -454,12 +454,15 @@ object DiagReader {
 
     /**
      * Every value a profile can match on, under its profile field name; a field this panel leaves empty is dropped.
-     * Only a value naming a known vendor package is hidden: build names such as `PF130I.O1.V10` are shaped like one.
+     * A value that names a package is hidden, known or not. The usual filter also hides build names with capitals
+     * (`PF130I.O1.V10`) or a builder (`eng.root.2023`), which profiles match on.
      */
     internal fun matchFactsLine(facts: DeviceFacts, metadata: PublicVendorMetadata): String =
         "[match] " + ProfileFact.entries.mapNotNull { fact ->
-            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${metadata.text(it) ?: "?"}" }
+            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${metadata.text(it)?.takeUnless(PACKAGE_NAME::containsMatchIn) ?: "?"}" }
         }.joinToString(" | ")
+
+    private val PACKAGE_NAME = Regex("""(?<![A-Za-z0-9_])(?!eng\.)[a-z][a-z0-9_]*\.[A-Za-z]""")
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */
