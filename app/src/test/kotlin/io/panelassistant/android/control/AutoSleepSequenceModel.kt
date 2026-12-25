@@ -75,8 +75,6 @@ internal data class SleepSettings(
  * [AutoSleepSequenceDefectTest] replays each. That test fails once the app keeps the rule; its entry here goes then.
  */
 internal enum class SleepDefect {
-    /** When a lost feed returns, the screen goes off although a room light came on in the meantime. */
-    RETURNING_FEED_IGNORES_A_LIGHT,
     /** An off that is refused on a screen that is dark already leaves it so that no touch and no "on" lights it. */
     REFUSED_OFF_STRANDS_A_DARK_SCREEN,
 }
@@ -134,8 +132,6 @@ internal class AutoSleepOwnerView(
     private var ownerRefused = false
     /** The screen should have come on and could not; it may come on by itself later. */
     private var wakeOwed = false
-    /** See [SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT]. */
-    private var lightCameOnUnheard = false
     /** See [SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN]. */
     private var stranded = false
     /** The level before a refused automatic off dimmed the lit screen. */
@@ -252,7 +248,6 @@ internal class AutoSleepOwnerView(
                 val was = feed
                 if (was == Feed.LIVE) return otherwise
                 feed = Feed.LIVE
-                lightCameOnUnheard = lamps.indices.any { lamps[it] == Lamp.ON && lampsHeard[it] != Lamp.ON }
                 // Lights that are on when the feed returns did not turn on now, so they hold but do not wake.
                 lamps.copyInto(lampsHeard)
                 if (was == Feed.LOST) {
@@ -407,9 +402,9 @@ internal class AutoSleepOwnerView(
     }
 
     /** What forbids Auto-sleep to turn the screen off whatever the time, or null. */
-    private fun mustStayOn(ignoringLights: Boolean = false): String? = when {
+    private fun mustStayOn(): String? = when {
         !settings.on -> "Auto-sleep is off"
-        lightHolds() && !ignoringLights -> "a room light is on"
+        lightHolds() -> "a room light is on"
         presence() == Presence.SOMEONE -> "someone is there"
         presence() == Presence.UNKNOWN -> "it cannot tell whether someone is there"
         else -> null
@@ -419,8 +414,7 @@ internal class AutoSleepOwnerView(
 
     private fun wentOff(at: Long, step: SleepStep): Broken? {
         if (step == SleepStep.OwnerOff) { dark = Dark.BY_OWNER; forgetActivity(); return null }
-        val ignoredLight = step == SleepStep.FeedBack && lightCameOnUnheard && SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT in passedOver
-        mustStayOn(ignoringLights = ignoredLight)?.let { return Broken("stays on while it should", "the screen went off although $it") }
+        mustStayOn()?.let { return Broken("stays on while it should", "the screen went off although $it") }
         if (at < earliestOff() - EARLY_MS) return Broken("stays on for the whole delay", "the screen went off ${earliestOff() - at} ms early")
         if (!mayStayOn() && at > latestOff()) return Broken("goes off when the delay has passed", "the screen went off ${at - latestOff() + SOON_MS} ms late")
         dark = Dark.BY_AUTO_SLEEP

@@ -240,6 +240,10 @@ internal class AutoSleepController private constructor(
     /** The stream's edge count already seen; -1 until the first snapshot sets the baseline. */
     private var seenLightEdges = -1L
     private val lightEdgeBaseline = java.util.concurrent.atomic.AtomicLong(-1L)
+    /** Sequence of the latest admitted non-live light snapshot with counted lights, preserved across coalescing. */
+    @Volatile private var lightsOutageSequence = 0L
+    /** Sequence of the latest drained light snapshot that resolved live or cleared all counted lights. */
+    private var handledLightsSequence = 0L
     /** Set when a light's off-to-on woke the screen: that wake holds by the light, so it grants no lease. */
     private var lightWakePending = false
     // Last of the fields: the room-light owner answers its binding at once, inside this construction, so every
@@ -475,7 +479,14 @@ internal class AutoSleepController private constructor(
     fun noteRoomLights(snapshot: HaRoomLightSnapshot): Boolean {
         // The edge baseline is the first snapshot admitted, not the first drained: coalescing must not swallow an edge.
         lightEdgeBaseline.compareAndSet(-1L, snapshot.onEdges)
-        return admit(Slot.LIGHTS, snapshot)
+        return synchronized(ingressLock) {
+            if (admission != Admission.OPEN) false else {
+                putLocked(Slot.LIGHTS, snapshot)
+                if (!snapshot.live && snapshot.sourceIds.isNotEmpty()) lightsOutageSequence = sequence
+                wake.trySend(Unit)
+                true
+            }
+        }
     }
 
     /** The counted lights as Auto sleep holds them now. */
@@ -597,7 +608,7 @@ internal class AutoSleepController private constructor(
                 configureLatest()
             }
             Slot.AGGREGATE -> applyAggregate(entry.value as HaPresenceAggregate)
-            Slot.LIGHTS -> applyLights(entry.value as HaRoomLightSnapshot)
+            Slot.LIGHTS -> applyLights(entry.value as HaRoomLightSnapshot, entrySequence = entry.sequence)
             Slot.TOUCH -> applyTouch(entry.value as Touch)
             Slot.TAP_WAKE -> applyTapWake(entry.value as TapWake)
             Slot.PROXIMITY -> applyProximity(entry.value as Proximity)
@@ -647,6 +658,7 @@ internal class AutoSleepController private constructor(
             (normalizedHaUrl(configured.haUrl) != normalizedHaUrl(next.value.haUrl) ||
                 configured.haArea != next.value.haArea)
         if (sourceChanged || presenceOriginChanged || !next.value.enabled) haTouchFallback = null
+        val wasAwaitingLights = awaitingRoomLights()
         configured = next.value
         if (sourceChanged || presenceOriginChanged) {
             wakeOwnedScreen()
@@ -705,7 +717,7 @@ internal class AutoSleepController private constructor(
             preferredAreaName = next.value.haArea,
         ))
         runCatching(roomLights.refresh).onFailure { Log.w(TAG, "room-light refresh failed", it) }
-        applyLights(null)
+        applyLights(null, wasAwaitingLights)
         if (next.value.enabled && usesTouchInactivity) {
             installTouchInactivity(next.epoch)
         } else if (next.value.enabled && usesPanelPresence) {
@@ -1030,7 +1042,7 @@ internal class AutoSleepController private constructor(
     private fun actuate(next: AutoSleepDecision) {
         if (admission != Admission.OPEN || !configured.enabled || aggregate.phase != HaPresencePhase.LIVE) return
         when {
-            next.output == AutoSleepOutput.ALLOW_SLEEP && !screen.isIntendedOff() && !manualSuppression -> {
+            next.output == AutoSleepOutput.ALLOW_SLEEP && !screen.isIntendedOff() && !manualSuppression && !awaitingRoomLights() -> {
                 val slept = screen.sleepAutomatically()
                 automaticEpoch = slept ?: screen.automaticRecoveryEpoch()
                 slept?.let {
@@ -1089,14 +1101,26 @@ internal class AutoSleepController private constructor(
     private fun newPolicy(sourceIds: Set<String>, config: AutoSleepPolicyConfig): AutoSleepPolicyState =
         AutoSleepPolicyReducer.initial(sourceIds, config).copy(lights = roomLightStates)
 
+    /** Whether Home Assistant presence returned LIVE before its shared stream delivered returning room lights. */
+    private fun awaitingRoomLights(): Boolean =
+        configured.roomLights && configured.source == "home_assistant" && !usesTouchInactivity &&
+            handledLightsSequence < lightsOutageSequence
+
     /**
      * The counted lights, from [next] or (null) the last snapshot under the current configuration. They count only
      * while Auto sleep and Room lights count as presence are on, in every Presence mode; a stream that is not live
      * keeps each one's last known state, and only Home Assistant reporting a light unavailable stops it counting.
      * A light's observed off-to-on, counted by the stream, wakes the screen.
      */
-    private fun applyLights(next: HaRoomLightSnapshot?) {
-        next?.let { latestLights = it }
+    private fun applyLights(
+        next: HaRoomLightSnapshot?,
+        wasAwaiting: Boolean = awaitingRoomLights(),
+        entrySequence: Long = 0L,
+    ) {
+        next?.let {
+            latestLights = it
+            if (it.live || it.sourceIds.isEmpty()) handledLightsSequence = maxOf(handledLightsSequence, entrySequence)
+        }
         val snapshot = latestLights
         val counting = configured.enabled && configured.roomLights && snapshot != null
         // A lost stream is no light change: each light still counted keeps its last known state until the hydration
@@ -1114,9 +1138,12 @@ internal class AutoSleepController private constructor(
         if (next != null) seenLightEdges = next.onEdges
         val wasLit = roomLightStates.values.any { it == AutoSleepSourceState.ON }
         val lit = states.values.any { it == AutoSleepSourceState.ON }
+        val lightsResolved = wasAwaiting && !awaitingRoomLights()
         if (states != roomLightStates) {
             roomLightStates = states
-            if (policy != null) reduce(AutoSleepEvent.LightsChanged(eventTime(), states), actuate = wasLit != lit)
+            if (policy != null) reduce(AutoSleepEvent.LightsChanged(eventTime(), states), actuate = wasLit != lit || lightsResolved)
+        } else if (lightsResolved) {
+            decision?.let(::actuate)
         }
         // Only an edge the stream observed after the current screen-off may wake it, however late it is delivered.
         val dark = screen.currentDark()

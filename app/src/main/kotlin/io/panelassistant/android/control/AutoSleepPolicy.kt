@@ -94,8 +94,9 @@ internal object AutoSleepPolicyReducer {
         require(event.atMs >= 0L) { "Auto-sleep event time must be non-negative" }
         val current = previous.copy(lastEventAtMs = maxOf(event.atMs, previous.lastEventAtMs ?: 0L))
         val next = when (event) {
-            is AutoSleepEvent.SourcesHydrated ->
-                sources(current, event.states, event.feed, event.activityMarker).copy(sleepFollowsLight = false)
+            is AutoSleepEvent.SourcesHydrated -> sources(current, event.states, event.feed, event.activityMarker).let {
+                if (decision(it).output == AutoSleepOutput.ALLOW_SLEEP) it else it.copy(sleepFollowsLight = false)
+            }
             is AutoSleepEvent.Touch -> touch(current.copy(sleepFollowsLight = false, startsAsleep = false), event.wokeOwnedAutomaticSleep)
             is AutoSleepEvent.ScreenWoken ->
                 extend(current.copy(sleepFollowsLight = false, startsAsleep = false), current.effectiveLeaseMs(), event.reason)
