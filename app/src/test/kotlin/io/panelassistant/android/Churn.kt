@@ -10,13 +10,13 @@ import org.junit.Assert.fail
  * points and compares the median of the first quarter with the median of the last. A pool that fills
  * once is flat; one thread, file or row kept per cycle is not.
  *
- * `HAPANELD_CHURN_FACTOR` multiplies the cycles for a long run and also turns on the heap check, which
+ * `-PchurnFactor=50` multiplies the cycles for a long run and also turns on the heap check, which
  * is too noisy at the ordinary count.
  */
 internal object Churn {
     private const val SAMPLES = 20
     private const val HEAP_BYTES_PER_CYCLE = 256L
-    val factor: Int = System.getenv("HAPANELD_CHURN_FACTOR")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val factor: Int = System.getProperty("hapaneld.churnFactor")?.toInt() ?: 1
 
     /** Something counted: [allowance] is how far the level may drift for reasons other than the churn. */
     class Gauge(val name: String, val allowance: Long = 0, val read: () -> Long)
@@ -24,7 +24,9 @@ internal object Churn {
     fun threads(allowance: Long = 4) = Gauge("threads", allowance) { lowest { Thread.getAllStackTraces().size.toLong() } }
 
     fun openFiles(allowance: Long = 8) =
-        Gauge("open files", allowance) { lowest { File("/proc/self/fd").list()?.size?.toLong() ?: 0L } }
+        Gauge("open files", allowance) { lowest {
+            checkNotNull(File("/proc/self/fd").list()) { "this machine cannot count open files" }.size.toLong()
+        } }
 
     /** [cycle] receives its index. Gauges are read only between cycles. */
     fun assertFlat(cycles: Int, vararg gauges: Gauge, cycle: (Int) -> Unit) {

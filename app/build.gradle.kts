@@ -818,6 +818,10 @@ tasks.withType<Test>().configureEach {
         systemProperty("hapaneld.autoSleepReplay.output", it)
         inputs.property("autoSleepReplayOutputPath", it)
     }
+    providers.gradleProperty("churnFactor").orNull?.let {
+        systemProperty("hapaneld.churnFactor", it)
+        inputs.property("churnFactor", it)
+    }
 }
 
 // Keep real platform classes in their own supported Test worker so unrelated JVM fixtures retain SDK stubs.
