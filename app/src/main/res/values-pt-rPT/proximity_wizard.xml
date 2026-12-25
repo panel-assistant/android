@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Definições de proximidade guardadas</string>
     <string name="proximity_wizard_saving">A guardar a calibração…</string>
     <string name="proximity_wizard_saving_hint">Aguarde enquanto as suas definições são guardadas.</string>
-    <string name="proximity_wizard_saved_hint">A ativação por gesto usa estas definições quando está ativa. Continua a poder tocar no ecrã para o ativar.</string>
+    <string name="proximity_wizard_saved_hint">A ativação por gesto usa estas definições quando está ativa.</string>
     <string name="proximity_wizard_unchanged">As definições de proximidade anteriores foram mantidas.</string>
     <string name="proximity_wizard_timed_out">Tempo de configuração esgotado</string>
     <string name="proximity_wizard_unavailable">A configuração já não está ativa</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">A deteção de presença e os gestos de ativação foram validados. Selecione Guardar para usar estas medições ou Cancelar para manter as definições anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">A deteção de presença foi validada, mas não foi possível validar um gesto de ativação distinto. Selecione Guardar para usar a deteção de presença ou Cancelar para manter as definições anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">O gesto de ativação foi validado, mas a deteção de presença normal não foi. Selecione Guardar para usar a ativação por gesto ou Cancelar para manter as definições anteriores.</string>
-    <string name="proximity_wizard_speech_saved_both">As definições de proximidade foram guardadas. A deteção de presença e a ativação por gesto já podem usar estas medições. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_speech_saved_presence">As definições de presença foram guardadas. Não estava disponível um gesto de ativação distinto. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_speech_saved_wave">As definições do gesto de ativação foram guardadas. A deteção de presença normal não estava disponível. Continua a poder tocar no ecrã para o ativar.</string>
+    <string name="proximity_wizard_speech_saved_both">As definições de proximidade foram guardadas. A deteção de presença e a ativação por gesto já podem usar estas medições.</string>
+    <string name="proximity_wizard_speech_saved_presence">As definições de presença foram guardadas. Não estava disponível um gesto de ativação distinto.</string>
+    <string name="proximity_wizard_speech_saved_wave">As definições do gesto de ativação foram guardadas. A deteção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">a aguardar uma leitura</string>
 </resources>

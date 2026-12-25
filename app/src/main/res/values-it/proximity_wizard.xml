@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Impostazioni di prossimità salvate</string>
     <string name="proximity_wizard_saving">Salvataggio della calibrazione…</string>
     <string name="proximity_wizard_saving_hint">Attendi il salvataggio delle impostazioni.</string>
-    <string name="proximity_wizard_saved_hint">Se attivato, il risveglio con un gesto usa queste impostazioni. Il risveglio al tocco resta disponibile.</string>
+    <string name="proximity_wizard_saved_hint">Se attivato, il risveglio con un gesto usa queste impostazioni.</string>
     <string name="proximity_wizard_unchanged">Le impostazioni di prossimità precedenti sono state mantenute.</string>
     <string name="proximity_wizard_timed_out">Tempo per la configurazione scaduto</string>
     <string name="proximity_wizard_unavailable">La configurazione non è più attiva</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Presenza e gesto di risveglio sono stati verificati. Seleziona Salva per usare queste misure oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_presence">La presenza è stata verificata, ma non un gesto di risveglio separato. Seleziona Salva per usare la presenza oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_wave">Il gesto di risveglio è stato verificato, ma la presenza normale no. Seleziona Salva per usare il risveglio con un gesto oppure Annulla per mantenere le impostazioni precedenti.</string>
-    <string name="proximity_wizard_speech_saved_both">Le impostazioni di prossimità sono state salvate. Presenza e risveglio con un gesto possono ora usare queste misure. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_speech_saved_presence">Le impostazioni di presenza sono state salvate. Non era disponibile un gesto di risveglio separato. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_speech_saved_wave">Le impostazioni del gesto di risveglio sono state salvate. Il normale rilevamento della presenza non era disponibile. Il risveglio al tocco resta disponibile.</string>
+    <string name="proximity_wizard_speech_saved_both">Le impostazioni di prossimità sono state salvate. Presenza e risveglio con un gesto possono ora usare queste misure.</string>
+    <string name="proximity_wizard_speech_saved_presence">Le impostazioni di presenza sono state salvate. Non era disponibile un gesto di risveglio separato.</string>
+    <string name="proximity_wizard_speech_saved_wave">Le impostazioni del gesto di risveglio sono state salvate. Il normale rilevamento della presenza non era disponibile.</string>
     <string name="proximity_wizard_raw_label">Valore grezzo in tempo reale</string>
     <string name="proximity_wizard_raw_waiting">in attesa di una lettura</string>
 </resources>

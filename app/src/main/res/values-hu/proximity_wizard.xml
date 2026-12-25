@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">A közelségérzékelés beállításai mentve</string>
     <string name="proximity_wizard_saving">A kalibrálás mentése…</string>
     <string name="proximity_wizard_saving_hint">Várjon, amíg a panel menti a beállításokat.</string>
-    <string name="proximity_wizard_saved_hint">Ha engedélyezve van a kézmozdulattal történő ébresztés, ezeket a beállításokat használja. Az érintéssel történő ébresztés továbbra is elérhető.</string>
+    <string name="proximity_wizard_saved_hint">Ha engedélyezve van a kézmozdulattal történő ébresztés, ezeket a beállításokat használja.</string>
     <string name="proximity_wizard_unchanged">A korábbi közelségérzékelési beállítások megmaradtak.</string>
     <string name="proximity_wizard_timed_out">Lejárt a beállításra rendelkezésre álló idő</string>
     <string name="proximity_wizard_unavailable">A beállítás már nem aktív</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">A jelenlétérzékelés és az ébresztő kézmozdulat ellenőrzése is sikerült. A mérési eredmények használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
     <string name="proximity_wizard_speech_review_presence">A jelenlétérzékelés ellenőrzése sikerült, de külön ébresztő kézmozdulatot nem sikerült ellenőrizni. A jelenlétérzékelés használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
     <string name="proximity_wizard_speech_review_wave">Az ébresztő kézmozdulatot sikerült ellenőrizni, a szokásos helyén való jelenlét érzékelését viszont nem. A kézmozdulattal történő ébresztés használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
-    <string name="proximity_wizard_speech_saved_both">A közelségérzékelés beállításai mentve. A jelenlétérzékelés és a kézmozdulattal történő ébresztés mostantól használhatja ezeket a mérési eredményeket. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_speech_saved_presence">A jelenlétérzékelés beállításai mentve. Külön ébresztő kézmozdulat nem állt rendelkezésre. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_speech_saved_wave">Az ébresztő kézmozdulat beállításai mentve. A szokásos helyén való jelenlét érzékelése nem volt elérhető. Az érintéssel történő ébresztés továbbra is elérhető.</string>
+    <string name="proximity_wizard_speech_saved_both">A közelségérzékelés beállításai mentve. A jelenlétérzékelés és a kézmozdulattal történő ébresztés mostantól használhatja ezeket a mérési eredményeket.</string>
+    <string name="proximity_wizard_speech_saved_presence">A jelenlétérzékelés beállításai mentve. Külön ébresztő kézmozdulat nem állt rendelkezésre.</string>
+    <string name="proximity_wizard_speech_saved_wave">Az ébresztő kézmozdulat beállításai mentve. A szokásos helyén való jelenlét érzékelése nem volt elérhető.</string>
     <string name="proximity_wizard_raw_label">Élő nyers érték</string>
     <string name="proximity_wizard_raw_waiting">várakozás a mérési értékre</string>
 </resources>

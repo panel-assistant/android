@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Réglages de proximité enregistrés</string>
     <string name="proximity_wizard_saving">Enregistrement de l’étalonnage…</string>
     <string name="proximity_wizard_saving_hint">Veuillez patienter pendant l’enregistrement de vos réglages.</string>
-    <string name="proximity_wizard_saved_hint">Le réveil par geste utilise ces réglages lorsqu’il est activé. Le réveil par toucher reste disponible.</string>
+    <string name="proximity_wizard_saved_hint">Le réveil par geste utilise ces réglages lorsqu’il est activé.</string>
     <string name="proximity_wizard_unchanged">Vos réglages de proximité précédents ont été conservés.</string>
     <string name="proximity_wizard_timed_out">Délai de configuration dépassé</string>
     <string name="proximity_wizard_unavailable">La configuration n’est plus active</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">La présence et le geste de réveil sont vérifiés. Sélectionnez Enregistrer pour utiliser ces mesures, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_presence">La présence est vérifiée, mais aucun geste de réveil distinct ne l’est. Sélectionnez Enregistrer pour utiliser la présence, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_wave">Le geste de réveil est vérifié, mais pas la présence normale. Sélectionnez Enregistrer pour utiliser le réveil par geste, ou Annuler pour conserver vos réglages précédents.</string>
-    <string name="proximity_wizard_speech_saved_both">Vos réglages de proximité sont enregistrés. La présence et le réveil par geste peuvent maintenant utiliser ces mesures. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_speech_saved_presence">Vos réglages de présence sont enregistrés. Aucun geste de réveil distinct n’était disponible. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_speech_saved_wave">Vos réglages du geste de réveil sont enregistrés. La détection de présence normale n’était pas disponible. Le réveil par toucher reste disponible.</string>
+    <string name="proximity_wizard_speech_saved_both">Vos réglages de proximité sont enregistrés. La présence et le réveil par geste peuvent maintenant utiliser ces mesures.</string>
+    <string name="proximity_wizard_speech_saved_presence">Vos réglages de présence sont enregistrés. Aucun geste de réveil distinct n’était disponible.</string>
+    <string name="proximity_wizard_speech_saved_wave">Vos réglages du geste de réveil sont enregistrés. La détection de présence normale n’était pas disponible.</string>
     <string name="proximity_wizard_raw_label">Valeur brute en direct</string>
     <string name="proximity_wizard_raw_waiting">en attente d’une mesure</string>
 </resources>

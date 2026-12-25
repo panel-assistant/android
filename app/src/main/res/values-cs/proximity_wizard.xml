@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Nastavení přiblížení uloženo</string>
     <string name="proximity_wizard_saving">Ukládání kalibrace…</string>
     <string name="proximity_wizard_saving_hint">Počkejte prosím, než se vaše nastavení uloží.</string>
-    <string name="proximity_wizard_saved_hint">Probuzení mávnutím používá tato nastavení, když je zapnuté. Probuzení dotykem je stále dostupné.</string>
+    <string name="proximity_wizard_saved_hint">Probuzení mávnutím používá tato nastavení, když je zapnuté.</string>
     <string name="proximity_wizard_unchanged">Vaše předchozí nastavení přiblížení zůstalo zachováno.</string>
     <string name="proximity_wizard_timed_out">Časový limit nastavení vypršel</string>
     <string name="proximity_wizard_unavailable">Nastavení již není aktivní</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Přítomnost i gesta probuzení byly ověřeny. Volbou Uložit použijete tato měření, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_presence">Přítomnost byla ověřena, ale samostatné gesto probuzení ne. Volbou Uložit použijete detekci přítomnosti, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_wave">Gesto probuzení bylo ověřeno, ale běžná přítomnost ne. Volbou Uložit použijete probuzení mávnutím, volbou Zrušit zachováte své předchozí nastavení.</string>
-    <string name="proximity_wizard_speech_saved_both">Vaše nastavení přiblížení je uloženo. Přítomnost a probuzení mávnutím nyní mohou používat tato měření. Probuzení dotykem je nadále dostupné.</string>
-    <string name="proximity_wizard_speech_saved_presence">Vaše nastavení přítomnosti je uloženo. Samostatné gesto probuzení nebylo dostupné. Probuzení dotykem je nadále dostupné.</string>
-    <string name="proximity_wizard_speech_saved_wave">Vaše nastavení gesta probuzení je uloženo. Běžná detekce přítomnosti nebyla dostupná. Probuzení dotykem je nadále dostupné.</string>
+    <string name="proximity_wizard_speech_saved_both">Vaše nastavení přiblížení je uloženo. Přítomnost a probuzení mávnutím nyní mohou používat tato měření.</string>
+    <string name="proximity_wizard_speech_saved_presence">Vaše nastavení přítomnosti je uloženo. Samostatné gesto probuzení nebylo dostupné.</string>
+    <string name="proximity_wizard_speech_saved_wave">Vaše nastavení gesta probuzení je uloženo. Běžná detekce přítomnosti nebyla dostupná.</string>
     <string name="proximity_wizard_raw_label">Aktuální nezpracovaná hodnota</string>
     <string name="proximity_wizard_raw_waiting">čekání na hodnotu</string>
 </resources>

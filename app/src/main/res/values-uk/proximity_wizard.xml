@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Налаштування наближення збережено</string>
     <string name="proximity_wizard_saving">Збереження калібрування…</string>
     <string name="proximity_wizard_saving_hint">Зачекайте, поки налаштування зберігаються.</string>
-    <string name="proximity_wizard_saved_hint">«Пробудження помахом» використовує ці налаштування, коли його ввімкнено. «Пробудження дотиком» залишається доступним.</string>
+    <string name="proximity_wizard_saved_hint">«Пробудження помахом» використовує ці налаштування, коли його ввімкнено.</string>
     <string name="proximity_wizard_unchanged">Ваші попередні налаштування наближення збережено без змін.</string>
     <string name="proximity_wizard_timed_out">Час налаштування вичерпано</string>
     <string name="proximity_wizard_unavailable">Налаштування більше не активне</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Присутність і жест пробудження підтверджено. Виберіть «Зберегти», щоб використати ці вимірювання, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_presence">Присутність підтверджено, але окремий жест пробудження — ні. Виберіть «Зберегти», щоб використати виявлення присутності, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_wave">Жест пробудження підтверджено, але звичайну присутність — ні. Виберіть «Зберегти», щоб використовувати «Пробудження помахом», або «Скасувати», щоб зберегти попередні налаштування.</string>
-    <string name="proximity_wizard_speech_saved_both">Ваші налаштування наближення збережено. Присутність і «Пробудження помахом» тепер можуть використовувати ці вимірювання. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_speech_saved_presence">Ваші налаштування присутності збережено. Окремий жест пробудження був недоступний. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_speech_saved_wave">Ваші налаштування жесту пробудження збережено. Звичайне виявлення присутності було недоступним. «Пробудження дотиком» залишається доступним.</string>
+    <string name="proximity_wizard_speech_saved_both">Ваші налаштування наближення збережено. Присутність і «Пробудження помахом» тепер можуть використовувати ці вимірювання.</string>
+    <string name="proximity_wizard_speech_saved_presence">Ваші налаштування присутності збережено. Окремий жест пробудження був недоступний.</string>
+    <string name="proximity_wizard_speech_saved_wave">Ваші налаштування жесту пробудження збережено. Звичайне виявлення присутності було недоступним.</string>
     <string name="proximity_wizard_raw_label">Необроблене значення наживо</string>
     <string name="proximity_wizard_raw_waiting">очікування показника</string>
 </resources>

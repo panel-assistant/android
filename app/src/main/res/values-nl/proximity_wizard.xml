@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Nabijheidsinstellingen opgeslagen</string>
     <string name="proximity_wizard_saving">Kalibratie opslaan…</string>
     <string name="proximity_wizard_saving_hint">Even geduld terwijl je instellingen worden opgeslagen.</string>
-    <string name="proximity_wizard_saved_hint">Wekken door zwaaien gebruikt deze instellingen als het is ingeschakeld. Aanraken om te wekken blijft beschikbaar.</string>
+    <string name="proximity_wizard_saved_hint">Wekken door zwaaien gebruikt deze instellingen als het is ingeschakeld.</string>
     <string name="proximity_wizard_unchanged">Je vorige nabijheidsinstellingen zijn behouden.</string>
     <string name="proximity_wizard_timed_out">Time-out bij instellen</string>
     <string name="proximity_wizard_unavailable">Instellen is niet meer actief</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Aanwezigheid en wek-gebaar zijn beide geverifieerd. Kies Opslaan om deze metingen te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_presence">Aanwezigheid is geverifieerd, maar een apart wek-gebaar niet. Kies Opslaan om aanwezigheidsdetectie te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_wave">Het wek-gebaar is geverifieerd, maar normale aanwezigheid niet. Kies Opslaan om wekken door zwaaien te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
-    <string name="proximity_wizard_speech_saved_both">Je nabijheidsinstellingen zijn opgeslagen. Aanwezigheid en wekken door zwaaien kunnen nu deze metingen gebruiken. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_speech_saved_presence">Je aanwezigheidsinstellingen zijn opgeslagen. Een apart wek-gebaar was niet beschikbaar. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_speech_saved_wave">Je wek-gebaarinstellingen zijn opgeslagen. Normale aanwezigheidsdetectie was niet beschikbaar. Aanraken om te wekken blijft beschikbaar.</string>
+    <string name="proximity_wizard_speech_saved_both">Je nabijheidsinstellingen zijn opgeslagen. Aanwezigheid en wekken door zwaaien kunnen nu deze metingen gebruiken.</string>
+    <string name="proximity_wizard_speech_saved_presence">Je aanwezigheidsinstellingen zijn opgeslagen. Een apart wek-gebaar was niet beschikbaar.</string>
+    <string name="proximity_wizard_speech_saved_wave">Je wek-gebaarinstellingen zijn opgeslagen. Normale aanwezigheidsdetectie was niet beschikbaar.</string>
     <string name="proximity_wizard_raw_label">Live ruwe waarde</string>
     <string name="proximity_wizard_raw_waiting">wachten op een meting</string>
 </resources>

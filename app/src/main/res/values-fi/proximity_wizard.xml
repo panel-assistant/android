@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Lähestymisanturin asetukset tallennettu</string>
     <string name="proximity_wizard_saving">Tallennetaan kalibrointia…</string>
     <string name="proximity_wizard_saving_hint">Odota, kunnes asetukset on tallennettu.</string>
-    <string name="proximity_wizard_saved_hint">Herätys käden heilautuksella käyttää näitä asetuksia, kun se on käytössä. Koskettamalla voi edelleen herättää näytön.</string>
+    <string name="proximity_wizard_saved_hint">Herätys käden heilautuksella käyttää näitä asetuksia, kun se on käytössä.</string>
     <string name="proximity_wizard_unchanged">Aiemmat lähestymisanturin asetukset on säilytetty.</string>
     <string name="proximity_wizard_timed_out">Käyttöönotto aikakatkaistiin</string>
     <string name="proximity_wizard_unavailable">Käyttöönotto ei ole enää käynnissä</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Sekä läsnäolotunnistus että herätyseleet on varmistettu. Ota mittaukset käyttöön valitsemalla Tallenna tai säilytä aiemmat asetukset valitsemalla Peruuta.</string>
     <string name="proximity_wizard_speech_review_presence">Läsnäolotunnistus on varmistettu, mutta erillistä herätyselettä ei saatu varmistettua. Ota läsnäolotunnistus käyttöön valitsemalla Tallenna tai säilytä aiemmat asetukset valitsemalla Peruuta.</string>
     <string name="proximity_wizard_speech_review_wave">Herätysele on varmistettu, mutta tavallista läsnäoloa ei saatu varmistettua. Ota herätys käden heilautuksella käyttöön valitsemalla Tallenna tai säilytä aiemmat asetukset valitsemalla Peruuta.</string>
-    <string name="proximity_wizard_speech_saved_both">Lähestymisanturin asetukset on tallennettu. Läsnäolotunnistus ja herätys käden heilautuksella voivat nyt käyttää näitä mittauksia. Näytön voi edelleen herättää koskettamalla.</string>
-    <string name="proximity_wizard_speech_saved_presence">Läsnäolotunnistuksen asetukset on tallennettu. Erillistä herätyselettä ei ollut käytettävissä. Näytön voi edelleen herättää koskettamalla.</string>
-    <string name="proximity_wizard_speech_saved_wave">Herätyseleen asetukset on tallennettu. Tavallinen läsnäolotunnistus ei ollut käytettävissä. Näytön voi edelleen herättää koskettamalla.</string>
+    <string name="proximity_wizard_speech_saved_both">Lähestymisanturin asetukset on tallennettu. Läsnäolotunnistus ja herätys käden heilautuksella voivat nyt käyttää näitä mittauksia.</string>
+    <string name="proximity_wizard_speech_saved_presence">Läsnäolotunnistuksen asetukset on tallennettu. Erillistä herätyselettä ei ollut käytettävissä.</string>
+    <string name="proximity_wizard_speech_saved_wave">Herätyseleen asetukset on tallennettu. Tavallinen läsnäolotunnistus ei ollut käytettävissä.</string>
     <string name="proximity_wizard_raw_label">Raaka-arvo nyt</string>
     <string name="proximity_wizard_raw_waiting">odotetaan lukemaa</string>
 </resources>

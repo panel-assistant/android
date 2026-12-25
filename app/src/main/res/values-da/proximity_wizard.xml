@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Indstillinger for nærhedsregistrering er gemt</string>
     <string name="proximity_wizard_saving">Gemmer kalibreringen…</string>
     <string name="proximity_wizard_saving_hint">Vent, mens dine indstillinger gemmes.</string>
-    <string name="proximity_wizard_saved_hint">Vækning med håndbevægelse bruger disse indstillinger, når funktionen er slået til. Du kan stadig vække panelet ved at trykke på det.</string>
+    <string name="proximity_wizard_saved_hint">Vækning med håndbevægelse bruger disse indstillinger, når funktionen er slået til.</string>
     <string name="proximity_wizard_unchanged">Dine tidligere indstillinger for nærhedsregistrering er bevaret.</string>
     <string name="proximity_wizard_timed_out">Tiden til opsætning udløb</string>
     <string name="proximity_wizard_unavailable">Opsætningen er ikke længere aktiv</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Både tilstedeværelsesregistrering og vækning med håndbevægelse er verificeret. Vælg Gem for at bruge disse målinger eller Annuller for at beholde dine tidligere indstillinger.</string>
     <string name="proximity_wizard_speech_review_presence">Tilstedeværelsesregistrering er verificeret, men en særskilt vækkebevægelse blev ikke verificeret. Vælg Gem for at bruge tilstedeværelsesregistrering eller Annuller for at beholde dine tidligere indstillinger.</string>
     <string name="proximity_wizard_speech_review_wave">Vækkebevægelsen blev verificeret, men normal tilstedeværelse blev ikke verificeret. Vælg Gem for at bruge vækning med håndbevægelse eller Annuller for at beholde dine tidligere indstillinger.</string>
-    <string name="proximity_wizard_speech_saved_both">Dine indstillinger for nærhedsregistrering er gemt. Tilstedeværelsesregistrering og vækning med håndbevægelse kan nu bruge disse målinger. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_speech_saved_presence">Dine indstillinger for tilstedeværelsesregistrering er gemt. En særskilt vækkebevægelse var ikke tilgængelig. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_speech_saved_wave">Dine indstillinger for vækkebevægelsen er gemt. Normal tilstedeværelsesregistrering var ikke tilgængelig. Du kan stadig vække panelet ved at trykke på det.</string>
+    <string name="proximity_wizard_speech_saved_both">Dine indstillinger for nærhedsregistrering er gemt. Tilstedeværelsesregistrering og vækning med håndbevægelse kan nu bruge disse målinger.</string>
+    <string name="proximity_wizard_speech_saved_presence">Dine indstillinger for tilstedeværelsesregistrering er gemt. En særskilt vækkebevægelse var ikke tilgængelig.</string>
+    <string name="proximity_wizard_speech_saved_wave">Dine indstillinger for vækkebevægelsen er gemt. Normal tilstedeværelsesregistrering var ikke tilgængelig.</string>
     <string name="proximity_wizard_raw_label">Aktuel råværdi</string>
     <string name="proximity_wizard_raw_waiting">venter på en måling</string>
 </resources>

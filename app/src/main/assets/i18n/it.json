@@ -9319,9 +9319,9 @@
       "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
-      "sourceHash": "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
+      "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
       "state": "machine-cross-checked",
-      "text": "Risveglia dopo un gesto calibrato: spazio libero, mano vicina, spazio libero. Configura la prossimità sul pannello; il risveglio al tocco resta disponibile."
+      "text": "Risveglia dopo un gesto calibrato: spazio libero, mano vicina, spazio libero. Configura la prossimità sul pannello."
     },
     "settings.wake_on_wave.label": {
       "sourceHash": "ab0b6ed59096eb00a56a3f3a769132e280d380a9bf59b13e0ed4f6567f026a1a",

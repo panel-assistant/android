@@ -30152,8 +30152,8 @@
       "hardMaxChars": 90
     },
     "settings.wake_on_wave.help": {
-      "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel; touch-to-wake remains available.",
-      "sourceHash": "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
+      "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
+      "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
       "surface": "settings",
       "context": "Configure > Behaviour > Wake on wave: supporting help for the wake_on_wave setting.",
       "risk": "ordinary",

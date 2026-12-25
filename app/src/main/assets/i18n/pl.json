@@ -8139,8 +8139,8 @@
    "state": "machine-cross-checked"
   },
   "settings.wake_on_wave.help": {
-   "text": "Wybudza panel po skalibrowanym machnięciu: pusto–blisko–pusto. Skonfiguruj zbliżenie na panelu; funkcja „Dotknij, by wybudzić” pozostaje dostępna.",
-   "sourceHash": "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
+   "text": "Wybudza panel po skalibrowanym machnięciu: pusto–blisko–pusto. Skonfiguruj zbliżenie na panelu.",
+   "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
    "state": "machine-cross-checked"
   },
   "settings.wake_on_wave.label": {

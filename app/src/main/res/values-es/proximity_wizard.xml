@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Ajustes de proximidad guardados</string>
     <string name="proximity_wizard_saving">Guardando la calibración…</string>
     <string name="proximity_wizard_saving_hint">Espera mientras se guardan los ajustes.</string>
-    <string name="proximity_wizard_saved_hint">La activación por gesto usa estos ajustes cuando está habilitada. La activación por toque sigue disponible.</string>
+    <string name="proximity_wizard_saved_hint">La activación por gesto usa estos ajustes cuando está habilitada.</string>
     <string name="proximity_wizard_unchanged">Se han conservado los ajustes de proximidad anteriores.</string>
     <string name="proximity_wizard_timed_out">Se agotó el tiempo de configuración</string>
     <string name="proximity_wizard_unavailable">La configuración ya no está activa</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Se han verificado la presencia y el gesto de activación. Selecciona Guardar para usar estas mediciones o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">Se verificó la presencia, pero no un gesto de activación independiente. Selecciona Guardar para usar la presencia o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">Se verificó el gesto de activación, pero no la presencia normal. Selecciona Guardar para usar la activación por gesto o Cancelar para conservar los ajustes anteriores.</string>
-    <string name="proximity_wizard_speech_saved_both">Los ajustes de proximidad están guardados. La presencia y la activación por gesto ya pueden usar estas mediciones. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_speech_saved_presence">Los ajustes de presencia están guardados. No había un gesto de activación independiente disponible. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_speech_saved_wave">Los ajustes del gesto de activación están guardados. La detección de presencia normal no estaba disponible. La activación por toque sigue disponible.</string>
+    <string name="proximity_wizard_speech_saved_both">Los ajustes de proximidad están guardados. La presencia y la activación por gesto ya pueden usar estas mediciones.</string>
+    <string name="proximity_wizard_speech_saved_presence">Los ajustes de presencia están guardados. No había un gesto de activación independiente disponible.</string>
+    <string name="proximity_wizard_speech_saved_wave">Los ajustes del gesto de activación están guardados. La detección de presencia normal no estaba disponible.</string>
     <string name="proximity_wizard_raw_label">Valor bruto en vivo</string>
     <string name="proximity_wizard_raw_waiting">esperando una lectura</string>
 </resources>
