@@ -307,6 +307,7 @@ internal fun Route.stubRoutes(
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     lanRead: (String, JSONObject) -> Boolean = { _, _ -> false },
     observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    viewerPingMs: Long = 30_000L,
 ) {
     StubEndpoints.PAGES.forEach { (path, name) -> get(path) { call.answerPage(door, "page.$name") } }
     StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health(call)) } }
@@ -342,7 +343,7 @@ internal fun Route.stubRoutes(
         }
     }
     route(StubEndpoints.UI, HttpMethod.Get) {
-        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi)
+        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi, viewerPingMs)
     }
 }
 
@@ -390,8 +391,14 @@ private fun Route.uiSocket(
     directPeer: (ApplicationCall) -> String,
     lanRead: (String, JSONObject) -> Boolean,
     observeRestApi: (() -> Unit) -> AutoCloseable,
+    viewerPingMs: Long,
 ) {
-    application.pluginOrNull(WebSockets) ?: application.install(WebSockets) { maxFrameSize = MAX_FRAME_BYTES }
+    application.pluginOrNull(WebSockets) ?: application.install(WebSockets) {
+        maxFrameSize = MAX_FRAME_BYTES
+        // A viewer that vanishes without closing (sleep, lost Wi-Fi) otherwise holds its socket and subscriptions.
+        pingPeriodMillis = viewerPingMs
+        timeoutMillis = viewerPingMs
+    }
     webSocket {
         // A cross-site page opening the socket is the WebSocket form of the cross-site write OriginGuard refuses.
         if (!OriginGuard.allowed(HttpMethod.Post.value, call.request.headers[HttpHeaders.Origin], null, call.request.headers[HttpHeaders.Host])) {
