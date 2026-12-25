@@ -28,10 +28,10 @@ internal class PanelLogSpool(
     private var nextId = 1L
     private var backfillAt = 0L
     private val journal get() = File(requireNotNull(directory), "journal")
-    /** The records, the owner and grant, and the number of losses to report that the file holds. */
+    /** The records, the owner and grant, and the losses of each kind to report that the file holds. */
     private var savedIds = emptySet<Long>()
     private var savedPolicy = "" to emptyMap<String, Int>()
-    private var savedLosses = 0L
+    private var savedLosses = listOf(0L, 0L)
     /** The file may end in part of a line, or be unreadable, so the next save replaces it. */
     private var damaged = false
     /** Records with a lower id had already been queued at the previous [save]. */
@@ -203,9 +203,9 @@ internal class PanelLogSpool(
     private fun ids(): Set<Long> = entries.mapTo(HashSet()) { it.id }
     private fun policy() = metadata.getString("authority") to grant
     private fun policySaved() = !damaged && savedPolicy == policy()
-    /** Whether the file holds a record that is gone, more losses than are left to report, or another owner or grant. */
-    private fun outdated() = !policySaved() || losses() < savedLosses || entries.count { it.id in savedIds } < savedIds.size
-    private fun losses() = metadata.getLong("dropped") + metadata.getLong("overflow")
+    /** Whether the file holds a record that is gone, more losses of a kind than are left to report, or another owner or grant. */
+    private fun outdated() = !policySaved() || losses().zip(savedLosses).any { (now, saved) -> now < saved } || entries.count { it.id in savedIds } < savedIds.size
+    private fun losses() = listOf(metadata.getLong("dropped"), metadata.getLong("overflow"))
     /** The queue's state for a process that cannot know which sequences this one used. */
     private fun renewed() = fresh(metadata.optString("authority")).put("grant", metadata.optJSONObject("grant") ?: JSONObject())
         // An older version of the app could save more than [LOSS_LIMIT].
