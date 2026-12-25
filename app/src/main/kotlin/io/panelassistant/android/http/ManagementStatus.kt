@@ -232,7 +232,9 @@ internal fun managementStatusJson(
         }," +
         "\"panel_assistant_hardware\":${
             PanelAssistantDevice.hardwareJson(
-                Build.DISPLAY,
+                PanelInfo.firmware(config.profile?.vendorHomePackages.orEmpty()) { pkg ->
+                    vendorSoftware?.baseline?.app?.takeIf { it.packageName == pkg }?.versionName
+                },
                 Build.VERSION.RELEASE,
                 HardwareSerial.shared.read(management.privilege.directSuReady),
                 config.androidId,

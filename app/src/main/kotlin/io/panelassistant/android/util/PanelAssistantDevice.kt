@@ -77,7 +77,7 @@ object PanelAssistantDevice {
      * number lines. A sibling of the device object, because every integration discards an unknown
      * top-level object, so no release has to learn it first.
      *
-     * The firmware is the vendor's own number (`Build.DISPLAY`), so it can be matched against the vendor's
+     * The firmware is the vendor's own number (`PanelInfo.firmware`), so it can be matched against the vendor's
      * release history. The serial is the hardware serial where this panel can read
      * it, else the Android id, which panels cloned from one factory image can share. The network MACs
      * are the hardware addresses another integration's device for this panel also carries, so Home
