@@ -5,8 +5,10 @@ import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Looper
 import android.test.mock.MockPackageManager
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.GuardDbMaintenanceService
 import io.panelassistant.android.dashboard.DatabaseRestoreGuardBinding
 import io.panelassistant.android.dashboard.DatabaseRestoreResult
 import io.panelassistant.android.dashboard.DatabaseRestoreTransaction
@@ -14,7 +16,10 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.guardDbOrdinaryHandoffDue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
@@ -141,6 +146,57 @@ class GuardDbEarlierBootIntentStartupTest {
                 baseline.copy(bootNonce = thisBoot), Proof.DURABLE, thisBoot, empty, "maintenance", 1),
         )
         rows.forEachIndexed { index, row -> runRow(temporary.newFolder("row-$index"), row) }
+    }
+
+    /** The service's own startup: only the helper's replies, the alarm and the process exit are substituted. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `the maintenance service settles its run with the helper before it restarts`() {
+        fun start(status: String, keepsFence: Boolean = true): Triple<List<String>, Boolean, List<String>> {
+            val directory = temporary.newFolder()
+            val cutProof = File(directory, "guard-db-prepared-arm.v1").apply { writeText("cut") }
+            val asked = mutableListOf<String>()
+            val restart = mutableListOf<String>()
+            GuardDbProcessAdmission.update(GuardDbSentinelLoad.Valid(intent))
+            val service = GuardDbMaintenanceService().apply {
+                publishSuccessorAlarm = { restart += "alarm" }
+                exitProcess = { restart += "exit" }
+            }
+            withHelper({ command ->
+                asked += command
+                if (!keepsFence) GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
+                status
+            }) {
+                service.startup.promoted()
+                runBlocking {
+                    service.settleStartup(object : ContextWrapper(null) {
+                        override fun getNoBackupFilesDir() = directory
+                    }, intent).join()
+                }
+            }
+            return Triple(asked, cutProof.exists(), restart)
+        }
+        val empty = "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0"
+        Looper.beginMainLooperTest()
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            assertEquals("settled", Triple(listOf("GUARDSTATUS"), false, listOf("alarm", "exit")), start(empty))
+            assertEquals("not settled", Triple(listOf("GUARDSTATUS"), true, emptyList<String>()), start("unreadable"))
+            assertEquals("settled, but the fence is no longer this process's",
+                Triple(listOf("GUARDSTATUS"), false, emptyList<String>()), start(empty, keepsFence = false))
+        } finally {
+            Dispatchers.resetMain()
+            Looper.endMainLooperTest()
+        }
+    }
+
+    /** Answers the process-wide helper client, which production reaches without a parameter. */
+    private fun withHelper(reply: (String) -> String?, block: () -> Unit) {
+        val field = GuardDbMaintenanceClient::class.java.getDeclaredField("transport").apply { isAccessible = true }
+        val real = field.get(GuardDbMaintenance.client) as GuardDbMaintenanceTransport
+        field.set(GuardDbMaintenance.client, object : GuardDbMaintenanceTransport by real {
+            override fun send(command: String) = reply(command)
+        })
+        try { block() } finally { field.set(GuardDbMaintenance.client, real) }
     }
 
     @Test fun `a foreign pending proof keeps the INTENT even when another record prevents reconciliation`() {

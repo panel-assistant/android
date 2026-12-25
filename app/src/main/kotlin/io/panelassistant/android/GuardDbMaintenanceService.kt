@@ -34,6 +34,7 @@ import io.panelassistant.android.control.encodeRemoteDebugSecurityAuthority
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbCandidateInspection
 import io.panelassistant.android.util.GuardDbMaintenance
 import io.panelassistant.android.util.GuardDbMaintenanceClient
@@ -41,9 +42,11 @@ import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.GuardDbMaintenanceStartupGate
 import io.panelassistant.android.util.GuardDbPreparedArm
 import io.panelassistant.android.util.GuardDbPreparedArmLoad
+import io.panelassistant.android.util.GuardDbPreparedArmStore
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.GuardDbSentinelState
+import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbStartupSentinel
 import io.panelassistant.android.util.GuardDbStartupAcknowledger
 import io.panelassistant.android.util.GuardDbSuccessorAlarm
@@ -58,6 +61,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -75,7 +79,7 @@ internal fun guardDbOrdinaryHandoffDue(durable: GuardDbSentinelLoad, cached: Gua
 class GuardDbMaintenanceService : Service() {
     private var server: GuardDbMaintenanceServer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val startup = GuardDbMaintenanceStartupGate(scope)
+    internal val startup = GuardDbMaintenanceStartupGate(scope)
     private var destroyed = false
     // The restart's outside effects, replaceable so a JVM test can run the real restart below.
     internal var publishSuccessorAlarm: () -> Unit = { GuardDbSuccessorAlarm.schedule(applicationContext) }
@@ -97,13 +101,18 @@ class GuardDbMaintenanceService : Service() {
             startMaintenanceServer(sentinel)
             return
         }
+        settleStartup(applicationContext, sentinel)
+    }
+
+    /** Settles the run this process was born under, then opens maintenance or hands over to an ordinary process. */
+    internal fun settleStartup(context: Context, sentinel: GuardDbStartupSentinel): Job {
         // The app's Application returned before constructing any ordinary database owner. Complete
         // its exact startup acknowledgement on this service's IO scope, after foreground promotion.
         // The HTTP control plane remains closed until that one SQLite owner has been checkpointed
         // and closed, as it was when acknowledgement ran in Application.onCreate.
-        startup.launch(
+        return startup.launch(
             acknowledge = {
-                GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(applicationContext)
+                GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(context)
             },
             startMaintenance = {
                 withContext(Dispatchers.Main.immediate) {
@@ -117,7 +126,7 @@ class GuardDbMaintenanceService : Service() {
                 }
             },
             resumeOrdinary = {
-                val durable = guardDbSentinelStore(applicationContext).load()
+                val durable = guardDbSentinelStore(context).load()
                 withContext(Dispatchers.Main.immediate) {
                     if (!destroyed && guardDbOrdinaryHandoffDue(durable, GuardDbProcessAdmission.current())) {
                         requestFreshProcessBoundary()
@@ -157,7 +166,7 @@ class GuardDbMaintenanceService : Service() {
                     is RemoteDebugAuthorityResult.Value -> result.value
                 }
         }
-        server = GuardDbMaintenanceServer(
+        server = maintenanceServer(
             context = applicationContext,
             sentinel = sentinel,
             client = GuardDbMaintenance.client,
@@ -189,9 +198,24 @@ class GuardDbMaintenanceService : Service() {
                 },
                 monotonicMs = SystemClock::elapsedRealtime,
             ),
-            onFinalized = ::restartAfterReply,
         ).also { it.start() }
     }
+
+    /** The listener, wired to restart this process once a settlement ends maintenance. */
+    internal fun maintenanceServer(
+        context: Context?,
+        sentinel: GuardDbStartupSentinel,
+        client: GuardDbMaintenanceClient,
+        staging: GuardDbAppStaging,
+        preparedStore: GuardDbPreparedArmStore,
+        sentinelStore: GuardDbSentinelStore,
+        security: GuardDbMaintenanceSecurityAuthority,
+        bootstrapExport: GuardDbBootstrapExportDependencies?,
+    ) = GuardDbMaintenanceServer(
+        context, sentinel, client, staging, preparedStore, sentinelStore, security,
+        bootstrapExport = bootstrapExport,
+        onFinalized = ::restartAfterReply,
+    )
 
     internal fun restartAfterReply() = requestFreshProcessBoundary(responseGraceMs = 500L)
 
