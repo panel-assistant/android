@@ -43,7 +43,7 @@ object PanelInfo {
         m["Android"] = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         m["Firmware"] = firmware(profile.vendorHomePackages) { pkg ->
             runCatching { context.packageManager.getPackageInfo(pkg, 0).versionName }.getOrNull()
-        }
+        }.orEmpty()
         // Model + Platform promoted to lines 4-5 (panel identity up top). putAll below updates the values
         // in place without moving them (LinkedHashMap keeps first-insertion order).
         extras["Model"]?.let { m["Model"] = it }
@@ -65,7 +65,7 @@ object PanelInfo {
     }
 
     /** The vendor's own firmware number: on a Shelly the vendor app's version, as Build.DISPLAY never changes there. */
-    internal fun firmware(vendorHomePackages: Collection<String>, versionOf: (String) -> String?): String =
+    internal fun firmware(vendorHomePackages: Collection<String>, versionOf: (String) -> String?): String? =
         SHELLY_STARGATE_PACKAGE.takeIf { it in vendorHomePackages }?.let(versionOf)?.takeIf(String::isNotBlank)
             ?: Build.DISPLAY
 
