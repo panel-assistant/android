@@ -81,7 +81,7 @@ class RuntimeReadInputsContractTest {
         try {
             File(root, "SiblingRead.kt").writeText(
                 """
-                val manifest = File("../tools/profile-editor/package.json")
+                val manifest = File("../tools/test/package.json")
                 val lock = File(manifest.parentFile, "package-lock.json")
                 """.trimIndent(),
             )
@@ -89,7 +89,7 @@ class RuntimeReadInputsContractTest {
             val scan = scanTestSources(root)
 
             assertEquals(
-                setOf("tools/profile-editor/package.json", "tools/profile-editor/package-lock.json"),
+                setOf("tools/test/package.json", "tools/test/package-lock.json"),
                 scan.reads,
             )
             assertEquals(emptyList<String>(), scan.unresolved)

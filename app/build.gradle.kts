@@ -592,10 +592,10 @@ val compactCatalogues = tasks.register<Exec>("compactCatalogues") {
     )
 }
 
-/** The assets an APK carries. The profile editor under vendor/ is here only for Panel Assistant to copy. */
+/** The assets an APK carries. */
 fun Sync.fromPackagedAssets() {
     dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion)
-    from("src/main/assets") { exclude("vendor/**", "i18n/**") }
+    from("src/main/assets") { exclude("i18n/**") }
     from(compactCatalogues)
 }
 val prepareReleaseAssets = tasks.register<Sync>("prepareReleaseAssets") {
