@@ -504,6 +504,7 @@ class CameraSessionOwner(
             val ended: Attempt?
             val generation: Long
             synchronized(lock) {
+                pending?.let(state::abandonOpen)
                 release = state.release(leaseId)
                 ended = if (release == Release.Close) takeCurrentLocked() else null
                 generation = state.generation

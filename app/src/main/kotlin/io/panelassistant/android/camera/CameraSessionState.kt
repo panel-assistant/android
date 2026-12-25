@@ -280,6 +280,11 @@ class CameraSessionState(private val policy: () -> CameraSessionPolicy) {
         return CompletableFuture<CameraRefusal?>().also { openWaiters += it }
     }
 
+    /** A caller whose wait ran out stops waiting; an open that never answers would otherwise keep every one of them. */
+    fun abandonOpen(waiter: CompletableFuture<CameraRefusal?>) {
+        openWaiters -= waiter
+    }
+
     fun isCurrent(attemptId: Long): Boolean = currentAttempt == attemptId
 
     /**
