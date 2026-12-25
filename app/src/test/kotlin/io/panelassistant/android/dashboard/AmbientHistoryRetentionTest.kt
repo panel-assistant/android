@@ -29,4 +29,25 @@ class AmbientHistoryRetentionTest {
             assertEquals(listOf(oldest, now, now + 60), kept)
         }
     }
+
+    /** Minutes ahead of the clock are kept on purpose, so the row limit is what bounds them. */
+    @Test fun readingsAheadOfTheClockAreBoundedByTheRowLimit() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
+            db.createStatement().use { statement ->
+                statement.execute(EntityCatalogSchema.AMBIENT_HISTORY_TABLE_SQL)
+                statement.execute(
+                    "WITH RECURSIVE ahead(m) AS (SELECT 900000 UNION ALL SELECT m+1 FROM ahead LIMIT 30000) " +
+                        "INSERT INTO ambient_lux_minute(context_id,source_id,minute) SELECT 'room','panel',m FROM ahead",
+                )
+            }
+            pruneAmbientHistory({ sql, args ->
+                db.prepareStatement(sql).use { statement ->
+                    args.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+                    statement.executeUpdate()
+                }
+            }, 100_000L, "room", "panel")
+            val kept = db.createStatement().use { it.executeQuery("SELECT count(*) FROM ambient_lux_minute").use { rows -> rows.next(); rows.getInt(1) } }
+            assertEquals(24_000, kept)
+        }
+    }
 }
