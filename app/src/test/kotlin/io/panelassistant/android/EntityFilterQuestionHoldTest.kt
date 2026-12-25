@@ -101,4 +101,27 @@ class EntityFilterQuestionHoldTest {
 
         assertFalse(SetupWizardResume.armed())
     }
+
+    /**
+     * The wizard's answer relaunches the renderer, which builds the dashboard at once. The question screen's own
+     * check, still due, then built it a second time over the first, whose web view was never closed.
+     */
+    @Test fun `an answer that has already opened the dashboard does not open a second one behind it`() {
+        android.os.SystemClock.beginSensorTest()
+        try {
+            val config = signedInFreshPanel()
+            val rig = EntityHoldRig(config).also { rig = it }
+            rig.start()
+            SetupWizardResume.arm() // the relaunch covers the wizard
+            config.setupEntityFilterAnswered = true
+            rig.start() // the relaunch that the answer causes
+            assertEquals(1, rig.admitted.size)
+
+            android.os.SystemClock.advanceSensorTest(10_000)
+            assertEquals("one dashboard for one answer", 1, rig.admitted.size)
+            assertFalse("the wizard is not due back", SetupWizardResume.armed())
+        } finally {
+            android.os.SystemClock.endSensorTest()
+        }
+    }
 }

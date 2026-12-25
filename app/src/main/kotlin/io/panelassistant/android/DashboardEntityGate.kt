@@ -848,6 +848,8 @@ internal class DashboardEntityGate(
      */
     fun onRendererAdmitted() {
         timers.cancel(entityBootstrapCheck)
+        main.removeCallbacks(entityFilterAnswerCheck) // still due after an answer that has opened the dashboard
+        SetupWizardResume.clear() // what that check did as well: no question is left to come back for
         timers.cancel(entityHoldDeadline)
         entityBootstrapBlockedCount = -1
         rendererAdmitted = true
