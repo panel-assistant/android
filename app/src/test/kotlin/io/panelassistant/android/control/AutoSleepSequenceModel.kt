@@ -75,8 +75,6 @@ internal data class SleepSettings(
  * [AutoSleepSequenceDefectTest] replays each. That test fails once the app keeps the rule; its entry here goes then.
  */
 internal enum class SleepDefect {
-    /** The first countdown after a screen the owner turned off comes on again runs out and the screen stays on. */
-    NO_SLEEP_AFTER_OWNERS_OFF,
     /** A new process lights the screen it finds dark when Home Assistant's presence device gives no reading. */
     RESTART_LIGHTS_WITHOUT_A_READING,
     /**
@@ -143,10 +141,6 @@ internal class AutoSleepOwnerView(
     private var ownerRefused = false
     /** The screen should have come on and could not; it may come on by itself later. */
     private var wakeOwed = false
-    /** See [SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF]: from that wake until something starts the countdown again. */
-    private var firstAfterOwnersOff = false
-    /** Something other than the panel's own sensor was watched while the screen was dark. */
-    private var darkBesidesPanelSensor = false
     /** See [SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN]: when it has run out. */
     private var countdownInDarkUntil = NEVER
     /** See [SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT]. */
@@ -231,8 +225,7 @@ internal class AutoSleepOwnerView(
             }
             SleepStep.OwnerOn -> {
                 // Open: whether turning on a screen that is already on starts the countdown again.
-                mayRestart(after, sleepsAgain = false)
-                firstAfterOwnersOff = firstAfterOwnersOff || ownerRefused && SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF in passedOver
+                mayRestart(after)
                 ownerRefused = false
                 dimmedFrom = null
                 return Wake.MUST
@@ -273,7 +266,7 @@ internal class AutoSleepOwnerView(
                 lamps.copyInto(lampsHeard)
                 if (was == Feed.LOST) {
                     if (settings.watching == Watching.HOME_ASSISTANT && now >= feedLostAt + FEED_GRACE_MS) {
-                        mayRestart(after, sleepsAgain = false)
+                        mayRestart(after)
                     }
                     return hear(after)
                 }
@@ -324,7 +317,7 @@ internal class AutoSleepOwnerView(
             }
             is SleepStep.LightsCount -> {
                 // Lights that are on when they begin to count did not turn on now either.
-                if (settings.lightsCount != step.yes) mayRestart(after, sleepsAgain = false)
+                if (settings.lightsCount != step.yes) mayRestart(after)
                 if (!settings.lightsCount && step.yes) lightsBeginToCount()
                 settings = settings.copy(lightsCount = step.yes)
                 return otherwise
@@ -334,7 +327,6 @@ internal class AutoSleepOwnerView(
                 dimmedFrom = null
                 ownerRefused = false
                 stranded = false
-                firstAfterOwnersOff = false
                 homeAssistantHeard = if (feed == Feed.LIVE) homeAssistant else Presence.UNKNOWN
                 lamps.copyInto(lampsHeard)
                 lightsBeginToCount()
@@ -420,12 +412,8 @@ internal class AutoSleepOwnerView(
         mayRestart(seen)
     }
 
-    /**
-     * The countdown may, but need not, start again here. [sleepsAgain] is false where that does not end
-     * [SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF].
-     */
-    private fun mayRestart(seen: SleepSeen, sleepsAgain: Boolean = true) {
-        if (sleepsAgain && dark == null) firstAfterOwnersOff = false
+    /** The countdown may, but need not, start again here. */
+    private fun mayRestart(seen: SleepSeen) {
         // A learned delay that got shorter need not apply to this countdown yet, nor to one that is already running.
         if (!usesTouchDelay) promisedUntil = maxOf(promisedUntil, seen.atMs + (longestDelay ?: 0))
         latestStart = seen.atMs
@@ -458,7 +446,7 @@ internal class AutoSleepOwnerView(
         else -> null
     }
 
-    private fun mayStayOn() = nextTryOpen || ownerRefused || firstAfterOwnersOff
+    private fun mayStayOn() = nextTryOpen || ownerRefused
 
     private fun wentOff(at: Long, step: SleepStep): Broken? {
         if (step == SleepStep.OwnerOff) { dark = Dark.BY_OWNER; forgetActivity(); return null }
@@ -483,8 +471,6 @@ internal class AutoSleepOwnerView(
             Dark.BY_OWNER -> Broken("the owner's off stays off", "the screen came on")
             else -> Broken("stays off until there is a reason to come on", "the screen came on")
         }
-        firstAfterOwnersOff = SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF in passedOver && darkBesidesPanelSensor &&
-            (dark == Dark.BY_OWNER || dark == Dark.OPEN || wakeOwed || ownerRefused)
         dark = null
         stranded = false
         wakeOwed = false
@@ -540,7 +526,6 @@ internal class AutoSleepOwnerView(
     /** What must hold after every step. */
     private fun atRest(before: SleepSeen, after: SleepSeen): Broken? {
         val now = after.atMs
-        darkBesidesPanelSensor = dark != null && (darkBesidesPanelSensor || settings.watching != Watching.PANEL_SENSOR)
         if (after.reportedOn != after.lit) {
             return Broken("Home Assistant is told the truth", "told ${after.reportedOn}, seen ${after.lit}")
         }

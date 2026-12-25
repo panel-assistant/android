@@ -9,29 +9,6 @@ import org.junit.Test
  * longer shows the fault; remove it then, together with its [SleepDefect].
  */
 class AutoSleepSequenceDefectTest {
-    /** The owner turns the screen off, taps it on again and walks away. */
-    @Test fun `a tap after the owner's off, and the screen stays on`() = shows(
-        SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF, "goes off when the delay has passed",
-        SleepStep.OwnerOff, SleepStep.Touch, SleepStep.Wait(3_600),
-    )
-
-    /**
-     * News that would hold a lit screen on, heard during the owner's off, is enough, whatever Auto-sleep watches; it
-     * takes no touch. Here the room reports nobody, and later the owner turns the screen on.
-     */
-    @Test fun `the room empties during the owner's off, and the screen stays on`() = shows(
-        SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF, "goes off when the delay has passed",
-        SleepStep.HomeAssistantSees(Presence.SOMEONE), SleepStep.OwnerOff, SleepStep.HomeAssistantSees(Presence.NOBODY),
-        SleepStep.OwnerOn, SleepStep.Wait(3_600), watching = Watching.HOME_ASSISTANT,
-    )
-
-    /** Where touch alone counts, a room light going off does the same. */
-    @Test fun `a room light goes off during the owner's off, and the screen stays on`() = shows(
-        SleepDefect.NO_SLEEP_AFTER_OWNERS_OFF, "goes off when the delay has passed",
-        SleepStep.RoomLight(0, Lamp.ON), SleepStep.OwnerOff, SleepStep.RoomLight(0, Lamp.OFF), SleepStep.Wait(600),
-        SleepStep.OwnerOn, SleepStep.Wait(3_600),
-    )
-
     @Test fun `a restart lights the screen while the presence device gives no reading`() = shows(
         SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING, "stays off until there is a reason to come on",
         SleepStep.OwnerOff, SleepStep.HomeAssistantSees(Presence.UNKNOWN), SleepStep.AppKilled, watching = Watching.HOME_ASSISTANT,

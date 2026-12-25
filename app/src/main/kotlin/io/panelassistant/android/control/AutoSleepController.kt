@@ -606,9 +606,21 @@ internal class AutoSleepController private constructor(
             Slot.SCREEN_WAKE -> {
                 val reason = if (ownWakePending) AutoSleepReason.SOURCE_LOSS_WAKE else AutoSleepReason.TOUCH_ACTIVITY
                 ownWakePending = false
+                val clearedSuppression = !screen.isIntendedOff() &&
+                    (manualSuppression || suppressionSawAllOff || rearmOffGeneration != null)
+                if (clearedSuppression) {
+                    manualSuppression = false
+                    suppressionSawAllOff = false
+                    rearmOffGeneration = null
+                }
                 // A light's own wake is held by the light alone: no lease, so its off can end the hold at once.
-                if (lightWakePending) lightWakePending = false
-                else reduce(AutoSleepEvent.ScreenWoken((entry.value as ScreenWake).atMs, reason), actuate = false)
+                val reduced = if (lightWakePending) {
+                    lightWakePending = false
+                    null
+                } else {
+                    reduce(AutoSleepEvent.ScreenWoken((entry.value as ScreenWake).atMs, reason), actuate = false)
+                }
+                if (clearedSuppression && reduced == null) publishProjection()
             }
             Slot.DEADLINE -> (entry.value as Deadline).let { deadline ->
                 if (deadline.token == deadlineToken) reduce(AutoSleepEvent.TimeAdvanced(deadline.atMs))
