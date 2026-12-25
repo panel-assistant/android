@@ -192,6 +192,8 @@ internal class WifiOutageTracker(
     private var lastRecoveryElapsedMs: Long? = null
     private var currentNetworkKey: Long? = null
     private var newestDroppedWallMs = 0L
+    /** When this process last dropped an episode or adopted a record: a drop's age that no clock step changes. */
+    private var droppedElapsedMs = 0L
 
     init {
         store?.load()?.let { record -> adopt(record) }
@@ -206,6 +208,7 @@ internal class WifiOutageTracker(
         episodeStartsWallMs.clear()
         episodeStartsWallMs.addAll(record.episodeStartsWallMs)
         newestDroppedWallMs = placeableDropMarker(record.newestDroppedWallMs, nowWall)
+        droppedElapsedMs = elapsedRealtimeMs()
         if (newestDroppedWallMs != record.newestDroppedWallMs) {
             store?.save(WifiOutageRecord(episodeStartsWallMs.toList(), newestDroppedWallMs))
         }
@@ -293,12 +296,14 @@ internal class WifiOutageTracker(
         // longest ago, not whatever sorts earliest, so a backward clock correction cannot make the
         // cap throw away the episodes happening right now.
         episodeStartsWallMs.add(pending.episode.startWallMs)
+        // A drop that has aged out must not come back, by its future date, with the next one.
+        if (dropAgeMs() >= WINDOW_MS) newestDroppedWallMs = 0L
         while (episodeStartsWallMs.size > MAX_RETAINED_EPISODES) {
             // Only the cap ever removes an instant. Remember the newest one it took, so the count
             // can admit it is a floor for as long as a dropped episode could still be in-window.
             newestDroppedWallMs = maxOf(newestDroppedWallMs, episodeStartsWallMs.removeAt(0))
+            droppedElapsedMs = elapsedRealtimeMs()
         }
-        // One dated ahead of the clock would otherwise hold the floor until that date.
         newestDroppedWallMs = placeableDropMarker(newestDroppedWallMs, wallClockMs())
         // Persisted as it is counted: a restart must never lose an episode the panel already counted.
         store?.save(WifiOutageRecord(episodeStartsWallMs.toList(), newestDroppedWallMs))
@@ -335,12 +340,20 @@ internal class WifiOutageTracker(
         // cannot destroy history and cannot make the count differ before and after a restart.
         return WifiOutageCounts(
             last24h = episodeStartsWallMs.count { it > nowWall - WINDOW_MS && it <= nowWall },
-            // A dropped marker saturates whenever it could still be in-window, INCLUDING when a
-            // clock rollback left it dated in the future: an instant we cannot place is still an
-            // episode we dropped, and excluding it would present a capped count as exact.
-            saturated = newestDroppedWallMs > nowWall - WINDOW_MS,
+            saturated = dropInWindow(),
         )
     }
+
+    /**
+     * A dropped marker saturates whenever it could still be in-window, INCLUDING when a clock
+     * rollback left it dated in the future: an instant we cannot place is still an episode we
+     * dropped, and excluding it would present a capped count as exact. It still leaves the window a
+     * day after the drop, however far ahead it is dated.
+     */
+    private fun dropInWindow(): Boolean =
+        newestDroppedWallMs > wallClockMs() - WINDOW_MS && dropAgeMs() < WINDOW_MS
+
+    private fun dropAgeMs(): Long = elapsedRealtimeMs() - droppedElapsedMs
 
     /**
      * Runtime-diagnostics row value, or null while the last 24 hours are clean. Convenience over
