@@ -137,7 +137,7 @@ internal class AmbientHistoryRuntime(
         saved.all.forEach { (key, value) ->
             if (key.startsWith(RESET_KEY) && (value as? Long ?: 0L) < minute - AMBIENT_RETENTION_MINUTES) edit.remove(key)
         }
-        edit.putLong(RESET_KEY + source, minute).commit()
+        check(edit.putLong(RESET_KEY + source, minute).commit()) { "app state refused the write" }
     }
 
     /** Flush live evidence first, then fill only missing minutes from an external bootstrap. */
