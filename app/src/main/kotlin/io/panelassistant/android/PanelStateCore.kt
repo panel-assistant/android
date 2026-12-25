@@ -871,8 +871,11 @@ internal class PanelStateCore(
         }
 
         // Channel: commanded brightness (Android setting — the scale HA commands in). Catches
-        // auto-brightness and any local actor. Skipped while the screen is deliberately off.
-        if (!becameOff && !screen.isIntendedOff() && lastScreenBrightness >= 0
+        // auto-brightness and any local actor. Skipped while the screen is confirmed off, but kept
+        // active when a refused off left the panel visibly lit.
+        if (
+            !becameOff && (!screen.isIntendedOff() || (!screen.isConfirmedDark() && physicallyDark == false)) &&
+            lastScreenBrightness >= 0
         ) {
             val cur = brightness.getCommanded()
             if (settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)) {
@@ -883,10 +886,12 @@ internal class PanelStateCore(
             prevTickBrightness = cur
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
-            // setting hasn't moved (else the channel above owns it). Catches firmware node-dims. On a
-            // panel whose framework maps the setting through its own curve the node scale differs, so
-            // drift is back-mapped proportionally; a profile curve already reads back on the HA scale.
-            if (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3) {
+            // setting is positive and hasn't moved (else the channel above owns it, and a raw 0
+            // setting coerced to 1 for HA has no valid proportional ratio to a clamped node minimum).
+            // Catches firmware node-dims. On a panel whose framework maps the setting through its
+            // own curve the node scale differs, so drift is back-mapped proportionally; a profile
+            // curve already reads back on the HA scale.
+            if (cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)) {
                 val eff = brightness.getBrightness()
                 if (eff >= 0) {
                     val base = screenEffectiveBaseline

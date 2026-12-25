@@ -314,7 +314,7 @@ class ScreenController(
     // stale screen-off can never strand the panel dark, but a deliberate "screen off" still stays off.
     @Volatile private var intendedOff = false
     @Volatile private var appliedOffRoute: ScreenOff? = null
-    private var brightnessZeroOff = false // guarded by this transition monitor; excludes a visible safety dim
+    @Volatile private var brightnessZeroOff = false // guarded by this transition monitor; excludes a visible safety dim
     private var startupSuBlPowerReadUsed = false  // guarded by this monitor (adoptInheritedDark)
     // Durable report of the last off, kept across wake unlike [appliedOffRoute] above (which exists
     // only while intentionally off). [routeSelection] reads these two directly rather than probing.
@@ -511,6 +511,10 @@ class ScreenController(
     private fun hasPendingWake(): Boolean =
         intendedOff && pendingWakeGeneration != 0L && pendingWakeGeneration == intendedOffGeneration
 
+    /** Whether the current off degraded to the visible never-blank floor rather than a dark-capable off. */
+    private fun isVisibleFloorDim(): Boolean =
+        intendedOff && appliedOffRoute == ScreenOff.BRIGHTNESS_ZERO && !brightnessZeroOff
+
     /** Cautious boolean used by the never-blank watchdog: unknown is not grounds to alter hardware. */
     fun looksDark(): Boolean = observedDark() == true
 
@@ -522,7 +526,7 @@ class ScreenController(
      * The potentially slow hardware observation stays outside the transition monitor; its generation
      * is then admitted atomically with the wake so a concurrent explicit screen-off always wins. */
     fun recoverUnexpectedDark(): Boolean {
-        if ((intendedOff && !hasPendingWake()) || admissionClosed.get() || !power.isInteractive()) return false
+        if ((intendedOff && !hasPendingWake() && !isVisibleFloorDim()) || admissionClosed.get() || !power.isInteractive()) return false
         val observedGeneration = stateGeneration.get()
         if (!looksDark()) return false
         return recoverUnexpectedDark(observedGeneration)
@@ -531,7 +535,7 @@ class ScreenController(
     @Synchronized
     private fun recoverUnexpectedDark(observedGeneration: Long): Boolean {
         if (
-            (intendedOff && !hasPendingWake()) || admissionClosed.get() ||
+            (intendedOff && !hasPendingWake() && !isVisibleFloorDim()) || admissionClosed.get() ||
             stateGeneration.get() != observedGeneration || !power.isInteractive()
         ) return false
         // Brightness writes do not represent a screen-state generation, so fresh readback is the final
@@ -959,7 +963,7 @@ class ScreenController(
      */
     @Synchronized
     fun restoreLevelOverVendor() {
-        if (intendedOff || admissionClosed.get() || relightedInheritedOff()) return
+        if ((intendedOff && !isVisibleFloorDim()) || admissionClosed.get() || relightedInheritedOff()) return
         val level = backlight.getCommanded()
         if (level > 0 && vendor.level() != level) settleAtAppLevel(level)
     }
@@ -1007,7 +1011,7 @@ class ScreenController(
     /** A lit panel's node at a level the app did not command; never while intentionally off or unreadable. */
     @Synchronized
     private fun vendorLevelDrifted(): Boolean {
-        if (intendedOff || admissionClosed.get()) return false
+        if ((intendedOff && !isVisibleFloorDim()) || admissionClosed.get()) return false
         val level = backlight.getCommanded()
         if (!inheritedOff && !heldAtFloor && level > 0) savedLevel = level
         val node = vendor.level() ?: return false
@@ -1021,7 +1025,7 @@ class ScreenController(
      */
     @Synchronized
     private fun stepToAppLevelOverVendor() {
-        if (intendedOff || admissionClosed.get() || relightedInheritedOff()) return
+        if ((intendedOff && !isVisibleFloorDim()) || admissionClosed.get() || relightedInheritedOff()) return
         val node = vendor.level()
         backlight.reassertCommandedIf { level -> level > 0 && node != level }
     }
@@ -1198,7 +1202,11 @@ class ScreenController(
         pendingExplicitVendorLevel = null
         // Before the pulse: a wake under the short timeout would fall asleep again moments later.
         restoreDisplacedTimeout()
-        val wakingRoute = if (route.isBlPower()) route else (appliedOffRoute ?: route)
+        val wakingRoute = when {
+            route.isBlPower() -> route
+            route == ScreenOff.VENDOR_RPC && appliedOffRoute == ScreenOff.BRIGHTNESS_ZERO && vendor.lit() != true -> route
+            else -> appliedOffRoute ?: route
+        }
         when (wakingRoute) {
             ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> {
                 val poweredOn = when {
@@ -1485,7 +1493,7 @@ class ScreenController(
     @Synchronized
     fun noteObservedDark(expectedGeneration: Long?): Boolean {
         if (
-            expectedGeneration == null || !intendedOff ||
+            expectedGeneration == null || !intendedOff || isVisibleFloorDim() ||
             expectedGeneration != intendedOffGeneration || stateGeneration.get() != expectedGeneration
         ) return false
         observedDarkGeneration = expectedGeneration
@@ -1626,7 +1634,13 @@ class ScreenController(
         // Route-agnostic on purpose: a spurious screen-on for a route whose backlight is still off
         // must not clear the off intent, so the panel has to be observed genuinely lit first.
         if (observedLit() != true) return false
-        if (generation != null) return reconcileObservedLit(generation)
+        if (generation != null) {
+            if (isVisibleFloorDim()) {
+                finishObservedLitReconciliation()
+                return true
+            }
+            return reconcileObservedLit(generation)
+        }
         val restored = restoreLoweredBrightness()
         clearOnLevelRecord()
         return restored

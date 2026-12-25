@@ -2,18 +2,13 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.control.Happening.AndroidSleeps
 import io.panelassistant.android.control.Happening.BacklightReadable
-import io.panelassistant.android.control.Happening.BacklightWritten
-import io.panelassistant.android.control.Happening.Pin
 import io.panelassistant.android.control.Happening.PowerKey
 import io.panelassistant.android.control.Happening.SettingsWritable
 import io.panelassistant.android.control.Happening.Touch
-import io.panelassistant.android.control.Happening.WakeWindowAllowed
 import io.panelassistant.android.control.OwnerView.KnownFault
-import io.panelassistant.android.control.Step.AutoOff
 import io.panelassistant.android.control.Step.Happens
 import io.panelassistant.android.control.Step.Off
 import io.panelassistant.android.control.Step.On
-import io.panelassistant.android.control.Step.Wait
 import io.panelassistant.android.device.ScreenOff
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -24,16 +19,6 @@ import org.junit.Test
  * with the fault, so that [ScreenSequenceTest] holds the app to the rule from then on.
  */
 class ScreenSequenceKnownFaultsTest {
-    @Test fun theLevelIsNotReportedAfterARefusedOff() = stillBreaks(
-        KnownFault.REFUSED_OFF_STILL_COUNTS_AS_OFF, "level-reported", PanelTraits(ScreenOff.KEYEVENT),
-        Happens(Pin(true)), AutoOff, Wait(60), Wait(60), Wait(60),
-    )
-
-    @Test fun aPanelThatGoesDarkAfterARefusedOffStaysDark() = stillBreaks(
-        KnownFault.REFUSED_OFF_STILL_COUNTS_AS_OFF, "dark-and-dead", PanelTraits(ScreenOff.BRIGHTNESS_ZERO),
-        Happens(WakeWindowAllowed(false)), Off, Happens(BacklightWritten(0)), Happens(WakeWindowAllowed(true)), Wait(120),
-    )
-
     @Test fun theShortScreenTimeoutStays() = stillBreaks(
         KnownFault.FAILED_RESTORE_IS_NOT_RETRIED, "screen-timeout-kept", PanelTraits(ScreenOff.SCREEN_TIMEOUT),
         Off, Happens(SettingsWritable(false)), Happens(Touch), Happens(SettingsWritable(true)), Happens(PowerKey), Happens(Touch),
