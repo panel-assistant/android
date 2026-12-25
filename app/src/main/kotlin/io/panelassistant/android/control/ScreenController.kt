@@ -259,6 +259,8 @@ class ScreenController(
     /** [PanelEventOrder] when the current screen-off was applied; 0 for an off this process did not apply. */
     private var intendedOffOrder = 0L
     @Volatile private var observedDarkGeneration = 0L
+    /** Off generation whose wake went unconfirmed on a bl_power route; keeps restored levels unknown and lets [recoverUnexpectedDark] relight once the helper returns. */
+    @Volatile private var pendingWakeGeneration = 0L
     private var rendererAsleep = false // guarded by this transition monitor
     private var pendingExplicitVendorLevel: Int? = null // guarded by this transition monitor; carried from ensureOn(target) to applyExplicitBrightness
     @Volatile private var automaticOffGeneration = 0L
@@ -379,10 +381,11 @@ class ScreenController(
         }
         return when (observationRoute()) {
             // Without a bl_power reading, a zero level is still dark; a positive one proves nothing while
-            // this controller holds the backlight powered down, so it is unknown rather than lit. Treating it
-            // as lit would let the state tick adopt a false wake and disarm the touch wake on a dark panel.
+            // this controller holds the backlight powered down or awaits wake confirmation, so it is
+            // unknown rather than lit. Treating it as lit would let the state tick adopt a false wake
+            // and disarm the touch wake on a dark panel.
             ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> observedBlPower()?.let(::fromPower)
-                ?: effective().takeUnless { it == false && holdsBlPowerOff() }
+                ?: effective().takeUnless { it == false && (holdsBlPowerOff() || hasPendingWake()) }
             // Android's own interactivity IS this route's screen state; there is no backlight node to
             // read and no third "unknown" answer to give.
             ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK ->
@@ -438,6 +441,9 @@ class ScreenController(
     private fun holdsBlPowerOff(): Boolean =
         intendedOff && appliedOffRoute?.isBlPower() == true
 
+    private fun hasPendingWake(): Boolean =
+        intendedOff && pendingWakeGeneration != 0L && pendingWakeGeneration == intendedOffGeneration
+
     /** Cautious boolean used by the never-blank watchdog: unknown is not grounds to alter hardware. */
     fun looksDark(): Boolean = observedDark() == true
 
@@ -449,7 +455,7 @@ class ScreenController(
      * The potentially slow hardware observation stays outside the transition monitor; its generation
      * is then admitted atomically with the wake so a concurrent explicit screen-off always wins. */
     fun recoverUnexpectedDark(): Boolean {
-        if (intendedOff || admissionClosed.get() || !power.isInteractive()) return false
+        if ((intendedOff && !hasPendingWake()) || admissionClosed.get() || !power.isInteractive()) return false
         val observedGeneration = stateGeneration.get()
         if (!looksDark()) return false
         return recoverUnexpectedDark(observedGeneration)
@@ -458,7 +464,7 @@ class ScreenController(
     @Synchronized
     private fun recoverUnexpectedDark(observedGeneration: Long): Boolean {
         if (
-            intendedOff || admissionClosed.get() ||
+            (intendedOff && !hasPendingWake()) || admissionClosed.get() ||
             stateGeneration.get() != observedGeneration || !power.isInteractive()
         ) return false
         // Brightness writes do not represent a screen-state generation, so fresh readback is the final
@@ -489,11 +495,14 @@ class ScreenController(
                 stateGeneration.incrementAndGet()
                 intendedOffGeneration = 0L
                 observedDarkGeneration = 0L
+                pendingWakeGeneration = 0L
                 automaticOffGeneration = 0L
                 intendedOff = false
                 brightnessZeroOff = false
                 appliedOffRoute = null
                 wakeTap.disarm()
+                rendererAsleep = false
+                BuiltinDashboard.onScreenAwake(true)
                 return@synchronized null
             }
             Log.i(TAG, "adopted a dark screen left by a replaced process (automatic=$automatic)")
@@ -539,6 +548,7 @@ class ScreenController(
         var androidSleepRefusal: String? = null
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
+        pendingWakeGeneration = 0L
         // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
         // Live vendor-app updates (e.g. Shelly Stargate 2.8.5 -> 2.8.6 without reboot) can change the
         // safe screen-off route while the service stays alive; re-evaluate before acting.
@@ -1118,8 +1128,19 @@ class ScreenController(
                         else savedLevel.coerceAtLeast(MIN_ON)
                         backlight.setBrightness(level)
                     }
-                    return completeWake("screen -> on ($poweredOn)")
+                    return completeWake("screen -> on ($poweredOn)", blPowerConfirmed = true)
                 }
+                if (holdsBlPowerOff()) {
+                    if (observedLit() == true) {
+                        return completeWake("screen -> on (observed lit)", blPowerConfirmed = true)
+                    }
+                    pendingWakeGeneration = intendedOffGeneration
+                    Log.w(TAG, "bl_power wake unconfirmed while holding bl_power off; keeping OFF and touch wake")
+                    return false
+                }
+                // Mark pending before the fallback brightness write so neither a mid-restore sync
+                // read nor a noninteractive early return in completeWake loses the pending relight.
+                if (intendedOff) pendingWakeGeneration = intendedOffGeneration
             }
             ScreenOff.KEYEVENT -> {
                 // The wakelock pulse inside completeWake is what actually guarantees this wake, and
@@ -1431,7 +1452,7 @@ class ScreenController(
     /** Firmware brightness changes cannot wake an owned raw-zero off. Keep their useful level for ON. */
     @Synchronized
     fun maintainBrightnessZeroOff() {
-        if (!intendedOff || !brightnessZeroOff || observedDarkGeneration != intendedOffGeneration) return
+        if (!intendedOff || !brightnessZeroOff || hasPendingWake() || observedDarkGeneration != intendedOffGeneration) return
         val level = backlight.getFreshBrightness()
         if (level > 0) {
             // The hardware node and Android's setting may use different scales.
@@ -1450,9 +1471,10 @@ class ScreenController(
         if (
             expectedGeneration == null || !intendedOff ||
             expectedGeneration != intendedOffGeneration || stateGeneration.get() != expectedGeneration ||
-            observedDarkGeneration != expectedGeneration
+            (observedDarkGeneration != expectedGeneration && !hasPendingWake())
         ) return false
-        if (brightnessZeroOff) {
+        if (route.isBlPower() && hasPendingWake() && observedLit() != true) return false
+        if (brightnessZeroOff && !hasPendingWake()) {
             // A failed reassertion is visibly ON, but the OFF owner still retries and owns its tap.
             rendererAsleep = false
             BuiltinDashboard.onScreenAwake(true)
@@ -1481,6 +1503,7 @@ class ScreenController(
         pendingExplicitVendorLevel = null
         intendedOffGeneration = 0L
         observedDarkGeneration = 0L
+        pendingWakeGeneration = 0L
         automaticOffGeneration = 0L
         intendedOff = false
         appliedOffRoute = null
@@ -1562,6 +1585,7 @@ class ScreenController(
     private fun completeWake(
         message: String,
         confirmVendorLevel: ((Int?) -> Boolean)? = null,
+        blPowerConfirmed: Boolean = false,
     ): Boolean {
         power.pulseWake()
         if (!awaitInteractive(true, LOCK_CONFIRM_MS)) {
@@ -1576,14 +1600,19 @@ class ScreenController(
                 Log.w(TAG, "screen wake was not confirmed")
                 return false
             }
-        } else if (observedLit() == false || observedDark() == true) {
-            Log.w(TAG, "screen wake was not confirmed")
-            return false
+        } else {
+            val lit = observedLit()
+            val unprovenBlPower = route.isBlPower() && !blPowerConfirmed && lit != true
+            if (lit == false || unprovenBlPower || observedDark() == true) {
+                Log.w(TAG, "screen wake was not confirmed")
+                return false
+            }
         }
         stateGeneration.incrementAndGet()
         automaticOffGeneration = 0L
         intendedOffGeneration = 0L
         observedDarkGeneration = 0L
+        pendingWakeGeneration = 0L
         intendedOff = false
         brightnessZeroOff = false
         appliedOffRoute = null

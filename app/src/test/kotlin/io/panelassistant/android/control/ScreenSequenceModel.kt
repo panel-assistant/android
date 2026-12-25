@@ -19,8 +19,6 @@ import kotlin.math.abs
 internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entries.toSet()) : ScreenSequenceRules {
     /** Faults found by these sequences and not yet repaired; [ScreenSequenceKnownFaultsTest] fails once one is gone. */
     internal enum class KnownFault {
-        /** A wake that nothing confirms counts as done and takes the touch away from a panel that is still dark. */
-        UNPROVEN_WAKE_DISARMS_TOUCH,
         /** A refused off leaves the panel visible, but the app goes on as if it were off: it no longer reports or holds
          *  the level, and does not light the panel if something else darkens it. */
         REFUSED_OFF_STILL_COUNTS_AS_OFF,
@@ -139,12 +137,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
     private fun knownFault(m: Moment): KnownFault? {
         val before = m.before
         val after = m.after
-        val helperFails = after.conditions.helper != Helper.WORKS
-        val unproven = helperFails && after.conditions.helper != Helper.REFUSES_WRITES
         return when {
-            powersBacklight() && unproven && !m.turnsOff && !m.kills() && dead(after) &&
-                before.touch == TouchDoes.WAKES_THROUGH_APP -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
-            powersBacklight() && unproven && m.turnsOn && !m.refused && !after.lit -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
                 KnownFault.FAILED_RESTORE_IS_NOT_RETRIED
