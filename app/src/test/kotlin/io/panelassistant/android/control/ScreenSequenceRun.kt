@@ -252,6 +252,7 @@ internal class ScreenSequenceRun(
             val reconciled = !screen.isIntendedOff() || screen.reconcileObservedLit(off)
             if (reconciled && (lastLevel < 0 || !screen.isIntendedOff())) publishOn()
         }
+        if (dark == false && !screen.isConfirmedDark()) screen.ensureDashboardAwake()
         if (!becameOff && (!screen.isIntendedOff() || (!screen.isConfirmedDark() && dark == false)) && lastLevel >= 0) {
             val level = app.backlight.getCommanded()
             if (SyncGate.settled(level, previousPassLevel, lastLevel, LEVEL_DEADBAND, SETTLE_BAND)) publishLevel(level.coerceAtLeast(1))
@@ -277,7 +278,7 @@ internal class ScreenSequenceRun(
     private fun publishState() = if (screen.isIntendedOff()) publishOff() else publishOn()
 
     private fun reportScreen() {
-        when (screen.observedDark()) {
+        when (screen.observedDark() ?: if (screen.isConfirmedDark()) true else null) {
             true -> { lastLevel = -1; backlightBaseline = -1; reportedOn = false; reportedLevel = null }
             false -> {
                 if (lastLevel < 0) lastLevel = app.backlight.getCommanded().coerceAtLeast(1)
