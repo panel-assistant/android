@@ -14,7 +14,7 @@ import org.junit.Test
  * Room noise that a wake-word model mistakes for its phrase must not wake the panel while nobody speaks, and a
  * phrase someone says must still wake it. The engine is built the way the service builds it, through
  * [MicroWakeWordEngineFactory], with scripted scores for the wake word and for the bundled speech model, whose
- * shipped manifest sets the speech check's window and cutoff.
+ * shipped manifest sets the speech check's window.
  */
 class WakeWordSpeechGateTest {
 
@@ -43,8 +43,8 @@ class WakeWordSpeechGateTest {
         tensorArenaSize = 0,
     )
 
-    // Source-text reason: the speech check's window and cutoff come from the manifest the panel loads, so the
-    // tests judge against the shipped values rather than a copy of them.
+    // Source-text reason: the speech check's window comes from the manifest the panel loads, so the tests judge
+    // against the shipped value rather than a copy of it.
     private val speechConfig = MicroWakeWordModelConfig.parse("vad", TestSources.asset("vad/vad.json").readText())
 
     private val logs = mutableListOf<String>()
@@ -102,7 +102,7 @@ class WakeWordSpeechGateTest {
         assertEquals(
             listOf(
                 "wake word okay_nabu held at 1.00 (cutoff 0.90), nobody speaking, " +
-                    "level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 0.00 not heard",
+                    "level rms -20.0 dBFS peak -20.0 dBFS clipped 0, speech 0.00 not heard, peak 0.00",
             ),
             events(),
         )
@@ -142,7 +142,7 @@ class WakeWordSpeechGateTest {
         engine.warm()
         engine.hear(frames = 10, wakeScore = 255, speechScore = 0)
         assertEquals(emptyList<WakeWordActivation>(), activations)
-        // Three of five inferences at full scale: the window mean is 0.6, above the cutoff.
+        // Three of five inferences at full scale take the window mean to 0.6, above the cutoff.
         engine.hear(frames = 3, wakeScore = 255, speechScore = 255)
         engine.hear(frames = 10, wakeScore = 0, speechScore = 0)
 
@@ -152,7 +152,7 @@ class WakeWordSpeechGateTest {
 
     /**
      * Speech, then [quietFrames] of quiet, then noise the wake word matches on its fourth frame. The speech
-     * window of five last says speech on its second quiet inference, so the match comes `quietFrames + 2`
+     * window of five last says speech on its third quiet inference, so the match comes `quietFrames + 1`
      * frames after it.
      */
     private fun WakeWordEngine.speechThenNoise(quietFrames: Int) {
@@ -167,36 +167,52 @@ class WakeWordSpeechGateTest {
 
     @Test
     fun `a wake word whose speech ended within the look-back fires`() {
-        engine().speechThenNoise(quietFrames = lookbackFrames - 2)
+        engine().speechThenNoise(quietFrames = lookbackFrames - 1)
 
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
         assertOneEvent("wake word okay_nabu fired at 1.00")
-        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10} ms before, peak 0.60"))
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10} ms before, peak 0.40"))
     }
 
     @Test
     fun `speech that ended before the look-back no longer lets noise wake the panel`() {
-        engine().speechThenNoise(quietFrames = lookbackFrames - 1)
+        engine().speechThenNoise(quietFrames = lookbackFrames)
 
         assertEquals(emptyList<WakeWordActivation>(), activations)
         assertOneEvent("wake word okay_nabu held at 1.00")
-        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10 + 10} ms before"))
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard ${lookbackFrames * 10 + 10} ms before, peak 0.20"))
     }
 
     @Test
-    fun `a speech window just under half scale holds the wake and just over lets it fire`() {
+    fun `quiet speech reading over a fifth of full scale wakes the panel and a reading of a fifth does not`() {
         val engine = engine()
         engine.warm()
-        // Five inferences at 127 of 255 sum to 635, under the manifest's half of 1275.
-        engine.hear(frames = 20, wakeScore = 255, speechScore = 127)
+        // Five inferences at 51 of 255 average exactly a fifth of full scale.
+        engine.hear(frames = 20, wakeScore = 255, speechScore = 51)
         engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
         assertEquals(emptyList<WakeWordActivation>(), activations)
         assertOneEvent("wake word okay_nabu held at 1.00")
+        assertTrue(events()[0], events()[0].endsWith("speech 0.20 not heard, peak 0.20"))
 
-        // At 128 they sum to 640, over it.
-        engine.hear(frames = 5, wakeScore = 0, speechScore = 128)
-        engine.hear(frames = 4, wakeScore = 255, speechScore = 128)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 52)
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 52)
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+    }
+
+    @Test
+    fun `each held line gives the highest reading of its own match`() {
+        val engine = engine()
+        engine.warm()
+        // A faint sound, too faint to be speech, that is gone more than a second before the match is over.
+        engine.hear(frames = 10, wakeScore = 255, speechScore = 46)
+        engine.hear(frames = 150, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+        // Then a match in silence.
+        engine.hear(frames = 10, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+
+        assertEquals(emptyList<WakeWordActivation>(), activations)
+        assertEquals(listOf("peak 0.18", "peak 0.00"), events().map { it.substringAfterLast(", ") })
     }
 
     @Test
@@ -294,9 +310,9 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
 
         assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
-        // The window last said speech on its second quiet inference, 22 frames before the match.
+        // The window last said speech on its third quiet inference, 21 frames before the match.
         assertOneEvent("wake word okay_nabu fired at 1.00")
-        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard 220 ms before, peak 1.00"))
+        assertTrue(events()[0], events()[0].endsWith("speech 0.00 heard 210 ms before, peak 1.00"))
     }
 
     @Test
