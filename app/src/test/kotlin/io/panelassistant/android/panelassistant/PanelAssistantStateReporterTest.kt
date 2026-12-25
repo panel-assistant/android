@@ -183,11 +183,12 @@ class PanelAssistantStateReporterTest {
     }
 
     @Test fun aChannelTheSessionDidNotDescribeIsNotSentAndChangesTheDescriptors() {
-        val h = Harness(listOf("relay1")).synced()
-        assertFalse(h.reporter.descriptorsChanged())
+        val h = Harness(listOf("relay1", "volume")).synced()
+        assertNull(h.reporter.descriptorChange())
         h.keys += "relay2"
+        h.keys -= "volume"
         h.sink("relay2", "ON")
-        assertTrue(h.reporter.descriptorsChanged())
+        assertEquals("+relay2 -volume", h.reporter.descriptorChange())
         assertNull(h.reporter.next(10, TOKEN, 0))
     }
 
@@ -198,7 +199,7 @@ class PanelAssistantStateReporterTest {
         h.synced()
         h.sink("relay1", "ON")
         reads = 0
-        assertFalse(h.reporter.descriptorsChanged())
+        assertNull(h.reporter.descriptorChange())
         assertEquals(true, observation(h.next(10), "relay1").getBoolean("value"))
         assertEquals(1, reads)
     }
@@ -228,7 +229,7 @@ class PanelAssistantStateReporterTest {
         h.sink("relay1", "ON")
         h.reporter.close()
         assertNull(h.reporter.next(10, TOKEN, 0))
-        assertFalse(h.reporter.descriptorsChanged())
+        assertNull(h.reporter.descriptorChange())
     }
 
     private class Harness(

@@ -216,7 +216,7 @@ internal class PanelAssistantTransportOwner(
     private val log: (String) -> Unit = { message -> Log.i(TAG, message) },
     /** Null reports no state and offers no capability, exactly as the handshake-only slice did. */
     private val reporter: PanelAssistantStateReporter? = null,
-    /** Samples the running panel before this accepted session starts its full state report. */
+    /** Samples the running panel and finds its hardware before each hello; false when its runtime was replaced. */
     private val observeForHello: suspend () -> Boolean,
     /** Null offers neither commands nor approval. */
     private val commands: PanelAssistantCommandSink? = null,
@@ -480,6 +480,7 @@ internal class PanelAssistantTransportOwner(
         var lastAttemptFailure: String? = null
         var forceAuth = false
         var authRefreshed = false
+        var observeAfter = Long.MIN_VALUE
         val rejectedRoutes = mutableSetOf<String>()
         var warmUntil = monotonicMillis() + warmupWindowMs
         while (generation.get() == run) {
@@ -516,6 +517,16 @@ internal class PanelAssistantTransportOwner(
                     // demand for the new credential; until then this generation does not use it.
                     session.owner != demand.credential -> Retry.Fast(REFUSAL_CREDENTIAL_UNAVAILABLE)
                     else -> {
+                        // This pass registers the channels of the hardware it finds. Described before it, a new
+                        // process left them out, and its first session closed as soon as the pass added them.
+                        // Before the socket, so no connection waits on it and no route is blamed for it. One
+                        // that hangs must not keep the panel offline, so the wait is bounded. Retries that
+                        // reach no session, perhaps for days, share one for a minute.
+                        if (reporter != null && monotonicMillis() >= observeAfter) {
+                            val current = withTimeoutOrNull(HELLO_OBSERVATION_MS) { observeForHello() }
+                            if (current == false) throw PanelAssistantProtocolException("panel state owner changed during hello")
+                            if (current == true) observeAfter = monotonicMillis() + HELLO_OBSERVATION_FRESH_MS
+                        }
                         attemptedRoute = session.route
                         val opened = connector.connect(session.baseUrl, token)
                         connection = opened
@@ -580,6 +591,7 @@ internal class PanelAssistantTransportOwner(
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 onConnected()
                                 attempt = 0
+                                observeAfter = Long.MIN_VALUE
                                 authRefreshed = false
                                 rejectedRoutes.clear()
                                 publish(run, PanelAssistantTransportStatus(
@@ -622,10 +634,6 @@ internal class PanelAssistantTransportOwner(
                                 val streamGrant = outcome.session.voiceStream
                                 val streaming = voiceStream?.takeIf { streamGrant != null }
                                 val reason = try {
-                                    if (reporting != null && !observeForHello()) {
-                                        attemptedRoute = null // a local owner change, not the route's fault
-                                        throw PanelAssistantProtocolException("panel state owner changed during hello")
-                                    }
                                     lifecycleCurrent(run) {
                                         filtering?.open(outcome.session.token)
                                         if (loading != null) {
@@ -1141,7 +1149,7 @@ internal class PanelAssistantTransportOwner(
                 }
                 if (reporting != null) {
                     reporting.expire(now)
-                    if (reporting.descriptorsChanged()) return REASON_DESCRIPTORS_CHANGED
+                    reporting.descriptorChange()?.let { return "$REASON_DESCRIPTORS_CHANGED $it" }
                     val request = reporting.next(nextMessageId, session.token, now)
                     if (request != null) {
                         send(request)
@@ -1354,6 +1362,8 @@ internal class PanelAssistantTransportOwner(
         private const val MAX_ATTEMPT = 1_000
         private const val MIN_DELAY_MS = 250L
         private const val CONFIRMATION_RETRY_MS = 5_000L
+        private const val HELLO_OBSERVATION_MS = 15_000L
+        private const val HELLO_OBSERVATION_FRESH_MS = 60_000L
 
         const val REFUSAL_AUTH_INVALID = "auth_invalid"
         const val REFUSAL_CERTIFICATE_UNTRUSTED = "certificate_untrusted"
