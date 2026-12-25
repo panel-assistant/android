@@ -91,14 +91,15 @@ internal class RestoreRoutes(
         try {
             val receivedFile = File.createTempFile("panel-restore-", ".upload", cacheDir).also(restoreFiles::add)
             val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
-            val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace, sizeDeclared = declaredBytes != null)
-            if (stagingLimit >= MAX_RESTORE_BYTES && declaredBytes != null && declaredBytes > stagingLimit) {
+            // Ahead of the storage check: freeing storage cannot make a file over the fixed limit fit.
+            if (declaredBytes != null && declaredBytes > MAX_RESTORE_BYTES) {
                 return call.respondText(
                     """{"ok":false,"error":"bundle-too-large"}""",
                     ContentType.Application.Json,
                     HttpStatusCode.PayloadTooLarge,
                 )
             }
+            val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace, sizeDeclared = declaredBytes != null)
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
                 return refuseForStorage(call)
             }
