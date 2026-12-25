@@ -35,6 +35,7 @@ import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
 import javax.jmdns.impl.DNSOutgoing
+import javax.jmdns.impl.DNSTaskStarter
 import javax.jmdns.impl.JmDNSImpl
 
 private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
@@ -443,12 +444,40 @@ class MdnsAdvertiser(
         val dns = secondaryDns
         if (dns != null) {
             runCatching { dns.setDelegate(null) }
-            runCatching { dns.unregisterAllServices() }
-            if (runCatching { dns.close() }.isFailure) return false
+            if (runCatching { closeResponder(dns) }.isFailure) return false
         }
         secondaryDns = null
         secondaryBoundIp = null
         return true
+    }
+
+    /**
+     * Withdraw [dns]'s services, close it and end its timers. JmDNS's close does nothing to a responder that
+     * already closed itself or gave up recovering, and any other call on one starts its two timer threads
+     * again in a process-wide table, where nothing would end them. Close also does nothing while JmDNS is
+     * reopening a failed socket, and the reopened responder would answer for ever, so wait and close that.
+     */
+    private fun closeResponder(dns: JmDNS) {
+        dns.close()
+        if (dns !is JmDNSImpl) return
+        val reopening = Thread.getAllStackTraces().keys.filter { it.name == "${dns.name}.recover()" }
+        var interrupted = false
+        try {
+            for (worker in reopening) {
+                // A cancelled recovery interrupts this thread. Leaving then would lose the responder still open.
+                val deadline = MonotonicDeadline(REOPEN_MS)
+                while (worker.isAlive && deadline.remainingMs() > 0L) {
+                    try { worker.join(deadline.remainingMs().coerceAtLeast(1L)) } catch (_: InterruptedException) { interrupted = true }
+                }
+                check(!worker.isAlive) { "JmDNS is still reopening its socket" }
+                dns.close()
+            }
+            dns.cancelTimer()
+            dns.cancelStateTimer()
+            DNSTaskStarter.Factory.getInstance().disposeStarter(dns)
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     /** Queue recovery off JmDNS and refresh threads; neither may tear down a responder it owns. */
@@ -619,8 +648,7 @@ class MdnsAdvertiser(
         val activeDns = jmdns
         runCatching { activeDns?.setDelegate(null) }
         runCatching { activeDns?.removeServiceListener(OwnAdbSerial.SERVICE_TYPE, adbListener) }
-        runCatching { activeDns?.unregisterAllServices() }
-        if (activeDns != null && runCatching { activeDns.close() }.isFailure) {
+        if (activeDns != null && runCatching { closeResponder(activeDns) }.isFailure) {
             return false
         }
         jmdns = null
@@ -734,6 +762,7 @@ class MdnsAdvertiser(
         private const val REFRESH_MS = 60_000L // self-probe interval
         private const val DEAD_SWEEPS = 3
         private const val OWNER_STOP_MS = 2_000L
+        private const val REOPEN_MS = 15_000L // JmDNS waits up to 5 s for each service and 5 s for itself
         private const val MAX_HA_BROWSE_MS = 5_000L
         private const val MAX_HA_RECORDS = 16
     }
