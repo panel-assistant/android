@@ -178,12 +178,15 @@ internal class PanelAssistantStateReporter(
     fun fullSyncComplete(): Boolean = synchronized(lock) { phase == Phase.DELTA }
 
     /**
-     * True when the bridge now serves a different channel set than the session described.
+     * How the channel set the bridge now serves differs from the one the session described, as
+     * `+added -removed`; null when it does not.
      */
-    fun descriptorsChanged(): Boolean {
+    fun descriptorChange(): String? {
         val shape = synchronized(lock) { source }.invoke()
         val current = shape.served.filterTo(HashSet()) { describe(it) != null }
-        return synchronized(lock) { phase != Phase.IDLE && current != described.keys }
+        val described = synchronized(lock) { if (phase == Phase.IDLE) return null else described.keys }
+        if (current == described) return null
+        return ((current - described).sorted().map { "+$it" } + (described - current).sorted().map { "-$it" }).joinToString(" ")
     }
 
     private class Candidate(

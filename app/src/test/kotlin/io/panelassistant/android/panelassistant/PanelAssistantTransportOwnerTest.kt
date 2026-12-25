@@ -1544,11 +1544,64 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         harness.owner.replaceDemand(DEMAND)
         runCurrent()
 
-        assertEquals(listOf("panel_assistant/hello"), connection.sent.map(::kind))
+        assertEquals("a retired owner's panel is not described", 0, harness.connector.times.size)
         harness.owner.close()
     }
 
-    @Test fun aLocalHelloObservationFailureDoesNotBanTheRouteItsSocketReached() = runTest {
+    @Test fun everySessionThatFollowsAnotherObservesThePanelAgain() = runTest {
+        var observed = 0
+        val first = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val second = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val harness = harness(first, second, shadow = Shadow(listOf("screen")).reporter, observeForHello = { observed++; true })
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(5_000)
+        assertEquals(1, observed)
+        first.inbound.trySend(Ha.sessionClosed("entry_unloaded"))
+        advanceTimeBy(5_000)
+        assertEquals(2, harness.connector.times.size)
+        assertEquals("the runtime may have been replaced while the last session lived", 2, observed)
+        harness.owner.close()
+    }
+
+    @Test fun aHungObservationDelaysTheHelloButDoesNotKeepThePanelOffline() = runTest {
+        val shadow = Shadow(listOf("screen"))
+        shadow.sink("screen", """{"state":"ON"}""")
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val harness = harness(connection, shadow = shadow.reporter, observeForHello = { awaitCancellation() })
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(14_000)
+        assertEquals("no socket waits on the observation", 0, harness.connector.times.size)
+        advanceTimeBy(2_000)
+        assertTrue("the session synced", shadow.reporter.fullSyncComplete())
+        harness.owner.close()
+    }
+
+    @Test fun aPanelWaitingForConfirmationIsObservedOnceAMinuteNotAtEveryRetry() = runTest {
+        var refusing = true
+        var hellos = 0
+        var observed = 0
+        val shadow = Shadow(listOf("screen"))
+        val harness = harness(
+            repeating = {
+                hellos++
+                FakeConnection(if (refusing) Ha.refusing(PanelAssistantTransportProtocol.CODE_UNKNOWN_PANEL) else Ha.accepting(capabilities = listOf("state")))
+            },
+            shadow = shadow.reporter,
+            observeForHello = { observed++; true },
+        )
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(60_000)
+        assertTrue("retried while waiting: $hellos", hellos > 5)
+        assertEquals(1, observed)
+        advanceTimeBy(60_000)
+        assertEquals(2, observed)
+        refusing = false
+        advanceTimeBy(10_000)
+        assertTrue("the accepted session synced", shadow.reporter.fullSyncComplete())
+        harness.owner.close()
+    }
+
+    @Test fun aLocalHelloObservationFailureDoesNotBanTheRoute() = runTest {
         val route = io.panelassistant.android.HaConnectionRoute(OWNER, OWNER.url, 0L)
         val shadow = Shadow(listOf("screen"))
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
@@ -1561,8 +1614,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         runCurrent()
 
         assertEquals(1, observed)
-        assertEquals(listOf("panel_assistant/hello"), connection.sent.map(::kind))
-        assertTrue(connection.closed)
+        assertEquals(0, harness.connector.times.size)
         assertEquals("a local runtime replacement is not a transport failure", emptyList<Any>(), failed)
         harness.owner.close()
     }
@@ -2312,11 +2364,12 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         try {
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
-            advanceTimeBy(40_000)
+            advanceTimeBy(14_000)
             observed.complete(Unit)
             runCurrent()
             connection.inbound.trySend(sendspin("handshake", false, null))
             runCurrent()
+            assertEquals("the player opens only once the observation is over", 14_000L, openedAt)
             assertEquals(listOf(false to "handshake"), player.received)
             assertTrue("the native nursery allows 30 s to establish: $firstFrameDelay ms", firstFrameDelay in 0L until 30_000L)
         } finally {
