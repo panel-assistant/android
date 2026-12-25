@@ -34,7 +34,10 @@ import io.panelassistant.android.requestLiveSetting
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -60,11 +63,13 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
     private val retryMax = PaneldServer.rendererRetryMaxMs
 
     @After fun tearDown() {
+        // The retry can publish its last value while still holding process-wide config admission, longer now that a
+        // settings revision is synced. Wait for its finally block before the next test starts another panel.
+        runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
         io.panelassistant.android.control.ManagedNetworkAdb.managed = false
         io.panelassistant.android.NativeLocale.mainThreadPoster = poster
         PaneldServer.rendererRetryFirstMs = retryFirst
         PaneldServer.rendererRetryMaxMs = retryMax
-        scope.cancel()
         rigs.forEach { it.close() }
     }
 
