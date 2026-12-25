@@ -91,7 +91,7 @@ internal class DamagedDatabaseFiles(
     /** Before a new database exists: the mark would put that one aside too. */
     private fun unmark() {
         if (!marked()) return
-        delete(mark)
+        remove(mark)
         files.syncDirectory(directory)
     }
 
@@ -177,11 +177,11 @@ internal class DamagedDatabaseFiles(
 
     /** The main file goes last: it is what tells the next start to finish an interrupted deletion. */
     private fun delete(unused: List<Kept>) = unused.sortedBy { !it.rest.startsWith("-") }.forEach {
-        delete(it.file)
+        remove(it.file)
         Log.w(TAG, "deleted ${it.file.name}")
     }
 
-    private fun delete(file: File) {
+    private fun remove(file: File) {
         if (!files.delete(file)) throw IOException("could not delete ${file.name}")
     }
 
