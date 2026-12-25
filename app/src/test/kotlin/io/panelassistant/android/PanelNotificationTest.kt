@@ -305,16 +305,37 @@ class PanelNotificationTest {
         }
     }
 
-    @Test fun `a card for a dark panel lights the screen and waits for the renderer to come back`() = runTest {
+    @Test fun `only an urgent message lights a dark screen, and any card shows if the screen lights in time`() = runTest {
         var wakes = 0
         PanelNotificationRuntime.wake = { wakes++ }
+        val urgent = listOf("time-sensitive", "critical")
+        try {
+            for (level in listOf("passive", "active") + urgent) {
+                wakes = 0
+                val shown = mutableListOf<String>()
+                val sent = async { PanelNotificationRuntime.deliver(PanelNotification("n1", "Bins", null, level), owner) { true } }
+                testScheduler.advanceTimeBy(5_000)
+                runCurrent()
+                assertEquals(level, if (level in urgent) 1 else 0, wakes)
+                assertFalse("$level waits for the screen", sent.isCompleted)
+                val attached = PanelNotificationRuntime.attach(owner) { notification, _ -> shown += notification.id; null }
+                runCurrent()
+                assertNull(level, sent.await())
+                assertEquals(level, listOf("n1"), shown)
+                PanelNotificationRuntime.detach(attached)
+            }
+        } finally {
+            PanelNotificationRuntime.wake = {}
+        }
+    }
+
+    @Test fun `a card for a dark panel waits for the renderer to come back`() = runTest {
         val shown = mutableListOf<String>()
         val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationRuntime, session, owner) { testScheduler.currentTime }
         var attached: PanelNotificationRuntime.Attachment? = null
         try {
             processor.onNotification(event(deadline = 10_000))
             runCurrent()
-            assertEquals("the arrival lights the screen", 1, wakes)
             assertNull("nothing is answered while the dashboard reconnects", processor.next(2))
             testScheduler.advanceTimeBy(3_000)
             // Back, but its frontend is still reconnecting to Home Assistant: it refuses twice, then shows.
@@ -347,7 +368,6 @@ class PanelNotificationTest {
         } finally {
             processor.close()
             PanelNotificationRuntime.detach(attached)
-            PanelNotificationRuntime.wake = {}
         }
     }
 
