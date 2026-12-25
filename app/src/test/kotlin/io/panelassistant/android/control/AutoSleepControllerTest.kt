@@ -1843,6 +1843,102 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `touch wake after owner off starts a normal countdown in touch mode in both event orders`() = runTest {
+        listOf(true, false).forEach { touchBeforeWake ->
+            val h = virtualHarness(source = "touch")
+            try {
+                ready(h, PresenceModeSources.TOUCH)
+                h.now.set(1_000L)
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                val offGen = checkNotNull(h.screen.currentOffGeneration())
+                h.now.set(5_000L)
+                if (touchBeforeWake) {
+                    assertTrue(h.controller.noteTouchForTest(5_000L, offGen))
+                    h.settle()
+                    assertTrue("suppression records manual off while still dark", h.status().getBoolean("manual_suppression"))
+                    h.wakeTap.fireTap()
+                    h.settle()
+                } else {
+                    h.wakeTap.fireTap()
+                    h.settle()
+                    assertTrue(h.controller.noteTouchForTest(5_000L, offGen))
+                    h.settle()
+                }
+                assertFalse("touchBeforeWake=$touchBeforeWake: screen woke", h.screen.isIntendedOff())
+                assertFalse("touchBeforeWake=$touchBeforeWake: manual suppression cleared on wake", h.status().getBoolean("manual_suppression"))
+                h.at(5_000L + 29_999L)
+                assertFalse("touchBeforeWake=$touchBeforeWake: stays on for the full delay", h.screen.isIntendedOff())
+                h.at(5_000L + 30_000L)
+                assertTrue("touchBeforeWake=$touchBeforeWake: sleeps at touch delay", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
+    @Test fun `owner on after a room light goes off during owner off starts a normal countdown in touch mode`() = runTest {
+        val h = virtualHarness(source = "touch", roomLights = true)
+        try {
+            ready(h, PresenceModeSources.TOUCH)
+            h.lit(edges = 0)
+            assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+            h.now.set(1_000L)
+            h.dark(edges = 0)
+            assertTrue(h.status().getBoolean("manual_suppression"))
+            h.at(10 * MINUTE)
+            assertTrue(h.screen.isIntendedOff())
+            assertEquals(WakeOutcome.WOKEN, h.screen.ensureOn())
+            h.settle()
+            assertFalse(h.screen.isIntendedOff())
+            assertFalse(h.status().getBoolean("manual_suppression"))
+            h.at(10 * MINUTE + 29_999L)
+            assertFalse(h.screen.isIntendedOff())
+            h.at(10 * MINUTE + 30_000L)
+            assertTrue(h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `wake after owner off starts a normal countdown in Home Assistant mode for On and both touch orders`() = runTest {
+        listOf("owner_on", "touch_before_wake", "wake_before_touch").forEach { wakeKind ->
+            val h = virtualHarness(source = "home_assistant")
+            try {
+                val request = h.start()
+                h.offer(aggregate(request, 0L, HaPresenceValue.ON))
+                h.await { h.status().getString("phase") == "live" }
+                h.now.set(1_000L)
+                assertEquals(SleepOutcome.APPLIED, h.screen.sleep())
+                val offGen = checkNotNull(h.screen.currentOffGeneration())
+                h.now.set(2_000L)
+                h.offer(aggregate(request, 1L, HaPresenceValue.OFF))
+                h.settle()
+                assertTrue("$wakeKind: suppression active during manual off", h.status().getBoolean("manual_suppression"))
+                h.now.set(10_000L)
+                when (wakeKind) {
+                    "owner_on" -> {
+                        assertEquals(WakeOutcome.WOKEN, h.screen.ensureOn())
+                        h.settle()
+                    }
+                    "touch_before_wake" -> {
+                        assertTrue(h.controller.noteTouchForTest(10_000L, offGen))
+                        h.settle()
+                        h.wakeTap.fireTap()
+                        h.settle()
+                    }
+                    "wake_before_touch" -> {
+                        h.wakeTap.fireTap()
+                        h.settle()
+                        assertTrue(h.controller.noteTouchForTest(10_000L, offGen))
+                        h.settle()
+                    }
+                }
+                assertFalse("$wakeKind: screen woke", h.screen.isIntendedOff())
+                assertFalse("$wakeKind: manual suppression cleared on wake", h.status().getBoolean("manual_suppression"))
+                h.at(10_000L + MIN_AUTO_SLEEP_LEASE_MS - 1L)
+                assertFalse("$wakeKind: stays on for the full learned lease", h.screen.isIntendedOff())
+                h.at(10_000L + MIN_AUTO_SLEEP_LEASE_MS)
+                assertTrue("$wakeKind: sleeps at the end of the learned lease", h.screen.isIntendedOff())
+            } finally { h.closeWithVirtualTime(::runCurrent) }
+        }
+    }
+
     private fun TestScope.virtualHarness(
         enabled: Boolean = true,
         source: String = "home_assistant",
