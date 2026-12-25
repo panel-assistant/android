@@ -86,7 +86,7 @@ class VoiceRoutesTest {
         assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
         assertEquals(
             """{"session":"tab-1","level":{"rms_dbfs":-41.3,"peak_dbfs":-20.0,"floor_dbfs":-62.5,"clipped":3},""" +
-                """"wake_test":{"state":"running","model":"okay_nabu","peak":0.81,"cutoff":0.97,"fired":1,"remaining_ms":12000},""" +
+                """"wake_test":{"state":"running","model":"okay_nabu","peak":0.8123,"cutoff":0.97,"fired":1,"remaining_ms":12000},""" +
                 """"last_command":{"at":1700000000000,"wake_word":"okay_nabu","wake_score":0.98,"heard":"turn on the light",""" +
                 """"reply":"Turned on the light","outcome":"action_done","code":null,"listen_ms":2340},"route":null}""",
             response.bodyAsText(),
@@ -96,6 +96,16 @@ class VoiceRoutesTest {
             """{"session":null,"level":null,"wake_test":{"state":"idle","model":null,"peak":null,"cutoff":null,"fired":0,"remaining_ms":0},"last_command":null,"route":null}""",
             client.get("/api/v1/voice/diagnostics").bodyAsText(),
         )
+    }
+
+    /** The tuning wizard compares the two, so a miss must never read as a match. */
+    @Test fun `the best score stays short of a cutoff it did not reach, however close`() = testApplication {
+        mount()
+        for ((peak, cutoff) in listOf(0.966f to 0.97f, 0.96999f to 0.97f, 0.974f to 0.975f, 0.97f to 0.97f)) {
+            snapshot = VoiceDiagnosticsSnapshot(null, null, WakeTestReading("done", "okay_nabu", peak, cutoff, 0, 0L), null)
+            val test = JSONObject(client.get("/api/v1/voice/diagnostics").bodyAsText()).getJSONObject("wake_test")
+            assertEquals("$peak against $cutoff", peak >= cutoff, test.getDouble("peak") >= test.getDouble("cutoff"))
+        }
     }
 
     @Test fun `a tuning session is the panel's own UI, takes a session, and answers 202 or 409`() = testApplication {

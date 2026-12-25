@@ -211,6 +211,13 @@ class VoiceSettingsSpecTest {
         listOf(null, "[]", "", "{}", "not json").forEach { assertEquals("$it", emptySet<String>(), stored(it)) }
     }
 
+    /** The settings page shows and saves back what it reads, and a save with a word it cannot show would be refused. */
+    @Test fun `a damaged require-speech list reads back as only the words it can hold`() {
+        fun read(raw: String) = Config(fakePreferences(initial = mapOf("voice_require_speech" to raw)).instance).getRaw(requireSpeech)
+        assertEquals("""["hey_jarvis","okay_nabu"]""", read("""["okay_nabu","alexa","hey_jarvis",3]"""))
+        assertEquals("[]", read("not json"))
+    }
+
     @Test fun `voice_audio_source is an enum defaulting to voice_recognition`() {
         assertEquals(SettingType.ENUM, audioSource.type)
         assertEquals("voice_recognition", audioSource.default)
