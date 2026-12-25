@@ -11,18 +11,12 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
     locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES &&
         translated.state == TranslationState.ENGLISH_FALLBACK && CLASS_C_SOURCE_HOLDS[key] == translated.sourceHash
 
-/** Auto-sleep's line while the panel has no Area; the translation pass removes this. */
-private const val NO_AREA_PENDING_TRANSLATION = "configure.auto_sleep.no_area_touch_delay"
-
 /** English records rewritten or added since the last translation pass, with the English each one was judged at. */
 internal val FAILURE_MESSAGES_PENDING_TRANSLATION: Map<String, String> by lazy {
     checkNotNull(object {}.javaClass.getResource("/i18n/failure-messages-pending-translation.txt")).readText()
         .lines().filter { it.isNotBlank() && !it.startsWith("#") }
         .associate { it.substringBefore(' ') to it.substringAfter(' ') }
 }
-
-/** The spoken name of a notification card's picture; the translation pass removes this. */
-private const val NOTIFICATION_IMAGE_PENDING_TRANSLATION = "dashboard.notification.image"
 
 /**
  * The one release-readiness rule for a translated record: reviewed (cross-checked or community-corrected),
@@ -33,12 +27,10 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
-        key == NO_AREA_PENDING_TRANSLATION ||
         FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash ||
-        key == NOTIFICATION_IMAGE_PENDING_TRANSLATION ||
         key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
     ) {
-        // Attended APK upload, Auto-sleep without an Area and the notification picture's name await the next translation pass.
+        // Attended APK upload awaits the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)

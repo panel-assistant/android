@@ -424,9 +424,9 @@
       "text": "手动覆盖：{state}"
     },
     "configure.auto_sleep.no_area_touch_delay": {
-      "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+      "text": "在此面板分配到 Home Assistant 区域之前，自动休眠会使用触摸空闲延迟。",
       "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.no_credible_sources": {
       "sourceHash": "1ce7b7bb6fc2ff0b3c9430b2872f73862962603506dac4e76277412cd4e384bc",
@@ -3969,9 +3969,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.image": {
-      "text": "Picture",
+      "text": "图片",
       "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.reminder": {
       "text": "通知",
