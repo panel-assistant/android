@@ -495,10 +495,16 @@ class CameraChurnTest {
     /** The camera thread of [owner] until the overdue open lets go: what is posted to it waits, and then runs in order. */
     private class StuckThread(owner: CameraSessionOwner) : Handler() {
         private val waiting = ArrayDeque<Runnable>()
+        private var quit = false
         init {
+            val thread = object : HandlerThread("stuck camera open") {
+                override fun quitSafely() = true.also { quit = true }
+            }
+            owner.javaClass.getDeclaredField("thread").apply { isAccessible = true }.set(owner, thread)
             owner.javaClass.getDeclaredField("handler").apply { isAccessible = true }.set(owner, this)
         }
-        override fun post(runnable: Runnable) = waiting.add(runnable)
+        /** As on Android, a thread told to quit finishes what it was given and takes nothing more. */
+        override fun post(runnable: Runnable) = !quit && waiting.add(runnable)
         fun letGo() { while (waiting.isNotEmpty()) waiting.removeFirst().run() }
     }
 
@@ -510,6 +516,36 @@ class CameraChurnTest {
         try { block() } finally { SystemClock.endSensorTest() }
     }
 
+    @Test fun aSessionThatHoldsTheCameraClosesItBeforeTheNextOneOpens() {
+        val owner = newOwner(overlayHeld = { true })
+        val state = owner.hidden<CameraSessionState>("state")
+        val camera = TestCamera {}
+        lateinit var stuck: StuckThread
+        waitingCaller(owner) { attempt ->
+            stuck = StuckThread(owner)
+            val mine = Class.forName("${CameraSessionOwner::class.java.name}\$Attempt").declaredConstructors
+                .first { it.parameterCount == 3 }.apply { isAccessible = true }.newInstance(owner, attempt, true)
+            mine.javaClass.getDeclaredField("device").apply { isAccessible = true }.set(mine, camera)
+            synchronized(owner.hidden<Any>("lock")) {
+                owner.javaClass.getDeclaredField("current").apply { isAccessible = true }.set(owner, mine)
+                assertTrue(state.openSucceeded(attempt))
+            }
+            until("the caller to be waiting for a frame") {
+                synchronized(owner.hidden<Any>("lock")) { state.hidden<List<*>>("frameWaiters").isNotEmpty() }
+            }
+            enabled = false
+            owner.onEnabledChanged()
+        }
+        enabled = true
+        var closedFirst: Boolean? = null
+        waitingCaller(owner) {
+            promote = { closedFirst = camera.closed; false }
+            stuck.letGo()
+        }
+        assertEquals("the camera is free for the next open", true, closedFirst)
+        owner.stop()
+    }
+
     @Test fun theLightAndTheStandingStayWhileALateOpenMayStillHoldTheCamera() {
         fun CameraSessionOwner.switchOff() { enabled = false; onEnabledChanged() }
         val endings = listOf<CameraSessionOwner.(Long) -> CompletableFuture<Unit>?>(
@@ -517,6 +553,8 @@ class CameraChurnTest {
             { openOverdue(it); switchOff(); null },
             { openOverdue(it); stop() },
             { switchOff(); openOverdue(it); stop() }, // the session is over before its deadline
+            { switchOff(); null },
+            { stop() },
         )
         endings.forEachIndexed { index, end -> onVirtualTime {
             enabled = true
@@ -531,10 +569,12 @@ class CameraChurnTest {
                 val stuck = StuckThread(owner)
                 promote = {
                     stopped = owner.end(attempt)
+                    // A caller still leaving would earn the session a reopen, which the clock below would fire.
+                    until("the caller to have left") { owner.hidden<CameraSessionState>("state").clients == 0 }
                     SystemClock.advanceSensorTest(60_000) // the callers are answered, and any hold is long over
                     assertHeld("while the open blocks")
                     // Android answers the late open behind whatever was posted meanwhile.
-                    if (index < 3) stuck.post { assertHeld("until the late camera is closed") }
+                    stuck.post { assertHeld("until the late camera is closed") }
                     true
                 }
                 owner.open(attempt)
@@ -603,6 +643,34 @@ class CameraChurnTest {
         owner.javaClass.getDeclaredField("current").apply { isAccessible = true }.set(owner, mine)
         owner.javaClass.declaredMethods.single { it.name == "configure" }.apply { isAccessible = true }
             .invoke(owner, mine, camera, ImageReader(bare<Surface>()), null, null)
+    }
+
+    @Test fun aSessionThatEndedEarlierLeavesTheNextOneItsThread() = onVirtualTime {
+        val owner = newOwner(overlayHeld = { true })
+        lateinit var stuck: StuckThread
+        waitingCaller(owner) {
+            stuck = StuckThread(owner)
+            enabled = false
+            owner.onEnabledChanged() // its finish is still to run when the next session is admitted
+        }
+        enabled = true
+        var stopped: CompletableFuture<Unit>? = null
+        var closed = false
+        waitingCaller(owner) {
+            promote = {
+                stopped = owner.stop()
+                stuck.post {
+                    assertEquals("the room is told until the late camera is closed", CameraIndication.OVERLAY, owner.light)
+                    assertTrue("and the stop is not done", stopped?.isDone == false)
+                    closed = true
+                }
+                true
+            }
+            stuck.letGo()
+        }
+        assertTrue("the late open was answered", closed)
+        assertEquals(CameraIndication.NONE, owner.light)
+        assertTrue(checkNotNull(stopped).isDone)
     }
 
     @Test fun aSessionConfiguredPastItsDeadlineNeverStartsCapturing() {
