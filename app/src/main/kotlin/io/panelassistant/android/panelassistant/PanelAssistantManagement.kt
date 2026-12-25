@@ -364,13 +364,18 @@ internal class PanelAssistantManagementRequests(
             ?: return enqueue(Answer(commandId, PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null))
         val key = "$user\u0000$connection"
         var created = false
+        val finished = mutableListOf<Relay>()
         val relay = synchronized(lock) {
             if (closed) return
             relays.getOrPut(key) {
                 created = true
+                // Every sidebar page and every log read brings a connection of its own, and nothing says when it is
+                // over. One with nothing left to do ends here; its next request, if any, opens it again.
+                relays.values.removeAll { it.idle && finished.add(it) }
                 Relay(io.panelassistant.android.CommandOrigin.user(user).withConnection(connection), door)
             }
         }
+        finished.forEach(Relay::close)
         // The connection belongs to this dispatcher generation, as a stub socket does: when a runtime replacement
         // stops it, the connection ends and its next request opens one on the live dispatcher.
         if (created) relay.stopped = door.onStopped {
@@ -390,6 +395,14 @@ internal class PanelAssistantManagementRequests(
             },
         ) { frame, after -> leave(frame, after) }
         @Volatile var stopped: AutoCloseable? = null
+
+        /** Without blobs no carrier shows a request in flight, so only the session's end closes it. */
+        val idle: Boolean get() = management.blobs != null && carriers.isEmpty() && frames.idle
+
+        fun close() {
+            stopped?.close()
+            frames.close()
+        }
 
         fun handle(request: JSONObject) {
             val args = request.optJSONObject("args")
@@ -570,10 +583,7 @@ internal class PanelAssistantManagementRequests(
             }
         }
         // Every relayed connection ends with the session: its subscriptions stop and its commands fail.
-        ending.forEach { relay ->
-            relay.stopped?.close()
-            relay.frames.close()
-        }
+        ending.forEach(Relay::close)
         job.cancel()
     }
 

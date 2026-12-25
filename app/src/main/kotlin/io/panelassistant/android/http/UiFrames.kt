@@ -54,6 +54,9 @@ internal class UiFrames(
     private val scopedApprovals = ConcurrentHashMap.newKeySet<String>()
     private val open = AtomicBoolean(true)
 
+    /** Holds no subscription and no approval, so closing it now ends nothing. */
+    val idle: Boolean get() = subscriptions.isEmpty() && scopedApprovals.isEmpty()
+
     private fun send(frame: JSONObject) = send(frame) {}
 
     private fun answer(commandId: String, reply: ManageReply) = send(
