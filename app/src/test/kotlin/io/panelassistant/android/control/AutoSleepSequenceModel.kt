@@ -77,11 +77,6 @@ internal data class SleepSettings(
 internal enum class SleepDefect {
     /** A new process lights the screen it finds dark when Home Assistant's presence device gives no reading. */
     RESTART_LIGHTS_WITHOUT_A_READING,
-    /**
-     * Where touch alone counts, a restart or a new delay starts a countdown behind the dark screen. Until it has run
-     * out, a room light that is on, or that goes off, lights the screen.
-     */
-    COUNTDOWN_BEHIND_A_DARK_SCREEN,
     /** When a lost feed returns, the screen goes off although a room light came on in the meantime. */
     RETURNING_FEED_IGNORES_A_LIGHT,
     /** An off that is refused on a screen that is dark already leaves it so that no touch and no "on" lights it. */
@@ -141,8 +136,6 @@ internal class AutoSleepOwnerView(
     private var ownerRefused = false
     /** The screen should have come on and could not; it may come on by itself later. */
     private var wakeOwed = false
-    /** See [SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN]: when it has run out. */
-    private var countdownInDarkUntil = NEVER
     /** See [SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT]. */
     private var lightCameOnUnheard = false
     /** See [SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN]. */
@@ -187,7 +180,7 @@ internal class AutoSleepOwnerView(
         val wasDark = dark != null
         val wake = apply(step, before, after).let {
             val unclaimed = dark == Dark.LEFT_BEHIND && step != SleepStep.OwnerOn && !settled(after.atMs)
-            if ((stranded || unclaimed) && it == Wake.MUST || it == Wake.NO && lightMayWake(step, after.atMs)) Wake.MAY else it
+            if ((stranded || unclaimed) && it == Wake.MUST) Wake.MAY else it
         }
         for (change in result.changes) {
             (if (change.lit) cameOn(change.atMs, step, wake) else wentOff(change.atMs, step))?.let { return it }
@@ -371,23 +364,6 @@ internal class AutoSleepOwnerView(
     /** See [SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING]. */
     private fun unreadable() = dark == Dark.TAKEN_OVER && !usesTouchDelay && settings.watching == Watching.HOME_ASSISTANT &&
         feed == Feed.LIVE && homeAssistant == Presence.UNKNOWN && SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING in passedOver
-
-    /** See [SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN]. */
-    private fun lightMayWake(step: SleepStep, now: Long): Boolean {
-        if (usesTouchDelay && (step is SleepStep.AppKilled || step is SleepStep.TouchDelay)) {
-            countdownInDarkUntil = now + settings.touchDelaySeconds * 1_000L
-        }
-        return dark != Dark.BY_OWNER && lightsMatter && takesInLight(step) && now <= countdownInDarkUntil &&
-            SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN in passedOver
-    }
-
-    /** Whether a room light changes, or one that is on is read anew. */
-    private fun takesInLight(step: SleepStep) = when (step) {
-        is SleepStep.RoomLight -> true
-        SleepStep.AppKilled, SleepStep.FeedBack, SleepStep.NoDevice, is SleepStep.AutoSleep, is SleepStep.LightsCount ->
-            lamps.any { it == Lamp.ON }
-        else -> false
-    }
 
     /** Whether a new process has had the time to take over, or light, a screen it found dark. */
     private fun settled(now: Long) = now >= steadySince + SETTLED_MS

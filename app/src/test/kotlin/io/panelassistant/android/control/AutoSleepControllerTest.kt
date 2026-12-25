@@ -139,6 +139,87 @@ class AutoSleepControllerTest {
         } finally { h.closeWithVirtualTime(::runCurrent) }
     }
 
+    @Test fun `an inherited dark screen in touch mode stays dark when a room light is already on`() = runTest {
+        val h = virtualHarness(source = "touch", inheritedDark = true, roomLights = true)
+        try {
+            h.start()
+            h.settle()
+            assertTrue(h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            h.now.set(1_000L)
+            h.lit(edges = 0)
+            assertTrue("initial lit room light after restart must not wake inherited dark screen", h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            h.now.set(2_000L)
+            h.dark(edges = 0)
+            assertTrue("room light turning off while dark must not wake", h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            h.now.set(3_000L)
+            h.lit(edges = 1)
+            assertFalse("fresh light off-to-on edge still wakes the screen", h.screen.isIntendedOff())
+            assertTrue(h.backlightPowered())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `changing the touch delay while dark does not start a countdown or wake on room light updates`() = runTest {
+        val h = virtualHarness(source = "touch", roomLights = true)
+        try {
+            ready(h, PresenceModeSources.TOUCH)
+            h.at(30_000L)
+            assertTrue(h.screen.isIntendedOff())
+
+            h.now.set(31_000L)
+            h.setTouchDelaySeconds(120)
+            h.settle()
+            assertTrue(h.screen.isIntendedOff())
+
+            h.now.set(32_000L)
+            h.lit(edges = 0)
+            assertTrue("hydrated lit light after touch delay change while dark must not wake", h.screen.isIntendedOff())
+
+            h.now.set(33_000L)
+            h.dark(edges = 0)
+            assertTrue("light turning off after touch delay change while dark must not wake", h.screen.isIntendedOff())
+
+            h.now.set(40_000L)
+            h.wakeTap.fireTap()
+            h.settle()
+            assertFalse(h.screen.isIntendedOff())
+            h.at(40_000L + 119_999L)
+            assertFalse(h.screen.isIntendedOff())
+            h.at(40_000L + 120_000L)
+            assertTrue("waking after delay change sleeps at the new delay", h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `switching to touch mode after a refused off keeps the touch delay once the screen wakes`() = runTest {
+        val h = virtualHarness(source = "panel", wakeTapAvailable = false, roomLights = true)
+        try {
+            ready(h, PresenceModeSources.PANEL)
+            h.dark(edges = 0)
+            assertEquals(SleepOutcome.REFUSED, h.screen.sleep())
+            assertTrue(h.screen.isIntendedOff())
+            assertFalse(h.screen.isConfirmedDark())
+
+            h.sourceSetting.set("touch")
+            h.controller.refresh()
+            h.settle()
+
+            h.lit(edges = 1)
+            assertFalse(h.screen.isIntendedOff())
+            h.wakeTap.canArm = true
+            h.dark(edges = 1)
+            assertFalse("refused off left the screen lit so the touch delay still holds", h.screen.isIntendedOff())
+            h.at(29_999L)
+            assertFalse(h.screen.isIntendedOff())
+            h.at(30_000L)
+            assertTrue(h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
     @Test fun `unrelated refresh neither postpones touch expiry nor wakes an off screen`() = runTest {
         val h = virtualHarness(source = "touch")
         try {

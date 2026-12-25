@@ -14,11 +14,6 @@ class AutoSleepSequenceDefectTest {
         SleepStep.OwnerOff, SleepStep.HomeAssistantSees(Presence.UNKNOWN), SleepStep.AppKilled, watching = Watching.HOME_ASSISTANT,
     )
 
-    @Test fun `a restart lights the screen because a room light is on`() = shows(
-        SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN, "stays off until there is a reason to come on",
-        SleepStep.RoomLight(0, Lamp.ON), SleepStep.OwnerOff, SleepStep.AppKilled,
-    )
-
     @Test fun `a returning feed turns the screen off under a room light that came on meanwhile`() = shows(
         SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT, "stays on while it should",
         SleepStep.FeedLost, SleepStep.RoomLight(0, Lamp.ON), SleepStep.Wait(605), SleepStep.FeedBack,

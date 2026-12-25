@@ -684,7 +684,7 @@ internal class AutoSleepController private constructor(
                 inheritedEpoch = adopted
                 // A retried adoption can land after presence went live and granted its startup lease;
                 // drop that policy so the next feed rebuilds it starting asleep.
-                if (adopted != null && next.value.source == "home_assistant") {
+                if (adopted != null && (next.value.source == "home_assistant" || usesTouchInactivity)) {
                     policy = null
                     decision = null
                 }
@@ -733,6 +733,7 @@ internal class AutoSleepController private constructor(
                 setOf(LOCAL_SOURCE), AutoSleepPolicyConfig(
                     fixedLeaseMs = configured.touchDelaySeconds * 1_000L,
                     qualifiedProximityExtensionMs = 0L,
+                    startsAsleep = screen.isConfirmedDark(),
                 ),
             )
             aggregate = HaPresenceAggregate(
