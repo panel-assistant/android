@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import io.panelassistant.android.assist.PanelBroadcast
 import io.panelassistant.android.control.PanelTouchObserver
 import android.view.View
 import android.view.ViewGroup
@@ -271,6 +272,7 @@ class DashboardActivity private constructor(
             startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", path))
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
+        override fun broadcast() = PanelBroadcast.current
         override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
         override fun onNavigateChosen(path: String) = home.linkFollowed(path)
     }, observerFactory = createObserverFactory())
@@ -348,7 +350,12 @@ class DashboardActivity private constructor(
 
     // Stored so onDestroy can clear it by identity — an old instance destroyed after a new one's onCreate
     // must not wipe the new instance's registration (see BuiltinDashboard.clearScreenListener).
-    private val screenListener: (Boolean) -> Unit = { awake -> runOnUiThread { pacer.onScreenChanged(awake) } }
+    private val screenListener: (Boolean) -> Unit = { awake ->
+        runOnUiThread {
+            if (!awake) PanelBroadcast.current?.fingerGone()
+            pacer.onScreenChanged(awake)
+        }
+    }
     private var cameraWatched = false
     private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || cameraWatched }) { Log.i(TAG, it) }
     private var themeObservationEpoch = 0L
@@ -623,6 +630,8 @@ class DashboardActivity private constructor(
     /** Any touch (the WebView consumes them, but the activity sees them first) resets the idle clock. */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
         home.touched()
+        // Before the page hears it, so a finger lifted closes the microphone without waiting for the page.
+        if (ev != null) PanelBroadcast.current?.touched(ev.actionMasked)
         if (ev?.actionMasked == MotionEvent.ACTION_DOWN) {
             PanelTouchObserver.shared(this).noteActivityTouch()
             BuiltinDashboard.noteTouch()
@@ -1414,6 +1423,7 @@ class DashboardActivity private constructor(
         if (hasFocus && ::activityConfig.isInitialized) applyFullscreen()
     }
     override fun onPause() {
+        PanelBroadcast.current?.fingerGone() // the touch may end in another window
         io.panelassistant.android.assist.VoiceOverlays.hide()
         dashboardIsTopResumed = false
         onAdmissionVisibilityChanged(false)            // the retry stays armed; only the repaint stops

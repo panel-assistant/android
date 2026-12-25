@@ -173,11 +173,13 @@ internal class PanelAssistantVoice(
         val token: String,
         val baseUrl: String,
         val voiceRunPipeline: Boolean,
+        /** This panel's entry id when Panel Assistant takes a broadcast spoken here, else null. */
+        val broadcastRoom: String?,
     )
 
     private sealed interface Outbound {
         data object Configure : Outbound
-        class Run(val turn: VoiceTurn, val pipelineId: String?) : Outbound
+        class Run(val turn: VoiceTurn, val pipelineId: String?, val broadcast: Boolean = false) : Outbound
         class Played(val announceId: String?, val stopped: Boolean) : Outbound
         class Cancel(val runId: Long) : Outbound
     }
@@ -212,6 +214,39 @@ internal class PanelAssistantVoice(
         return turn
     }
 
+    /** This panel's entry id while the live session takes a broadcast spoken here, else null. */
+    fun broadcastRoom(): String? = synchronized(lock) { live?.broadcastRoom }
+
+    /** A broadcast's audio on the live session, buffering from now; Panel Assistant is told only by [sendBroadcast]. */
+    fun beginBroadcast(): VoiceTurn? = synchronized(lock) {
+        live?.takeIf { it.broadcastRoom != null }?.let { VoiceTurn(scope, it.connection, null, continued = false, null, ::cancel) }
+    }
+
+    /** Ask Panel Assistant to take [turn]'s audio; false when the session it was begun on has gone. */
+    fun sendBroadcast(turn: VoiceTurn): Boolean {
+        synchronized(lock) {
+            if (live?.connection !== turn.connection) return false
+            outbound.addLast(Outbound.Run(turn, pipelineId = null, broadcast = true))
+        }
+        wake.trySend(Unit)
+        return true
+    }
+
+    /**
+     * The broadcast is over. Whether Panel Assistant had taken it is decided here, once, under the lock its
+     * answer arrives under: one it took sends what was said and then its end (true). Any other is withdrawn, as
+     * a voice turn is cancelled, and none of its sound leaves the panel (false).
+     */
+    fun endBroadcast(turn: VoiceTurn): Boolean = synchronized(lock) {
+        if (!turn.taken) {
+            turn.close()
+            return@synchronized false
+        }
+        turn.runId?.let(turns::remove)
+        turn.endAudio()
+        true
+    }
+
     /** The panel finished playing a reply (null) or the named announcement, or the owner [stopped] it. */
     fun played(announceId: String?, stopped: Boolean = false) = enqueue(Outbound.Played(announceId, stopped))
 
@@ -234,10 +269,16 @@ internal class PanelAssistantVoice(
 
     // --- The session loop's side. Called only from that one coroutine. ---
 
-    fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String, voiceRunPipeline: Boolean = false) {
+    fun open(
+        connection: PanelAssistantTransportConnection,
+        token: String,
+        baseUrl: String,
+        voiceRunPipeline: Boolean = false,
+        broadcastRoom: String? = null,
+    ) {
         synchronized(lock) {
             verification = null
-            live = Live(connection, token, baseUrl, voiceRunPipeline)
+            live = Live(connection, token, baseUrl, voiceRunPipeline, broadcastRoom)
             outbound.clear()
             outbound.addLast(Outbound.Configure)
         }
@@ -301,9 +342,13 @@ internal class PanelAssistantVoice(
             is Outbound.Run -> {
                 item.turn.runId = id
                 turns[id] = item.turn
-                message.put("type", COMMAND_VOICE_RUN)
-                    .put("wake_word_id", item.turn.wakeWordId ?: JSONObject.NULL)
-                    .put("continued", item.turn.continued)
+                if (item.broadcast) {
+                    message.put("type", COMMAND_BROADCAST_AUDIO)
+                } else {
+                    message.put("type", COMMAND_VOICE_RUN)
+                        .put("wake_word_id", item.turn.wakeWordId ?: JSONObject.NULL)
+                        .put("continued", item.turn.continued)
+                }
                 item.pipelineId?.let { message.put("pipeline_id", it) }
                 item.turn.wakeWordAudioMs?.let { message.put("wake_word_audio_ms", it) }
             }
@@ -388,13 +433,14 @@ internal class PanelAssistantVoice(
         val ended = synchronized(lock) {
             verification = null
             live = null
-            val all = turns.values.toList() + outbound.filterIsInstance<Outbound.Run>().map { it.turn }
+            // A broadcast that ended before it was answered is only in [requests].
+            val all = turns.values + (outbound + requests.values).filterIsInstance<Outbound.Run>().map { it.turn }
             outbound.clear()
             requests.clear()
             turns.clear()
             all
         }
-        ended.forEach { it.fail(CODE_SESSION_CLOSED) }
+        ended.toSet().forEach { it.fail(CODE_SESSION_CLOSED) }
         onTimers(emptyList())
     }
 
@@ -453,6 +499,7 @@ internal class PanelAssistantVoice(
         const val COMMAND_VOICE_CONFIGURATION = "panel_assistant/voice_configuration"
         const val COMMAND_VOICE_RUN = "panel_assistant/voice_run"
         const val COMMAND_VOICE_PLAYED = "panel_assistant/voice_played"
+        const val COMMAND_BROADCAST_AUDIO = "panel_assistant/broadcast_audio"
         const val OUTCOME_STOPPED = "stopped"
         const val EVENT_VOICE_ANNOUNCE = "voice_announce"
         const val EVENT_VOICE_COLORS = "voice_colors"
@@ -482,7 +529,7 @@ internal class PanelAssistantVoice(
  */
 internal class VoiceTurn(
     scope: CoroutineScope,
-    private val connection: PanelAssistantTransportConnection,
+    val connection: PanelAssistantTransportConnection,
     val wakeWordId: String?,
     val continued: Boolean,
     preRoll: ShortArray?,
@@ -561,8 +608,14 @@ internal class VoiceTurn(
         handler.complete(handlerId)
     }
 
-    /** Returns once Home Assistant has named the turn's handler, or the turn has failed. */
-    suspend fun awaitStart() = handler.join()
+    /** Home Assistant has named the turn's handler, so its sound is going up. */
+    val taken: Boolean get() = handler.isCompleted && !handler.isCancelled
+
+    /** Returns once Home Assistant has named the turn's handler (true), or the turn has failed. */
+    suspend fun awaitStart(): Boolean {
+        handler.join()
+        return !handler.isCancelled
+    }
 
     internal fun deliver(event: VoiceTurnEvent) {
         if (event is VoiceTurnEvent.End) finished = true

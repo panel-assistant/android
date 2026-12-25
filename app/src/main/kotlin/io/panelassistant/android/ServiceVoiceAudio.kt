@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.util.Log
+import io.panelassistant.android.assist.PanelBroadcast
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.http.ServerAudioInputs
 import io.panelassistant.android.media.AudioPlaybackCoordinator
@@ -105,6 +106,7 @@ internal class ServiceVoiceAudio(
     val microphoneMute = io.panelassistant.android.audio.MicrophoneMuteWatch(
         service, { microphonePresence().offered },
         { muted, initial ->
+            if (muted) PanelBroadcast.current?.close(PanelBroadcast.Cause.MUTED)
             io.panelassistant.android.assist.publishMicrophoneMute { voice }(muted, initial)
             if (::roomNoise.isInitialized) scope.launch { roomNoise.refresh() }
         }, portalPrivacy = { profile().id == "meta-portal-10-gen2" },
@@ -157,6 +159,13 @@ internal class ServiceVoiceAudio(
     /** The one place the profile's microphone declaration meets Android's report. */
     fun microphonePresence(of: DeviceProfile = profile()) =
         io.panelassistant.android.audio.MicrophonePresence.of(of.microphoneDeclared, service)
+
+    private fun mayRecord() =
+        androidx.core.content.ContextCompat.checkSelfPermission(service, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** The setting itself as well as the watch's reading, so a restart while muted never arms first. */
+    private fun microphoneMuted() = config().microphoneMute || microphoneMute.mute.muted
 
     /**
      * Add or drop the microphone foreground-service type around a microphone lease.
@@ -284,8 +293,7 @@ internal class ServiceVoiceAudio(
                 // The check's verdict decides whether the dashboard's Assist button comes to the panel.
                 io.panelassistant.android.assist.DashboardAssist.changed()
             },
-            // The setting itself as well as the watch's reading, so a restart while muted never arms first.
-            muted = { config().microphoneMute || microphoneMute.mute.muted },
+            muted = ::microphoneMuted,
             ownerMuted = { config().microphoneMute },
             source = { sharedMicrophone.get() },
             foregroundMicrophone = ::setMicrophoneForegroundActive,
@@ -308,9 +316,7 @@ internal class ServiceVoiceAudio(
             admitted = {
                 // Until the mute has been read once, "not muted" is only a default: wait for the reading.
                 microphonePresence().offered && microphoneMute.mute.knownUnmuted &&
-                    !teardownBoundary.isStopping &&
-                    androidx.core.content.ContextCompat.checkSelfPermission(service, android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                    !teardownBoundary.isStopping && mayRecord()
             },
             source = { runCatching { sharedMicrophone.get() }.getOrNull() },
             foreground = { active -> microphoneClaims.set("noise", active) },
@@ -323,18 +329,30 @@ internal class ServiceVoiceAudio(
         io.panelassistant.android.audio.SpeechGain.current = roomNoise::speechGain
         // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
         // the wake word and room noise step aside while it does.
-        io.panelassistant.android.audio.MicrophoneAdmission.yieldToPagesWith(
-            object : io.panelassistant.android.audio.PageMicrophoneYield {
-                override fun yieldToPage(): Boolean = voice.yieldToPage().also { if (it) roomNoise.yieldToPage() }
-                override fun resumeAfterPage() {
-                    voice.resumeAfterPage()
-                    roomNoise.resumeAfterPage()
-                }
-            },
-        )
+        val ownListening = object : io.panelassistant.android.audio.PageMicrophoneYield {
+            override fun yieldToPage(): Boolean = voice.yieldToPage().also { if (it) roomNoise.yieldToPage() }
+            override fun resumeAfterPage() {
+                voice.resumeAfterPage()
+                roomNoise.resumeAfterPage()
+            }
+        }
+        io.panelassistant.android.audio.MicrophoneAdmission.yieldToPagesWith(ownListening)
         io.panelassistant.android.audio.MicrophoneAdmission.allowWebViewCaptureWhen {
             config().dashboardMicrophone && microphonePresence().offered
         }
+        PanelBroadcast.current = PanelBroadcast(
+            scope = scope,
+            voice = panelAssistantVoice,
+            muted = ::microphoneMuted,
+            usable = {
+                io.panelassistant.android.assist.DashboardAssist.takesButton(true, voice.microphoneStatus()) && mayRecord()
+            },
+            source = { sharedMicrophone.get() },
+            foreground = { active -> microphoneClaims.set("broadcast", active) },
+            pauseListening = { voice.yieldToBroadcast().also { if (it) roomNoise.yieldToPage() } },
+            resumeListening = ownListening::resumeAfterPage,
+            micGainDb = { config().voiceMicGainDb },
+        )
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
         io.panelassistant.android.assist.DashboardAssist.serveWith(
             whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
@@ -396,6 +414,7 @@ internal class ServiceVoiceAudio(
     private fun microphoneMuteChanged() {
         if (teardownBoundary.isStopping) return
         if (::sharedMicrophone.isInitialized) sharedMicrophone.holdChanged()
+        if (config().microphoneMute) PanelBroadcast.current?.close(PanelBroadcast.Cause.MUTED)
         microphoneMute.refresh()
         if (::voice.isInitialized) voice.microphoneMuteChanged()
     }
@@ -433,6 +452,8 @@ internal class ServiceVoiceAudio(
             // No page is granted the microphone by a service that is going away.
             io.panelassistant.android.audio.MicrophoneAdmission.reset()
             io.panelassistant.android.assist.DashboardAssist.reset()
+            PanelBroadcast.current?.close(PanelBroadcast.Cause.OVER)
+            PanelBroadcast.current = null
             config().unregisterChangeListener(voicePrefsListener)
             runCatching { service.unregisterReceiver(volumeChangeReceiver) }
             io.panelassistant.android.audio.SpeechGain.current = { 1f }

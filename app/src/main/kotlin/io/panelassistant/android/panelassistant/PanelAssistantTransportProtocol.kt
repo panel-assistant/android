@@ -62,6 +62,8 @@ internal data class PanelAssistantSession(
     val lightsOffer: JSONObject? = null,
     /** True when this session's voice runs can name a pipeline. */
     val voiceRunPipeline: Boolean = false,
+    /** True when Panel Assistant takes a broadcast spoken at this panel (`broadcast_audio`); an older one must not be sent it. */
+    val broadcastAudio: Boolean = false,
     /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
     val connectedPeer: java.net.InetAddress? = null,
     /** The paired Panel Assistant's ECDSA public verification key, in lowercase hex SPKI form. */
@@ -419,6 +421,7 @@ internal object PanelAssistantTransportProtocol {
         PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION,
         PanelAssistantVoice.COMMAND_VOICE_RUN,
         PanelAssistantVoice.COMMAND_VOICE_PLAYED,
+        PanelAssistantVoice.COMMAND_BROADCAST_AUDIO,
         PanelAssistantVoiceStream.COMMAND_FRAME,
         PanelAssistantVoiceStream.COMMAND_READY,
         PanelAssistantVoiceStream.COMMAND_STOP,
@@ -718,6 +721,7 @@ internal object PanelAssistantTransportProtocol {
                 result.optJSONObject("presence"),
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
+                broadcastAudio = CAPABILITY_VOICE in capabilities && result.opt("broadcast_audio") == true,
                 restApiFallbackKey = restApiFallbackKey,
                 bluetoothConnections = PanelBleWire.connectionsGranted(result),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
