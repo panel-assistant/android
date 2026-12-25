@@ -48,7 +48,9 @@ internal fun unavailableRestoreSettings(values: Map<String, String>, capabilitie
                 !it.canApplyValue(value, capabilities) &&
                 // Restoring the off/default state of Meta Portal's opt-in USB ADB setting is a safe
                 // no-op on non-Portal panels; only an ON ("true") choice requires Portal + permission.
-                !(key == "usb_adb_persist" && value == "false")
+                !(key == "usb_adb_persist" && value == "false") &&
+                // Firmware without the recorder has nothing to switch, so either choice is a safe no-op there.
+                key != SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
         } == true
     }.keys.toList()
 

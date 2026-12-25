@@ -16,6 +16,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RestoreSettingsAvailabilityTest {
+    /** Every backup carries this setting, and most panels' firmware has no recorder: nothing was left out. */
+    @Test fun aPanelWithoutTheFirmwareLogRecorderTakesEitherChoiceWithoutAWarning() {
+        for (choice in listOf("true", "false")) {
+            val values = mapOf("stop_firmware_log_recorder" to choice)
+            assertEquals(emptyList<String>(), unavailableRestoreSettings(values, Capabilities()))
+            val plan = RestoreConfigPlan(values, emptyList(), emptyList())
+            assertEquals(plan, plan.withAvailableLiveSettings(Capabilities()))
+        }
+    }
+
     @Test fun rootlessRestorePersistsSupportedValuesWithoutAdbIntent() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
