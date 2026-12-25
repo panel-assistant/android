@@ -1,9 +1,10 @@
 package io.panelassistant.android.util
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.panelassistant.android.Config
+import io.panelassistant.android.PaneldService
 import io.panelassistant.android.http.RevisionStore
 import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
 import io.panelassistant.android.persistence.AppState
@@ -23,7 +24,13 @@ class OwnUpdateStatePreparationTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test fun ownUpdateRecordsTheSettingsAndHoldsStateWritesBeforeTheInstallCommand() {
-        Config(context) // The app has always opened its database by the time it can update itself.
+        // The running service has opened the database and set its own update policy, once, before this test sets one.
+        PaneldService.start(context)
+        val deadline = SystemClock.elapsedRealtime() + 30_000L
+        while (AppInstaller.livePanelUpdatePolicy == null) {
+            assertTrue("the service never set its update policy", SystemClock.elapsedRealtime() < deadline)
+            Thread.sleep(50)
+        }
         // This build, read as the release-signed update that a test build cannot be.
         val installed = requireNotNull(AppInstaller.inspect(context, context.packageCodePath))
         val candidate = installed.copy(signerSha256s = setOf(AppInstaller.HA_PANELD.certSha256))
