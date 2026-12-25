@@ -440,6 +440,26 @@ class WifiOutageTrackerTest {
         assertFalse("today's count is exact", t.counts().saturated)
     }
 
+    @Test fun droppingAnOlderOutageDoesNotRestartTheDayOfANewerDrop() {
+        val clock = Clock()
+        val t = tracker(clock)
+        fun outage() { clock.blip(t); clock.separate(t) }
+        fun whileTwoDaysFast(block: () -> Unit) {
+            clock.wallMs += 2L * 24L * 3_600_000L
+            block()
+            clock.wallMs -= 2L * 24L * 3_600_000L
+        }
+        t.onDefaultAvailable(NET_A); t.onTransportChanged(NET_A, true)
+        whileTwoDaysFast { outage() }
+        repeat(WifiOutageTracker.MAX_RETAINED_EPISODES - 1) { outage() }
+        whileTwoDaysFast { outage() } // drops the first, which is dated two days ahead
+        clock.advance(WifiOutageTracker.WINDOW_MS - 60_000L)
+        assertTrue("the drop is not a day old yet", t.counts().saturated)
+        outage() // drops one that is already more than a day old
+        clock.advance(60_000L)
+        assertFalse("the newer drop has now aged out", t.counts().saturated)
+    }
+
     @Test fun anOversizedRecordKeepsItsLowerBoundProvenance() {
         val clock = Clock()
         val oversized = (1..(WifiOutageTracker.MAX_RETAINED_EPISODES + 25))
