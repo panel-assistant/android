@@ -36,7 +36,7 @@ internal fun restorableSettingValue(key: String, value: String, configuredOrigin
 /** One line about a setting, under the name its owner sees. */
 internal fun settingLine(key: String, text: String): String = "${SettingsRegistry.spec(key)?.label ?: key}: $text"
 
-private val OFF_NEEDS_NOTHING = setOf("usb_adb_persist", "bluetooth_proxy")
+private val OFF_NEEDS_NOTHING = setOf("usb_adb_persist", "bluetooth_proxy", SettingsRegistry.ZIGBEE_SUPERVISION_KEY)
 
 /**
  * Live settings the panel cannot apply because it lacks the required capability. A renderer setting is
@@ -49,7 +49,7 @@ internal fun unavailableRestoreSettings(values: Map<String, String>, capabilitie
             it.liveApply && it.renderer == io.panelassistant.android.config.RendererApply.NONE &&
                 !it.canApplyValue(value, capabilities) &&
                 // Off is a safe no-op for a switch this panel lacks, and every panel's own backup carries it:
-                // only On needs Meta Portal's USB ADB permission, or a Bluetooth radio.
+                // only On needs Meta Portal's USB ADB permission, a Bluetooth radio, or a verified Sonoff layout.
                 !(value == "false" && key in OFF_NEEDS_NOTHING) &&
                 // Firmware without the recorder has nothing to switch, so either choice is a safe no-op there.
                 key != SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY

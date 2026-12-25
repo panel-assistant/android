@@ -168,7 +168,7 @@ internal class StoredSettingsPanel(rows: List<String> = emptyList()) : AutoClose
             hasProximity = true, hasLearnedProximity = true, hasRangedProximity = true, hasLight = true,
             hasCamera = true, microphone = MicrophonePresence.PROVEN, wakeClips = true, appCanSu = true,
             hasRecents = true, hasNativeNavbar = true, hasAndroidStatusBar = true, androidShowsNavbar = true,
-            hardwareDeclarationsKnown = true, zigbeePresent = true, cpuGovernors = true, networkAdb = true,
+            hardwareDeclarationsKnown = true, zigbeePresent = true, zigbeeSupervision = true, cpuGovernors = true, networkAdb = true,
             canPersistUsbAdb = true, hasBluetoothLe = true, hasSpeaker = true, canControlBootChime = true,
         )
 

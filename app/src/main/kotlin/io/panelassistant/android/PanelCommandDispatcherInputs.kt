@@ -54,6 +54,7 @@ internal class CommandControlInputs(
     val kioskApply: (Boolean) -> Boolean,
     val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
     val onZigbeeExplicitRetry: () -> Unit = {},
+    val onZigbeeSupervisionChanged: () -> Unit = {},
     val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
         io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
     },

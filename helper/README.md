@@ -17,7 +17,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.24.0 proto=1.24` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.25.0 proto=1.25` / `ERR` when arguments are supplied |
 | `BUILDID` | read the compiled helper binary build SHA-256 identity without touching hardware | `BUILDID <64-hex>` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (strict canonical decimal 0..255 each, no extra arguments) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
@@ -77,6 +77,8 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `ZIGBEESTATE` | argument-free, fixed Sonoff gateway footprint and complete process observation (protocol 1.6) | ordered `ZIGBEESTATE 1` frame ending `END`, or `ERR` |
 | `ZIGBEEHEALTH` | the same observation plus process start/jiffy samples, total CPU, bounded watchdog and network evidence (protocol 1.7) | ordered `ZIGBEEHEALTH 1` frame ending `END`, or `ERR` |
 | `ZIGBEECRASHES` | no arguments (protocol 1.23). Count text tombstones for `/vendor/bin/siliconlabs_host/zgateway` killed by SIGABRT in the last 600 seconds. Read system-wide Android DropBox usage and capacity. | `ZIGBEECRASHES <aborts> <entries> <max>` (decimal counts, `-1` for unavailable tombstones and `-1 -1` for unavailable DropBox counts) or `ERR` for arguments |
+| `ZIGBEEPROBE` | root-only observation diagnostic with no arguments (protocol 1.25) | `ZIGBEEPROBE 1 OK`, a fixed failure stage, or `ERR` |
+| `ZIGBEESUPERVISE STATUS/RENEW/RELEASE/OFF` | read capability, renew the opted-in app lease, restore the stock guard, or disarm for router shutdown (protocol 1.25) | `ZIGBEESUPERVISE <UNSUPPORTED/READY/ACTIVE/IDLE/ERROR>` or `ERR` |
 | `ZIGBEEROLE` | argument-free, one fixed local broker topic under a 3500 ms child deadline (protocol 1.8) | `ZIGBEEROLE <hex JSON bytes>` / `ERR` |
 | `RELAYREAD <RELAY or ST_RELAY or STRELAY> <COUNT or 1..16>` | fixed relay class inventory/value (protocol 1.11) | `RELAYREAD <class> COUNT=<0..16 or ?>` / `RELAYREAD <class> RELAY=<n> VALUE=<0 or 1 or ?>` / `ERR` |
 | `GPIOREAD <0..65535>` | fixed GPIO value and output preparation observation (protocol 1.12) | `GPIOREAD <pin> VALUE=<0 or 1 or ?> PREPARED=<0 or 1 or ?>` / `ERR` |
@@ -198,6 +200,15 @@ Only this child receives `LD_LIBRARY_PATH=/vendor/bin/siliconlabs_host`; the dae
 unchanged. A failed, empty, NUL-containing, oversized or timed-out result returns `ERR`, without a
 shell or fallback. Success returns complete broker JSON as lowercase hex (at most 4096 raw bytes,
 8204 wire bytes); the app validates JSON and the printable role. Every frame ends with a newline.
+
+`ZIGBEESUPERVISE STATUS` reads eligibility and current ownership. Only the authenticated app can
+send the other operations. `RENEW` starts supervision only on a qualified stock layout and the
+same process must then renew before the 20-second lease expires. `READY` can indicate that takeover
+is in progress. `RELEASE` restores stock supervision. `OFF` ends custody for deliberate router
+shutdown. Repeat either until `IDLE` confirms custody has settled. A separate recovery process
+handles lifecycle loss, and the lifecycle parent restores the stock guard if that process dies.
+Unknown and provisional layouts report `UNSUPPORTED`. The native process fixture is excluded from
+Android builds.
 
 `VERSION` is the stable compatibility bootstrap. `version` is the helper release version and `proto` is the wire protocol version; clients accept the same protocol major and treat later minor versions as additive. Helpers from before this command return the ordinary unknown-command `ERR`, so the app verifies them with `PING` and reports them as reachable but compatibility-unverified. Run `hapaneld-helper --version` to print the same identity without initializing hardware or binding the socket.
 

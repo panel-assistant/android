@@ -319,6 +319,56 @@ class ConfigPostProductionRouteTest {
         }
     }
 
+    @Test fun `Zigbee supervision is gated by capability in Configure schema and persists through config`() =
+        withFullReadServer { config, fixture ->
+            val key = SettingsRegistry.ZIGBEE_SUPERVISION_KEY
+            val liveCalls = mutableListOf<Pair<String, String>>()
+            fixtureSetField(fixture.server, "applySetting", { k: String, v: String ->
+                liveCalls += k to v
+                val spec = requireNotNull(SettingsRegistry.spec(k))
+                if (io.panelassistant.android.commitHttpLiveSetting(config, spec, v) {}) {
+                    LiveSettingRequestOutcome.APPLIED
+                } else {
+                    LiveSettingRequestOutcome.REJECTED
+                }
+            })
+            val observations = PaneldServer::class.java.getDeclaredField("managementObservations").run {
+                isAccessible = true
+                get(fixture.server) as ManagementObservations
+            }
+            val previous = requireNotNull(observations.snapCache.peek())
+            fun setCap(supported: Boolean) {
+                observations.snapCache.set(ManagementSnapshot(
+                    previous.facts, previous.live, previous.caps.copy(zigbeeSupervision = supported),
+                    previous.capabilityRows, previous.privilege,
+                    previous.densityCur, previous.densityBase, previous.fontScale, previous.wifiChronic,
+                ))
+            }
+            testApplication {
+                application { fixture.mount(this) }
+                assertFalse(config.zigbeeSupervisionEnabled)
+                setCap(false)
+                val hiddenEntries = JSONArray(client.get("/api/v1/config/schema").bodyAsText())
+                val hiddenSpec = (0 until hiddenEntries.length()).map(hiddenEntries::getJSONObject).first { it.getString("key") == key }
+                assertFalse(hiddenSpec.getBoolean("available"))
+
+                setCap(true)
+                val offeredEntries = JSONArray(client.get("/api/v1/config/schema").bodyAsText())
+                val offeredSpec = (0 until offeredEntries.length()).map(offeredEntries::getJSONObject).first { it.getString("key") == key }
+                assertTrue(offeredSpec.getBoolean("available"))
+                assertFalse(offeredSpec.getBoolean("ha"))
+
+                val saved = client.submitForm("/api/v1/config", Parameters.build { append(key, "true") }) {
+                    accept(ContentType.Application.Json)
+                }
+                assertEquals(HttpStatusCode.OK, saved.status)
+                assertEquals(listOf(key to "true"), liveCalls)
+                assertTrue(config.zigbeeSupervisionEnabled)
+                val readBack = JSONObject(client.get("/api/v1/config").bodyAsText())
+                assertTrue(readBack.getJSONObject("settings").getBoolean(key))
+            }
+        }
+
     @Test fun `English REST API help distinguishes removal after account sign-in and managed setup`() =
         withFullReadServer { _, fixture ->
             testApplication {

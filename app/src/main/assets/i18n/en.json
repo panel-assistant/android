@@ -30250,6 +30250,59 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.zigbee_supervision.help": {
+      "text": "Off by default. Pauses the vendor firmware's shell keep-alive loop while the Zigbee router is on, and supervises the local Zigbee broker and gateway from Panel Assistant's helper instead.\n\nNo vendor files are changed. Turning this off or removing Panel Assistant resumes the firmware's own keep-alive loop; turning the Zigbee router off stops both supervision and the gateway.",
+      "sourceHash": "047970a5100869946b52071bb05afe4daba1b42ca469c9d22f13cb6e1c0938d0",
+      "surface": "settings",
+      "context": "Configure > System > Supervise Zigbee gateway: supporting help for the zigbee_supervision setting on verified Sonoff panels. Keep the two paragraphs.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.zigbee_supervision.label",
+        "settings.zigbee_supervision.summary"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Zigbee",
+        "Panel Assistant"
+      ],
+      "softMaxChars": 420,
+      "hardMaxChars": 560
+    },
+    "settings.zigbee_supervision.label": {
+      "text": "Supervise Zigbee gateway",
+      "sourceHash": "77c3731ed30ced9833ffb8bfd596b2bf5c990b6a947f847e7b5f5d66dd86f13e",
+      "surface": "settings",
+      "context": "Configure > System: label for the zigbee_supervision setting, an advanced opt-in switch on verified Sonoff panels.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.zigbee_supervision.summary",
+        "settings.zigbee_supervision.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Zigbee"
+      ],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.zigbee_supervision.summary": {
+      "text": "Replace the firmware's Zigbee keep-alive loop with Panel Assistant's helper.",
+      "sourceHash": "16383fa899171b4ad78cd0539c6ff8ae8beb5c98bafb354db3b69d39aaa5c813",
+      "surface": "settings",
+      "context": "Configure > System: one-line summary shown under the zigbee_supervision setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.zigbee_supervision.label",
+        "settings.zigbee_supervision.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Zigbee",
+        "Panel Assistant"
+      ],
+      "softMaxChars": 76,
+      "hardMaxChars": 90
+    },
     "setup.action.save_continue": {
       "text": "Save and continue",
       "sourceHash": "6880daf172a2e6c51f2de1720698f696b73bac86b4b73f3c281f63d1113dc869",

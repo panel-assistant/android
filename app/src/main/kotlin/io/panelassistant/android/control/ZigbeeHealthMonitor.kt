@@ -362,6 +362,7 @@ class AndroidZigbeeGatewayHealthSource(
     private val controller: ZigbeeController,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
+    private val containmentCurrent: () -> Boolean = { true },
     private val productVersion: () -> String? = { SystemProps.get("ro.product.version").ifBlank { null } },
 ) : ZigbeeGatewayHealthSource {
     private var previousTotalJiffies: Long? = null
@@ -390,21 +391,8 @@ class AndroidZigbeeGatewayHealthSource(
 
     override fun lastJoin(): ZigbeeJoinAttempt? = controller.lastJoin
 
-    override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
-        if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
-            controller.endJoinLook()
-            return when (daemon.zigbeeContain()) {
-                "OK" -> ZigbeeContainmentResult.COMPLETE
-                "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
-                else -> ZigbeeContainmentResult.FAILED
-            }
-        }
-        if (layout == ZigbeeGatewayLayout.MANAGED) {
-            val stopped = controller.disable() && controller.state()?.let { !it.running && !it.guardRunning } == true
-            return if (stopped) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
-        }
-        return ZigbeeContainmentResult.FAILED
-    }
+    override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult =
+        controller.contain(layout, containmentCurrent)
 
     private fun absent(probeSucceeded: Boolean = true) = ZigbeeGatewayObservation(
         false, ZigbeeGatewayLayout.UNKNOWN, null, productVersion(), null, null, null, null,

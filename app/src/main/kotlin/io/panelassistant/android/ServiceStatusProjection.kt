@@ -308,6 +308,10 @@ internal class ServiceStatusProjection(
                         observation = it.zigbee,
                     )
                 } ?: (profile().hasZigbeeRadio && zigbeePresence.get() == true),
+                zigbeeSupervision = profile().zigbeeGatewayDir != null && (
+                    controllers?.let { controls().zigbee.supervisionAvailable(it.zigbee) }
+                        ?: controls().zigbee.supervisionAvailable()
+                    ),
                 relays = controllers?.relayCount ?: controls().relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls().relay.ledCount(),
                 hasAppExitInfo = Build.VERSION.SDK_INT >= 30,

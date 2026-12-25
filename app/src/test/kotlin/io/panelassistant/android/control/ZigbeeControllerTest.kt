@@ -115,7 +115,7 @@ class ZigbeeControllerTest {
     }
 
     @Test fun runningGatewayReassertsKnownCoordinatorRoleWithoutSpawningAnotherGuard() {
-        val daemon = GatewayDaemon(state(nativeFiles, running = true), "Coordinator")
+        val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true), "Coordinator")
         val root = FakeRootShell()
         val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
         assertTrue(controller.reconcile(true))
@@ -167,7 +167,7 @@ class ZigbeeControllerTest {
 
     @Test fun otherLayoutsKeepTheRoleOnlyJoin() {
         for (files in listOf(managedZigbeeFiles, nativeFiles)) {
-            val daemon = GatewayDaemon(state(files, running = true), "Coordinator")
+            val daemon = GatewayDaemon(state(files, running = true, guard = true), "Coordinator")
             val root = FakeRootShell()
             assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
             assertEquals(listOf(repeater), root.ran)
@@ -229,7 +229,7 @@ class ZigbeeControllerTest {
     }
 
     @Test fun explicitOnRetainsBestEffortRepeaterNudgeWhenStartupBrokerIsUnavailable() {
-        val daemon = GatewayDaemon(state(nativeFiles, running = true))
+        val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true))
         val root = FakeRootShell()
         assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true))
         assertTrue(root.ran.single().contains("network-role/switch"))

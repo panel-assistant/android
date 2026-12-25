@@ -26,6 +26,17 @@ class RestoreSettingsAvailabilityTest {
         }
     }
 
+    @Test fun zigbeeSupervisionOffRestoresCleanlyOnUnsupportedPanelsWhileOnIsSkipped() {
+        val offValues = mapOf(SettingsRegistry.ZIGBEE_SUPERVISION_KEY to "false")
+        assertEquals(emptyList<String>(), unavailableRestoreSettings(offValues, Capabilities()))
+        val onValues = mapOf(SettingsRegistry.ZIGBEE_SUPERVISION_KEY to "true")
+        assertEquals(listOf(SettingsRegistry.ZIGBEE_SUPERVISION_KEY), unavailableRestoreSettings(onValues, Capabilities()))
+        assertEquals(
+            emptyList<String>(),
+            unavailableRestoreSettings(onValues, Capabilities(zigbeeSupervision = true)),
+        )
+    }
+
     @Test fun rootlessRestorePersistsSupportedValuesWithoutAdbIntent() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")

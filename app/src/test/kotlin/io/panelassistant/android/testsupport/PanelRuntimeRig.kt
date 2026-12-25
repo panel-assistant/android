@@ -276,6 +276,7 @@ internal abstract class PanelRuntimeRig {
         systemAccessibility: io.panelassistant.android.platform.AccessibilityActions =
             io.panelassistant.android.input.PanelAccessibilityService,
         onZigbeeExplicitRetry: () -> Unit = {},
+        onZigbeeSupervisionChanged: () -> Unit = {},
         onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
         /** Retires a queued HTTP value an external command superseded; a test records the keys. */
         onExternalSettingApplied: (String) -> Boolean = { true },
@@ -302,6 +303,7 @@ internal abstract class PanelRuntimeRig {
         navbarAcknowledges: Boolean = false,
         /** Runs before each acknowledged navbar mode change completes; a test can hold the command worker in it. */
         beforeNavbarAcknowledged: () -> Unit = {},
+        zigbee: ZigbeeController = ZigbeeController(fakeProfile(), FakeRootShell()),
         battery: io.panelassistant.android.sensors.AndroidBatteryTelemetry? = null,
         configure: (Config) -> Unit = {},
     ): Rig {
@@ -405,7 +407,6 @@ internal abstract class PanelRuntimeRig {
         val lightSourceRestarts = AtomicInteger()
 
         val ledEffect = LedEffectController(led)
-        val zigbee = ZigbeeController(fakeProfile(), FakeRootShell())
         val metrics = io.panelassistant.android.control.FakeMetricSource(
             governor = cpuGovernor,
             availableGovernors = cpuGovernor?.let { "performance powersave schedutil" },
@@ -526,6 +527,7 @@ internal abstract class PanelRuntimeRig {
                 kioskApply = kioskApply,
                 kioskRecover = kioskRecover,
                 onZigbeeExplicitRetry = onZigbeeExplicitRetry,
+                onZigbeeSupervisionChanged = onZigbeeSupervisionChanged,
                 applyUsbAdbPersist = applyUsbAdbPersist,
             ),
             hasProximity = hasProximity,

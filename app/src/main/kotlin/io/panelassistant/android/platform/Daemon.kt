@@ -20,6 +20,8 @@ interface Daemon {
     fun zigbeeHealth(): HelperZigbeeHealth? = null
     fun zigbeeCrashes(): HelperZigbeeCrashes? = null
     fun zigbeeRole(): String? = null
+    fun zigbeeSupervision(command: HelperZigbeeSupervisionCommand): HelperZigbeeSupervisionState? =
+        HelperZigbeeSupervisionState.UNSUPPORTED
 
     /** Native zero-flash ASHv2/EZSP router verbs (helper protocol 1.20+). */
     fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = null
