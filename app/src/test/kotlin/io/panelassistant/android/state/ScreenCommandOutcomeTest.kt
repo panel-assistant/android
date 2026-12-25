@@ -124,8 +124,13 @@ internal class ScreenCommandOutcomeTest : PanelRuntimeRig() {
             override fun setBrightnessRaw(level: Int) { this.level = level }
         }
         val wakeTap = FakeWakeTap()
-        val rig = rig(screenOff = route, screenBacklight = backlight, screenWakeTap = wakeTap,
-            screenRoot = FakeRootShell(runResult = false))
+        val rig = rig(
+            screenOff = route,
+            screenBacklight = backlight,
+            screenWakeTap = wakeTap,
+            screenRoot = FakeRootShell(runResult = false),
+            screenDaemon = if (route == ScreenOff.DAEMON_BLPOWER) FakeDaemon(mapOf("BLPOWER" to "0")) else FakeDaemon(),
+        )
         var tapWakes = 0
         rig.screen.onWakeByTap = { tapWakes++ }
         try {

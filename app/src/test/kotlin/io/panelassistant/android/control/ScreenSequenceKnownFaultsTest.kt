@@ -4,7 +4,6 @@ import io.panelassistant.android.control.Happening.AndroidSleeps
 import io.panelassistant.android.control.Happening.BacklightReadable
 import io.panelassistant.android.control.Happening.BacklightWritten
 import io.panelassistant.android.control.Happening.DeviceAdmin
-import io.panelassistant.android.control.Happening.HelperIs
 import io.panelassistant.android.control.Happening.Pin
 import io.panelassistant.android.control.Happening.PowerKey
 import io.panelassistant.android.control.Happening.SettingsWritable
@@ -27,11 +26,6 @@ import org.junit.Test
  * with the fault, so that [ScreenSequenceTest] holds the app to the rule from then on.
  */
 class ScreenSequenceKnownFaultsTest {
-    @Test fun aTouchWithoutTheHelperCountsAsAWake() = stillBreaks(
-        KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH, "dark-keeps-touch", PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = false),
-        Off, Happens(HelperIs(Helper.GONE)), Happens(Touch),
-    )
-
     @Test fun theLevelIsNotReportedAfterARefusedOff() = stillBreaks(
         KnownFault.REFUSED_OFF_STILL_COUNTS_AS_OFF, "level-reported", PanelTraits(ScreenOff.KEYEVENT),
         Happens(Pin(true)), AutoOff, Wait(60), Wait(60), Wait(60),
