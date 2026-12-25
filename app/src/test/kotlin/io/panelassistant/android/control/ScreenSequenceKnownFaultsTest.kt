@@ -3,7 +3,6 @@ package io.panelassistant.android.control
 import io.panelassistant.android.control.Happening.AndroidSleeps
 import io.panelassistant.android.control.Happening.BacklightReadable
 import io.panelassistant.android.control.Happening.BacklightWritten
-import io.panelassistant.android.control.Happening.DeviceAdmin
 import io.panelassistant.android.control.Happening.Pin
 import io.panelassistant.android.control.Happening.PowerKey
 import io.panelassistant.android.control.Happening.SettingsWritable
@@ -39,11 +38,6 @@ class ScreenSequenceKnownFaultsTest {
     @Test fun theShortScreenTimeoutStays() = stillBreaks(
         KnownFault.FAILED_RESTORE_IS_NOT_RETRIED, "screen-timeout-kept", PanelTraits(ScreenOff.SCREEN_TIMEOUT),
         Off, Happens(SettingsWritable(false)), Happens(Touch), Happens(SettingsWritable(true)), Happens(PowerKey), Happens(Touch),
-    )
-
-    @Test fun aSecondOffKeepsTheLowestLevelForTheNextWake() = stillBreaks(
-        KnownFault.LOWEST_LEVEL_OUTLIVES_NEXT_OFF, "level-stays", PanelTraits(ScreenOff.DEVICE_ADMIN),
-        Happens(DeviceAdmin(false)), Off, Happens(DeviceAdmin(true)), Off, Happens(Touch),
     )
 
     @Test fun aPanelThatWentDarkByItselfComesBackAtAnOldLevel() = stillBreaks(

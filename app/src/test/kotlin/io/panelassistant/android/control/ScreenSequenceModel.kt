@@ -24,8 +24,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         REFUSED_OFF_STILL_COUNTS_AS_OFF,
         /** Android's settings that could not be given back at the wake are not given back later either. */
         FAILED_RESTORE_IS_NOT_RETRIED,
-        /** A refused off's lowest level is what the panel comes back to after the next off. */
-        LOWEST_LEVEL_OUTLIVES_NEXT_OFF,
         /** The app remembers the level of an earlier wake, so a panel that went dark or to sleep by itself, or whose wake failed once,
          *  comes back at that level and not at its latest one. */
         WAKE_USES_AN_OLDER_LEVEL,
@@ -141,8 +139,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
                 KnownFault.FAILED_RESTORE_IS_NOT_RETRIED
-            !offLightsUntilPass() && !vendorRoute() && refusedOff && !before.lit && after.lit && after.level <= lowest() ->
-                KnownFault.LOWEST_LEVEL_OUTLIVES_NEXT_OFF
             !before.lit && after.lit && levelKnown && !fair(after.level) && !names(m, after.level) &&
                 (passive(m.step) && !mayBeOff || m.turnsOn && !before.androidAwake && offLightsUntilPass()) ->
                 KnownFault.WAKE_USES_AN_OLDER_LEVEL
