@@ -28,6 +28,15 @@ internal fun ambientOldestMinute(nowMinute: Long): Long = nowMinute - AMBIENT_RE
 
 internal fun proximityCutoffBucket(now: Long): Long = (now / PROXIMITY_BUCKET_MS) - PROXIMITY_RETENTION_BUCKETS
 
+/**
+ * A tombstoned entity past its retention, or one from a Home Assistant instance key the panel has moved away from:
+ * nothing scans that key again, so its rows are never tombstoned. The key counts as left once none of its entities
+ * was seen within the retention while another key's were, so a long outage of the only instance removes nothing.
+ */
+private const val EXPIRED_ENTITY = "((e.tombstone_at>0 AND e.tombstone_at<?1) OR (" +
+    "e.instance IN (SELECT instance FROM entity GROUP BY instance HAVING max(last_seen_at)<?1) " +
+    "AND EXISTS(SELECT 1 FROM entity WHERE last_seen_at>=?1)))"
+
 /** One bounded delete of expired history rows: every row strictly older than [cutoff] in [table]. */
 internal data class HistoryRetentionStatement(val table: String, val sql: String, val cutoff: Long)
 
@@ -46,8 +55,8 @@ internal val HISTORY_RETENTION_TABLES = setOf(
 
 /**
  * Every age limit as a bounded statement, each deleting at most [chunkRows] rows per execution so the
- * write lock is released between chunks (Issue #91). An entity is removed only once it is tombstoned
- * and past its retention, and its dashboard membership only when that membership is neither pinned nor
+ * write lock is released between chunks (Issue #91). An entity is removed only once [EXPIRED_ENTITY]
+ * holds, and its dashboard membership only when that membership is neither pinned nor
  * excluded — the same rule a dashboard sync applies per instance.
  */
 internal fun historyRetentionStatements(now: Long, chunkRows: Int): List<HistoryRetentionStatement> {
@@ -69,7 +78,7 @@ internal fun historyRetentionStatements(now: Long, chunkRows: Int): List<History
         // Membership first: deleting the entity row first would strand its memberships.
         HistoryRetentionStatement(
             "dashboard_entity",
-            "${EntityCatalogStore.DELETE_MEMBERSHIP_FOR_PURGED_ENTITIES} AND e.tombstone_at>0 AND e.tombstone_at<?)",
+            "${EntityCatalogStore.DELETE_MEMBERSHIP_FOR_PURGED_ENTITIES} AND $EXPIRED_ENTITY)",
             tombstones,
         ),
         // An entity that came and went between two catalogue scans never had an entity row to purge with.
@@ -85,7 +94,7 @@ internal fun historyRetentionStatements(now: Long, chunkRows: Int): List<History
         HistoryRetentionStatement(
             "entity",
             "DELETE FROM entity WHERE rowid IN (" +
-                "SELECT rowid FROM entity WHERE tombstone_at>0 AND tombstone_at<? LIMIT $chunkRows)",
+                "SELECT rowid FROM entity e WHERE $EXPIRED_ENTITY LIMIT $chunkRows)",
             tombstones,
         ),
         expired(

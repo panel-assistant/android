@@ -116,6 +116,44 @@ class HistoryRetentionTest {
         )
     }
 
+    private fun catalogued(instance: String, id: String, lastSeen: Long, pinned: Int = 0, excluded: Int = 0) {
+        exec("INSERT INTO entity(instance,entity_id,first_seen_at,last_seen_at) VALUES(?,?,0,?)", instance, id, lastSeen)
+        exec(
+            "INSERT INTO dashboard_entity(instance,path,entity_id,referenced_by_config,pinned,excluded) VALUES(?,'lovelace',?,1,?,?)",
+            instance, id, pinned, excluded,
+        )
+    }
+
+    @Test fun theCatalogueOfAnAddressThePanelLeftGoesAMonthLaterButItsPinsAndDashboardStay() {
+        val left = now - TOMBSTONE_RETENTION_MS - day
+        (1..5).forEach { catalogued("old", "sensor.old_$it", left) }
+        catalogued("old", "sensor.old_pinned", left, pinned = 1)
+        catalogued("old", "sensor.old_excluded", left, excluded = 1)
+        exec("INSERT INTO dashboard(instance,path) VALUES('old','lovelace')")
+        catalogued("left-last-week", "sensor.recent", now - 7 * day)
+        catalogued("current", "sensor.current", now - day)
+        // Seen once long ago and missing for one scan since: still the current catalogue's to judge.
+        catalogued("current", "sensor.current_absent", left)
+
+        enforce()
+
+        assertEquals(setOf("sensor.recent", "sensor.current", "sensor.current_absent"), ids("entity", "entity_id"))
+        assertEquals(
+            setOf("sensor.old_pinned", "sensor.old_excluded", "sensor.recent", "sensor.current", "sensor.current_absent"),
+            ids("dashboard_entity", "entity_id"),
+        )
+        assertEquals("the legacy account check reads this row", setOf("old"), ids("dashboard", "instance"))
+    }
+
+    @Test fun theOnlyCatalogueStaysHoweverLongHomeAssistantHasBeenAway() {
+        catalogued("current", "sensor.current", now - 10 * TOMBSTONE_RETENTION_MS)
+
+        enforce()
+
+        assertEquals(setOf("sensor.current"), ids("entity", "entity_id"))
+        assertEquals(setOf("sensor.current"), ids("dashboard_entity", "entity_id"))
+    }
+
     @Test fun aRowForAnEntityNeverCataloguedGoesOnceItIsUnusedAndSilentForAMonth() {
         fun row(id: String, lastUpdate: Long, fromConfig: Int = 0, pinned: Int = 0, excluded: Int = 0) = exec(
             "INSERT INTO dashboard_entity(instance,path,entity_id,last_update_at,referenced_by_config,pinned,excluded) " +
