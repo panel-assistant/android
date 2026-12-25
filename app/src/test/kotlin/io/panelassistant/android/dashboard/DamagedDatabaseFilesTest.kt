@@ -126,6 +126,27 @@ class DamagedDatabaseFilesTest {
         }
     }
 
+    @Test fun `a copy that cannot be read is made again, and no new database is created without it`() {
+        lay(keptAs(1, ".saved"))
+        assertTrue(start(directory, copyReadable = { false }).primary is PrimaryDatabaseObservation.Unreadable)
+        assertEquals(keptAs(1), contents(directory))
+        assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
+        assertEquals(keptAs(1, ".saved") + VAULTED, contents(directory))
+    }
+
+    /** The emptied set has nothing left to copy, so waiting for a bad place in the flash would never end. */
+    @Test fun `a copy that stays unreadable refuses one start after its set was emptied, not every start`() {
+        lay(mapOf("$NAME.damaged-1.saved" to "unusable"))
+        assertTrue(start(directory, copyReadable = { false }).primary is PrimaryDatabaseObservation.Unreadable)
+        repeat(2) { assertEquals(PrimaryDatabaseObservation.Missing, start(directory, copyReadable = { false }).primary) }
+    }
+
+    @Test fun `on a full disk a set keeps its bytes while the copy cannot be read`() {
+        lay(DAMAGED)
+        start(directory, freeSpace = { 0 }, copyReadable = { false })
+        assertEquals(keptAs(1, ".saved") + VAULTED, contents(directory))
+    }
+
     @Test fun `on a full disk the cache makes room for the copy, and only then`() {
         var cached = true
         val refusesWhenFull = object : DurableFiles by DeviceFiles {
@@ -217,6 +238,7 @@ class DamagedDatabaseFilesTest {
         checkpoint: (File) -> Boolean = { true },
         freeSpace: (File) -> Long = { Long.MAX_VALUE },
         clearCache: () -> Unit = {},
+        copyReadable: () -> Boolean = { true },
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
@@ -225,7 +247,7 @@ class DamagedDatabaseFilesTest {
             if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
             "unusable" !in content
         }
-        return DamagedDatabaseFiles(target, saveSettings, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {
+        return DamagedDatabaseFiles(target, saveSettings, copyReadable, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {
             observeDatabaseCompatibility(target) { file ->
                 val content = file.readText()
                 DatabaseFileInspection(14, content == "healthy", reportedCorrupt = content.startsWith("corrupt"))

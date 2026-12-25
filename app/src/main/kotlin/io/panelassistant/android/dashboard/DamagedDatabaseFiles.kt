@@ -28,6 +28,8 @@ internal class DamagedDatabaseFiles(
     private val target: File,
     /** False when the file does not give its settings. Throws when the storage refuses the copy. */
     private val saveSettings: (File) -> Boolean,
+    /** Whether the copy that [saveSettings] made last can be read back. */
+    private val copyReadable: () -> Boolean,
     /** Puts the whole of the new database on storage. */
     private val checkpoint: (File) -> Boolean,
     /** Deletes what the app can make again, for a disk too full to copy the settings. */
@@ -67,6 +69,9 @@ internal class DamagedDatabaseFiles(
     /** Whether a damaged database is what a start without a database is missing. */
     fun present(): Boolean = newestSet() != null
 
+    /** Whether a new database must be filled from the copy that [saveSettings] made. */
+    fun settingsCopied(): Boolean = newestSet()?.rest == SAVED
+
     private fun setAside() {
         val last = kept().maxOfOrNull { it.number } ?: 0
         val moving = File(directory, "${target.name}.damaged-${last + 1}$MOVING")
@@ -90,8 +95,19 @@ internal class DamagedDatabaseFiles(
         Log.w(TAG, "kept a damaged database as ${set.name}")
     }
 
+    /**
+     * A copy that cannot be read is no copy. The set gets its old name back and this start is refused, so that the next
+     * one reads the set again. An emptied set gives nothing then, and that start does with what the copies still hold:
+     * a bad place in the flash must not keep the panel off for good.
+     */
     private fun copySettings() {
-        val set = newestSet()?.takeIf { it.rest.isEmpty() } ?: return
+        val set = newestSet() ?: return
+        if (set.rest == SAVED) {
+            if (copyReadable()) return
+            rename(set.file, File(set.file.path.removeSuffix(SAVED)))
+            files.syncDirectory(directory)
+            throw IOException("the settings copied out of ${set.file.name} cannot be read")
+        }
         if (!saveSettings(set.file)) return
         rename(set.file, File(set.file.path + SAVED))
         files.syncDirectory(directory)
@@ -108,7 +124,7 @@ internal class DamagedDatabaseFiles(
      */
     private fun makeRoom() {
         val saved = newestSet()?.takeIf { it.rest == SAVED } ?: return
-        if (freeSpace(directory) >= NEW_DATABASE_BYTES) return
+        if (freeSpace(directory) >= NEW_DATABASE_BYTES || !copyReadable()) return
         files.writeAndSync(saved.file, ByteArray(0))
         delete(kept().filter { it.number == saved.number && it.rest.startsWith("-") })
         Log.w(TAG, "emptied ${saved.file.name} to make room for a new database")

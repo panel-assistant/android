@@ -316,12 +316,7 @@ internal object EntityCatalogStorePreOpen {
                 throw DatabaseRestoreHoldException(resumed.reason)
             }
             val unattended = resumed is DatabaseRestoreResult.Absent && !guardDbSessionPresent(context)
-            val damaged = DamagedDatabaseFiles(
-                target,
-                saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
-                checkpoint = ::checkpointDatabaseFile,
-                clearCache = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } },
-            ) { StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it) }
+            val damaged = damagedFiles(context)
             fun withVault(found: DatabaseCompatibilityObservation) = if (
                 found.primary == PrimaryDatabaseObservation.Missing && unattended && damaged.present() &&
                 ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null
@@ -355,6 +350,14 @@ internal object EntityCatalogStorePreOpen {
             throw failure
         }
     }
+
+    private fun damagedFiles(context: Context) = DamagedDatabaseFiles(
+        context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
+        saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
+        copyReadable = { ConfigVault.newest(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null },
+        checkpoint = ::checkpointDatabaseFile,
+        clearCache = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } },
+    ) { StorageHealthRuntime.recordDatabaseFailure("database-preopen-reconcile", it) }
 
     /** The rows of a database nobody has open. Only reads: Android's default handler would delete a corrupt file. */
     private fun readAppStateRows(database: File): List<ConfigVault.StateRow> =
@@ -491,8 +494,7 @@ internal object EntityCatalogStorePreOpen {
         val inOlder = newest?.rows.orEmpty().map { it.namespace to it.key }
         val missing = (lost ?: inOlder) + garbled.map { it.namespace to it.key } - usable.map { it.namespace to it.key }.toSet()
         val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
-        val lasting = (usable + older)
-            .filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
+        val lasting = lasting(usable + older)
         fun connected(settings: List<ConfigVault.StateRow>) =
             settings.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
         if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty()))) return false
@@ -502,6 +504,22 @@ internal object EntityCatalogStorePreOpen {
         ConfigVault.write(vaultDir, ConfigVault.Export(lasting, profiles), now, files = files)
             ?: throw IOException("could not copy the settings of a damaged database")
         return true
+    }
+
+    /** Without what must start clean: start counters, and commands that a newer choice of the owner has replaced. */
+    private fun lasting(rows: List<ConfigVault.StateRow>) =
+        rows.filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
+
+    /**
+     * What a new database is filled from: the newest copy that verifies, or null without one. With [copied], the newest
+     * copy holds what a damaged database gave, and an older one or none would lose that, so it throws instead.
+     */
+    internal fun settingsForNewDatabase(filesDir: File, copied: Boolean): ConfigVault.Export? {
+        val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
+        val export = if (copied) {
+            ConfigVault.newest(vaultDir) ?: throw IOException("the settings of a damaged database cannot be read back")
+        } else ConfigVault.newestValid(vaultDir) ?: return null
+        return export.copy(rows = lasting(export.rows))
     }
 
     /** Imported device profiles, which live outside the database, as the vault carries them. */
@@ -611,17 +629,18 @@ internal object EntityCatalogStorePreOpen {
      * is kept anyway because restoring *over* live configuration is the one genuinely dangerous
      * direction and must be impossible rather than merely unreachable. Only a generation whose digest
      * verifies is considered, and a failure leaves the fresh database untouched rather than
-     * half-populated — losing a recovery is recoverable, corrupting one is not. The one failure that is thrown
-     * is a profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]): the creation
-     * then fails and rolls back, so the next open restores again.
+     * half-populated — losing a recovery is recoverable, corrupting one is not. Two failures are thrown: a
+     * profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]), and any failure while
+     * the settings of a damaged database wait in the vault. The creation then fails and rolls back, so the next
+     * open restores again.
      *
      * On first install the vault is absent and this is a no-op. Clearing app data removes the vault
      * along with the database, so a deliberate reset stays a reset.
      */
     internal fun restoreConfigurationInto(db: SQLiteDatabase, context: Context) {
+        val copied = damagedFiles(context).settingsCopied()
         runCatching {
-            val vaultDir = File(context.filesDir, ConfigVault.VAULT_DIRECTORY)
-            val export = ConfigVault.newestValid(vaultDir) ?: return
+            val export = settingsForNewDatabase(context.filesDir, copied) ?: return
             if (countRows(db, "app_state") != 0) return
 
             val unrestored = restoreProfilesAroundRows(context.filesDir, export.profiles) {
@@ -653,7 +672,7 @@ internal object EntityCatalogStorePreOpen {
 
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure {
-            if (it is ProfileRecoveryUnrecorded) throw it
+            if (copied || it is ProfileRecoveryUnrecorded) throw it
             retainDatabaseFailure("database-vault-restore", it)
         }
     }

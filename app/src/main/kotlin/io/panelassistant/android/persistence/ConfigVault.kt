@@ -76,6 +76,9 @@ object ConfigVault {
             .filter { it.isFile && it.name.startsWith("config-") && it.name.endsWith(".vault") }
             .sortedByDescending { stamp(it) }
 
+    /** The newest generation, or null when it cannot be read or does not verify, whatever the older ones hold. */
+    fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.let { decode(it.readTextOrNull()) }
+
     /** The newest generation that verifies, or null when none does. */
     fun newestValid(vaultDir: File): Export? =
         generations(vaultDir).asSequence().mapNotNull { decode(it.readTextOrNull()) }.firstOrNull()

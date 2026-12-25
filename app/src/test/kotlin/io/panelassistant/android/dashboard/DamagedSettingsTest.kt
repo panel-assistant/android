@@ -13,6 +13,7 @@ import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +57,24 @@ class DamagedSettingsTest {
         assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(name, garbledUrl), 2_000, lost = lost))
         assertEquals(setOf(name, volume, older), vaulted()?.toSet())
         assertFalse("nothing but older values", EntityCatalogStorePreOpen.saveDamagedSettings(directory, emptyList(), 3_000, lost = lost + ("config" to "ha_url")))
+    }
+
+    /** An upgrade copies every row, also a command that the owner has replaced since. */
+    @Test fun `a new database takes nothing from any copy that must start clean`() {
+        val clean = listOf("startup-recovery", "live-setting-journal", "auto-brightness-runtime").map { row(it, "key", "old") }
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(clean + url, mapOf("a.yaml" to "id: a")), 1_000))
+        for (copied in listOf(false, true)) {
+            assertEquals(ConfigVault.Export(listOf(url), mapOf("a.yaml" to "id: a")), EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied))
+        }
+    }
+
+    @Test fun `an unreadable copy of a damaged database is never replaced by older settings`() {
+        assertEquals("a new panel", null, EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = false))
+        vault(older)
+        assertTrue(save(listOf(url)))
+        ConfigVault.generations(File(directory, ConfigVault.VAULT_DIRECTORY)).first().writeText("damaged")
+        assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = true) }
+        assertEquals(listOf(older), EntityCatalogStorePreOpen.settingsForNewDatabase(directory, copied = false)?.rows)
     }
 
     /** The index that names the lost settings can be damaged too. */

@@ -12,9 +12,11 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.CoreInstrumentation
 import io.panelassistant.android.control.AmbientHistoryKey
 import io.panelassistant.android.control.AmbientMinuteAggregate
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.storage.WalCheckpointResult
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -242,6 +244,34 @@ class DamagedDatabaseTest {
         assertKeptUnderANewNameAnd(Start("fresh", SETTINGS))
         assertEquals(Start(OPENED, SETTINGS), startApp())
         assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
+    /** The copy of an upgrade holds every row, also a command that was still waiting then. */
+    @Test fun aCommandFromBeforeTheLastUpgradeIsNotRunAgain() {
+        val pages = configuredPanel { store ->
+            assertTrue(SqliteStatePreferences(store, JOURNAL).edit().putString("command", "old").commit())
+            assertTrue(store.writeVerifiedConfigurationBackup())
+        }
+        damagePage(pages, pages.rootOf("app_state"))
+        assertEquals(Start("fresh", SETTINGS), startApp())
+        EntityCatalogStore(context).use { assertEquals(emptyMap<String, Any>(), SqliteStatePreferences(it, JOURNAL).all) }
+    }
+
+    /** The copy can turn unreadable after the check before opening, while the new database is being created. */
+    @Test fun noDatabaseIsCreatedWhileTheCopiedSettingsCannotBeRead() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        EntityCatalogStorePreOpen.clearedToOpen.clear()
+        EntityCatalogStorePreOpen.reconcileSchema(context)
+        val copy = ConfigVault.generations(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)).first()
+        copy.writeText("damaged")
+        SQLiteDatabase.create(null).use { db ->
+            EntityCatalogSchema.createTables(db)
+            assertThrows(IOException::class.java) { EntityCatalogStorePreOpen.restoreConfigurationInto(db, context) }
+        }
+        // The start after that takes the settings from the damaged file again.
+        assertEquals(Start("refused PRIMARY_UNREADABLE", null), startApp())
+        assertStartsAgainWith(SETTINGS)
     }
 
     @Test fun aDamagedFirstSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
@@ -677,6 +707,7 @@ class DamagedDatabaseTest {
         const val OPENED = "opened schema ${EntityCatalogSchema.CURRENT_VERSION}"
         const val URL = "ha_url"
         const val MIDDLE_SETTING = "setting_150"
+        const val JOURNAL = "live-setting-journal"
 
         /** SQLite's own index for the key of the settings table. */
         const val INDEX_OF_NAMES = "sqlite_autoindex_app_state_1"
