@@ -68,12 +68,13 @@ class DiagVendorSoftwareTest {
         val line = DiagReader.matchFactsLine(
             DeviceFacts(
                 model = "Echo Show 5", device = "cronos", productVersion = "com.private.launcher",
+                buildDisplay = "PF130I.O1.V10.32.RC-V01.8788",
                 lineageDevice = "cronos_lineage", systemDevice = "checkers", oemProductBrand = "Acme", oemProductName = "P10",
             ),
             PublicVendorMetadata(listOf("com.private.launcher")),
         )
         assertEquals(
-            "[match] model=Echo Show 5 | device=cronos | product_version=? | lineage_device=cronos_lineage | " +
+            "[match] model=Echo Show 5 | device=cronos | product_version=? | build_display=PF130I.O1.V10.32.RC-V01.8788 | lineage_device=cronos_lineage | " +
                 "system_device=checkers | oem_product_brand=Acme | oem_product_name=P10",
             line,
         )

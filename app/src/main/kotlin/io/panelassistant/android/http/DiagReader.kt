@@ -452,10 +452,13 @@ object DiagReader {
         metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
     ): String = "[profile] id=${metadata.vendorText(profile.id) ?: "?"} revision=${metadata.vendorText(profile.revision)?.take(12) ?: "?"}"
 
-    /** Every value a profile can match on, under its profile field name; a field this panel leaves empty is dropped. */
+    /**
+     * Every value a profile can match on, under its profile field name; a field this panel leaves empty is dropped.
+     * Only a value naming a known vendor package is hidden: build names such as `PF130I.O1.V10` are shaped like one.
+     */
     internal fun matchFactsLine(facts: DeviceFacts, metadata: PublicVendorMetadata): String =
         "[match] " + ProfileFact.entries.mapNotNull { fact ->
-            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${metadata.vendorText(it) ?: "?"}" }
+            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${metadata.text(it) ?: "?"}" }
         }.joinToString(" | ")
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
