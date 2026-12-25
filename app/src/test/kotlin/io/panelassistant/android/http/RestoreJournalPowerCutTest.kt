@@ -44,11 +44,14 @@ class RestoreJournalPowerCutTest {
 
     /** The process that wrote the note may have ended before its name was synced. */
     @Test fun aRestoreThatFindsANoteKeepsIt() {
-        PowerCut { root, files ->
+        val again = PowerCut { root, files ->
             files.writeAndSync(File(root, "staged"), "started".toByteArray())
             files.atomicRename(File(root, "staged"), File(root, "restore-in-progress"))
             RestoreJournal(files) { root }.begin()
-        }.afterEveryStep { if (it.returned != null) assertNotNull(reported(it)) }
+        }
+        again.afterEveryStep { if (it.returned != null) assertNotNull(reported(it)) }
+        // A restore that is told to go on is certain to be reported.
+        again.whenEveryStepIsRefused { if (it.returned?.getOrNull() != null) assertNotNull(reported(it)) }
     }
 
     @Test fun theNoteNamesTheOldStageOrTheNewOne() {

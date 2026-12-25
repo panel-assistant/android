@@ -28,12 +28,12 @@ internal class RestoreJournal(
         target.parentFile?.list { _, name -> name == FILE },
     ) { "restore journal directory unreadable" }.isNotEmpty()
 
-    /** Return whether a prior interruption must be kept, or null if no marker could be published. */
+    /** Return whether a prior interruption must be kept, or null if no marker is certain to survive a power cut. */
     fun begin(): Boolean? {
         if (runCatching { file().isFile }.getOrDefault(false)) {
-            // The process that wrote it may have ended before its name was synced.
-            saved { files.syncDirectory(directory()) }
-            return true
+            // The process that wrote it may have ended before its name was synced. If that is refused the note stays: the
+            // earlier restore was cut short all the same.
+            return if (saved { files.syncDirectory(directory()) }) true else null
         }
         if (!saved { files.replace(file(), STAGE_STARTED.toByteArray()) }) {
             // The restore will not run, so a note that is in place but was not synced must not report one.
