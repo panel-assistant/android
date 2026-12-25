@@ -101,6 +101,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (setenv("HAPANELD_GUARD_TEST_PARENT", argv[2], 1) != 0) return 2;
+    if (setenv("HAPANELD_TEST_WEBVIEW_DIR", argv[2], 1) != 0) return 2;
 
     sysexec_stub_reset();
     sysexec_stub_add_popen("screencap -p", "PNG\nfixture\n", 0);

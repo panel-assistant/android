@@ -361,6 +361,7 @@ data class WebViewPolicy(
     val abis: Set<String> = emptySet(),
     val providers: Set<String> = emptySet(),
     val maxMajor: Int? = null,
+    val launchOptions: io.panelassistant.android.device.profile.ProfileWebViewLaunchOptions? = null,
 ) {
     /** The four `config_webview_packages.xml` regimes across the supported panel fleet. */
     enum class ProviderRegime {

@@ -191,4 +191,61 @@ class HandBackHomeRoutesTest {
         assertFalse(result.has("home_target"))
     }
 
+    @Test fun `clearWebViewLaunchOptions runs only after confirmed home handover and surfaces cleanup failure`() {
+        fun invoke(
+            ctrl: HandBackHomeController,
+            vendorBrightness: String = "untouched",
+            clearResult: Boolean = true,
+        ): Triple<HttpStatusCode, String, Int> {
+            var cleanups = 0
+            var status = HttpStatusCode.InternalServerError
+            var body = ""
+            testApplication {
+                application {
+                    routing {
+                        handBackHomeRoutes(
+                            HandBackHomeRouteDependencies(
+                                profileKnownPackages = { emptySet() },
+                                handBack = ctrl::handBack,
+                                recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
+                                restoreVendorBrightness = { vendorBrightness },
+                                clearWebViewLaunchOptions = { cleanups++; clearResult },
+                            ),
+                        )
+                    }
+                }
+                val response = client.post("/api/v1/hand-back-home")
+                status = response.status
+                body = response.bodyAsText()
+            }
+            return Triple(status, body, cleanups)
+        }
+
+        // Unconfirmed handover (setHome returned true, readback still own) must not clear managed flags.
+        val unconfirmed = controller(
+            listOf(own, vendor), false, "$vendor/.Launcher", mutableListOf(),
+            restorationSucceeds = true, setHomeSucceeds = true, homeReadbackMatches = false,
+        )
+        val unconfirmedResult = invoke(unconfirmed)
+        assertEquals(HttpStatusCode.OK, unconfirmedResult.first)
+        assertEquals(0, unconfirmedResult.third)
+
+        // Failed vendor brightness restore aborts before confirmed cleanup.
+        val confirmed = controller(listOf(own, vendor), true, "$vendor/.Launcher", mutableListOf())
+        val brightnessFailed = invoke(confirmed, vendorBrightness = "unrestored")
+        assertEquals(HttpStatusCode.Conflict, brightnessFailed.first)
+        assertEquals(0, brightnessFailed.third)
+
+        // Failed WebView launch-options cleanup returns 409 Conflict before uninstall can proceed.
+        val cleanupFailed = invoke(confirmed, clearResult = false)
+        assertEquals(HttpStatusCode.Conflict, cleanupFailed.first)
+        assertEquals("""{"ok":false,"error":"webview-launch-options-unrestored"}""", cleanupFailed.second)
+        assertEquals(1, cleanupFailed.third)
+
+        // Confirmed home handover with healthy brightness restore and cleanup returns 200 OK.
+        val ok = invoke(confirmed, clearResult = true)
+        assertEquals(HttpStatusCode.OK, ok.first)
+        assertEquals(1, ok.third)
+    }
+
 }

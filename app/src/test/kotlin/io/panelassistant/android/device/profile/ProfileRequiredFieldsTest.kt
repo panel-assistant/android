@@ -59,7 +59,14 @@ class ProfileRequiredFieldsTest {
             ),
             provisioning = ProfileProvisioning(
                 software = ProfileProvisioningSoftware(
-                    webView = ProfileWebViewProvisioning(abis = listOf("arm64-v8a"), maxMajor = 138),
+                    webView = ProfileWebViewProvisioning(
+                        abis = listOf("arm64-v8a"),
+                        maxMajor = 138,
+                        launchOptions = ProfileWebViewLaunchOptions(
+                            gpuMemoryMb = 128,
+                            gpuProgramCacheKb = 16384,
+                        ),
+                    ),
                     companion = ProfileCompanionProvisioning("2026.1.1"),
                 ),
                 packages = listOf(ProfilePackageIntent("com.example.vendor", ProfilePackageDesiredState.DISABLED, ProfileProvisioningImportance.OPTIONAL)),

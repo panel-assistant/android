@@ -295,8 +295,16 @@ internal object ProfileValidator {
             if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "A button already uses the near or far code. Use different codes for the proximity keys, or remove that button.", "duplicate-evdev-mapping")
         }
         document.provisioning.software.webView?.let { webView ->
-            if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
-                reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers or max_major.")
+            if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null && webView.launchOptions == null) {
+                reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers, max_major or launch_options.")
+            }
+            webView.launchOptions?.let { launchOptions ->
+                if (launchOptions.isEmpty) {
+                    reject(
+                        "provisioning.software.webview.launch_options",
+                        "Declare at least one WebView launch option, or omit launch_options.",
+                    )
+                }
             }
             ProfileArtifacts.webViews[webView.artifact]?.let { spec ->
                 if (!spec.abis.containsAll(webView.abis)) {

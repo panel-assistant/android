@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import android.os.Build
 import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.util.WebViewLaunchOptions
 import io.panelassistant.android.util.WebViewUpdate
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -60,9 +61,12 @@ internal fun Route.webViewRoutes(
 internal fun webViewCommandLine(
     buildType: String? = Build.TYPE,
     path: Path = Paths.get("/data/local/tmp/webview-command-line"),
+    launchOptionsState: String = WebViewLaunchOptions.currentState.wire,
 ): JSONObject {
     val debugBuild = buildType == "userdebug" || buildType == "eng"
-    val status = JSONObject().put("debug_build", debugBuild)
+    val status = JSONObject()
+        .put("debug_build", debugBuild)
+        .put("launch_options_state", launchOptionsState)
     fun report(exists: Boolean?, active: Boolean?) = status
         .put("exists", exists ?: JSONObject.NULL)
         .put("active_on_startup", if (debugBuild) active ?: JSONObject.NULL else false)
