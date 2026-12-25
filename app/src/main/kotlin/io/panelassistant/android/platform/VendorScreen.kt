@@ -31,6 +31,13 @@ internal fun installedPackageVersionName(context: android.content.Context, packa
     runCatching { context.packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
 
 /**
+ * Outcome of a vendor screen-switch call: [ACCEPTED] on HTTP 200 without an RPC error body,
+ * [REFUSED] on an explicit refusal (HTTP non-200 such as 401 auth required, or a JSON error body
+ * with `code`), and [NO_ANSWER] when no reply arrived (timeout, connection error, or unreadable body).
+ */
+enum class VendorSetOutcome { ACCEPTED, REFUSED, NO_ANSWER }
+
+/**
  * A vendor process that switches the backlight while Android stays awake, for the
  * [io.panelassistant.android.device.ScreenOff.VENDOR_RPC] route. Seamed so
  * [io.panelassistant.android.control.ScreenController] runs on the JVM.
@@ -38,6 +45,10 @@ internal fun installedPackageVersionName(context: android.content.Context, packa
 interface VendorScreen {
     /** Ask the vendor to switch the backlight. False when it did not answer or refused. */
     fun set(on: Boolean): Boolean
+
+    /** Ask the vendor to switch the backlight, separating explicit refusal from a lost answer. */
+    fun setOutcome(on: Boolean): VendorSetOutcome =
+        if (set(on)) VendorSetOutcome.ACCEPTED else VendorSetOutcome.NO_ANSWER
 
     /** The backlight node's level; null when the node cannot be read. */
     fun level(): Int?
@@ -104,7 +115,9 @@ class LocalRpcVendorScreen(
     private val port: Int,
     private val custody: VendorBrightnessCustody,
 ) : VendorScreen {
-    override fun set(on: Boolean): Boolean = call("Ui.Screen.Set?on=$on")
+    override fun set(on: Boolean): Boolean = setOutcome(on) == VendorSetOutcome.ACCEPTED
+
+    override fun setOutcome(on: Boolean): VendorSetOutcome = requestOutcome("Ui.Screen.Set?on=$on").outcome
 
     // Serialize both instances (service and removal), including the RPC and durable fence.
     override fun holdBrightness(): Boolean = synchronized(CUSTODY_LOCK) {
@@ -243,21 +256,28 @@ class LocalRpcVendorScreen(
         return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
     }
 
+    private data class RpcReply(val outcome: VendorSetOutcome, val body: String?)
+
     private fun call(method: String): Boolean = request(method) != null
 
-    private fun request(method: String): String? = runCatching {
+    private fun request(method: String): String? = requestOutcome(method).body
+
+    private fun requestOutcome(method: String): RpcReply = runCatching {
         val connection = URL("http://127.0.0.1:$port/rpc/$method").openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         try {
-            if (connection.responseCode != 200) null else {
-                connection.inputStream.bufferedReader().use { it.readText() }
-                    .takeUnless { JSONObject(it).has("code") }
+            if (connection.responseCode != 200) {
+                RpcReply(VendorSetOutcome.REFUSED, null)
+            } else {
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                if (JSONObject(body).has("code")) RpcReply(VendorSetOutcome.REFUSED, null)
+                else RpcReply(VendorSetOutcome.ACCEPTED, body)
             }
         } finally {
             connection.disconnect()
         }
-    }.getOrNull()
+    }.getOrElse { RpcReply(VendorSetOutcome.NO_ANSWER, null) }
 
     override fun level(): Int? = runCatching {
         File(BACKLIGHT_CLASS).listFiles()?.sortedBy { it.name }?.firstNotNullOfOrNull { dir ->

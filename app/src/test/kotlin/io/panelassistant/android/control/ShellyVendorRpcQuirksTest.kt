@@ -44,6 +44,8 @@ class ShellyVendorRpcQuirksTest {
         @Volatile var configuredLevelPct: Int = ((initialSysfs * 100 + 127) / 255).coerceIn(1, 100)
         @Volatile var refuseScreenSetOn: Boolean = false
         @Volatile var refuseScreenSetOff: Boolean = false
+        @Volatile var requireAuth: Boolean = false
+        @Volatile var dropScreenSetReply: Boolean = false
         @Volatile var loseScreenSetOffReply: Boolean = false
         @Volatile var refuseSetConfig: Boolean = false
         @Volatile var refuseAutoDimSetConfig: Boolean = false
@@ -63,7 +65,12 @@ class ShellyVendorRpcQuirksTest {
                 val method = exchange.requestURI.path.substringAfter("/rpc/")
                 val rawQuery = exchange.requestURI.rawQuery.orEmpty()
                 rpcCalls += if (rawQuery.isEmpty()) method else "$method?$rawQuery"
-                val (code, body) = handleRpc(method, rawQuery)
+                if (method == "Ui.Screen.Set" && dropScreenSetReply) {
+                    if (rawQuery.contains("on=false")) overlayVisible = true
+                    exchange.close()
+                    return@createContext
+                }
+                val (code, body) = if (requireAuth) 401 to """{"auth_type":"digest"}""" else handleRpc(method, rawQuery)
                 val bytes = body.toByteArray()
                 exchange.sendResponseHeaders(code, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
@@ -140,6 +147,7 @@ class ShellyVendorRpcQuirksTest {
             val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
             return object : VendorScreen {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
+                override fun setOutcome(on: Boolean) = rpc.setOutcome(on)
                 override fun level(): Int? = if (sysfsReadable) sysfs else null
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
                 override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
@@ -841,6 +849,194 @@ class ShellyVendorRpcQuirksTest {
             stargate.sysfs = 153
             assertTrue(sc.reconcilePhysicalWake())
             assertEquals(153, stargate.androidSetting)
+        }
+    }
+
+    /**
+     * Shelly with authentication/password enabled answers HTTP 401 on loopback while the backlight
+     * still reads lit: nothing was blanked, so `sleepByVendor` must take the Android-sleep fallback
+     * (never leaving a lit panel stuck with a frozen dashboard and armed touch overlay).
+     */
+    @Test fun shellyPassword401OnLitPanelFallsBackToAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.requireAuth = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakingPower = object : io.panelassistant.android.platform.ScreenPower by power {
+                override fun pulseWake() { power.pulseWake(); power.interactive = true }
+            }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), wakingPower, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(ScreenOff.SCREEN_TIMEOUT, sc.routeSelection().selected)
+            assertFalse("Android sleeps via fallback", power.interactive)
+            assertFalse("wake overlay is disarmed once handed to Android sleep", wakeTap.armed)
+            assertTrue("no undo Ui.Screen.Set(on=true) needed after explicit refusal", stargate.rpcCalls.none { it.contains("on=true") })
+            assertTrue(sc.wake())
+            assertTrue("panel wakes cleanly", power.interactive)
+            assertFalse(sc.isIntendedOff())
+        }
+    }
+
+    /**
+     * Explicit JSON RPC error body on `Ui.Screen.Set(on=false)` while the backlight reads lit
+     * likewise proves Stargate refused without raising its overlay, so Android sleep takes over.
+     */
+    @Test fun rpcErrorBodyRefusalOnLitPanelFallsBackToAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.refuseScreenSetOff = true
+            stargate.refuseScreenSetOn = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(ScreenOff.SCREEN_TIMEOUT, sc.routeSelection().selected)
+            assertFalse("Android sleeps via fallback", power.interactive)
+            assertFalse("wake overlay is disarmed", wakeTap.armed)
+        }
+    }
+
+    /**
+     * Explicit HTTP 401 when the backlight is already dark or unreadable must NOT hand off to
+     * Android sleep while Stargate is reachable and cannot confirm dismissal.
+     */
+    @Test fun shellyPassword401WhileDarkOrUnreadableDoesNotHandOffToAndroidSleep() {
+        for (readable in listOf(true, false)) {
+            FakeStargateRpc(initialSysfs = if (readable) 0 else 150, initialSetting = 150).use { stargate ->
+                stargate.sysfsReadable = readable
+                stargate.requireAuth = true
+                val config = newConfig()
+                val power = FakeScreenPower().apply { canWrite = true }
+                val wakeTap = FakeWakeTap()
+                val sc = ScreenController(
+                    stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                    ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+                )
+                sc.sleep()
+                assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+                assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+                assertTrue("touch wake stays armed (readable=$readable)", wakeTap.armed)
+                assertEquals("no Android sleep handoff (readable=$readable)", 0, power.timeoutWrites)
+            }
+        }
+    }
+
+    /**
+     * True lost HTTP reply (connection closed with no response while Stargate stays reachable) may
+     * have raised the overlay even if sysfs still reads lit (e.g. fading out): keep the 2a8470cb6
+     * unresolved guard and never hand off to Android sleep or write Android settings.
+     */
+    @Test fun trueLostReplyOnLitPanelKeepsUnresolvedGuardWithoutAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.dropScreenSetReply = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            stargate.androidSettingWrites.clear()
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed", wakeTap.armed)
+            assertTrue("visible dashboard stays running while lit", BuiltinDashboard.screenAwakeNow)
+            assertTrue("no Android-only setting write", stargate.androidSettingWrites.isEmpty())
+            assertEquals("no Android sleep handoff", 0, power.timeoutWrites)
+
+            // Once Stargate answers again while the panel is still lit (even at Stargate's own level),
+            // periodic hold resolves the unresolved off, restores the app's level, and disarms the tap.
+            stargate.sysfs = 128
+            stargate.dropScreenSetReply = false
+            sc.holdAgainstVendor()
+            assertFalse("unresolved lit off cleared once vendor answers", sc.isIntendedOff())
+            assertFalse("wake overlay disarmed once resolved", wakeTap.armed)
+            assertFalse("vendor overlay dismissed", stargate.overlayVisible)
+            assertEquals("app's level restored over vendor's own", 150, stargate.sysfs)
+        }
+    }
+
+    /**
+     * When external-lit reconciliation dismisses Stargate's overlay on a panel Stargate lit at its
+     * own level (128 vs app setting 150), it puts the app's commanded level back before reporting ON.
+     */
+    @Test fun reconcileObservedLitRestoresCommandedLevelOverVendorsOwn() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            val config = newConfig()
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(0, stargate.sysfs)
+            stargate.sysfs = 128
+            assertTrue(sc.reconcileObservedLit(sc.currentOffGeneration()))
+            assertFalse(sc.isIntendedOff())
+            assertFalse(wakeTap.armed)
+            assertEquals("commanded 150 restored over vendor's 128", 150, stargate.sysfs)
+        }
+    }
+
+    /**
+     * When a previous vendor off may still have Stargate's screen-off overlay up (either after a
+     * lost OFF reply while lit, or after a confirmed off whose sysfs was lit externally behind the
+     * overlay), a repeat OFF that receives HTTP 401 must NOT bypass undo or hand off to Android
+     * sleep: doing so would disarm the wake overlay while Stargate's minute tick can still blank it.
+     */
+    @Test fun repeatOff401WithPriorVendorOverlayKeepsUnresolvedGuardWithoutAndroidSleep() {
+        // Case 1: first OFF loses its reply while Stargate raised its overlay and sysfs still reads lit.
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.dropScreenSetReply = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertTrue("first off raised Stargate's overlay", stargate.overlayVisible)
+            assertTrue(sc.isIntendedOff())
+
+            // Repeat OFF receives HTTP 401 while still lit: must stay on undo/unresolved path.
+            stargate.dropScreenSetReply = false
+            stargate.requireAuth = true
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed while prior overlay may be up", wakeTap.armed)
+            assertEquals("no Android sleep handoff behind prior overlay", 0, power.timeoutWrites)
+            assertTrue("Android stays interactive", power.interactive)
+        }
+
+        // Case 2: confirmed vendor OFF whose sysfs was lit externally behind Stargate's overlay, then 401 repeat OFF.
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue(stargate.overlayVisible)
+            stargate.sysfs = 128
+            stargate.requireAuth = true
+
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed while prior overlay is up", wakeTap.armed)
+            assertEquals("no Android sleep handoff", 0, power.timeoutWrites)
         }
     }
 }

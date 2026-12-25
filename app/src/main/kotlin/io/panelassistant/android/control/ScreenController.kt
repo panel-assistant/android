@@ -10,6 +10,7 @@ import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.NoVendorScreen
 import io.panelassistant.android.platform.ScreenPower
 import io.panelassistant.android.platform.VendorScreen
+import io.panelassistant.android.platform.VendorSetOutcome
 import io.panelassistant.android.platform.WakeTap
 import io.panelassistant.android.platform.endDream
 import io.panelassistant.android.util.HelperClient
@@ -532,6 +533,8 @@ class ScreenController(
         // safe screen-off route while the service stays alive; re-evaluate before acting.
         currentRoute = resolveRoute()
         val repeatsVendorOff = intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC
+        val unresolvedLitVendorOff =
+            repeatsVendorOff && observedDarkGeneration == 0L && lastSelectionReason == REASON_VENDOR_UNRESOLVED
         intendedOffGeneration = stateGeneration.incrementAndGet()
         pendingExplicitVendorLevel = null
         intendedOffOrder = PanelEventOrder.next()
@@ -592,7 +595,7 @@ class ScreenController(
                 is AndroidSleep.Slept -> slept.route to slept.reason
                 is AndroidSleep.Refused -> { androidSleepRefusal = slept.reason; null }
             }
-            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor(repeatsVendorOff)) {
+            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor(repeatsVendorOff, unresolvedLitVendorOff)) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
                 // No other route may blank it either while its level is not durable: stay at the floor.
                 is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else dimToFloor(off.reason)
@@ -622,6 +625,15 @@ class ScreenController(
             val (poweredOffRoute, reason) = poweredOff
             appliedOffRoute = poweredOffRoute
             recordSelection(poweredOffRoute, reason)
+            if (poweredOffRoute == ScreenOff.VENDOR_RPC && reason == REASON_VENDOR_UNRESOLVED && vendor.lit() == true) {
+                // Outcome unresolved while the backlight still reads lit: keep the vendor off owner
+                // and armed touch wake without freezing the visible dashboard or claiming the off
+                // applied. If the vendor later blanks the screen, the state pass freezes it.
+                rendererAsleep = false
+                BuiltinDashboard.onScreenAwake(true)
+                Log.w(TAG, "screen -> off unresolved while lit (vendor_rpc); keeping wake tap")
+                return SleepOutcome.REFUSED
+            }
             // A successful bl_power actuator is authoritative for this exact off epoch. This permits
             // a quick external wake to reconcile before the next heartbeat. Brightness-zero remains
             // unconfirmed until read back dark because some panels visibly clamp its raw zero.
@@ -740,9 +752,9 @@ class ScreenController(
      * node. Null on a confirmed dark; else why not, with the overlay disarmed and the vendor asked to
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
-    private fun sleepByVendor(repeatsVendorOff: Boolean): VendorOff {
+    private fun sleepByVendor(repeatsVendorOff: Boolean, unresolvedLitVendorOff: Boolean): VendorOff {
         val earlierLevel = rememberedLevel
-        noteOffStartLevel(offStartReading(effective = true))
+        noteOffStartLevel(offStartReading(effective = !unresolvedLitVendorOff))
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             // A repeat off can find the vendor already holding the node dark under the earlier off, whose level
@@ -758,14 +770,18 @@ class ScreenController(
             wakeTap.disarm()
             return VendorOff.Unsaved("the on level could not be saved")
         }
-        val answered = vendor.set(false)
+        val outcome = vendor.setOutcome(false)
+        val answered = outcome == VendorSetOutcome.ACCEPTED
         if (answered && awaitVendorLit(false)) return VendorOff.Dark(REASON_DECLARED)
         if (answered && vendor.lit() == null) return VendorOff.Dark(REASON_VENDOR_UNREAD)
-        // If the vendor did not answer, is not reachable, and the node is still lit, it never
-        // raised its screen-off overlay, so Android sleep may safely take over.
-        if (!answered && !vendor.reachable() && vendor.lit() == true) {
+        // If a fresh off is explicitly refused (HTTP 401 with Shelly auth enabled, or an RPC error
+        // body), or the vendor did not answer while unreachable, and the node still reads lit, it
+        // never raised its screen-off overlay, so Android sleep may safely take over. A repeat off
+        // (!repeatsVendorOff is false) keeps the undo path because the earlier off's overlay may
+        // still be up.
+        if (((!repeatsVendorOff && outcome == VendorSetOutcome.REFUSED) || (!answered && !vendor.reachable())) && vendor.lit() == true) {
             wakeTap.disarm()
-            return VendorOff.Refused("it did not answer")
+            return VendorOff.Refused(if (outcome == VendorSetOutcome.REFUSED) "it refused" else "it did not answer")
         }
         // Unconfirmed, and perhaps applied with its reply lost: dismiss the vendor overlay first.
         // Never fall back to an Android-only relight or sleep while the vendor is still reachable
@@ -829,8 +845,21 @@ class ScreenController(
      */
     fun holdAgainstVendor() {
         if (admissionClosed.get()) return
+        resolveUnresolvedLitVendorOff()
         if (vendor.vendorDimmerActive() != true && !vendorLevelDrifted()) return
         vendor.holdBrightness(::stepToAppLevelOverVendor)
+    }
+
+    /** Complete the failed undo of an unresolved lit vendor off once the vendor answers again. */
+    @Synchronized
+    private fun resolveUnresolvedLitVendorOff() {
+        if (
+            admissionClosed.get() || !intendedOff || appliedOffRoute != ScreenOff.VENDOR_RPC ||
+            observedDarkGeneration != 0L || lastSelectionReason != REASON_VENDOR_UNRESOLVED
+        ) return
+        if (vendor.lit() != true) return
+        if (!dismissAndRestoreVendorLit()) return
+        finishObservedLitReconciliation()
     }
 
     /** A lit panel's node at a level the app did not command; never while intentionally off or unreadable. */
@@ -1350,13 +1379,25 @@ class ScreenController(
             BuiltinDashboard.onScreenAwake(true)
             return true
         }
-        if (appliedOffRoute == ScreenOff.VENDOR_RPC) {
-            // Never adopt an external lit observation (e.g. Android-only brightness write or
-            // ACTION_SCREEN_ON) while Stargate's screen-off overlay may still be up, or its
-            // minute tick will force backlight and setting back to 0.
-            if (!vendor.set(true) && vendor.reachable()) return false
-            if (vendor.lit() == false) return false
-        }
+        if (appliedOffRoute == ScreenOff.VENDOR_RPC && !dismissAndRestoreVendorLit()) return false
+        finishObservedLitReconciliation()
+        return true
+    }
+
+    /** Dismiss Stargate's overlay before adopting a lit panel, and put the app's level back if it drifted. */
+    private fun dismissAndRestoreVendorLit(): Boolean {
+        // Never adopt an external lit observation (e.g. Android-only brightness write or
+        // ACTION_SCREEN_ON) while Stargate's screen-off overlay may still be up, or its
+        // minute tick will force backlight and setting back to 0.
+        if (!vendor.set(true) && vendor.reachable()) return false
+        val node = vendor.level()
+        if (node != null && node <= 0) return false
+        val level = backlight.getCommanded()
+        if (level > 0 && node != null && node != level) stepSettingTo(level)
+        return true
+    }
+
+    private fun finishObservedLitReconciliation() {
         stateGeneration.incrementAndGet()
         pendingExplicitVendorLevel = null
         intendedOffGeneration = 0L
@@ -1370,7 +1411,6 @@ class ScreenController(
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)
         onWakeCompleted?.invoke()
-        return true
     }
 
     /**

@@ -8,6 +8,7 @@ import io.panelassistant.android.platform.NoVendorScreen
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.ScreenPower
 import io.panelassistant.android.platform.VendorScreen
+import io.panelassistant.android.platform.VendorSetOutcome
 import io.panelassistant.android.platform.WakeTap
 
 /** Thrown out of every call a dead process makes, so nothing it was doing can reach the panel any more. */
@@ -449,6 +450,15 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 }
             }
             override fun set(on: Boolean): Boolean = ask { vendorSwitch(on) }
+            override fun setOutcome(on: Boolean): VendorSetOutcome {
+                call()
+                return when (conditions.vendor) {
+                    Vendor.WORKS -> { vendorSwitch(on); VendorSetOutcome.ACCEPTED }
+                    Vendor.LOSES_REPLY -> { vendorSwitch(on); VendorSetOutcome.NO_ANSWER }
+                    Vendor.REFUSES -> VendorSetOutcome.REFUSED
+                    Vendor.GONE -> VendorSetOutcome.NO_ANSWER
+                }
+            }
             override fun level(): Int? { call(); return node.takeIf { conditions.backlightReadable } }
             override fun relight(level: Int): Boolean = ask {
                 // The vendor keeps levels as whole percentages.
