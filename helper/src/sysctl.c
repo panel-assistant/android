@@ -365,7 +365,7 @@ static int app_state(const char *pkg, char *out, size_t outsz) {
     if (!valid_pkg(pkg)) return -1;
     const char *const pid_argv[] = { "pidof", pkg, NULL };
     char b[64];
-    int status = sysexec_capture_argv("/system/bin/pidof", pid_argv, b, sizeof b);
+    int status = sysexec_capture_argv_timeout("/system/bin/pidof", pid_argv, b, sizeof b, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL);
     int alive = b[0] != '\0' && b[0] != '\n';
     // pidof exits 1 when there is no matching process; that is a truthful DEAD result, not a probe
     // failure. Any other non-zero status means the liveness probe itself failed.
