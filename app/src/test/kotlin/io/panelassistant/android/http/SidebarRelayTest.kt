@@ -43,6 +43,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -233,6 +234,30 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 assertEquals(listOf("refused", "not_commandable"), listOf(own.getString("outcome"), own.getString("code")))
                 assertEquals(listOf("user:$USER"), origins.map { it.approvalKey })
             }
+        }
+    }
+
+    @Test fun panelAssistantsOwnScreenshotIsAFreshCaptureMovedAsABlob() {
+        PaneldServerHttpFixture().use { fixture ->
+            val asked = CopyOnWriteArrayList<String>()
+            var picture: ByteArray? = "a picture".toByteArray()
+            fixture.manageTable.register("screenshot", ManageKind.READ) { request ->
+                asked += "${request.origin.approvalKey} ${request.args}"
+                picture?.let { ManageReply("applied", null, it, 200, "image/png") } ?: ManageReply("failed", "hardware_unavailable")
+            }
+            fun ask(args: JSONObject) = kotlinx.coroutines.runBlocking { requireNotNull(fixture.server.managementRequest("screenshot", args, auth)) }
+
+            val reply = ask(JSONObject().put("blob_token", "screenshot-token-01").put("cached", "f".repeat(64)))
+            assertEquals("applied", reply.outcome)
+            assertEquals(sha256("a picture".toByteArray()), (reply.result as JSONObject).getJSONObject("blob").getString("sha256"))
+            assertEquals("a picture", String(requireNotNull(received["screenshot-token-01"])))
+            assertFalse("an old picture is never asked for", asked.single().contains("cached"))
+
+            assertEquals("no slot to put it in", "failed", ask(JSONObject()).outcome)
+            picture = null
+            val refused = ask(JSONObject().put("blob_token", "screenshot-token-02"))
+            assertEquals(listOf("failed", "hardware_unavailable"), listOf(refused.outcome, refused.code))
+            assertNull(received["screenshot-token-02"])
         }
     }
 

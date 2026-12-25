@@ -58,6 +58,19 @@ object DashboardPath {
     /** The dashboard root [value] belongs to (`/alpha/view` → `/alpha`), or null when malformed. */
     fun root(value: String): String? = canonical(value, preserveRoute = false)
 
+    /**
+     * The part of a page's address that may leave the panel: its path alone, never a query or a fragment.
+     * Null for Home Assistant's own endpoints, whose paths can carry a secret (a webhook, an add-on session,
+     * a sign-in), and for one too long or malformed to be a Home Assistant state.
+     */
+    fun shareable(path: String?): String? = path?.takeIf {
+        it.startsWith("/") && it.length <= MAX_SHARED_PATH && it.none(Char::isISOControl) &&
+            firstSegment(it) !in PRIVATE_ROOTS
+    }
+
+    private const val MAX_SHARED_PATH = 255
+    private val PRIVATE_ROOTS = setOf("api", "auth")
+
     /** Chromium canonicalizes percent-encoded dot/slash segments before navigation; reject them here. */
     private fun safeSuffixSegment(segment: String): Boolean {
         val decoded = StringBuilder(segment.length)

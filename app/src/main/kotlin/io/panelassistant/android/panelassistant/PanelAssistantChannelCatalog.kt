@@ -224,6 +224,17 @@ internal object PanelAssistantChannelCatalog {
             channel = "navigate", platform = "text", translationKey = "navigate", uniqueSuffix = "navigate",
             kind = PanelAssistantValueKind.TEXT,
         ),
+        // Both show what is on the panel to anyone who can read the entity, so the owner turns them on.
+        PanelAssistantChannelDescriptor(
+            channel = "current_route", platform = "sensor", translationKey = "current_route",
+            uniqueSuffix = "current_route", kind = PanelAssistantValueKind.TEXT, entityCategory = "diagnostic",
+            enabledDefault = false,
+        ),
+        PanelAssistantChannelDescriptor(
+            channel = "screenshot", platform = "camera", translationKey = "screenshot",
+            uniqueSuffix = "screenshot", kind = PanelAssistantValueKind.BOOLEAN, entityCategory = "diagnostic",
+            enabledDefault = false,
+        ),
         PanelAssistantChannelDescriptor(
             channel = "home_dashboard", platform = "text", translationKey = "home_dashboard",
             uniqueSuffix = "home_dashboard", kind = PanelAssistantValueKind.TEXT, entityCategory = "config",

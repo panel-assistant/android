@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.screenOffTimeoutSeconds
 import io.panelassistant.android.sensors.BatteryTelemetry
@@ -66,6 +67,8 @@ internal class PanelStateCore(
     private val hasCamera: () -> Boolean? = { false },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
+    // Whether the panel can capture its screen now, given whether it shows the built-in dashboard (InteractiveController.canView).
+    private val canView: (Boolean) -> Boolean = { false },
     // Inputs for the update channels: installed versions, same-policy catalog targets, install-lane
     // ownership and Panel Assistant ownership. Null registers no update channels.
     private val softwareUpdateSources: (() -> SoftwareUpdateSources)? = null,
@@ -217,6 +220,12 @@ internal class PanelStateCore(
         }
         channel("navigate") { known(config.lastNavigate.ifEmpty { "/" }) }
         channel("home_dashboard") { known(config.homeDashboard) }
+        // The page on screen, which touches move too; only the built-in dashboard can say.
+        channel("current_route") { BuiltinDashboard.shownRoute?.let(known) ?: noReading(NoReadingReason.NOT_READABLE) }
+        // Whether a picture can be asked for; the picture itself is captured on request and never kept as state.
+        channel("screenshot") {
+            if (canView(system.isBuiltinDashboardTarget(config.dashboardPackage))) known("ON") else Observation.Unavailable
+        }
         // Commandable controls report independently of old exposure preferences; Home Assistant owns their visibility.
         channel("volume") {
             known(volume.getPercent().toString())
@@ -630,6 +639,11 @@ internal class PanelStateCore(
             }
         }.distinct()
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
+    }
+
+    /** The dashboard went to another page. */
+    fun publishCurrentRoute() {
+        dispatchStateWork { reconcile("current_route") }
     }
 
     fun publishBluetoothProxyState() {

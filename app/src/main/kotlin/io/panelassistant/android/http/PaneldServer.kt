@@ -938,6 +938,18 @@ class PaneldServer internal constructor(
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
         if (op == PanelAssistantTransportProtocol.MANAGE_BUNDLE) return uploadUiBundle(args, PanelAssistantBlobs(auth), bundleAssets, buildToken(), cacheDir)
+        if (op == "screenshot") {
+            // No arguments: a cached picture is never asked for here.
+            val reply = manageThroughDispatcher(op, JSONObject())
+            val png = reply?.result as? ByteArray ?: return reply
+            val uploaded = PanelAssistantBlobs.validToken(args.opt("blob_token"))
+                ?.let { PanelAssistantBlobs(auth).upload(it, png, ContentType.Image.PNG.toString()) }
+                ?: return PanelAssistantManageReply(
+                    PanelAssistantTransportProtocol.OUTCOME_FAILED,
+                    io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_FAILED, null,
+                )
+            return PanelAssistantManageReply(reply.outcome, reply.code, JSONObject().put("blob", uploaded.json()))
+        }
         return ControlPlaneSessionOps.request(op, args, controlPlane(), PanelAssistantBlobs(auth))
             ?: manageThroughDispatcher(op, args)
     }

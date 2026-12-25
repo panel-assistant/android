@@ -1851,7 +1851,7 @@ class DashboardActivity private constructor(
                     loader.pageShown(view as DashboardSurface, config, generation, url)
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
-                    loader.historyChanged(view as DashboardSurface, generation, url)
+                    loader.historyChanged(view as DashboardSurface, config, generation, url)
 
                 override fun onPageFinished(view: WebView, url: String) =
                     loader.pageFinished(view as DashboardSurface, generation)
@@ -1897,7 +1897,7 @@ class DashboardActivity private constructor(
             loader.loadAllowed(surface, config, generation, url, mainFrame)
         override fun pageStarted(surface: DashboardSurface, url: String) = loader.pageStarted(surface, config, generation, url)
         override fun pageShown(surface: DashboardSurface, url: String) = loader.pageShown(surface, config, generation, url)
-        override fun historyChanged(surface: DashboardSurface, url: String) = loader.historyChanged(surface, generation, url)
+        override fun historyChanged(surface: DashboardSurface, url: String) = loader.historyChanged(surface, config, generation, url)
         override fun pageFinished(surface: DashboardSurface) = loader.pageFinished(surface, generation)
         override fun loadFailed(surface: DashboardSurface, description: String) = loader.loadFailed(surface, generation, description)
         override fun fileArrived(surface: DashboardSurface) = loader.fileArrived(surface, generation)

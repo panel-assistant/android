@@ -42,6 +42,7 @@ object BuiltinDashboard {
         backHandler = null
         snapshotCapture = null
         filterGrantListener = null
+        shownRoute = null
         return owner
     }
 
@@ -114,6 +115,25 @@ object BuiltinDashboard {
         backHandler = null
         snapshotCapture = null
         filterGrantListener = null
+        shownRoute = null
+    }
+
+    @Volatile private var shownRouteListener: (() -> Unit)? = null
+
+    /** The state core re-reports the page on screen when this fires; it must not block. */
+    fun setShownRouteListener(l: (() -> Unit)?) { shownRouteListener = l }
+
+    /** The path of the Home Assistant page the dashboard shows ([io.panelassistant.android.util.DashboardPath.shareable]);
+     *  null when no dashboard runs, or what it shows is not one that may be reported. */
+    @Volatile var shownRoute: String? = null
+        private set(value) {
+            val changed = field != value
+            field = value
+            if (changed) shownRouteListener?.invoke()
+        }
+
+    @Synchronized fun setShownRoute(owner: Long, route: String?) {
+        if (activityOwner == owner) shownRoute = route
     }
 
     // The owning dashboard's Back: true when it went to its previous page, false when it has none.

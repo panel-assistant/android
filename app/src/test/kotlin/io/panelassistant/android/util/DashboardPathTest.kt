@@ -83,6 +83,14 @@ class DashboardPathTest {
         }
     }
 
+    @Test fun onlyADashboardsPathMayLeaveThePanel() {
+        assertEquals("/lovelace/kitchen", DashboardPath.shareable("/lovelace/kitchen"))
+        assertEquals("/", DashboardPath.shareable("/"))
+        for (kept in listOf(null, "", "about:blank", "/api/webhook/secret", "/api/hassio_ingress/session/", "/auth/authorize", "/a\nb", "/" + "a".repeat(255))) {
+            assertNull("$kept must stay on the panel", DashboardPath.shareable(kept))
+        }
+    }
+
     @Test fun rootSegmentsFollowHomeAssistantsOwnUrlPathShape() {
         for (ok in listOf("alpha", "dashboard-test", "lovelace", "0", "a_b-c9")) {
             assertTrue("$ok should be a legal url_path", DashboardPath.isRootSegment(ok))

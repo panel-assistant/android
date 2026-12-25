@@ -687,6 +687,7 @@ class PaneldService internal constructor(
         audio = voiceAudio.stateInputs(),
         hasCamera = camera::settledPresence,
         canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
+        canView = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canView,
         softwareUpdateSources = componentOperations::softwareUpdateSources,
         storageHealth = StorageHealthRuntime::snapshot,
         bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
