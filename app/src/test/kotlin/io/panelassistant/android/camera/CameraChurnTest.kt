@@ -447,6 +447,11 @@ class CameraChurnTest {
         owner.stop()
     }
 
+    @Test fun anEarlierServicesAttemptNeverSharesItsNumberWithTheNextOnes() {
+        val attempts = List(2) { newOwner().let { owner -> waitingCaller(owner, owner::open).also { owner.stop() } } }
+        assertEquals("a late release names one attempt only", 2, attempts.toSet().size)
+    }
+
     @Test fun whileAnOverdueOpenStillBlocksItsThreadNoOtherThreadIsRiskedOnTheCamera() {
         val owner = newOwner(overlayHeld = { true })
         val answered = CountDownLatch(1)

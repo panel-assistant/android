@@ -141,6 +141,11 @@ data class SnapshotWaiter(val future: CompletableFuture<ByteArray?>, val addedAt
  * Not thread-safe: the owner serialises every call under one lock.
  */
 class CameraSessionState(private val policy: () -> CameraSessionPolicy) {
+    private companion object {
+        /** Counted for the process, as the foreground standing an attempt holds is: a service restarted in it must not reuse a number. */
+        val attempts = java.util.concurrent.atomic.AtomicLong()
+    }
+
 
     enum class Phase { IDLE, OPENING, LIVE, DEGRADED, STOPPING }
 
@@ -267,7 +272,7 @@ class CameraSessionState(private val policy: () -> CameraSessionPolicy) {
     }
 
     private fun beginAttempt(nowMs: Long) {
-        attempt++
+        attempt = attempts.incrementAndGet()
         currentAttempt = attempt
         openedAtMs = nowMs
         lastFrameAtMs = null
