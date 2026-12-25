@@ -362,6 +362,15 @@ class ScreenController(
     @Synchronized
     fun isConfirmedDark(): Boolean = intendedOff && intendedOffGeneration != 0L && observedDarkGeneration == intendedOffGeneration
 
+    /** Ensure a lit panel without a confirmed dark off never keeps a frozen dashboard. */
+    @Synchronized
+    fun ensureDashboardAwake() {
+        if (!isConfirmedDark() && (rendererAsleep || !BuiltinDashboard.screenAwakeNow)) {
+            rendererAsleep = false
+            BuiltinDashboard.onScreenAwake(true)
+        }
+    }
+
     /** What the screen-timeout sleep this controller currently holds displaced, or null while it holds
      *  none: from before the first temporary settings write through the last restore attempt, whatever
      *  the screen intent and route say meanwhile. A record left by a failed restore is not configured state,
@@ -701,7 +710,7 @@ class ScreenController(
                             "the declared helper daemon route was unavailable; fell back to su bl_power"
                 } else null
                 else -> { helperRefusedOff = true; null }
-            }
+            }.also { backlight.invalidateCache() }
             ScreenOff.KEYEVENT -> if (sleepByKeyevent()) ScreenOff.KEYEVENT to REASON_DECLARED else null
             ScreenOff.SCREEN_TIMEOUT -> when (val slept = sleepAndroid(REASON_DECLARED)) {
                 AndroidSleep.Touched -> return cancelOffByTouch()
@@ -1231,6 +1240,7 @@ class ScreenController(
                     root.run(blPower(true)) -> "su bl_power"
                     else -> null
                 }
+                backlight.invalidateCache()
                 if (poweredOn != null) {
                     restoreLoweredBrightness(forceSaved = brightnessZeroOff)
                     return completeWake("screen -> on ($poweredOn)", blPowerConfirmed = true)

@@ -192,7 +192,7 @@ internal class PanelStateCore(
             }
         }
         channel("screen") {
-            when (screen.observedDark()) {
+            when (screen.observedDark() ?: if (screen.isConfirmedDark()) true else null) {
                 true -> {
                     lastScreenBrightness = -1
                     screenEffectiveBaseline = -1
@@ -869,6 +869,7 @@ internal class PanelStateCore(
                 publishScreenBrightness(level)
             }
         }
+        if (physicallyDark == false && !screen.isConfirmedDark()) screen.ensureDashboardAwake()
 
         // Channel: commanded brightness (Android setting — the scale HA commands in). Catches
         // auto-brightness and any local actor. Skipped while the screen is confirmed off, but kept
