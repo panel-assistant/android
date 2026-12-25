@@ -475,6 +475,7 @@
   function openLive() {
     if (live || !attached() || !presentation || !presentation.hold.camera || !lit || document.hidden) return;
     var l = live = {owner: presentation, camera: presentation.hold.camera, ratio: 0, url: null, player: null, playing: false, over: false, ended: false, told: false};
+    dropImage(l.owner); // the sender's picture stood in for a camera that gave none
     shadow.getElementById('notification-live').hidden = false;
     tellLive(l, true);
     l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);

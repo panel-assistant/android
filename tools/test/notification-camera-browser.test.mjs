@@ -161,6 +161,22 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual([text.card, text.title, text.picture, text.image], [true, 'Someone is at the door', false, false]);
   });
 
+  check('a wake tries the camera again in place of the sender\'s picture', { setup: () => { window.still = null; window.state = null; } }, async (p) => {
+    const screen = (on) => p.evaluate((v) => window.__panelNotifications.screen(v), on);
+    await ring(p, 'door', { image: '/local/door.png' });
+    await until(p, (s) => s.image, 'the picture sent with it');
+    for (const wake of [1, 2, 3]) {
+      await screen(false); await screen(true);
+      assert.equal((await look(p)).image, false, `wake ${wake} starts with the camera`);
+      const back = await until(p, (s) => s.image, `the picture after wake ${wake}`);
+      assert.deepEqual([back.urls, back.picture, back.players], [1, false, 0], 'one picture is kept');
+    }
+    await p.evaluate(() => { window.still = { width: 960, height: 960 }; window.state = 'idle'; });
+    await screen(false); await screen(true);
+    const live = await until(p, isLive, 'live once the camera answers');
+    assert.deepEqual([live.image, live.players], [false, 1], 'nothing stands beside the video');
+  });
+
   check('live time is limited, and the card stays', {}, async (p) => {
     await ring(p, 'door', { actions: ACTIONS });
     await until(p, isLive, 'live');
