@@ -182,12 +182,13 @@ class CameraRtspServer(
         val current: Int? get() = bound.getNow(null)
 
         private fun run() {
-            val server = try {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(this@CameraRtspServer.port))
-                }
+            val server = ServerSocket()
+            try {
+                server.reuseAddress = true
+                server.bind(InetSocketAddress(this@CameraRtspServer.port))
             } catch (e: IOException) {
+                // A socket that failed to bind is still an open file.
+                runCatching { server.close() }
                 log("rtsp listener could not bind port $port: ${e.javaClass.simpleName}")
                 synchronized(lock) { if (listener === this) listener = null }
                 bound.complete(null)
