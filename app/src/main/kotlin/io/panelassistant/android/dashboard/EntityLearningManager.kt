@@ -2259,6 +2259,9 @@ internal suspend fun withHaSocketExchange(
                 block(::exchange)
             }
         }
+    } catch (error: Throwable) {
+        HaWebSocketClients.abandon(client)
+        throw error
     } finally {
         runCatching { session?.close() }
         client.close()

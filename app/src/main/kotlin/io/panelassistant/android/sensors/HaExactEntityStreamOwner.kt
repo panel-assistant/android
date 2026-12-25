@@ -1354,12 +1354,10 @@ internal class KtorHaExactEntityStreamTransport(
             ipv4Only = policy.ipv4Only,
             onRouteConnected = onRouteConnected,
         )
-        var socket: DefaultClientWebSocketSession? = null
         try {
             val active = withTimeout(CONNECT_TIMEOUT_MS) {
                 HaWebSocketClients.open(client, EntityFilterProtocol.upstreamWebSocketUrl(baseUrl), MAX_WS_FRAME_BYTES)
             }
-            socket = active
             authenticate(active, accessToken)
             val batches = presenceSubscriptionBatches(entityIds)
             val ids = haSubscriptionIds(batches.size)
@@ -1378,8 +1376,7 @@ internal class KtorHaExactEntityStreamTransport(
                 monotonicMillis,
             )
         } catch (error: Exception) {
-            runCatching { socket?.close() }
-            client.close()
+            HaWebSocketClients.abandon(client)
             throw error
         }
     }

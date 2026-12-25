@@ -344,17 +344,14 @@ internal class KtorAssistTransport(
     override suspend fun connect(baseUrl: String, accessToken: String): AssistSocket {
         val policy = socketFamilyPolicy()
         val client = HaWebSocketClients.client(preferIpv4 = policy.initialPreferIpv4, ipv4Only = policy.ipv4Only)
-        var socket: DefaultClientWebSocketSession? = null
         return try {
             val active = withTimeout(connectTimeoutMs) {
                 HaWebSocketClients.open(client, EntityFilterProtocol.upstreamWebSocketUrl(baseUrl), MAX_WS_FRAME_BYTES)
             }
-            socket = active
             authenticate(active, accessToken)
             KtorAssistSocket(client, active)
         } catch (error: Throwable) {
-            runCatching { socket?.close() }
-            client.close()
+            HaWebSocketClients.abandon(client)
             throw error
         }
     }

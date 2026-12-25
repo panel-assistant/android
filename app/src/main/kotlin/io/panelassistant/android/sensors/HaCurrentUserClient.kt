@@ -172,6 +172,9 @@ internal class KtorHaCurrentUserTransport(
             val protocol = KtorHaCurrentUserSocket(active)
             val user = withTimeout(TIMEOUT_MS) { readRequiredHaCurrentUser(protocol, accessToken) }
             HaCurrentUserRead(user, if (includeLanguage) readOptionalHaLanguage(protocol) else null)
+        } catch (error: Throwable) {
+            HaWebSocketClients.abandon(client)
+            throw error
         } finally {
             runCatching { socket?.close() }
             client.close()
