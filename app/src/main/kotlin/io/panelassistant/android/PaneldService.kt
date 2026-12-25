@@ -570,6 +570,7 @@ class PaneldService internal constructor(
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = diagnostics.panelAssistantLogs(),
             panelAssistantBluetooth = bluetoothProxy?.sender,
+            bluetoothConnections = bluetoothProxy?.connections,
             wakeClips = voiceAudio.wakeClips,
             filterRuntimeFactory = filterRuntimeFactory?.let { create ->
                 { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }

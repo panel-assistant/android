@@ -2,7 +2,9 @@ package io.panelassistant.android.bluetooth
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -28,6 +30,7 @@ import io.panelassistant.android.panelassistant.PanelBleConditions
 import io.panelassistant.android.panelassistant.PanelBleStartGuard
 import io.panelassistant.android.panelassistant.PanelBleStatus
 import io.panelassistant.android.panelassistant.PanelBleWire
+import java.util.Collections
 
 /**
  * The panel's Bluetooth proxy: one long-lived BLE scan, held only while the owner's switch is on and the
@@ -54,6 +57,31 @@ internal class PanelBluetoothProxy private constructor(
             loop.grantChanged(granted)
         },
     )
+
+    /** The devices heard, newest last: a connection needs the object the scan reported. */
+    private val heard = Collections.synchronizedMap(object : LinkedHashMap<String, BluetoothDevice>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, BluetoothDevice>) = size > MAX_HEARD
+    })
+
+    /** Bluetooth connections Home Assistant makes through this panel. */
+    val connections = PanelGattHub(PanelGattAndroid(context, handler) { heard[it] }, ::connectionLimit)
+    private var limitReadAt = 0L // worker only
+
+    private fun connectionLimit(): Int = when {
+        !config.bluetoothProxy || !connectPermissionHeld(context) || !bluetoothOn() -> 0
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> CONNECTIONS
+        else -> CONNECTIONS_OLDER
+    }
+
+    private fun heard(result: ScanResult) {
+        val device = result.device ?: return
+        heard[device.address] = device
+        // Android tells nobody that a permission was allowed, so it is read again while adverts arrive.
+        val now = SystemClock.elapsedRealtime()
+        if (now - limitReadAt < LIMIT_RECHECK_MS) return
+        limitReadAt = now
+        connections.refresh()
+    }
 
     /** Android's scanner, with one [ScanCallback] per [PanelBleScan] so late callbacks name their scan. */
     private val radio = object : PanelBleRadio {
@@ -94,9 +122,14 @@ internal class PanelBluetoothProxy private constructor(
         radio = radio,
         status = { failed -> PanelBleWire.status(conditions(failed)) },
         switchOn = { config.bluetoothProxy },
-        record = { r -> sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos) },
+        record = { r ->
+            heard(r)
+            sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos)
+        },
         discard = { sender.discard() },
         publish = { runCatching { onStatusChanged() } },
+        // The scan's status can stay the same while the switch or Bluetooth goes off, as when a start is held back.
+        checked = { connections.refresh() },
         log = { message -> Log.i(TAG, message) },
         onClosed = { thread.quitSafely() },
         guard = startGuard,
@@ -128,9 +161,11 @@ internal class PanelBluetoothProxy private constructor(
         permissionsHeld = permissionsHeld(context),
         locationOn = locationOn(),
         sdkInt = Build.VERSION.SDK_INT,
-        bluetoothOn = runCatching { adapter()?.isEnabled == true }.getOrDefault(false),
+        bluetoothOn = bluetoothOn(),
         startFailed = startFailed,
     )
+
+    private fun bluetoothOn(): Boolean = runCatching { adapter()?.isEnabled == true }.getOrDefault(false)
 
     /** The panel's real Bluetooth address, read once through the existing root route and kept. */
     private fun resolveSource() {
@@ -189,6 +224,15 @@ internal class PanelBluetoothProxy private constructor(
          */
         const val SCAN_MODE = ScanSettings.SCAN_MODE_BALANCED
 
+        /**
+         * Connections held at once. Android documents no limit; the older panels share one radio between Wi-Fi
+         * and Bluetooth. Provisional until measured on hardware, and stated only here: the panel reports it.
+         */
+        private const val CONNECTIONS = 3
+        private const val CONNECTIONS_OLDER = 2
+        private const val MAX_HEARD = 512
+        private const val LIMIT_RECHECK_MS = 5_000L
+
         /** Android's start limit counts per app, so one guard serves every proxy the process makes. */
         private val startGuard = PanelBleStartGuard()
 
@@ -205,12 +249,23 @@ internal class PanelBluetoothProxy private constructor(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_SCAN)
         }
 
+        /** Android 12+ asks for connecting apart from scanning; older versions grant it at install. */
+        private fun connectPermissionHeld(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S || held(context, Manifest.permission.BLUETOOTH_CONNECT)
+
         fun needsPermissionSettings(context: Context, config: Config): Boolean =
             config.bluetoothProxy && !config.kioskLock &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) && !permissionsHeld(context)
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) &&
+                !(permissionsHeld(context) && connectPermissionHeld(context))
 
         fun openPermissionSettings(context: Context, config: Config) {
             if (!needsPermissionSettings(context, config)) return
+            // Only connecting is missing: Android's page already shows "Nearby devices" as allowed, with nothing
+            // to change, while asking for the rest of an allowed group is granted without a question.
+            if (context is Activity && permissionsHeld(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 0)
+                return
+            }
             val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                 .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             runCatching { context.startActivity(page) }
