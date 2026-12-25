@@ -104,11 +104,6 @@ internal data class BrokenBrightness(val rule: String, val detail: String)
 internal enum class KnownBrightnessFault {
     /** A level Android refused is recorded as if it had been stored, so it is not tried again. */
     REFUSED_LEVEL_FORGOTTEN,
-    /**
-     * After a start, while the app has set no level yet, a level asked for on a screen at 0 or below the lowest the app
-     * would use is not taken as chosen by hand.
-     */
-    FIRST_LEVEL_FROM_DARK_NOT_COUNTED,
 }
 
 /** The rules, following one run, with room for the faults in [known]. */
@@ -336,8 +331,6 @@ internal class AutoBrightnessModel(
             settledOn.all { abs(step.landsOn - it) >= NOTICEABLE }
         val ambiguous = setting != null &&
             ((!dragMoved && settledOn.any { abs(seen.level - it) < NOTICEABLE }) || step.fromOtherApp() && mayBeOwn(seen.level))
-        val firstFromDark = !step.fromOtherApp() && was.level < LOWEST_VISIBLE && !hasSetLevel &&
-            KnownBrightnessFault.FIRST_LEVEL_FROM_DARK_NOT_COUNTED in known
         /** true: must count; false: must not; null: either will do. */
         val expected: Boolean? = when {
             step is BrightnessStep.ResumeFullAutomatic -> false
@@ -346,7 +339,7 @@ internal class AutoBrightnessModel(
             !seen.automaticOn || !was.automaticOn -> null
             // A change too small to notice, or one that a known fault misses, still leaves the choice before it.
             setting != null && held != null && !held.ageUnknown && age < HAND_SECONDS - FADED_SECONDS -> true
-            setting != null && (ambiguous || firstFromDark || offRefused || !on) -> null
+            setting != null && (ambiguous || offRefused || !on) -> null
             // Open: whether another app's write behind a dark screen counts.
             step.fromOtherApp() && !was.lit -> null
             // Open: whether a level that Android refused counts.
@@ -383,7 +376,7 @@ internal class AutoBrightnessModel(
         if (step is BrightnessStep.Restart) place = null
         chosen = when {
             !seen.handChosen -> null
-            setting != null && (firstFromDark || !stored || offRefused) -> Chosen(null, now, place, ageUnknown = held != null)
+            setting != null && (!stored || offRefused) -> Chosen(null, now, place, ageUnknown = held != null)
             setting != null && !ambiguous || held == null -> Chosen(seen.level, now, place)
             // Open: which of the two the app took, and so when it ends.
             setting != null && step.fromOtherApp() && mayBeOwn(setting) -> held.copy(level = null, ageUnknown = true)

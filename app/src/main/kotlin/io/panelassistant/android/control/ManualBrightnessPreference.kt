@@ -102,6 +102,7 @@ internal class ManualBrightnessAuthority(
         modelContextKey: String,
         ambientSourceKey: String,
         persist: Boolean = true,
+        ignoreDeadband: Boolean = false,
     ): ManualBrightnessCaptureOutcome {
         val requested = requestedLevel.coerceIn(visibleFloor, visibleCeiling)
         val effectiveRequested = if (origin == BrightnessPreferenceOrigin.ANDROID_SYSTEM) {
@@ -110,7 +111,7 @@ internal class ManualBrightnessAuthority(
             requested
         }
         val automatic = automaticTarget.coerceIn(visibleFloor, visibleCeiling)
-        if (abs(effectiveRequested - currentApplied) >= COMMAND_DEADBAND) {
+        if (ignoreDeadband || abs(effectiveRequested - currentApplied) >= COMMAND_DEADBAND) {
             val next = ManualBrightnessPreferenceRecord(
                 requestedLevel = requested,
                 autoTargetAtStart = automatic,

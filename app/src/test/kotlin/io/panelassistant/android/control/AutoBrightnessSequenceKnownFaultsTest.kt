@@ -1,12 +1,6 @@
 package io.panelassistant.android.control
 
-import io.panelassistant.android.control.BrightnessStep.ChooseSensor
-import io.panelassistant.android.control.BrightnessStep.HomeAssistantSensor
-import io.panelassistant.android.control.BrightnessStep.HomeAssistantSets
 import io.panelassistant.android.control.BrightnessStep.Light
-import io.panelassistant.android.control.BrightnessStep.Restart
-import io.panelassistant.android.control.BrightnessStep.ScreenOff
-import io.panelassistant.android.control.BrightnessStep.Slider
 import io.panelassistant.android.control.BrightnessStep.Wait
 import io.panelassistant.android.control.BrightnessStep.WritesAccepted
 import java.util.TimeZone
@@ -27,18 +21,6 @@ class AutoBrightnessSequenceKnownFaultsTest {
     @Test fun aRefusedLevelIsNotTriedAgain() = stillBreaks(
         KnownBrightnessFault.REFUSED_LEVEL_FORGOTTEN, "a refused level is tried again",
         Wait(700), WritesAccepted(false), Light(0), Wait(700), WritesAccepted(true), Wait(180),
-    )
-
-    @Test fun theFirstLevelOnADarkScreenIsNotTakenAsChosenByHand() = stillBreaks(
-        KnownBrightnessFault.FIRST_LEVEL_FROM_DARK_NOT_COUNTED, "a level set from outside counts as chosen by hand",
-        ChooseSensor(homeAssistant = true), Restart, ScreenOff, HomeAssistantSets(255), offIsLevelZero = true,
-    )
-
-    /** The level asked for is even undone, by a choice made before the restart. */
-    @Test fun theFirstLevelOnADarkScreenGivesWayToAnOlderChoice() = stillBreaks(
-        KnownBrightnessFault.FIRST_LEVEL_FROM_DARK_NOT_COUNTED, "a level chosen by hand still weighs most for a while",
-        ChooseSensor(homeAssistant = true), Slider(200), Wait(20), Restart, ScreenOff, HomeAssistantSets(70), Wait(5),
-        HomeAssistantSensor(live = true), Wait(5), offIsLevelZero = true,
     )
 
     private fun stillBreaks(fault: KnownBrightnessFault, rule: String, vararg steps: BrightnessStep, offIsLevelZero: Boolean = false) {

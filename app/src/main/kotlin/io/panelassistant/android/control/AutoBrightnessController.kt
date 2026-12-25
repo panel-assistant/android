@@ -218,17 +218,20 @@ internal class AutoBrightnessController(
         } else {
             level.coerceIn(floor, 255)
         }
-        val automatic = lastAutomaticTarget.takeIf { it >= floor }
-            ?: brightness.getCommanded().takeIf { it >= floor }
-            ?: level.coerceIn(floor, 255)
+        val commanded = brightness.getCommanded().takeIf { it >= 0 }
+        val knownAutomatic = lastAutomaticTarget.takeIf { it >= floor }
+            ?: commanded?.takeIf { it >= floor }
+        val automatic = knownAutomatic ?: level.coerceIn(floor, 255)
         val sourceId = activeSourceId()
         val livePrior = priorAppliedBrightness(
             origin = origin,
-            commandedLevel = brightness.getCommanded().takeIf { it >= floor },
-            lastAutomaticApplied = priorAppliedLevel?.takeIf { it > 0 },
-            automaticTarget = automatic,
+            commandedLevel = commanded,
+            lastAutomaticApplied = priorAppliedLevel?.takeIf { it >= 0 },
+            automaticTarget = knownAutomatic ?: 0,
         )
         val anchor = pendingAnchor.takeIf { it >= 0 } ?: lastAppliedTarget.takeIf { it >= 0 } ?: livePrior
+        val firstFromDark = origin != BrightnessPreferenceOrigin.ANDROID_SYSTEM &&
+            livePrior < floor && lastAppliedTarget < 0 && pendingAnchor < 0
         val applied = if (abs(actualLevel - livePrior) >= ManualBrightnessAuthority.COMMAND_DEADBAND) {
             livePrior
         } else {
@@ -242,6 +245,7 @@ internal class AutoBrightnessController(
             modelContextKey = locationContext,
             ambientSourceKey = sourceId,
             persist = false,
+            ignoreDeadband = firstFromDark,
         )
         if (outcome == ManualBrightnessCaptureOutcome.IGNORED) {
             if (pendingAnchor < 0) pendingAnchor = applied

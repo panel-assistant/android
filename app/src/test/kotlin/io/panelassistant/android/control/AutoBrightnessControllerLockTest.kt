@@ -110,6 +110,73 @@ class AutoBrightnessControllerLockTest {
     }
 
     @Test(timeout = 30_000)
+    fun `first low brightness after dark restart on low-floor panel replaces older choice while visible nudges stay ignored`() {
+        val nowWall = AtomicLong(1_700_000_000_000L)
+        val nowElapsed = AtomicLong(60_000L)
+        var liveSetting = 0
+        val setting = object : BrightnessSetting {
+            override fun read(): Int = liveSetting
+            override fun write(value: Int): Boolean { liveSetting = value; return true }
+        }
+        val sourceId = harness(haEntity = "sensor.room_lux", minVisible = 1).controller.status().sourceId
+        val store = MemoryPreferenceStore().apply {
+            save(
+                ManualBrightnessPreferenceRecord(
+                    requestedLevel = 200,
+                    autoTargetAtStart = 128,
+                    origin = BrightnessPreferenceOrigin.PANEL_CONTROLS,
+                    startedWallMs = nowWall.get() - 20_000L,
+                    startedElapsedMs = nowElapsed.get() - 20_000L,
+                    bootCount = 1,
+                    modelContextKey = "site:unknown",
+                    ambientSourceKey = sourceId,
+                ),
+            )
+        }
+        val h = harness(
+            haEntity = "sensor.room_lux",
+            wallClockMs = nowWall::get,
+            store = store,
+            clock = nowElapsed::get,
+            setting = setting,
+            minVisible = 1,
+        )
+        assertEquals(200, h.controller.status().manualPreference.requestedLevel)
+        assertTrue(
+            "first HA brightness 2 from dark 0 on a minVisible=1 panel must replace older 200",
+            h.controller.noteExternalBrightness(2, BrightnessPreferenceOrigin.HOME_ASSISTANT),
+        )
+        val afterFirst = h.controller.status().manualPreference
+        assertTrue(afterFirst.active)
+        assertEquals(2, afterFirst.requestedLevel)
+
+        // Once lit at 2 and past the refine window, a +1 visible nudge must stay ignored.
+        liveSetting = 2
+        nowWall.addAndGet(15_000L)
+        nowElapsed.addAndGet(15_000L)
+        assertFalse(
+            "visible +1 nudge from 2 to 3 must stay inside deadband",
+            h.controller.noteExternalBrightness(3, BrightnessPreferenceOrigin.HOME_ASSISTANT),
+        )
+        assertEquals(2, h.controller.status().manualPreference.requestedLevel)
+
+        // Restarting already lit at 2 (not dark): a +1 visible nudge from 2 to 3 must stay ignored.
+        val litHarness = harness(
+            haEntity = "sensor.room_lux",
+            wallClockMs = nowWall::get,
+            store = MemoryPreferenceStore(),
+            clock = nowElapsed::get,
+            setting = setting,
+            minVisible = 1,
+        )
+        assertFalse(
+            "visible +1 nudge after lit restart must stay inside deadband",
+            litHarness.controller.noteExternalBrightness(3, BrightnessPreferenceOrigin.HOME_ASSISTANT),
+        )
+        assertFalse(litHarness.controller.status().manualPreference.active)
+    }
+
+    @Test(timeout = 30_000)
     fun `a result superseded by resuming full auto before its write is never written`() {
         val (h, gate) = blockedBeforeWrite()
         returnsPromptly("resumeFullAuto") { h.controller.resumeFullAuto() }
@@ -563,6 +630,7 @@ class AutoBrightnessControllerLockTest {
         store: MemoryPreferenceStore = MemoryPreferenceStore(),
         clock: () -> Long = { System.nanoTime() / 1_000_000L },
         setting: BrightnessSetting? = null,
+        minVisible: Int = BrightnessController.MIN_VISIBLE,
     ): Harness {
         val files = scratchDirectory("auto-brightness-lock").toFile().also { it.deleteOnExit() }
         val prefs = proxyPreferences()
@@ -572,8 +640,9 @@ class AutoBrightnessControllerLockTest {
             if (haEntity.isNotEmpty()) setAutoBrightnessHaEntity(haEntity)
         }
         val helper = BlockingHelper()
-        val brightness = setting?.let { BrightnessController(context, helper, BacklightScale.IDENTITY, it) }
-            ?: BrightnessController(context, helper)
+        val brightness = setting?.let {
+            BrightnessController(context, helper, BacklightScale.IDENTITY, it, minVisible = minVisible)
+        } ?: BrightnessController(context, helper, minVisible = minVisible)
         val controller = AutoBrightnessController(
             context = context,
             brightness = brightness,
@@ -584,9 +653,10 @@ class AutoBrightnessControllerLockTest {
             history = AmbientHistoryRuntime(context, executor = historyExecutor),
             preference = ManualBrightnessAuthority(
                 store,
-                wallClockMs = System::currentTimeMillis,
+                wallClockMs = wallClockMs,
                 elapsedRealtimeMs = clock,
                 bootCount = { 1 },
+                visibleFloor = brightness.minVisibleLevel,
             ),
             baselineCache = baselineCache,
             canWriteBrightness = { true },
