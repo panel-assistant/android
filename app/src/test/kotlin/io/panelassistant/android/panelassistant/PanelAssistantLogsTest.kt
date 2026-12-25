@@ -1197,6 +1197,28 @@ class PanelAssistantLogsTest {
         } finally { directory.deleteRecursively() }
     }
 
+    /** A new loss of the other kind, or more of the same, must not hide that the saved one was reported. */
+    @Test fun aReportedLossIsNotReportedAgainWhenANewOneOfTheOtherKindFollows() {
+        for (evictedFirst in listOf(true, false)) {
+            val directory = java.nio.file.Files.createTempDirectory("panel-logs-loss-kinds").toFile()
+            try {
+                PanelLogSpool(directory).apply {
+                    fun lose(evicted: Boolean, records: List<PanelLogSpool.Admission> = emptyList()) =
+                        append(records, invalid = if (evicted) 0 else 1, lost = if (evicted) 1 else 0)
+                    authority("owner"); lose(evictedFirst, listOf(record("saved"))); save(connected = false)
+                    append(listOf(PanelLogSpool.Admission(record("live").record, live = true)))
+                    val sent = select(0)!!
+                    assertEquals(listOf("live") to 1, sent.messages() to sent.getInt("dropped"))
+                    assertTrue(acknowledge(sent.getString("stream"), sent.getLong("sequence")))
+                    lose(!evictedFirst); save(connected = true)
+                }
+                val again = afterPowerCut(directory).select(0)!!
+                assertEquals("evicted first: $evictedFirst", if (evictedFirst) 0 else 1, again.getJSONObject("drops").getInt("spool_overflow"))
+                assertEquals(1, again.getInt("dropped"))
+            } finally { directory.deleteRecursively() }
+        }
+    }
+
     /** The app before this one saved every loss as it happened, with or without a record. */
     @Test fun aLossSavedWithoutARecordIsReportedOnce() = runTest {
         val syncs = java.util.concurrent.atomic.AtomicInteger()
