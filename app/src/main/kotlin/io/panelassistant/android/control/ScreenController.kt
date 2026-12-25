@@ -774,10 +774,12 @@ class ScreenController(
         val answered = outcome == VendorSetOutcome.ACCEPTED
         if (answered && awaitVendorLit(false)) return VendorOff.Dark(REASON_DECLARED)
         if (answered && vendor.lit() == null) return VendorOff.Dark(REASON_VENDOR_UNREAD)
-        // If the vendor explicitly refused (e.g. HTTP 401 with Shelly auth enabled or an RPC error
-        // body), or did not answer while unreachable, and the node still reads lit, it never raised
-        // its screen-off overlay, so Android sleep may safely take over.
-        if ((outcome == VendorSetOutcome.REFUSED || (!answered && !vendor.reachable())) && vendor.lit() == true) {
+        // If a fresh off is explicitly refused (HTTP 401 with Shelly auth enabled, or an RPC error
+        // body), or the vendor did not answer while unreachable, and the node still reads lit, it
+        // never raised its screen-off overlay, so Android sleep may safely take over. A repeat off
+        // (!repeatsVendorOff is false) keeps the undo path because the earlier off's overlay may
+        // still be up.
+        if (((!repeatsVendorOff && outcome == VendorSetOutcome.REFUSED) || (!answered && !vendor.reachable())) && vendor.lit() == true) {
             wakeTap.disarm()
             return VendorOff.Refused(if (outcome == VendorSetOutcome.REFUSED) "it refused" else "it did not answer")
         }
