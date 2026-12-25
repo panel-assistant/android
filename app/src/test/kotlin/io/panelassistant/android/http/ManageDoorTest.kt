@@ -245,6 +245,42 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         assertEquals(JSONArray(listOf("three", "four")).toString(), updates.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun aLogViewerThatStopsReadingKeepsOnlyTheNewestLines() {
+        val follower = AtomicReference<(String) -> Unit>()
+        val followed = CountDownLatch(1)
+        val table = ManageTable().apply {
+            logSources = ManageLogSources { _ ->
+                object : ManageLogSource {
+                    override fun backlog() = listOf("line start")
+                    override fun follow(onLine: (String) -> Unit): AutoCloseable {
+                        follower.set(onLine); followed.countDown()
+                        return AutoCloseable { }
+                    }
+                }
+            }
+        }
+        val rig = managedRig(table, families = mapOf("logs" to ManageFamily("logs", 50L, emptyList(), append = true)))
+        val updates = LinkedBlockingQueue<Pair<JSONArray, () -> Unit>>()
+        rig.commands.subscribe("logs", CommandOrigin.peer("192.0.2.7")) { update, _, delivered ->
+            updates.put(update as JSONArray to delivered)
+        }
+        val (_, startDelivered) = requireNotNull(updates.poll(5, TimeUnit.SECONDS))
+        assertTrue(followed.await(5, TimeUnit.SECONDS))
+
+        // Several ticks of lines pass while the viewer has not taken its first update.
+        repeat(5) { batch ->
+            repeat(400) { follower.get()("line ${batch * 400 + it}") }
+            Thread.sleep(200)
+        }
+        startDelivered()
+
+        do {
+            val (held, delivered) = requireNotNull(updates.poll(5, TimeUnit.SECONDS)) { "the newest line never arrived" }
+            assertTrue("held ${held.length()} lines", held.length() <= 512)
+            delivered()
+        } while (held.getString(held.length() - 1) != "line 1999")
+    }
+
     @Test fun aSecondLogViewerOfOneOwnerAtTheViewerLimitStillFollows() {
         // One viewer at a time, and a closing viewer takes a moment to let go of its place.
         val held = java.util.concurrent.atomic.AtomicBoolean(false)

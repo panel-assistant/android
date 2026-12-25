@@ -136,9 +136,10 @@ internal suspend fun uploadUiBundle(
             protocol.OUTCOME_REFUSED, io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_INVALID_VALUE, null,
         )
     val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        java.io.File.createTempFile("bundle", ".zip", dir).also { zip -> zip.outputStream().use { writeUiBundle(assets, it) } }
+        java.io.File.createTempFile("bundle", ".zip", dir)
     }
     val reference = try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.outputStream().use { writeUiBundle(assets, it) } }
         blobs.upload(token, file, "application/zip")
     } finally {
         file.delete()
