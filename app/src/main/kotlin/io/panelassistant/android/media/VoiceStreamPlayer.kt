@@ -12,8 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** The native calls the voice player makes: [SendspinNative] on a panel, a fake in tests. */
@@ -286,7 +287,13 @@ internal class VoiceStreamPlayer(
     private val openOutput: (rate: Int, channels: Int) -> VoiceOutput = ::AudioTrackOutput,
     private val writerJoinMs: Long = WRITER_JOIN_MS,
 ) : PanelAssistantVoiceStreamPeer {
-    private val loop = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "sendspin-loop") }
+    /**
+     * One task at a time, each running a native client from start to stop. Its thread ends when no task is
+     * left, so a player whose service has gone keeps none.
+     */
+    private val loop = ThreadPoolExecutor(1, 1, LOOP_IDLE_MS, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) { runnable ->
+        Thread(runnable, "sendspin-loop")
+    }.apply { allowCoreThreadTimeOut(true) }
 
     /** Bumped by every [open] and [close]; a session's loop runs while the value it started with is current. */
     private val session = AtomicLong()
@@ -919,6 +926,7 @@ internal class VoiceStreamPlayer(
         private const val DRAIN_LIMIT_MS = 1_500L
         private const val LOCAL_END_LIMIT_MS = DRAIN_LIMIT_MS * 2
         private const val DRAIN_POLL_MS = 10L
+        private const val LOOP_IDLE_MS = 10L
         private const val WRITER_JOIN_MS = 2_000L
         private const val HEADER_BYTES = 5
         private const val STREAM_HISTORY_SIZE = 64

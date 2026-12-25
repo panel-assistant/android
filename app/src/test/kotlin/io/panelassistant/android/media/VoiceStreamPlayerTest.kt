@@ -3,6 +3,7 @@ package io.panelassistant.android.media
 import io.panelassistant.android.AudioClip
 import io.panelassistant.android.AudioPlayer
 import io.panelassistant.android.AudioTransfer
+import io.panelassistant.android.Churn
 import io.panelassistant.android.DownloadedAudioRun
 import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.AssistPlaybackException
@@ -92,6 +93,21 @@ class VoiceStreamPlayerTest {
             VoiceWriterStartSchedule.action = null
             player.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    /** Each start of the service in one process builds a new player; the ones before it must leave nothing. */
+    @Test fun playersLeftByEarlierServicesKeepNoThread() {
+        val dir = temp.newFolder()
+        Churn.assertFlat(200, Churn.threads()) { index ->
+            val library = Library(expectedClients = 2)
+            val player = VoiceStreamPlayer(dir, { "Panel" }, "test", library, Speakers().factory)
+            assertEquals("c".repeat(43), player.clientId())
+            player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32))) { _, _ -> }
+            // Every other session is closed as it starts, before its native client need exist.
+            if (index % 2 == 0) await("the session runs") { library.loops.get() > 0 }
+            player.close()
+            if (index % 2 == 0) assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
         }
     }
 
