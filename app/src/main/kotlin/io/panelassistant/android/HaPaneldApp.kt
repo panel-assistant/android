@@ -9,6 +9,7 @@ import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.security.AndroidTls13
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
@@ -43,8 +44,11 @@ class HaPaneldApp : Application() {
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
         keepWebViewStatisticsInMemory(base.noBackupFilesDir)
-        // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
-        // snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        // Before anything builds an SSLContext, TrustManagerFactory, or HttpsURLConnection (the
+        // WebView included). AndroidTls13 runs first so Conscrypt supplies TLS 1.3 on API < 29
+        // without taking over TrustManagerFactory, leaving HaServerTrust in front of platform trust.
+        // The snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        AndroidTls13.install()
         HaServerTrust.install()
         val config by lazy { Config(this) }
         HaServerTrust.setSource { config.haTrustBinding() }
