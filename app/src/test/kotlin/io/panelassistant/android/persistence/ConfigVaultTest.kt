@@ -121,6 +121,18 @@ class ConfigVaultTest {
         assertEquals(listOf("config-10.vault", "config-100.vault", "config-8.vault", "config-9.vault"), dir.list()!!.sorted())
     }
 
+    /** Versions that did not sync could leave torn copies under the newest names. */
+    @Test fun theOnlyUsableGenerationIsNeverGivenUp() {
+        ConfigVault.write(dir, export("ha_url" to "whole"), 1)
+        (2..5).forEach { File(dir, "config-$it.vault").writeText("") }
+        val refuses = object : DurableFiles by DeviceFiles {
+            override fun writeAndSync(file: File, bytes: ByteArray) = throw IOException("No space left on device")
+        }
+        assertNull(ConfigVault.write(dir, export("ha_url" to "new"), 100, files = refuses))
+        assertEquals("whole", ConfigVault.newestValid(dir)?.rows?.single()?.valueText)
+        assertEquals(4, ConfigVault.generations(dir).size)
+    }
+
     @Test fun aPowerCutOrARefusedStepLeavesTheOldGenerationOrTheNewOne() {
         val writer = PowerCut(prepare = { ConfigVault.write(it, export("ha_url" to "old"), 1_000) }) { root, files ->
             ConfigVault.write(root, export("ha_url" to "new"), 2_000, files = files)

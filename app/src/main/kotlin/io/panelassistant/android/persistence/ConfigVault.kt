@@ -140,7 +140,9 @@ object ConfigVault {
     }
 
     private fun prune(vaultDir: File, keep: Int, files: DurableFiles) {
-        generations(vaultDir).drop(keep.coerceAtLeast(1)).forEach { runCatching { files.delete(it) } }
+        val generations = generations(vaultDir)
+        val usable = generations.firstOrNull { decode(it.readTextOrNull()) != null }
+        (generations.drop(keep.coerceAtLeast(1)) - setOfNotNull(usable)).forEach { runCatching { files.delete(it) } }
         // Abandoned partial writes are never restore candidates; do not let them accumulate. Older versions of the app
         // named theirs `.partial`.
         (vaultDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".partial") || it.name.startsWith(".config-") }

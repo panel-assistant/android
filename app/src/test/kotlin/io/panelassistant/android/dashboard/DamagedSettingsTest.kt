@@ -1,5 +1,11 @@
 package io.panelassistant.android.dashboard
 
+import android.database.sqlite.SQLiteCantOpenDatabaseException
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen.DamagedSettings
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
@@ -7,6 +13,7 @@ import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +39,35 @@ class DamagedSettingsTest {
     @Test fun `a value that cannot be used costs only that setting`() {
         vault(older)
         assertTrue(save(listOf(url, row("config", "volume", "7\u0000", "int"), row("wifi-stability", "outages", "7", "inu"))))
+        assertEquals(listOf(url), vaulted())
+    }
+
+    @Test fun `a lost or unusable setting takes its older value`() {
+        val volume = row("config", "volume", "5", "int")
+        val removed = row("config", "removed since", "old")
+        val journal = row("live-setting-journal", "key", "old")
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(listOf(older, volume, removed, journal), emptyMap()), 1_000))
+        val name = row("config", "panel_id", "new")
+        val lost = setOf("config" to "volume", "config" to "never copied", "live-setting-journal" to "key")
+        val garbledUrl = row("config", "ha_url", "x", "no such type")
+        assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(name, garbledUrl), 2_000, lost = lost))
+        assertEquals(setOf(name, volume, older), vaulted()?.toSet())
+        assertFalse("nothing but older values", EntityCatalogStorePreOpen.saveDamagedSettings(directory, emptyList(), 3_000, lost = lost))
+    }
+
+    /** The file is deleted once a new database works, so a reason that may pass must stop the start instead. */
+    @Test fun `only damage counts as a file that does not give its settings`() {
+        val full = 0L
+        val roomy = Long.MAX_VALUE
+        fun ask(space: Long, failure: Throwable) =
+            EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, space) { _, _ -> throw failure }
+        for (failure in listOf(
+            SQLiteFullException(), SQLiteCantOpenDatabaseException(), SQLiteDatabaseLockedException(), OutOfMemoryError(),
+        )) assertThrows(failure.javaClass) { ask(roomy, failure) }
+        assertThrows(SQLiteDiskIOException::class.java) { ask(full, SQLiteDiskIOException()) }
+        assertFalse("a bad place in the flash", ask(roomy, SQLiteDiskIOException()))
+        assertFalse(ask(full, SQLiteDatabaseCorruptException()))
+        assertTrue(EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, roomy) { _, _ -> DamagedSettings(listOf(url)) })
         assertEquals(listOf(url), vaulted())
     }
 

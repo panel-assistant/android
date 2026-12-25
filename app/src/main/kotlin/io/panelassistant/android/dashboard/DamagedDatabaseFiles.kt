@@ -8,6 +8,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
+/** Ample for a new database with its log; both take well under 2 MiB. */
+internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
+
 /**
  * Keeps a database that SQLite reports as corrupt, where Android would delete it, until its settings are safe.
  *
@@ -27,6 +30,8 @@ internal class DamagedDatabaseFiles(
     private val saveSettings: (File) -> Boolean,
     /** Puts the whole of the new database on storage. */
     private val checkpoint: (File) -> Boolean,
+    /** Deletes what the app can make again, for a disk too full to copy the settings. */
+    private val clearCache: () -> Unit = {},
     private val files: DurableFiles = DeviceFiles,
     private val freeSpace: (File) -> Long = { it.usableSpace },
     private val report: (Throwable) -> Unit = {},
@@ -50,6 +55,7 @@ internal class DamagedDatabaseFiles(
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
         if (settled && corrupt && attempt(::setAside)) found = observe()
         attempt(::deleteOlderSets)
+        if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoomToCopy)
         if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt(::copySettings))) {
             return found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
         }
@@ -92,6 +98,10 @@ internal class DamagedDatabaseFiles(
         Log.w(TAG, "copied the settings out of ${set.file.name}")
     }
 
+    private fun makeRoomToCopy() {
+        if (freeSpace(directory) < NEW_DATABASE_BYTES && newestSet() != null) clearCache()
+    }
+
     /**
      * On a full disk the set holds the space the new database needs, and its settings are on storage already. The main
      * file stays, empty: it still says what a start without a database is missing.
@@ -112,7 +122,10 @@ internal class DamagedDatabaseFiles(
         delete(all.filter { it.number != newest })
     }
 
-    /** From here on the new database holds newer settings than the set, which has no use left. */
+    /**
+     * From here on the new database holds newer settings than the set, which has no use left. A set that was never read,
+     * because an older version of the app created the database, goes too: its settings would replace newer ones.
+     */
     private fun retireSet() {
         val set = newestSet() ?: return
         if (!checkpoint(target)) return
@@ -148,9 +161,6 @@ internal class DamagedDatabaseFiles(
         const val TAG = "DamagedDatabaseFiles"
         const val MOVING = ".moving"
         const val SAVED = ".saved"
-
-        /** Ample for a new database with its log; both take well under 2 MiB. */
-        const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
         val LOG_SUFFIXES = listOf("-wal", "-shm", "-journal")
     }
 }

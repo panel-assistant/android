@@ -78,11 +78,31 @@ class DamagedDatabaseTest {
     }
 
     /** The check before opening cannot finish on such a page. Android's default handler would delete the file for that. */
-    @Test fun aDamagedSettingsPageIsKeptUnderANewNameAndThePanelStartsFreshAndEmpty() {
+    @Test fun aDamagedSettingsPageCostsOnlyTheSettingsOnIt() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        // Loses: every setting, although only one page of them was damaged. The kept file still holds the others.
+        // Loses: the settings on that page, about one in eighteen, and the history.
+        assertStartsAgainWithMostSettings()
+    }
+
+    /** Without the table's first page nothing leads to its rows. */
+    @Test fun aDamagedFirstSettingsPageLeavesAnEmptyPanelAndNoFile() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.rootOf("app_state"))
+        // Loses: every setting.
         assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+        assertEquals(Start(OPENED, emptyMap<String, String>()), startApp())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
+    /** One changed type marker turns the text into bytes, which Android refuses to hand out as text. */
+    @Test fun aSettingWhoseTypeIsDamagedCostsOnlyThatSetting() {
+        val pages = configuredPanel { store ->
+            store.writableDatabase.execSQL("UPDATE app_state SET value_text=x'00ff' WHERE state_key='$MIDDLE_SETTING'")
+        }
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        // Loses: that setting and the history.
+        assertStartsAgainWith(SETTINGS - MIDDLE_SETTING)
     }
 
     @Test fun aSaveThatIsStillInTheLogOfADamagedDatabaseComesBackToo() {
@@ -106,8 +126,8 @@ class DamagedDatabaseTest {
         val pages = configuredPanel()
         damage(database, pages.offsetOf(pages.middleLeafOf("app_state")) + 12, 20)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            // Loses: every setting. The older SQLite stops at this damage too.
-            assertKeptUnderANewNameAnd(FRESH_AND_EMPTY)
+            // Loses: the damaged settings and the history. The older SQLite stops at this damage too.
+            assertStartsAgainWithMostSettings()
             return
         }
         // Loses: the whole panel, although most settings are intact.
@@ -150,23 +170,34 @@ class DamagedDatabaseTest {
     }
 
     /** An upgrade also writes the settings to the vault, so a panel with a snapshot has both. */
-    @Test fun aDamagedSettingsPageBesideASnapshotStartsWithTheSettingsOfTheLastUpgrade() {
+    @Test fun aDamagedSettingsPageTakesItsSettingsFromTheLastUpgrade() {
         val pages = configuredPanel { store ->
             assertTrue(store.writeVerifiedConfigurationBackup())
             save(store, "saved after the upgrade")
         }
         snapshotFromTheLastUpgrade()
         damagePage(pages, pages.middleLeafOf("app_state"))
+        // Loses: the history, and what was saved since the upgrade on the damaged page alone.
+        assertStartsAgainWith(SETTINGS + (URL to "saved after the upgrade"))
+    }
+
+    @Test fun aDamagedFirstSettingsPageBesideASnapshotStartsWithTheSettingsOfTheLastUpgrade() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        snapshotFromTheLastUpgrade()
+        damagePage(pages, pages.rootOf("app_state"))
         // Loses: the history, and every setting saved since the upgrade.
         assertKeptUnderANewNameAnd(Start("fresh", SETTINGS))
         assertEquals(Start(OPENED, SETTINGS), startApp())
         assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
     }
 
-    @Test fun aDamagedSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
+    @Test fun aDamagedFirstSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
         val pages = configuredPanel()
         snapshotFromTheLastUpgrade()
-        damagePage(pages, pages.middleLeafOf("app_state"))
+        damagePage(pages, pages.rootOf("app_state"))
         // Loses: the whole panel, although the snapshot holds the settings as they were at the upgrade.
         assertKeptUnderANewNameAnd(Start("refused PRIMARY_MISSING_WITH_RECOVERY", null))
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY)
@@ -411,6 +442,17 @@ class DamagedDatabaseTest {
         assertTrue("${fileBytes().keys}", fileBytes().keys.none { ".damaged-" in it })
     }
 
+    /** The same, when a damaged page of settings had no older copy. */
+    private fun assertStartsAgainWithMostSettings() {
+        val start = startApp()
+        val settings = checkNotNull(start.settings)
+        assertEquals("fresh", start.decision)
+        assertTrue("${settings.size} of ${SETTINGS.size} settings", settings.size in SETTINGS.size * 9 / 10 until SETTINGS.size)
+        assertTrue(SETTINGS.entries.containsAll(settings.entries))
+        assertEquals(Start(OPENED, settings), startApp())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
+    }
+
     private fun damagedMainFiles() = fileBytes().keys.filter { ".damaged-" in it && !it.contains(Regex("-(wal|shm|journal)$")) }
 
     private fun fileBytes() = checkNotNull(database.parentFile?.listFiles()).associate { it.name to it.readBytes() }
@@ -536,8 +578,10 @@ class DamagedDatabaseTest {
 
         fun offsetOf(page: Int) = (page - 1) * size
 
+        fun rootOf(name: String) = roots.getValue(name)
+
         fun middleLeafOf(name: String): Int {
-            val leaves = leaves(roots.getValue(name))
+            val leaves = leaves(rootOf(name))
             assertTrue("$name must have several pages", leaves.size >= 2)
             return leaves[leaves.size / 2]
         }

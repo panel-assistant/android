@@ -6,6 +6,7 @@ import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.replace
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -125,6 +126,36 @@ class DamagedDatabaseFilesTest {
         }
     }
 
+    @Test fun `on a full disk the cache makes room for the copy, and only then`() {
+        var cached = true
+        val refusesWhenFull = object : DurableFiles by DeviceFiles {
+            override fun writeAndSync(file: File, bytes: ByteArray) {
+                if (cached && bytes.isNotEmpty()) throw IOException("no space left")
+                DeviceFiles.writeAndSync(file, bytes)
+            }
+        }
+        lay(DAMAGED)
+        assertTrue(start(directory, refusesWhenFull, clearCache = { cached = false }).primary is PrimaryDatabaseObservation.Unreadable)
+        assertTrue("there is room elsewhere", cached)
+        assertEquals(
+            PrimaryDatabaseObservation.Missing,
+            start(directory, refusesWhenFull, freeSpace = { 0 }, clearCache = { cached = false }).primary,
+        )
+        assertEquals(mapOf("$NAME.damaged-1.saved" to "") + VAULTED, contents(directory))
+
+        clean()
+        directory.mkdirs()
+        cached = true
+        start(directory, freeSpace = { 0 }, clearCache = { cached = false })
+        assertTrue("nothing is damaged", cached)
+    }
+
+    /** The new database's own name may not be on storage yet, and the set is the only other copy. */
+    @Test fun `the new database is certain to stay before the set is deleted`() {
+        val order = PowerCut(prepare = { lay(keptAs(1, ".saved") + NEW, it) }) { root, files -> start(root, files) }.steps()
+        assertTrue("$order", order.first().startsWith("SyncDirectory"))
+    }
+
     @Test fun `a set whose settings were not copied keeps its bytes on a full disk`() {
         val unusable = DAMAGED + (NAME to "corrupt unusable")
         lay(unusable)
@@ -185,6 +216,7 @@ class DamagedDatabaseFilesTest {
         files: DurableFiles = DeviceFiles,
         checkpoint: (File) -> Boolean = { true },
         freeSpace: (File) -> Long = { Long.MAX_VALUE },
+        clearCache: () -> Unit = {},
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
@@ -193,7 +225,7 @@ class DamagedDatabaseFilesTest {
             if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
             "unusable" !in content
         }
-        return DamagedDatabaseFiles(target, saveSettings, checkpoint, files, freeSpace, report).observeKeepingDamage {
+        return DamagedDatabaseFiles(target, saveSettings, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {
             observeDatabaseCompatibility(target) { file ->
                 val content = file.readText()
                 DatabaseFileInspection(14, content == "healthy", reportedCorrupt = content.startsWith("corrupt"))
