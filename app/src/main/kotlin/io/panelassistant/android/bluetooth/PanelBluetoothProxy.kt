@@ -127,10 +127,9 @@ internal class PanelBluetoothProxy private constructor(
             sender.record(r.device?.address, r.rssi, r.scanRecord?.bytes, r.timestampNanos)
         },
         discard = { sender.discard() },
-        publish = {
-            connections.refresh()
-            runCatching { onStatusChanged() }
-        },
+        publish = { runCatching { onStatusChanged() } },
+        // The scan's status can stay the same while the switch or Bluetooth goes off, as when a start is held back.
+        checked = { connections.refresh() },
         log = { message -> Log.i(TAG, message) },
         onClosed = { thread.quitSafely() },
         guard = startGuard,

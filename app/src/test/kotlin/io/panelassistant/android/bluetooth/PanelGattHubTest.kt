@@ -18,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
+import kotlin.concurrent.thread
 
 /** Bluetooth connections as Panel Assistant asks for them: requests on a session, against scripted devices. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,7 +53,10 @@ class PanelGattHubTest {
     }
 
     private inner class Rig(private val test: TestScope, granted: Boolean = true) {
-        var limit = 2
+        @Volatile var limit = 2
+        private var switchingOff: Thread? = null
+        /** Set to have another thread turn the switch off just as the panel's number is read. */
+        var offDuringRead = false
         val devices = LinkedHashMap<String, Device>()
         /** Addresses whose device does not take the connection by itself. */
         val slow = mutableSetOf<String>()
@@ -63,7 +67,23 @@ class PanelGattHubTest {
                 it.prepare()
                 if (address !in slow) it.answer(PanelGattStep.CONNECT)
             }
-        }, { limit })
+        }, {
+            limit.also {
+                if (offDuringRead) {
+                    offDuringRead = false
+                    val other = thread { limit = 0; refresh() }
+                    // Its refresh has finished, or waits for this read to be stored.
+                    while (other.state != Thread.State.TERMINATED && other.state != Thread.State.BLOCKED) Thread.onSpinWait()
+                    switchingOff = other
+                }
+            }
+        })
+        private fun refresh() { hub.refresh() }
+
+        /** The switch is off, and everything that announces it has run. */
+        fun switchedOff() {
+            switchingOff?.join() ?: run { limit = 0; hub.refresh() }
+        }
         private val management = PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, bluetoothConnections = hub)
         val session = PanelAssistantSession(5, "session", listOf("management"), "1", bluetoothConnections = granted)
         val requests = PanelAssistantManagementRequests(test.backgroundScope, management, session, { test.testScheduler.currentTime })
@@ -306,6 +326,29 @@ class PanelGattHubTest {
             assertEquals(PanelGattHub.MAX_WAITING, rig.sent().events().size)
         }
         assertFalse(device.closed)
+    }
+
+    @Test fun `the switch going off while a connection starts leaves none open`() = runTest {
+        val rig = Rig(this)
+        rig.offDuringRead = true
+        rig.connect("one")
+        rig.switchedOff()
+        assertTrue(rig.devices.values.all { it.closed })
+        val last = rig.sent().reports().last()
+        assertEquals(0, last.getInt("limit"))
+        assertEquals(emptyList<String>(), last.allocated())
+    }
+
+    @Test fun `the switch going off while a session starts leaves it unable to connect`() = runTest {
+        val rig = Rig(this)
+        rig.offDuringRead = true
+        val session = rig.hub.open {}
+        rig.switchedOff()
+        assertEquals(0, session.report().getInt("limit"))
+        val answer = session.request(
+            PanelBleWire.CONNECT, JSONObject().put("conn", "one").put("address", A).put("timeout_ms", 1_000),
+        )
+        assertEquals("no_slot", answer?.getString("error"))
     }
 
     @Test fun `the switch, Bluetooth or a permission going away closes every connection`() = runTest {

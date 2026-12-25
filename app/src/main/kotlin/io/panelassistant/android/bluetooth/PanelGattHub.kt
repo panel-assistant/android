@@ -97,9 +97,9 @@ internal class PanelGattHub(
         }
 
         private suspend fun connect(id: String, address: String, timeoutMs: Long): JSONObject {
-            val room = limit()
             val connection = synchronized(lock) {
-                if (closed || connections.size >= room || id in connections) return error("no_slot")
+                // [known], not a new reading: [refresh] closes what it finds here when that number becomes 0.
+                if (closed || connections.size >= (known ?: 0) || id in connections) return error("no_slot")
                 Connection(id, address).also { connections[id] = it }
             }
             reportSoon()
@@ -172,8 +172,9 @@ internal class PanelGattHub(
         }
 
         fun refresh() {
-            val now = limit()
             val ending = synchronized(lock) {
+                // Read and stored as one, so an older reading never replaces a newer one.
+                val now = limit()
                 if (closed || known == now) return
                 known = now
                 if (now == 0) connections.values.toList() else emptyList()
