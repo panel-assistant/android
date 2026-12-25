@@ -19,7 +19,12 @@
   }
 
   function copyText(value) {
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(value);
+    // Home Assistant's sidebar frame has no clipboard permission, but the older method still works there.
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(value).catch(function () { return copyTextFromField(value); });
+    return copyTextFromField(value);
+  }
+
+  function copyTextFromField(value) {
     var input = cfg.el("textarea", { "aria-hidden": "true" });
     input.value = value; input.style.position = "fixed"; input.style.left = "-9999px";
     document.body.appendChild(input); input.select();
