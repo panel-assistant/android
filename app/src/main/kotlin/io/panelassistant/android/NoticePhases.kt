@@ -7,6 +7,7 @@ import io.panelassistant.android.dashboard.EntityBootstrapProblem
  * assertable at the seam the screen calls (`NoticeTest`). The screens turn these into words and views.
  */
 internal const val RECONNECT_RELOAD_REASON = "dashboard-reconnect"
+internal const val THEME_RELOAD_REASON = "dashboard-theme"
 
 /**
  * The reload notice's line for a deliberate reload's [reason], or null to show the caller's own reason.
@@ -18,6 +19,7 @@ internal fun reloadNoticeReason(reason: String): Int? = when (reason) {
         R.string.reload_optimising_entities
     "applying your settings", "clearing the dashboard’s stored data", "" -> R.string.reload_applying_changes
     RECONNECT_RELOAD_REASON -> R.string.dashboard_reconnecting
+    THEME_RELOAD_REASON -> R.string.applying_dashboard_theme
     else -> null
 }
 

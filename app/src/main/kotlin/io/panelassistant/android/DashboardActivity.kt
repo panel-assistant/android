@@ -185,8 +185,8 @@ class DashboardActivity private constructor(
         val owned = home.held(activityConfig)
         substituteChip?.update(owned?.owner?.configuredPath.orEmpty(), owned?.resolution)
     }
-    // The colour-scheme policy baked into the live WebView's document-start script. Document-start
-    // scripts cannot be replaced in an existing WebView, so a policy change rebuilds it (below).
+    // The colour-scheme policy the live WebView carries: baked into its document-start script, then flipped
+    // between Dark and Light in place ([flipTheme]). Any other change rebuilds it (below).
     private var dashboardThemeSignature = DashboardTheme.DEFAULT
     private var dashboardThemePolicy: String? = null
     // Whether the live page was told the panel hosts its Assist button: the frontend asks once per load.
@@ -818,8 +818,8 @@ class DashboardActivity private constructor(
             }
             return
         }
-        // Document-start scripts cannot be replaced in an existing WebView, so a filter-set, learning-mode or
-        // theme-policy change rebuilds only the WebView, keeping the service and the process alive. Before a
+        // Document-start scripts are baked into the WebView, so a filter-set, learning-mode or theme-policy
+        // change rebuilds only the WebView, keeping the service and the process alive. Before a
         // dashboard WebView exists, the build to come bakes whatever is configured then.
         val dashboardBuilt = page.surface != null && page.phase != RendererPhase.SIGN_IN
         val causes = rendererRebuildCauses(
@@ -994,6 +994,15 @@ class DashboardActivity private constructor(
             pacer.reload("native Assist available")
             return
         }
+        // The room's light moved an Ambient panel between Dark and Light: the page on screen takes that in place.
+        val flipTo = DashboardTheme.forcedDark(config.dashboardThemeEffective)
+        if (!explicitReload && !explicitNavigate && page.phase == RendererPhase.CONNECTED &&
+            causes.singleOrNull() == RendererRebuildCause.THEME &&
+            flipTo != null && DashboardTheme.forcedDark(dashboardThemeSignature) != null
+        ) {
+            flipTheme(config.dashboardThemeEffective, flipTo)
+            return
+        }
         Log.i(TAG, "renderer no longer embodies its configuration (${causes.joinToString { it.name.lowercase() }}) — rebuilding")
         val superseded = BuiltinDashboard.consumeSupersededReload()
         when {
@@ -1006,7 +1015,7 @@ class DashboardActivity private constructor(
             // The fresh theme script runs the hand-back transaction before Home Assistant's own bootstrap
             // reads the store, so the restored value is the one the frontend boots with.
             RendererRebuildCause.THEME in causes || RendererRebuildCause.THEME_POLICY in causes ->
-                statusScreens.announceDeliberateRestart(getString(R.string.applying_dashboard_theme))
+                statusScreens.announceDeliberateRestart(THEME_RELOAD_REASON)
         }
         if (causes.any { it.readmit }) {
             compatibilityJob?.cancel()
@@ -1028,6 +1037,26 @@ class DashboardActivity private constructor(
         teardownWeb()
         entityGate.configureEntityFilter(config, prepared)
         buildAndLoad(config)
+    }
+
+    private fun flipTheme(signature: String, dark: Boolean) {
+        val surface = page.surface ?: return
+        val generation = page.generation
+        surface.evaluate(ExternalAuthProtocol.flipDashboardThemeJs(dark)) { result ->
+            if (!page.current(generation, surface)) return@evaluate
+            if (result != "true") {
+                Log.i(TAG, "the page did not take the $signature theme in place — rebuilding")
+                dashboardThemeSignature = "" // nothing is known to be carried, so the reconcile below rebuilds
+                reconcileConfiguration()
+                return@evaluate
+            }
+            Log.i(TAG, "dashboard theme is now $signature, in place")
+            surface.view.setBackgroundColor(dashboardBackground(dark))
+            surface.asWebView?.let { applyDashboardForceDark(it, dark) }
+            dashboardThemeSignature = signature
+            BuiltinDashboard.setAppliedThemeSignature(page.owner, signature)
+            reconcileConfiguration() // the room may have changed again while the page answered
+        }
     }
 
     // --- frontend-handshake watchdog + reconnect ---
