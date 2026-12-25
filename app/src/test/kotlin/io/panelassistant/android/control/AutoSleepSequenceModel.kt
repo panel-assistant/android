@@ -77,8 +77,6 @@ internal data class SleepSettings(
 internal enum class SleepDefect {
     /** When a lost feed returns, the screen goes off although a room light came on in the meantime. */
     RETURNING_FEED_IGNORES_A_LIGHT,
-    /** An off that is refused on a screen that is dark already leaves it so that no touch and no "on" lights it. */
-    REFUSED_OFF_STRANDS_A_DARK_SCREEN,
 }
 
 /** The rules. One instance follows one run, from a lit panel on which everything works and nobody is near. */
@@ -136,8 +134,6 @@ internal class AutoSleepOwnerView(
     private var wakeOwed = false
     /** See [SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT]. */
     private var lightCameOnUnheard = false
-    /** See [SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN]. */
-    private var stranded = false
     /** The level before a refused automatic off dimmed the lit screen. */
     private var dimmedFrom: Int? = null
 
@@ -178,7 +174,7 @@ internal class AutoSleepOwnerView(
         val wasDark = dark != null
         val wake = apply(step, before, after).let {
             val unclaimed = dark == Dark.LEFT_BEHIND && step != SleepStep.OwnerOn && !settled(after.atMs)
-            if ((stranded || unclaimed) && it == Wake.MUST) Wake.MAY else it
+            if (unclaimed && it == Wake.MUST) Wake.MAY else it
         }
         for (change in result.changes) {
             (if (change.lit) cameOn(change.atMs, step, wake) else wentOff(change.atMs, step))?.let { return it }
@@ -317,7 +313,6 @@ internal class AutoSleepOwnerView(
                 // What the old process knew of a refused off went with it.
                 dimmedFrom = null
                 ownerRefused = false
-                stranded = false
                 homeAssistantHeard = if (feed == Feed.LIVE) homeAssistant else Presence.UNKNOWN
                 lamps.copyInto(lampsHeard)
                 lightsBeginToCount()
@@ -333,7 +328,6 @@ internal class AutoSleepOwnerView(
                 // Taking over a dark screen is a new off, and one that is refused lights the screen.
                 if (!offWorks) {
                     dark = Dark.LEFT_BEHIND
-                    stranded = settings.on && SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN in passedOver
                     return Wake.MAY
                 }
                 if (settings.on && presence() == Presence.SOMEONE) return Wake.MAY
@@ -441,7 +435,6 @@ internal class AutoSleepOwnerView(
             else -> Broken("stays off until there is a reason to come on", "the screen came on")
         }
         dark = null
-        stranded = false
         wakeOwed = false
         nextTryOpen = false
         ownerRefused = false
@@ -467,7 +460,6 @@ internal class AutoSleepOwnerView(
         if (after.lit && result.accepted != false) return Broken("a refused off is reported", "the screen is on but the off was reported as done")
         check(offWorks || !before.lit || after.lit) { "the simulated panel went dark although it cannot" }
         wakeOwed = false
-        stranded = !offWorks && !before.lit && !after.lit && SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN in passedOver
         // Open: whose screen it is when it was dark already and this off was refused.
         if (!after.lit) dark = if (offWorks) Dark.BY_OWNER else Dark.OPEN
         // Open: what Auto-sleep does next after the owner's off was refused.

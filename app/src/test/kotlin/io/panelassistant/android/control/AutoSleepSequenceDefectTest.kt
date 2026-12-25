@@ -15,18 +15,6 @@ class AutoSleepSequenceDefectTest {
         watching = Watching.HOME_ASSISTANT,
     )
 
-    @Test fun `a second off that is refused leaves a screen no touch wakes`() = OffFault.entries.forEach {
-        shows(
-            SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN, "a touch wakes",
-            SleepStep.OwnerOff, SleepStep.OffWorks(false), SleepStep.OwnerOff, SleepStep.OffWorks(true), SleepStep.Touch, offFailsFor = it,
-        )
-    }
-
-    @Test fun `a second off that is refused leaves a screen no on wakes`() = shows(
-        SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN, "the owner's on wakes",
-        SleepStep.OwnerOff, SleepStep.OffWorks(false), SleepStep.OwnerOff, SleepStep.OffWorks(true), SleepStep.OwnerOn,
-    )
-
     private fun shows(
         defect: SleepDefect, rule: String, vararg steps: SleepStep,
         watching: Watching = Watching.TOUCH_ONLY, offFailsFor: OffFault = OffFault.TOUCH_WINDOW,

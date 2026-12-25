@@ -139,7 +139,7 @@ internal class ScreenSequenceRun(
     private fun adopt() {
         nextAdoption = Long.MAX_VALUE
         if (automaticOff != null) return
-        automaticOff = screen.adoptInheritedDark(automatic = case.traits.autoSleepOn)
+        automaticOff = screen.adoptInheritedDark(automatic = case.traits.autoSleepOn) { publishOn() }
         if (screen.isIntendedOff()) publishState()
         else if (adoptionTriesLeft > 0 && screen.looksDark()) {
             adoptionTriesLeft--
