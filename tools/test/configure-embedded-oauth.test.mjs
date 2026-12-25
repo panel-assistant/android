@@ -239,6 +239,7 @@ chromiumTest('chromium: Copy link copies in the sidebar, where the browser refus
   await pressCopyLink(f);
   await f.row.getByText('Sign-in link copied.', { exact: true }).waitFor();
   assert.equal(await f.content.evaluate(() => window.olderCopies), 1);
+  assert.equal(await f.content.evaluate(() => document.activeElement.textContent), 'Copy link', 'a keyboard user stays on the button');
   assert.equal(await pasted(f), f.state.authorizationUrl);
 });
 
