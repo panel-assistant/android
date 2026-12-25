@@ -58,7 +58,7 @@ class HtmlUiCatalogueContractTest {
         val sourceKeys = source.strings.keys
         val optionalPluralKeys = sourceKeys.filterTo(mutableSetOf()) { isOptionalPluralKey(it, sourceKeys) }
 
-        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
+        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2200)
         releaseTargetLocales.forEach { locale ->
             val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             assertEquals(

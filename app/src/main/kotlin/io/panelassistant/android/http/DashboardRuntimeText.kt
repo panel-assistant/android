@@ -17,7 +17,6 @@ private fun runtimeValue(value: String, strings: AppStrings): String = when (val
     "active" -> strings.get("dashboard.runtime.audio_active")
     "closed" -> strings.get("dashboard.runtime.audio_closed")
     "watching" -> strings.get("dashboard.runtime.ha_watching")
-    "disabled" -> strings.get("dashboard.runtime.disabled")
     "not measured; this panel holds no authenticated Home Assistant socket" ->
         strings.get("dashboard.runtime.ha_network_not_measured")
     "external renderer · Home Assistant connection not observed by Panel Assistant" ->

@@ -231,8 +231,7 @@ function formatBrightness(raw){
  return Math.round(value*100/255)+'% ('+value+')';
 }
 function proximityPhase(value){var normalized=String(value||'waiting').replace(/_/g,' ');return ({
- waiting:i18nText('dashboard.sensors.phase_waiting','waiting'),learning:i18nText('dashboard.sensors.phase_learning','learning'),
- learned:i18nText('dashboard.sensors.phase_learned','learned'),calibrating:i18nText('dashboard.sensors.phase_calibrating','calibrating')
+ learning:i18nText('dashboard.sensors.phase_learning','learning'),calibrating:i18nText('dashboard.sensors.phase_calibrating','calibrating')
  })[normalized]||normalized;}
 function proximityReading(p){
  var phase=proximityPhase(p.learning||p.phase||'waiting');

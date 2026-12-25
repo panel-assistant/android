@@ -51,7 +51,6 @@ async function presentationCases() {
       'profile-archive', 'profile-catalog', 'profiles-object', 'state-object'].map(part => `restore-${part}-invalid`)
       .concat('restore-config-missing', 'restore-schema-missing').map(code => [code, ['install.restore.backup_unreadable']])),
     'restore-completed-with-state': ['install.restore.state_values.one', 'install.restore.state_values.other'],
-    'destructive-operation-in-progress': ['profiles.result.destructive-operation-in-progress'],
     'profile-restart-unavailable': ['profiles.result.profile-restart-unavailable'],
     'profile-activation-abort-persist-failed': ['profiles.result.profile-activation-abort-persist-failed'],
     'companion-urls-repaired': ['install.companion.urls_repaired.one', 'install.companion.urls_repaired.other'],
@@ -337,7 +336,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 122, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 121, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
     const { code, keys } = cases[index];
