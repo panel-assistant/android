@@ -999,7 +999,7 @@ static void test_pa_handback_admin_observe(void) {
     // The deadline passing between the readback and dpm (the unit build's PA_ADMIN budget is 1 s).
     sysexec_stub_reset();
     sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
-    sysexec_stub_delay_run("dumpsys device_policy", 1100);
+    sysexec_stub_delay_run("dumpsys device_policy", PA_ADMIN_TIMEOUT_MS + 100);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
     CHECK(strcmp(out, "ERR deadline\n") == 0 && captured_argv("/system/bin/dpm", admin) == 0,
           "PA_ADMIN refuses a deadline that passed before dpm started (got '%s')\n", out);
@@ -1320,7 +1320,7 @@ static void test_pa_record_and_setup_bounds(void) {
     sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
     sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
-    pa_test_stage_delay_ms = 550;
+    pa_test_stage_delay_ms = PA_FRAMEWORK_TIMEOUT_MS + 100;
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
     pa_test_stage_delay_ms = 0;
     CHECK(strcmp(out, "ERR deadline\n") == 0 && access(PA_SHELLY_RECORD, F_OK) != 0,
@@ -1334,7 +1334,7 @@ static void test_pa_record_and_setup_bounds(void) {
     pa_stub_identity("30\n");
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
     sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
-    pa_test_forget_delay_ms = 550;
+    pa_test_forget_delay_ms = PA_FRAMEWORK_TIMEOUT_MS + 100;
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
     pa_test_forget_delay_ms = 0;
     CHECK(strcmp(out, "ERR deadline\n") == 0 && pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
@@ -1347,7 +1347,7 @@ static void test_pa_record_and_setup_bounds(void) {
     pa_stub_identity("29\n");
     sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "", 1 << 8);
-    sysexec_stub_delay_run("pm path cloud.shelly.stargate", 550);
+    sysexec_stub_delay_run("pm path cloud.shelly.stargate", PA_FRAMEWORK_TIMEOUT_MS + 100);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
     CHECK(strcmp(out, "ERR deadline\n") == 0,
           "live deadline expiry after pm path capture does not classify package absent (got '%s')\n", out);

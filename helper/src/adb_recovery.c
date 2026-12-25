@@ -1707,6 +1707,7 @@ static int owner_work_pending(void) {
     return 0;
 }
 static int owner_drain_preserving(void) {
+    if (atomic_load(&lease->recovered)) managed = 0;
     if (managed || recovery_pending || owner_work_pending() || !owner_actuator()) return -1;
     int result = -1;
     if (!atomic_load(&lease->armed) && !atomic_load(&lease->recovering)) {

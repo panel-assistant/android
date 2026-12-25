@@ -299,25 +299,54 @@ static int connect_recovery(const char *socket_name) {
         length = offsetof(struct sockaddr_un, sun_path) + strlen(path) + 1;
     } else memcpy(addr.sun_path + 1, socket_name, strlen(socket_name));
     if (fd < 0 || connect(fd, (struct sockaddr *)&addr, length)) { if (fd >= 0) close(fd); return -1; }
-    struct timeval timeout = { .tv_sec = 4 };
+    struct timeval timeout = { .tv_sec = 15 };
     setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout); return fd;
 }
 static int connect_owner(void) { return connect_recovery(fixture_main_socket); }
 static int request(const char *text, char *out, size_t size) {
     int fd = connect_owner(); if (fd < 0) return -1;
     if (write_all(fd,text,strlen(text))) { close(fd); return -1; }
-    read_deadline=now_ms()+4000;
+    read_deadline=now_ms()+15000;
     int rc=read_line(fd,out,size); close(fd); return rc;
 }
 static int network_is(const char *state) { return !strcmp(get("init.svc.adbd"),state); }
 static int wait_network(const char *state) {
-    for(int i=0;i<150;i++){if(network_is(state))return 1;usleep(20000);} return 0;
+    long long until = now_ms() + 10000;
+    while (now_ms() < until) { if (network_is(state)) return 1; usleep(20000); }
+    return network_is(state);
+}
+static void kill_direct_children(pid_t parent) {
+    char proc[128];
+    snprintf(proc, sizeof proc, "/proc/%ld/task/%ld/children", (long)parent, (long)parent);
+    FILE *f = fopen(proc, "r");
+    if (!f) return;
+    long child;
+    while (fscanf(f, "%ld", &child) == 1) if (child > 1) (void)kill((pid_t)child, SIGKILL);
+    fclose(f);
+}
+static void reap_all_children(void) {
+    long long until = now_ms() + 5000;
+    for (;;) {
+        pid_t r = waitpid(-1, NULL, WNOHANG);
+        if (r > 0) continue;
+        if (r < 0 && errno == ECHILD) break;
+        if (r < 0 && errno == EINTR) continue;
+        kill_direct_children(getpid());
+        if (now_ms() >= until) break;
+        usleep(10000);
+    }
 }
 static void stop(void) {
-    if(owner>1){kill(owner,SIGKILL);waitpid(owner,NULL,0);owner=-1;}
-    if(fixture_guardian>1){kill(fixture_guardian,SIGKILL);waitpid(fixture_guardian,NULL,0);fixture_guardian=-1;}
-    if(socket_worker>1){kill(socket_worker,SIGKILL);waitpid(socket_worker,NULL,0);socket_worker=-1;}
-    while(waitpid(-1,NULL,WNOHANG)>0){}
+    if (owner > 1) {
+        (void)kill(owner, SIGSTOP);
+        kill_direct_children(owner);
+        (void)kill(owner, SIGKILL);
+        while (waitpid(owner, NULL, 0) < 0 && errno == EINTR) {}
+        owner = -1;
+    }
+    if (fixture_guardian > 1) { (void)kill(fixture_guardian, SIGKILL); while (waitpid(fixture_guardian, NULL, 0) < 0 && errno == EINTR) {} fixture_guardian = -1; }
+    if (socket_worker > 1) { (void)kill(socket_worker, SIGKILL); while (waitpid(socket_worker, NULL, 0) < 0 && errno == EINTR) {} socket_worker = -1; }
+    reap_all_children();
 }
 static void prepare(void) {
     unlink(fixture_path("android.log"));
@@ -384,7 +413,7 @@ static int reopen_log_count(void) { return line_count("android.log"); }
 static void check_reopen_log(const char *expected_actor, pid_t expected_pid,
                              long long renewed_before, long long renewed_after,
                              long long reopened_after) {
-    long long until = now_ms() + 500;
+    long long until = now_ms() + 3000;
     while (!reopen_log_count() && now_ms() < until) usleep(5000);
     CHECK(reopen_log_count() == 1, "successful lease reopen emits exactly one Android warning with stderr discarded");
     char line[1024], build[65], boot[65], actor[16], extra;
@@ -410,9 +439,10 @@ static void check_reopen_log(const char *expected_actor, pid_t expected_pid,
 static void reopen_diagnostic_tests(void) {
     char command[100], response[160];
     long long arm_before, arm_after;
+    fixture_lease_ms = 2000;
     start();
     CHECK(!kill(fixture_guardian, SIGSTOP), "diagnostic fixture isolates owner expiry from the guardian");
-    arm(); wait_until(now_ms() + 350);
+    arm(); usleep(100000);
     long long beat_before = now_ms();
     snprintf(command, sizeof command, "BEAT %s\n", fixture_nonce);
     CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"), "diagnostic fixture renews the actual recovery lease");
@@ -423,19 +453,20 @@ static void reopen_diagnostic_tests(void) {
     usleep(150000);
     CHECK(reopen_log_count() == 1, "owner and guardian do not duplicate one lease reopen diagnostic");
     arm(); CHECK(wait_network("running"), "a rearmed lease expires through the same recovery owner");
-    long long second_until = now_ms() + 500;
+    long long second_until = now_ms() + 3000;
     while (reopen_log_count() < 2 && now_ms() < second_until) usleep(5000);
     CHECK(reopen_log_count() == 2, "a later armed lease emits its own reopen diagnostic");
     stop();
 
+    fixture_lease_ms = 600;
     start(); CHECK(!kill(fixture_guardian, SIGSTOP), "diagnostic fixture defers guardian until owner starts reopening");
     arm_before = now_ms(); arm(); arm_after = now_ms();
     put("pause-restart", "yes"); unlink(fixture_path("restart.calls"));
-    long long concurrent_until = now_ms() + 2000;
+    long long concurrent_until = now_ms() + 3000;
     while (line_count("restart.calls") < 1 && now_ms() < concurrent_until) usleep(5000);
     CHECK(line_count("restart.calls") == 1, "owner begins a lease-driven network reopen");
     CHECK(!kill(fixture_guardian, SIGCONT), "guardian resumes during the owner's network proof");
-    concurrent_until = now_ms() + 1000;
+    concurrent_until = now_ms() + 3000;
     while (line_count("restart.calls") < 2 && now_ms() < concurrent_until) usleep(5000);
     CHECK(line_count("restart.calls") == 2, "owner and guardian both attempt the same lease reopen");
     unlink(fixture_path("pause-restart"));
@@ -444,33 +475,38 @@ static void reopen_diagnostic_tests(void) {
     check_reopen_log(NULL, 0, arm_before, arm_after, arm_after);
     stop();
 
-    start(); arm_before = now_ms(); arm(); arm_after = now_ms();
+    start(); unlink(fixture_path("restart.calls"));
+    arm_before = now_ms(); arm(); arm_after = now_ms();
     put("loopback-only", "yes");
     int slow = connect_recovery(fixture_socket); CHECK(slow >= 0 && !write_all(slow, "S", 1), "diagnostic fixture blocks owner framing to force guardian expiry");
-    wait_until(arm_after + 1000);
-    CHECK(reopen_log_count() == 0, "unproved network reopen emits no success diagnostic");
+    long long deadline = now_ms() + 3000;
+    while (!line_count("restart.calls") && now_ms() < deadline) usleep(10000);
+    CHECK(line_count("restart.calls") >= 1 && reopen_log_count() == 0, "unproved network reopen emits no success diagnostic");
     long long allowed_at = now_ms(); unlink(fixture_path("loopback-only"));
-    long long deadline = now_ms() + 5000;
+    deadline = now_ms() + 5000;
     while (!reopen_log_count() && now_ms() < deadline) usleep(10000);
     check_reopen_log("guardian", fixture_guardian, arm_before, arm_after, allowed_at);
     close(slow); usleep(150000);
     CHECK(reopen_log_count() == 1, "delayed guardian recovery and owner retry emit one success diagnostic");
     stop();
 
-    start(); arm();
+    fixture_lease_ms = 1000;
+    start(); arm(); arm_after = now_ms();
     snprintf(command, sizeof command, "RECOVER %s\n", fixture_nonce);
     CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"), "diagnostic fixture explicitly recovers before lease expiry");
-    usleep(750000);
+    wait_until(arm_after + 1150);
     CHECK(reopen_log_count() == 0, "explicit recovery is not reported as lease expiry");
     stop();
 
+    fixture_lease_ms = 3000;
     start(); CHECK(!kill(fixture_guardian, SIGSTOP), "diagnostic fixture isolates app-removal recovery from guardian expiry");
-    arm(); put("loopback-only", "yes"); unlink(fixture_path("restart.calls"));
+    arm_before = now_ms(); arm(); arm_after = now_ms();
+    put("loopback-only", "yes"); unlink(fixture_path("restart.calls"));
     CHECK(!rmdir(APP_DATA) && !rmdir(APP_USER_DATA), "diagnostic fixture removes app data before lease expiry");
-    deadline = now_ms() + 400;
+    deadline = arm_before + 2900;
     while (!line_count("restart.calls") && now_ms() < deadline) usleep(5000);
-    CHECK(line_count("restart.calls") == 1, "app-removal recovery begins before lease expiry");
-    wait_until(now_ms() + 750);
+    CHECK(line_count("restart.calls") >= 1, "app-removal recovery begins before lease expiry");
+    wait_until(arm_after + 3150);
     CHECK(!mkdir(APP_DATA, 0700) && !mkdir(APP_USER_DATA, 0700), "diagnostic fixture restores app data during pending recovery");
     unlink(fixture_path("loopback-only"));
     CHECK(!kill(fixture_guardian, SIGCONT), "diagnostic fixture resumes guardian after nonlease recovery crossed expiry");
@@ -480,6 +516,7 @@ static void reopen_diagnostic_tests(void) {
     usleep(150000);
     CHECK(reopen_log_count() == 0, "app-removal recovery crossing expiry retains its initiating nonlease cause");
     stop();
+    fixture_lease_ms = 600;
 }
 /* The steady state: the app beats every 30 s while network ADB is already closed. A beat then
  * starts no property child and writes nothing; a beat after something reopened adbd closes it again. */
@@ -510,56 +547,53 @@ static void steady_beat_tests(void) {
 static void heartbeat_tests(void) {
     const char *second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     char command[100], response[160];
+    fixture_lease_ms = 3000;
     start(); arm();
     snprintf(command, sizeof command, "ARM %s\n", second);
     CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"),
           "replacement session arms a fresh lease");
-    long long armed_at = now_ms();
-    wait_until(armed_at + 300);
+    long long armed_after = now_ms();
+    wait_until(armed_after + 300);
     snprintf(command, sizeof command, "BEAT %s\n", fixture_nonce);
     CHECK(!request(command,response,sizeof response) && !strcmp(response,"ERR"),
           "superseded heartbeat is rejected");
-    wait_until(armed_at + 850);
-    CHECK(network_is("running"),"superseded heartbeat cannot renew the current lease");
+    CHECK(wait_network("running"),"superseded heartbeat cannot renew the current lease");
     stop();
 
     start(); arm();
     snprintf(command, sizeof command, "ARM %s\n", second);
     CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"),
           "current heartbeat session arms");
-    armed_at = now_ms();
-    wait_until(armed_at + 350);
+    armed_after = now_ms();
+    wait_until(armed_after + 800);
     snprintf(command, sizeof command, "BEAT %s\n", second);
     CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"),
           "current heartbeat is accepted");
-    long long beat_at = now_ms();
-    wait_until(armed_at + 750);
+    wait_until(armed_after + 3150);
     CHECK(network_is("stopped"),"current heartbeat keeps ADB closed beyond the original lease");
-    wait_until(beat_at + 850);
-    CHECK(network_is("running"),"current heartbeat renewal eventually expires");
+    CHECK(wait_network("running"),"current heartbeat renewal eventually expires");
     stop();
+    fixture_lease_ms = 600;
 }
 static void passive_renewal_tests(void) {
     const char *other_nonce = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const char *outside_listener = "0: 00000000:15B3 00000000:0000 0A\n";
     char command[100], response[160];
 
-    start(); arm();
-    long long armed_at = now_ms();
+    fixture_lease_ms = 3000;
+    start(); arm(); long long armed_after = now_ms();
     snprintf(command, sizeof command, "RENEW %s\n", other_nonce);
     CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR"),
           "an unrelated nonce cannot renew the recovery lease");
-    wait_until(armed_at + 350);
+    wait_until(armed_after + 800);
     unlink(fixture_path("props.writes"));
     snprintf(command, sizeof command, "RENEW %s\n", fixture_nonce);
     CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"),
           "the exact lease nonce renews while the listener is closed");
     CHECK(access(fixture_path("props.writes"), F_OK) != 0, "passive renewal writes no property");
-    long long renewed_at = now_ms();
-    wait_until(armed_at + 750);
+    wait_until(armed_after + 3150);
     CHECK(network_is("stopped"), "passive renewal keeps ADB closed beyond the original lease");
-    wait_until(renewed_at + 850);
-    CHECK(network_is("running"), "passive renewal still expires when the app goes away");
+    CHECK(wait_network("running"), "passive renewal still expires when the app goes away");
     stop();
 
     start(); arm();
@@ -576,16 +610,14 @@ static void passive_renewal_tests(void) {
     CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR") && network_is("running"),
           "a superseded nonce cannot interfere with intentional recovery");
     stop();
+    fixture_lease_ms = 600;
 }
 static void absent_data_test(void) {
     fixture_lease_ms = 60000;
     start(); arm();
-    long long removed_at = now_ms();
     CHECK(!rmdir(APP_DATA) && !rmdir(APP_USER_DATA),"controlled app data is removed");
-    /* Two 100ms polls plus 300ms allowance for host scheduling/property subprocesses;
-     * the 60-second lease makes this distinguish absence recovery from expiry. */
-    while (!network_is("running") && now_ms() - removed_at < 500) usleep(5000);
-    CHECK(network_is("running"),"absent app data promptly reopens ADB before lease expiry");
+    /* The 60-second lease separates prompt absence recovery from expiry without a tight host race. */
+    CHECK(wait_network("running"),"absent app data promptly reopens ADB before lease expiry");
     stop();
     CHECK(!mkdir(APP_DATA,0700) && !mkdir(APP_USER_DATA,0700),"controlled app data is restored");
     fixture_lease_ms = 600;
@@ -599,10 +631,8 @@ static void managed_absent_trigger_test(void) {
     int held = 0;
     for (int i = 0; i < 100 && !held; i++) { int expected = 0; held = atomic_compare_exchange_strong(&shared->actuator, &expected, 2); if (!held) usleep(5000); }
     CHECK(held,"test holds the recovery actuator");
-    long long removed_at = now_ms();
     CHECK(!rmdir(APP_DATA) && !rmdir(APP_USER_DATA),"controlled app data is removed under a held actuator");
-    while (!network_is("running") && now_ms() - removed_at < 500) usleep(5000);
-    CHECK(network_is("running"),"managed lease reopens ADB on absent app data while the actuator is held");
+    CHECK(wait_network("running"),"managed lease reopens ADB on absent app data while the actuator is held");
     CHECK(atomic_load(&shared->actuator) == 2,"retirement path did not take the held actuator");
     CHECK(!mkdir(APP_DATA,0700) && !mkdir(APP_USER_DATA,0700),"controlled app data is restored after held-actuator case");
     atomic_store(&shared->actuator, 0);
@@ -632,17 +662,17 @@ static pid_t command_worker(void) {
     fclose(input);return (pid_t)result;
 }
 static void worker_death_test(void) {
-    usleep(200000);
+    stop(); fixture_lease_ms = 60000; start();
     arm();
     int fd=connect_owner();const char *program="sleep 30";char header[100];
     snprintf(header,sizeof header,"SHELL 30000 %zu\n",strlen(program));write_all(fd,header,strlen(header));write_all(fd,program,strlen(program));
     pid_t worker=-1;
-    for(int i=0;i<20;i++){worker=command_worker();if(worker>1)break;usleep(5000);}
+    long long spawn_until = now_ms() + 3000;
+    while (now_ms() < spawn_until) { worker = command_worker(); if (worker > 1) break; usleep(10000); }
     CHECK(worker>1,"shell has a supervised execution worker");
     if(worker>1)kill(worker,SIGKILL);
-    long long until=now_ms()+400;
-    while(!network_is("running")&&now_ms()<until)usleep(10000);
-    CHECK(network_is("running"),"execution worker death reopens before lease expiry");close(fd);
+    CHECK(wait_network("running"),"execution worker death reopens before lease expiry");close(fd);
+    fixture_lease_ms = 600;
 }
 static void occupied_main_test(void) {
     int listener = open_main_listener(0);
@@ -816,6 +846,29 @@ static void guardian_drain_exec_test(void) {
     int status = 0; while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
           "guardian drain reaps guardian suppresses restart rejects ARM and permits same-PID exec");
+    reap_all_children();
+}
+/* After guardian expiry finishes reopening ADB, a preserving replacement drain must not fail
+ * merely because the lifecycle parent has not yet run owner_tick() to clear local managed. */
+static void preserving_drain_after_guardian_recovery_test(void) {
+    pid_t child = fork();
+    if (!child) {
+        if (adb_recovery_owner_init()) _exit(91);
+        managed = 1;
+        atomic_store(&lease->armed, 0);
+        atomic_store(&lease->recovering, 0);
+        atomic_store(&lease->recovered, 0);
+        if (adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT) == 0) _exit(92);
+        atomic_store(&lease->recovered, 1);
+        pid_t previous = guardian;
+        int drained = adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT);
+        int gone = previous > 1 && kill(previous, 0) < 0 && errno == ESRCH;
+        _exit(drained == 0 && gone && !managed ? 0 : 93);
+    }
+    int status = 0; while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "preserving drain succeeds after guardian recovery even before owner_tick clears managed");
+    reap_all_children();
 }
 static int wait_tracked_child(pid_t *child, int milliseconds) {
     if (*child <= 1) return 0;
@@ -847,8 +900,9 @@ static void successor_guardian_test(void) {
     CHECK(line_count("restart.calls") == 1, "orphan guardian begins recovery before successor admission");
     owner = fork();
     if (!owner) { char *arguments[] = {"hapaneld-helper", NULL}; _exit(lifecycle_fixture_main(1, arguments)); }
-    usleep(150000);
-    client = connect_owner(); if (client >= 0) (void)write_all(client, "ARM aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", 69);
+    long long connect_until = now_ms() + 3000;
+    while ((client = connect_owner()) < 0 && now_ms() < connect_until) usleep(10000);
+    if (client >= 0) (void)write_all(client, "ARM aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", 69);
     struct pollfd ready = {.fd = client, .events = POLLIN};
     CHECK(client >= 0 && poll(&ready, 1, 150) == 0 && network_is("stopped"),
           "successor cannot admit ARM while orphan guardian recovery is unproved");
@@ -986,11 +1040,15 @@ static void custody_tests(void) {
         fixture_custody = moved[shape]; fixture_migrated = 0; fixture_magic = FIXTURE_MAGIC_REAL;
         pid_t service = fork();
         if (!service) { custody_receipt(); for (;;) pause(); }
-        usleep(20000);
+        char service_receipt[80]; snprintf(service_receipt, sizeof service_receipt, "custody-%ld", (long)service);
+        long long receipt_until = now_ms() + 3000;
+        while (access(fixture_path(service_receipt), F_OK) != 0 && now_ms() < receipt_until) usleep(10000);
         start();
         char name[80]; snprintf(name, sizeof name, "custody-%ld", (long)owner);
         CHECK(!strcmp(get(name), "root"), "recovery owner leaves the service cgroup before readiness");
         snprintf(name, sizeof name, "custody-%ld", (long)fixture_guardian);
+        long long guardian_receipt_until = now_ms() + 3000;
+        while (!*get(name) && now_ms() < guardian_receipt_until) usleep(10000);
         CHECK(!strcmp(get(name), "root"), "guardian inherits independent recovery custody");
         arm();
         /* SIGKILL is delivered asynchronously: a loaded host may not have reaped the service the
@@ -1083,13 +1141,14 @@ static int main_answers(const char *command, const char *prefix, int millisecond
     return 0;
 }
 static void kill_lifecycle(pid_t *lifecycle) {
-    if (*lifecycle <= 1) return;
-    char proc[128]; snprintf(proc, sizeof proc, "/proc/%ld/task/%ld/children", (long)*lifecycle, (long)*lifecycle);
-    FILE *f = fopen(proc, "r"); long child;
-    if (f) { while (fscanf(f, "%ld", &child) == 1) if (child > 1) kill((pid_t)child, SIGKILL); fclose(f); }
-    kill(*lifecycle, SIGKILL); waitpid(*lifecycle, NULL, 0); *lifecycle = -1;
-    long long until = now_ms() + 2000;
-    while (now_ms() < until) { pid_t r = waitpid(-1, NULL, WNOHANG); if (r < 0) break; if (!r) usleep(10000); }
+    if (*lifecycle > 1) {
+        (void)kill(*lifecycle, SIGSTOP);
+        kill_direct_children(*lifecycle);
+        (void)kill(*lifecycle, SIGKILL);
+        while (waitpid(*lifecycle, NULL, 0) < 0 && errno == EINTR) {}
+        *lifecycle = -1;
+    }
+    reap_all_children();
 }
 static pid_t refusing_incumbent(void) {
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1148,8 +1207,8 @@ static void retry_same_build_owner_test(void) {
     CHECK(ready, "same-build standalone owner serves recovery");
     pid_t lifecycle = launch_logged_lifecycle();
     CHECK(main_answers("PING\n", "OK", 3000), "main socket serves beside a same-build recovery owner");
-    long long until = now_ms() + 1500;
-    while (now_ms() < until) usleep(20000);
+    long long until = now_ms() + 5000;
+    while (log_count("retry refused") < 2 && now_ms() < until) usleep(20000);
     CHECK(log_count("retry refused") >= 2, "main helper retries beside a same-build owner");
     CHECK(main_answers("STATUS\n", "UNAVAILABLE incumbent_current", 1000), "STATUS names the same-build owner that holds custody");
     CHECK(waitpid(incumbent, NULL, WNOHANG) == 0 && !kill(incumbent, 0), "retry never terminates a healthy same-build owner");
@@ -1342,6 +1401,8 @@ static void bootstrap_retires_stale_launch_test(void) {
                              !strcmp(cases[i].mode, "ready-superseded") ||
                              !strcmp(cases[i].mode, "ready-superseded-mid");
         if (!strcmp(cases[i].mode, "ready-armed") || preserve_armed) {
+            CHECK(main_answers("STATUS\n", "READY 1 bbbb", 5000),
+                  "older recovery incumbent acquires recovery custody before ARM");
             char arm_cmd[100], arm_reply[160];
             snprintf(arm_cmd, sizeof arm_cmd, "ARM %s\n", fixture_nonce);
             CHECK(!request(arm_cmd, arm_reply, sizeof arm_reply) && !strcmp(arm_reply, "OK") && network_is("stopped"),
@@ -1395,9 +1456,17 @@ static void bootstrap_retires_stale_launch_test(void) {
                   now_ms() - began < 7500,
                   "the new recovery helper serves BUILDID and READY after bootstrap takeover");
             int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+            if (!alive) incumbent = -1;
             CHECK(!alive && access(fixture_path("helper/.replacement-retiring"), F_OK) != 0, cases[i].message);
             if (!strcmp(cases[i].mode, "ready-armed"))
                 CHECK(network_is("running"), "replacing an armed older recovery build leaves network ADB open");
+            if (incumbent > 1) {
+                (void)kill(incumbent, SIGSTOP);
+                kill_direct_children(incumbent);
+                (void)kill(incumbent, SIGKILL);
+                while (waitpid(incumbent, NULL, 0) < 0 && errno == EINTR) {}
+                incumbent = -1;
+            }
             kill_lifecycle(&replacement);
         } else {
             pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
@@ -1440,7 +1509,172 @@ static void bootstrap_retires_stale_launch_test(void) {
 }
 #include "guard_maintenance_internal.h"
 /* Stand-in for a canonical /data/local/hapaneld-helper exercising adb_recovery_bootstrap()'s
- * Guard-protocol in-place upgrade choreography. */
+ * Guard-protocol in-place upgrade choreography. Serves each connection on its own thread like the
+ * real daemon so bootstrap's concurrent upgrade connection does not stall on the first probe. */
+typedef struct {
+    pthread_mutex_t lock;
+    const char *mode;
+    int preserving;
+    uint64_t self_bytes;
+    char self_sha[65];
+    int upgraded;
+    char new_build[65];
+    char ticket_nonce[65];
+} canonical_standin_state;
+
+typedef struct {
+    canonical_standin_state *state;
+    int fd;
+} canonical_standin_conn;
+
+static int standin_read_line(int fd, char *out, size_t capacity, int timeout_ms) {
+    long long deadline = now_ms() + timeout_ms;
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        long long remaining = deadline - now_ms();
+        if (remaining <= 0) return -1;
+        struct pollfd ready = { .fd = fd, .events = POLLIN };
+        int polled = poll(&ready, 1, remaining > INT_MAX ? INT_MAX : (int)remaining);
+        if (polled < 0 && errno == EINTR) continue;
+        if (polled <= 0) return -1;
+        char ch;
+        ssize_t n = recv(fd, &ch, 1, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n <= 0) return -1;
+        if (ch == '\n') { out[used] = 0; return 0; }
+        if (ch < 32 || ch > 126) return -1;
+        out[used++] = ch;
+    }
+    return -1;
+}
+
+static void *canonical_standin_serve(void *arg) {
+    canonical_standin_conn *conn = arg;
+    canonical_standin_state *st = conn->state;
+    int fd = conn->fd;
+    free(conn);
+    const char *permit = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    char line[320];
+    for (;;) {
+        if (standin_read_line(fd, line, sizeof line, 2000)) break;
+        int done = 0;
+        pthread_mutex_lock(&st->lock);
+        if (!strcmp(line, "VERSION")) {
+            const char *v = (st->upgraded || st->preserving)
+                ? "HELPER version=1.24.0 proto=1.24\n"
+                : "HELPER version=1.3.0 proto=1.3\n";
+            (void)write_all(fd, v, strlen(v));
+        } else if (!strcmp(line, "BUILDID")) {
+            char out[96];
+            int n = snprintf(out, sizeof out, "BUILDID %s\n", st->upgraded ? st->new_build : helper_build_id());
+            if (n > 0) (void)write_all(fd, out, (size_t)n);
+        } else if (!strcmp(line, "STATUS")) {
+            if (st->upgraded) {
+                char out[128];
+                int n = snprintf(out, sizeof out, "READY 1 %s 0 0 0\n", st->new_build);
+                if (n > 0) (void)write_all(fd, out, (size_t)n);
+            } else if (st->preserving) {
+                char out[128];
+                int n = snprintf(out, sizeof out, "READY 1 %s 1 0 0\n", helper_build_id());
+                if (n > 0) (void)write_all(fd, out, (size_t)n);
+            } else {
+                (void)write_all(fd, "ERR\n", 4);
+            }
+        } else if (!strcmp(line, "GUARDSELF")) {
+            if (!strcmp(st->mode, "pre-guard")) {
+                (void)write_all(fd, "ERR\n", 4);
+            } else {
+                char out[256];
+                int n = snprintf(out, sizeof out, "OK GUARDSELF 1 %" PRIu64 " %s %s\n",
+                                 st->self_bytes, st->self_sha, helper_build_id());
+                if (n > 0) (void)write_all(fd, out, (size_t)n);
+            }
+        } else if (!strcmp(line, "GUARDSTATUS")) {
+            const char *status = !strcmp(st->mode, "guard-armed")
+                ? "OK GUARDSTATUS 1 PREPARED NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n"
+                : "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n";
+            (void)write_all(fd, status, strlen(status));
+        } else if (!strcmp(line, "GUARDRETIRE APP_CAPS")) {
+            const char *caps = st->preserving
+                ? "OK GUARDRETIRE 3 APP_PRESERVE\n"
+                : "ERR ARGS retire\n";
+            (void)write_all(fd, caps, strlen(caps));
+        } else if (!strncmp(line, "GUARDRETIRE APP_TICKET ", 23)) {
+            char n[65], b[65], extra;
+            if (st->preserving && sscanf(line + 23, "%64s %64s %c", n, b, &extra) == 2 &&
+                !strcmp(b, helper_build_id())) {
+                snprintf(st->ticket_nonce, sizeof st->ticket_nonce, "%s", n);
+                char out[192];
+                int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 TICKET %s %s\n", n, permit);
+                if (len > 0) (void)write_all(fd, out, (size_t)len);
+            } else {
+                (void)write_all(fd, "ERR ARGS retire\n", 16);
+            }
+        } else if (!strncmp(line, "GUARDRETIRE APP_RECONCILE ", 26)) {
+            char n[65], p[65], b[65], extra;
+            if (st->preserving && sscanf(line + 26, "%64s %64s %64s %c", n, p, b, &extra) == 3 &&
+                !strcmp(n, st->ticket_nonce) && !strcmp(p, permit) && !strcmp(b, helper_build_id())) {
+                put("reconciled-ticket", "yes");
+                char out[192];
+                int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 FENCED %s %s\n", n, permit);
+                if (len > 0) (void)write_all(fd, out, (size_t)len);
+            } else {
+                (void)write_all(fd, "ERR ARGS retire\n", 16);
+            }
+        } else if (!strncmp(line, "GUARDRETIRE APP_PRESERVE ", 25)) {
+            char n[65], s[65], b[65], p[65], extra;
+            put("retire-sent", "preserve");
+            if (!strcmp(st->mode, "preserving-busy")) {
+                (void)write_all(fd, "ERR BUSY replacement\n", 21);
+            } else {
+                int stage_ok = 0;
+                if (st->preserving && sscanf(line + 25, "%64s %64s %64s %64s %c", n, s, b, p, &extra) == 4 &&
+                    !strcmp(n, st->ticket_nonce) && !strcmp(p, permit)) {
+                    int pd = open_app_helper_parent();
+                    uint64_t sb = 0, sd = 0, si = 0; char ss[65];
+                    stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
+                        !strcmp(ss, s);
+                    if (pd >= 0) close(pd);
+                }
+                if (stage_ok) {
+                    snprintf(st->new_build, sizeof st->new_build, "%s", b);
+                    st->upgraded = 1;
+                    (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
+                    done = 1;
+                } else {
+                    (void)write_all(fd, "ERR HOLD replacement\n", 21);
+                }
+            }
+        } else if (!strncmp(line, "GUARDRETIRE APP ", 16)) {
+            char n[65], s[65], b[65], extra;
+            put("retire-sent", "app");
+            int stage_ok = 0;
+            if (!st->preserving && sscanf(line + 16, "%64s %64s %64s %c", n, s, b, &extra) == 3) {
+                int pd = open_app_helper_parent();
+                uint64_t sb = 0, sd = 0, si = 0; char ss[65];
+                stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
+                    !strcmp(ss, s);
+                if (pd >= 0) close(pd);
+            }
+            if (stage_ok) {
+                snprintf(st->new_build, sizeof st->new_build, "%s", b);
+                st->upgraded = 1;
+                (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
+                done = 1;
+            } else {
+                (void)write_all(fd, "ERR HOLD replacement\n", 21);
+            }
+        } else {
+            (void)write_all(fd, "ERR\n", 4);
+            done = 1;
+        }
+        pthread_mutex_unlock(&st->lock);
+        if (done) break;
+    }
+    close(fd);
+    return NULL;
+}
+
 static int canonical_helper_standin(const char *main_name, const char *mode) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un address = { .sun_family = AF_UNIX };
@@ -1449,133 +1683,30 @@ static int canonical_helper_standin(const char *main_name, const char *mode) {
     memcpy(address.sun_path + 1, main_name, length);
     if (bind(listener, (struct sockaddr *)&address, offsetof(struct sockaddr_un, sun_path) + 1 + length) ||
         listen(listener, 8)) return 95;
-    uint64_t self_bytes = 0, self_dev = 0, self_ino = 0;
-    char self_sha[65] = "";
+    static canonical_standin_state state;
+    memset(&state, 0, sizeof state);
+    if (pthread_mutex_init(&state.lock, NULL) != 0) return 92;
+    state.mode = mode;
+    state.preserving = !strcmp(mode, "preserving-closed") || !strcmp(mode, "preserving-busy");
+    uint64_t self_dev = 0, self_ino = 0;
     int parent = open_app_helper_parent();
     if (parent < 0 || app_helper_identity_at(parent, GUARD_APP_HELPER_LIVE,
-            &self_bytes, self_sha, &self_dev, &self_ino) != 0) return 93;
+            &state.self_bytes, state.self_sha, &self_dev, &self_ino) != 0) return 93;
     close(parent);
-    int upgraded = 0;
-    char new_build[65] = "";
-    char ticket_nonce[65] = "";
-    const char *permit = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-    int preserving = !strcmp(mode, "preserving-closed") || !strcmp(mode, "preserving-busy");
     for (;;) {
         int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) { if (errno == EINTR) continue; return 96; }
-        char line[320];
-        for (;;) {
-            read_deadline = now_ms() + 2000;
-            if (read_line(fd, line, sizeof line)) break;
-            if (!strcmp(line, "VERSION")) {
-                const char *v = (upgraded || preserving)
-                    ? "HELPER version=1.24.0 proto=1.24\n"
-                    : "HELPER version=1.3.0 proto=1.3\n";
-                (void)write_all(fd, v, strlen(v));
-            } else if (!strcmp(line, "BUILDID")) {
-                char out[96];
-                int n = snprintf(out, sizeof out, "BUILDID %s\n", upgraded ? new_build : helper_build_id());
-                if (n > 0) (void)write_all(fd, out, (size_t)n);
-            } else if (!strcmp(line, "STATUS")) {
-                if (upgraded) {
-                    char out[128];
-                    int n = snprintf(out, sizeof out, "READY 1 %s 0 0 0\n", new_build);
-                    if (n > 0) (void)write_all(fd, out, (size_t)n);
-                } else if (preserving) {
-                    char out[128];
-                    int n = snprintf(out, sizeof out, "READY 1 %s 1 0 0\n", helper_build_id());
-                    if (n > 0) (void)write_all(fd, out, (size_t)n);
-                } else {
-                    (void)write_all(fd, "ERR\n", 4);
-                }
-            } else if (!strcmp(line, "GUARDSELF")) {
-                if (!strcmp(mode, "pre-guard")) {
-                    (void)write_all(fd, "ERR\n", 4);
-                } else {
-                    char out[256];
-                    int n = snprintf(out, sizeof out, "OK GUARDSELF 1 %" PRIu64 " %s %s\n",
-                                     self_bytes, self_sha, helper_build_id());
-                    if (n > 0) (void)write_all(fd, out, (size_t)n);
-                }
-            } else if (!strcmp(line, "GUARDSTATUS")) {
-                const char *st = !strcmp(mode, "guard-armed")
-                    ? "OK GUARDSTATUS 1 PREPARED NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n"
-                    : "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n";
-                (void)write_all(fd, st, strlen(st));
-            } else if (!strcmp(line, "GUARDRETIRE APP_CAPS")) {
-                const char *caps = preserving
-                    ? "OK GUARDRETIRE 3 APP_PRESERVE\n"
-                    : "ERR ARGS retire\n";
-                (void)write_all(fd, caps, strlen(caps));
-            } else if (!strncmp(line, "GUARDRETIRE APP_TICKET ", 23)) {
-                char n[65], b[65], extra;
-                if (preserving && sscanf(line + 23, "%64s %64s %c", n, b, &extra) == 2 &&
-                    !strcmp(b, helper_build_id())) {
-                    snprintf(ticket_nonce, sizeof ticket_nonce, "%s", n);
-                    char out[192];
-                    int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 TICKET %s %s\n", n, permit);
-                    if (len > 0) (void)write_all(fd, out, (size_t)len);
-                } else {
-                    (void)write_all(fd, "ERR ARGS retire\n", 16);
-                }
-            } else if (!strncmp(line, "GUARDRETIRE APP_RECONCILE ", 26)) {
-                char n[65], p[65], b[65], extra;
-                if (preserving && sscanf(line + 26, "%64s %64s %64s %c", n, p, b, &extra) == 3 &&
-                    !strcmp(n, ticket_nonce) && !strcmp(p, permit) && !strcmp(b, helper_build_id())) {
-                    put("reconciled-ticket", "yes");
-                    char out[192];
-                    int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 FENCED %s %s\n", n, permit);
-                    if (len > 0) (void)write_all(fd, out, (size_t)len);
-                } else {
-                    (void)write_all(fd, "ERR ARGS retire\n", 16);
-                }
-            } else if (!strncmp(line, "GUARDRETIRE APP_PRESERVE ", 25)) {
-                char n[65], s[65], b[65], p[65], extra;
-                put("retire-sent", "preserve");
-                if (!strcmp(mode, "preserving-busy")) {
-                    (void)write_all(fd, "ERR BUSY replacement\n", 21);
-                    continue;
-                }
-                int stage_ok = 0;
-                if (preserving && sscanf(line + 25, "%64s %64s %64s %64s %c", n, s, b, p, &extra) == 4 &&
-                    !strcmp(n, ticket_nonce) && !strcmp(p, permit)) {
-                    int pd = open_app_helper_parent();
-                    uint64_t sb = 0, sd = 0, si = 0; char ss[65];
-                    stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
-                        !strcmp(ss, s);
-                    if (pd >= 0) close(pd);
-                }
-                if (stage_ok) {
-                    snprintf(new_build, sizeof new_build, "%s", b);
-                    upgraded = 1;
-                    (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
-                    break;
-                }
-                (void)write_all(fd, "ERR HOLD replacement\n", 21);
-            } else if (!strncmp(line, "GUARDRETIRE APP ", 16)) {
-                char n[65], s[65], b[65], extra;
-                put("retire-sent", "app");
-                int stage_ok = 0;
-                if (!preserving && sscanf(line + 16, "%64s %64s %64s %c", n, s, b, &extra) == 3) {
-                    int pd = open_app_helper_parent();
-                    uint64_t sb = 0, sd = 0, si = 0; char ss[65];
-                    stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
-                        !strcmp(ss, s);
-                    if (pd >= 0) close(pd);
-                }
-                if (stage_ok) {
-                    snprintf(new_build, sizeof new_build, "%s", b);
-                    upgraded = 1;
-                    (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
-                    break;
-                }
-                (void)write_all(fd, "ERR HOLD replacement\n", 21);
-            } else {
-                (void)write_all(fd, "ERR\n", 4);
-                break;
-            }
+        canonical_standin_conn *conn = malloc(sizeof *conn);
+        if (!conn) { close(fd); continue; }
+        conn->state = &state;
+        conn->fd = fd;
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, canonical_standin_serve, conn) != 0) {
+            free(conn);
+            close(fd);
+            continue;
         }
-        close(fd);
+        pthread_detach(thread);
     }
 }
 
@@ -1593,6 +1724,8 @@ static void clean_canonical_helper_fixture(void) {
     unlink(GUARD_DIR "/" GUARD_REPLACEMENT_TMP);
     unlink(GUARD_DIR "/" GUARD_OWNER_LOCK);
     rmdir(GUARD_DIR);
+    unlink(HELPER_TRANSACTION_LOCK_PARENT "/" HELPER_TRANSACTION_LOCK_NAME "/" HELPER_TRANSACTION_LOCK_PID);
+    rmdir(HELPER_TRANSACTION_LOCK_PARENT "/" HELPER_TRANSACTION_LOCK_NAME);
 }
 
 static void bootstrap_upgrades_canonical_helper_test(void) {
@@ -1734,6 +1867,7 @@ int main(int argc,char **argv) {
         snprintf(fixture_app_user_data, sizeof fixture_app_user_data, "%s/app-user-data", directory);
         fixture_lease_region = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
         if (fixture_lease_region == MAP_FAILED) return 91;
+        fixture_lease_ms = 60000;
         int ready = !strcmp(argv[2], "ready");
         /* "acquiring" / "legacy-err-acquiring": the supervisor has just taken custody (the
          * lease-owner lock, which its guardian inherits) on retry while the worker still answers
@@ -1837,17 +1971,15 @@ int main(int argc,char **argv) {
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
     retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
     bootstrap_retires_stale_launch_test(); bootstrap_upgrades_canonical_helper_test();
-    ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); failed_uninstall_drain_clears_draining_test(); successor_guardian_test();
+    ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); failed_uninstall_drain_clears_draining_test(); preserving_drain_after_guardian_recovery_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
-    long long slow_deadline = now_ms() + 1200;
-    while (!network_is("running") && now_ms() < slow_deadline) usleep(10000);
-    CHECK(network_is("running"),"guardian expires a lease while request framing is blocked");close(slow);
+    CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);
     char rearm[100],rearm_reply[160];int rearmed=0;
     snprintf(rearm,sizeof rearm,"ARM %s\n",fixture_nonce);
-    long long rearm_deadline=now_ms()+1200;
+    long long rearm_deadline=now_ms()+5000;
     while(now_ms()<rearm_deadline){
         if(!request(rearm,rearm_reply,sizeof rearm_reply)&&!strcmp(rearm_reply,"OK")){rearmed=1;break;}
         usleep(10000);

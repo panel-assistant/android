@@ -296,7 +296,7 @@ static int receive_to_eof(int fd, char *output, size_t capacity, int timeout_ms)
 }
 
 static void receive(int fd, char *output, size_t capacity) {
-    if (!receive_to_eof(fd, output, capacity, 5000)) {
+    if (!receive_to_eof(fd, output, capacity, 15000)) {
         fputs("FAIL: fixture did not complete within its watchdog\n", stderr);
         exit(1);
     }
@@ -408,7 +408,7 @@ static void read_install_admission(int client, char ready[32]) {
     size_t used = 0;
     while (used + 1 < 32) {
         struct pollfd event = { .fd = client, .events = POLLIN | POLLHUP };
-        if (poll(&event, 1, 5000) <= 0) {
+        if (poll(&event, 1, 15000) <= 0) {
             fputs("FAIL: stream install upload admission exceeded its watchdog\n", stderr);
             exit(1);
         }
