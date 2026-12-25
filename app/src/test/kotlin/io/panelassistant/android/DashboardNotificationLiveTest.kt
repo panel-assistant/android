@@ -9,6 +9,13 @@ import org.junit.Test
 /** The dashboard holds the screen on only while its page says a card is playing a camera, and never without an end. */
 class DashboardNotificationLiveTest {
     private val held = mutableListOf<Boolean>()
+    private val told = mutableListOf<Boolean>()
+    private val rig = DashboardRendererRig(DashboardRendererRig.SIGNED_IN)
+    private val web = object : SystemDashboardSurface(android.content.ContextWrapper(null)) {
+        override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
+            Regex("__panelNotifications\\.screen\\((true|false)\\)").find(script)?.let { told += it.groupValues[1].toBoolean() }
+        }
+    }
     private val config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN + ("notifications_enabled" to true)).instance)
     private val host = java.lang.reflect.Proxy.newProxyInstance(
         DashboardFrontendBridge.Host::class.java.classLoader, arrayOf(DashboardFrontendBridge.Host::class.java),
@@ -16,6 +23,8 @@ class DashboardNotificationLiveTest {
         when (method.name) {
             "rendererCurrent", "routeCurrent" -> true
             "onNotificationLive" -> { held += args[0] as Boolean; null }
+            "screenAwake" -> rig.pacer.screenAwake
+            "currentWeb" -> web
             else -> null
         }
     } as DashboardFrontendBridge.Host
@@ -32,7 +41,7 @@ class DashboardNotificationLiveTest {
     private fun live(on: Boolean) = page("notificationLive", """{"live":$on}""")
 
     @Before fun clock() = SystemClock.beginSensorTest()
-    @After fun realClock() = SystemClock.endSensorTest()
+    @After fun realClock() { SystemClock.endSensorTest(); rig.close() }
 
     @Test fun `the hold follows the card`() {
         ready()
@@ -58,6 +67,17 @@ class DashboardNotificationLiveTest {
         live(true)
         bridge.openDocumentForCreate(config, 1)
         assertEquals(listOf(true, false), held)
+    }
+
+    @Test fun `a page is told whether the screen is lit, when it is ready and at each change`() {
+        rig.use(bridge)
+        rig.pacer.onScreenChanged(false)
+        assertEquals("a page with no cards has nothing to hear", emptyList<Boolean>(), told)
+        ready()
+        assertEquals("a page loaded in the dark plays no camera", listOf(false), told)
+        rig.pacer.onScreenChanged(true)
+        rig.pacer.onScreenChanged(false)
+        assertEquals(listOf(false, true, false), told)
     }
 
     @Test fun `a page that shows no notifications cannot hold the screen`() {

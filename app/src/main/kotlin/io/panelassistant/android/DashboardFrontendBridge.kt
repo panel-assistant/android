@@ -109,6 +109,8 @@ internal class DashboardFrontendBridge(
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
         /** A notification card is showing its camera, so the screen stays on. */
         fun onNotificationLive(live: Boolean) {}
+        /** The screen is lit, as the renderer last saw it. */
+        fun screenAwake(): Boolean = true
         fun openConfigScreen()
         /** Whether the page being answered was built to hand its Assist button to the panel. */
         fun nativeAssist(): Boolean = false
@@ -637,6 +639,7 @@ internal class DashboardFrontendBridge(
                     notificationAttachment = PanelNotificationRuntime.attach(credential) { notification, admit ->
                         deliverNotification(notification, config, generation, session, admit)
                     }
+                    tellScreen()
                 }
             }
             is HaPaneldV2Protocol.Incoming.NotificationActions -> {
@@ -698,6 +701,12 @@ internal class DashboardFrontendBridge(
     private fun clearNotificationCards() {
         notificationAdmission.revokeAll()
         host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.clear()", null)
+    }
+
+    /** A page loaded in the dark runs visible until it settles, so a card's camera waits to be told the screen is lit. */
+    fun tellScreen() {
+        if (notificationAttachment == null) return
+        host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.screen(${host.screenAwake()})", null)
     }
 
     private var notificationLive = false

@@ -29,13 +29,13 @@
   }
   function forget(id) { keep(stored().filter(function (entry) { return entry && entry.id !== id; })); }
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
-  var stopped = false, ready = false, snapshotReceived = false, generation = 0;
+  var stopped = false, ready = false, lit = false, snapshotReceived = false, generation = 0;
   // The panel hands its translated labels over once they are loaded, which can be after this page started.
   function label(key, fallback) { var strings = window.__panelNotificationStrings || {}; return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
   function attached() { return !stopped && main && main.isConnected && root && root.isConnected && surface && surface.isConnected && main.parentNode === root.shadowRoot; }
   function report(value) {
     if (ready === value) return;
-    ready = value;
+    ready = value; lit = false; // the app answers a ready page with the screen's state
     if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') {
       window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationRendererReady', payload: {ready: value, version: 2}}));
     }
@@ -104,6 +104,8 @@
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
     pendingTimer = null;
   }
+  // New text under an old id, on screen or behind another card: the picture and camera sent before are not its own.
+  function revise(hold, record) { hold.record = record; hold.image = hold.camera = undefined; }
   function render() {
     if (!attached() || !presentation) return;
     var record = records[presentation.id];
@@ -112,8 +114,8 @@
     // card shows the new text.
     if (record !== presentation.record) {
       if (presentation.hold.actions.length) { release(presentation.id); return; }
-      dropImage(presentation); closeLive(); presentation.hold.camera = null;
-      presentation.record = presentation.hold.record = record;
+      dropImage(presentation); closeLive();
+      presentation.record = record; revise(presentation.hold, record);
     }
     var card = shadow.getElementById('notification-arrival');
     paint(card, record);
@@ -455,8 +457,8 @@
     });
   }
   // A card whose sender named a camera plays it in Home Assistant's own player: one stream at a time, only on a
-  // visible page, ended with the card and after LIVE_MS at the latest. A still, refreshed, is shown while the
-  // player connects, and again when it never starts or cannot keep up with the camera.
+  // visible page of a lit panel, ended with the card and after LIVE_MS at the latest. A still, refreshed, is shown
+  // while the player connects, and again when it never starts or cannot keep up with the camera.
   var live = null, LIVE_MS = 120000, LIVE_START_MS = 20000, LIVE_CHECK_MS = 5000, LIVE_MIN_FRAMES = 10, STILL_MS = 3000, STILL_MAX_SIDE = 2560;
   function validCamera(id) { return typeof id === 'string' && /^camera\.[a-z0-9_]{1,248}$/.test(id); }
   function tellLive(l, value) {
@@ -464,16 +466,18 @@
     l.told = value;
     window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationLive', payload: {live: value}}));
   }
+  // A page loaded in the dark is not hidden until it has settled, so the app says whether the screen is lit.
+  function screen(on) { lit = on === true; visibility(); }
   function visibility() {
-    if (!document.hidden) openLive();
+    if (lit && !document.hidden) openLive();
     else if (live) { closeLive(); arrange(); }
   }
   function openLive() {
-    if (live || !attached() || !presentation || !presentation.hold.camera || document.hidden) return;
+    if (live || !attached() || !presentation || !presentation.hold.camera || !lit || document.hidden) return;
     var l = live = {owner: presentation, camera: presentation.hold.camera, ratio: 0, url: null, player: null, playing: false, over: false, ended: false, told: false};
     shadow.getElementById('notification-live').hidden = false;
     tellLive(l, true);
-    l.end = window.setTimeout(function () { l.ended = true; tellLive(l, false); settle(l); }, LIVE_MS);
+    l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);
     l.start = window.setTimeout(function () { if (!l.playing) settle(l); }, LIVE_START_MS);
     still(l);
     play(l);
@@ -638,7 +642,7 @@
           var owned = held.get(id);
           if (event.type !== 'current' && owned && owned.record !== record) {
             if (owned.actions.length) release(id);
-            else if (!presentation || presentation.hold !== owned) owned.record = record;
+            else if (!presentation || presentation.hold !== owned) revise(owned, record);
           }
         }
       }
@@ -841,7 +845,7 @@
     window.removeEventListener('resize', reportActions);
     document.removeEventListener('visibilitychange', visibility);
   }
-  window.__panelNotifications = {show: show, clear: clear, teardown: teardown};
+  window.__panelNotifications = {show: show, clear: clear, screen: screen, teardown: teardown};
   function start() {
     if (stopped) return;
     window.addEventListener('resize', relayout);

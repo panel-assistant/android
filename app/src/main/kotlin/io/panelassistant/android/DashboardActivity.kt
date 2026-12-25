@@ -260,6 +260,7 @@ class DashboardActivity private constructor(
             PanelNotificationRuntime.holdAwake(live)
             applyRendererScreenPolicy()
         }
+        override fun screenAwake() = pacer.screenAwake
         override fun openConfigScreen() {
             startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
         }
@@ -1029,6 +1030,7 @@ class DashboardActivity private constructor(
         entityGate.onScreenChanged(awake)
         covers.screenChanged(awake)
         statusScreens.screenChanged(awake)
+        bridge.tellScreen()
     }) { loader }
 
     /** Remember HA's own per-device theme so the native pre-WebView launch screen matches it on the

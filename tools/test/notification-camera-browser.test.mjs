@@ -32,6 +32,7 @@ function prepare() {
     fetchWithAuth: async (path) => {
       window.fetched.push(path.split('?')[0]);
       const shape = path.startsWith('/api/camera_proxy/') ? window.still : { width: 64, height: 64 };
+      if (shape === 'never') await new Promise(() => {});
       if (!shape) throw new Error('no picture');
       return Object.defineProperty(await picture(shape), 'url', { value: 'http://ha.test' + path });
     },
@@ -51,7 +52,7 @@ function prepare() {
     }
   });
 }
-async function page(browser, { width = 480, height = 480, setup } = {}) {
+async function page(browser, { width = 480, height = 480, setup, lit = true } = {}) {
   const p = await (await browser.newContext({ viewport: { width, height } })).newPage();
   await p.clock.install();
   await p.route('http://ha.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"><home-assistant></home-assistant>' }));
@@ -59,6 +60,7 @@ async function page(browser, { width = 480, height = 480, setup } = {}) {
   await p.evaluate(prepare);
   if (setup) await p.evaluate(setup);
   await p.addScriptTag({ content: asset });
+  if (lit !== null) await p.evaluate((on) => window.__panelNotifications.screen?.(on), lit);
   await p.clock.runFor(20);
   return p;
 }
@@ -172,11 +174,48 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await look(p)).fetched.length, length, 'nothing is asked of the camera after that');
   });
 
-  check('a card restored after a reload plays its camera again', { setup: () => {
+  check('the stream ends at two minutes even when the camera gives no last still', {}, async (p) => {
+    await ring(p, 'door');
+    await until(p, isLive, 'live');
+    await p.evaluate(() => { window.still = 'never'; });
+    await pass(p, 119000);
+    await until(p, (s) => s.posts.length === 2, 'the end of the two minutes');
+    const over = await look(p);
+    assert.deepEqual([over.players, over.badge, over.card], [0, 'Not live', true]);
+  });
+
+  check('new text under an old id never brings back the camera or picture sent before', {}, async (p) => {
+    const say = (id, message) => p.evaluate(({ id, message }) => window.q({ type: 'updated', notifications: { [id]: { notification_id: id, title: 'News', message } } }), { id, message });
+    await ring(p, 'door', { image: '/local/door.png' });
+    await until(p, isLive, 'live');
+    await ring(p, 'over', { camera: undefined, prominence: 'critical' });
+    await say('door', 'The bin lorry is early.');
+    await p.evaluate(() => window.q({ type: 'removed', notifications: { over: null } }));
+    await pass(p, 3000);
+    const back = await look(p);
+    assert.deepEqual([back.card, back.title, back.picture, back.players, back.opened, back.image], [true, 'News', false, 0, 1, false]);
+    assert.ok(!back.fetched.includes('/local/door.png'), 'the old picture is not fetched');
+  });
+
+  const restored = () => {
     const record = { notification_id: 'door', title: 'Someone is at the door', message: 'The doorbell rang.' };
     window.listed = { door: record };
     localStorage.setItem('__panelNotificationsHeld', JSON.stringify([{ id: 'door', prominence: 'active', actions: [], camera: 'camera.door', deadlineWall: null, message: record.message, title: record.title, shown: true }]));
-  } }, async (p) => { assert.equal((await until(p, isLive, 'live')).entity, 'camera.door'); });
+  };
+  check('a card restored after a reload plays its camera again', { setup: restored }, async (p) => { assert.equal((await until(p, isLive, 'live')).entity, 'camera.door'); });
+
+  check('a card restored in the dark plays nothing until the app says the screen is lit', { setup: restored, lit: null }, async (p) => {
+    const quiet = async (what) => { await pass(p, 3000); const s = await look(p); assert.deepEqual([s.card, s.players, s.opened, s.fetched], [true, 0, 0, []], what); };
+    const screen = (on) => p.evaluate((v) => window.__panelNotifications.screen?.(v), on);
+    await quiet('before the app has said anything');
+    await screen(false);
+    await quiet('told it is dark, in a page the browser still shows');
+    await screen(true);
+    await until(p, isLive, 'live');
+    await screen(false);
+    const dark = await look(p);
+    assert.deepEqual([dark.players, dark.posts], [0, [true, false]], 'the screen going dark ends it at once');
+  });
 
   check('only a camera entity is accepted', {}, async (p) => {
     for (const camera of ['light.door', 'camera.', 'camera.Door', 'camera.a/../b', ['camera.door'], 7]) assert.equal(await ring(p, `bad-${camera}`, { camera }), false, String(camera));
