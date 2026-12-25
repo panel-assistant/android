@@ -75,6 +75,18 @@ class OrphanedTemporarySweepTest {
         modified,
     )
 
+    @Test fun transferFilesADeadProcessLeftAreRemoved() {
+        val left = listOf("bundle8412345678901234567.zip", "wake-word-912345678901234567.tflite").map { file(cacheDir, it) }
+        val live = file(cacheDir, "bundle1.zip", modified = now)
+        val other = file(cacheDir, "bundle-notes.zip")
+
+        appOwnedDisposableFileRules(cacheDir, filesDir, guardDbFileOwned = { true }).forEach { sweeper().sweep(it) }
+
+        assertEquals("both transfers are gone", emptyList<File>(), left.filter { it.exists() })
+        assertTrue("a transfer of this process stays", live.exists())
+        assertTrue("a file the app never wrote stays", other.exists())
+    }
+
     // ---- temporary directories ----
 
     @Test fun anOrphanedCompanionCaptureIsRemovedWholeAndItsBytesMeasured() {

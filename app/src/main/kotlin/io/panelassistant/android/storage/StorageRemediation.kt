@@ -279,7 +279,9 @@ internal fun appOwnedDisposableFileRules(
                 """|companion-restore-[0-9]+\.payload""" +
                 """|companion-prepare-[0-9]+\.db(-wal|-shm|-journal)?""" +
                 """|database-recovery-[0-9]+\.db""" +
-                """|ha-paneld-audio-[0-9]+\.media""",
+                """|ha-paneld-audio-[0-9]+\.media""" +
+                """|bundle[0-9]+\.zip""" +
+                """|wake-word-[0-9]+\.tflite""",
         ),
     ),
     DisposableFileRule(
