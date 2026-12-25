@@ -28,6 +28,12 @@ enum class SpeechKind {
 object SpeechGain {
     const val DEFAULT_BROADCAST_GAIN = 0.3f
 
+    /**
+     * The least share of the profile's gain a broadcast keeps in a quiet room. The owner's quiet-room setting
+     * is for replies and may be zero; someone speaking to the room must still be heard.
+     */
+    const val BROADCAST_QUIET_FLOOR = 0.5f
+
     @Volatile var current: () -> Float = { 1f }
 
     /** The profile's gain for a live broadcast (`hardware.broadcast_gain`), which the service supplies. */
@@ -45,6 +51,6 @@ object SpeechGain {
     fun forStream(kind: SpeechKind): Float = when (kind) {
         SpeechKind.SPEECH -> now()
         SpeechKind.CHIME -> 1f
-        SpeechKind.BROADCAST -> (broadcast() * now()).coerceIn(0f, 1f)
+        SpeechKind.BROADCAST -> (broadcast() * now().coerceAtLeast(BROADCAST_QUIET_FLOOR)).coerceIn(0f, 1f)
     }
 }

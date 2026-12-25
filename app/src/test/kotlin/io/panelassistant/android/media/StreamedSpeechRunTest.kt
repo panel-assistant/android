@@ -46,5 +46,11 @@ class StreamedSpeechRunTest {
             listOf(AudioAttributes.USAGE_ALARM to 0.2f, AudioAttributes.USAGE_MEDIA to 1f, AudioAttributes.USAGE_MEDIA to 0.5f),
             outputs(),
         )
+        SpeechGain.current = { 0f }
+        assertEquals(
+            "replies set to silence in a quiet room: the broadcast is still heard",
+            listOf(AudioAttributes.USAGE_ALARM to 0.2f, AudioAttributes.USAGE_MEDIA to 1f, AudioAttributes.USAGE_MEDIA to 0f),
+            outputs(),
+        )
     }
 }
