@@ -164,6 +164,8 @@ internal fun bindAcceptedHello(
             }
         }
     }
+    // Before the session captures which instance its filter requests may name.
+    accepted.connection?.let { io.panelassistant.android.dashboard.EntityLearningRuntime.adoptAcceptedInstance(it.instanceId, whileCurrent) }
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,

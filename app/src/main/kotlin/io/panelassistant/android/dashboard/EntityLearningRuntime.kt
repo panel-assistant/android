@@ -31,6 +31,13 @@ object EntityLearningRuntime {
         }
     }
 
+    internal fun adoptAcceptedInstance(uuid: String, whileCurrent: (() -> Unit) -> Unit) {
+        val manager = current ?: return
+        manager.adoptAcceptedInstance(uuid) { action ->
+            whileCurrent { synchronized(manager) { if (current === manager) action() } }
+        }
+    }
+
     fun recordAccessBatch(text: String) { current?.recordAccessBatch(text) }
     fun recordMetricBatch(text: String) { current?.recordMetricBatch(text) }
     fun performanceSummaryJson(): String = current?.performanceSummaryJson() ?: "[]"
