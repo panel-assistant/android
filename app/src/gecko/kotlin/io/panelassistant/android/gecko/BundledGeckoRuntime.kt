@@ -52,6 +52,11 @@ internal object BundledGeckoRuntime {
      * and a dashboard can reach camera relays on the owner's network from whichever route it was opened
      * on, as a system WebView dashboard can. Read from a path the app sets, which GeckoView honours in
      * any build.
+     *
+     * The connection limit is in seconds (GeckoView's own is 90). When a connection opens slowly, GeckoView
+     * starts a second one; whichever is left unfinished is handed to the next WebSocket, which then waits
+     * for that limit. Home Assistant's page gives up on its WebSocket after 10 seconds and does not try
+     * again. The second connection can itself need over 5 seconds, so the limit is not shorter.
      */
     internal fun configYaml(secureContextAllowlist: String): String =
         """prefs:
@@ -63,6 +68,7 @@ internal object BundledGeckoRuntime {
   media.devices.insecure.enabled: true
   media.getusermedia.insecure.enabled: true
   network.lna.blocking: false
+  network.http.connection-timeout: 8
 """
 
     fun get(context: Context): GeckoRuntime {

@@ -59,6 +59,10 @@ class GeckoKioskPrefsTest {
         assertEquals(true, parsed["media.devices.insecure.enabled"])
         assertEquals(true, parsed["media.getusermedia.insecure.enabled"])
         assertEquals(false, parsed["network.lna.blocking"])
+        // Shorter than the 10 seconds Home Assistant's page allows its connection, longer than the 5 and
+        // a little that GeckoView's second attempt can need.
+        val connectSeconds = parsed["network.http.connection-timeout"] as? Int
+        assertTrue("an unfinished connection attempt ends after $connectSeconds s", connectSeconds in 6..8)
     }
 
     @Test fun secureContextAllowlistHandlesPlainHttpHostsIpv4Ipv6MultiHostAndExcludesHttps() {
