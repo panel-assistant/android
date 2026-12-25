@@ -1,5 +1,6 @@
 package io.panelassistant.android.gecko
 
+import android.net.Uri
 import android.os.Looper
 import io.panelassistant.android.DashboardRendererRig
 import io.panelassistant.android.DashboardSurfaceEvents
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.lang.reflect.Proxy
@@ -29,6 +31,7 @@ class GeckoDashboardSurfaceNavigationTest {
     @Test fun aNewSessionsBlankPageIsNotALoad() = inFreshGecko(BlankPageCheck::class.java)
     @Test fun aRefusedLinkLeavesThePageAsItWas() = inFreshGecko(RefusedLinkCheck::class.java)
     @Test fun aFileIsReportedAndItsBytesLetGo() = inFreshGecko(FileCheck::class.java)
+    @Test fun aPageBeingReplacedIsNoLongerHeard() = inFreshGecko(LeavingPageCheck::class.java)
     @Test fun aLinkForANewWindowStartsNoLoad() = inFreshGecko(NewWindowCheck::class.java)
 }
 
@@ -41,6 +44,7 @@ internal abstract class NavigationCheck : Runnable {
 
     override fun run() {
         Looper.beginMainLooperTest()
+        Uri.beginAddressTest()
         try {
             set("events", Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DashboardSurfaceEvents::class.java)) { _, method, args ->
                 heard += (listOf(method.name) + args.orEmpty().drop(1)).joinToString(" ")
@@ -49,10 +53,13 @@ internal abstract class NavigationCheck : Runnable {
             set("listeners", linkedMapOf<String, Any>())
             val commits = ScriptSetCommits({ "set" }, { _, done -> done(null) }, { error(it) })
             set("commits", commits)
-            surface.addMessageListener("externalAppV2", setOf(HA)) { _, _, _, _, _ -> }
+            set("knownSets", mutableSetOf("set"))
+            set("questions", TopDocumentQuestions<WebExtension.Port>())
+            surface.addMessageListener("externalAppV2", setOf(HA)) { _, message, _, _, _ -> heard += "page says $message" }
             commits.run {}
             check()
         } finally {
+            Uri.endAddressTest()
             Looper.endMainLooperTest()
         }
     }
@@ -66,6 +73,22 @@ internal abstract class NavigationCheck : Runnable {
             .newInstance(url, null, where, 0, true, false) as GeckoSession.NavigationDelegate.LoadRequest
         return navigation.onLoadRequest(session, request)!!.poll(0)
     }
+
+    /** A document's own port, as the engine hands it over. */
+    fun port(url: String): WebExtension.Port {
+        val sender = DashboardRendererRig.allocate(WebExtension.MessageSender::class.java)
+        put(sender, "url", url)
+        put(sender, "isTopLevel", true)
+        return DashboardRendererRig.allocate(WebExtension.Port::class.java).also { put(it, "sender", sender) }
+    }
+
+    /** The page behind [port] sends [message], in the words of prelude.js. */
+    fun says(port: WebExtension.Port, message: String) = GeckoDashboardSurface::class.java
+        .getDeclaredMethod("receive", String::class.java, WebExtension.Port::class.java).apply { isAccessible = true }
+        .invoke(surface, "{\"s\":\"set\",$message}", port)
+
+    private fun put(target: Any, name: String, value: Any) =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
 
     protected fun delegate(name: String) =
         GeckoDashboardSurface::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(surface)
@@ -113,6 +136,39 @@ internal class FileCheck : NavigationCheck() {
         content.onExternalResponse(session, WebResponse.Builder("$HA/local/manual.zip").body(body).build())
         assertEquals(listOf("fileArrived"), heard)
         assertTrue("the download is not left running", closed)
+    }
+}
+
+internal class LeavingPageCheck : NavigationCheck() {
+    override fun check() {
+        val old = port("$HA/lovelace")
+        progress.onPageStart(session, "$HA/lovelace")
+        says(old, HELLO)
+        progress.onPageStop(session, true)
+        heard.clear()
+        says(old, CONNECTED)
+        assertEquals(listOf("page says connected"), heard)
+
+        progress.onPageStart(session, "$HA/config")
+        heard.clear()
+        says(old, CONNECTED)
+        assertEquals("the page being left speaks for itself only", emptyList<String>(), heard)
+        val new = port("$HA/config")
+        says(new, HELLO)
+        says(new, CONNECTED)
+        assertEquals("the new page is heard at once", listOf("page says connected"), heard)
+        progress.onPageStop(session, true)
+
+        progress.onPageStart(session, "$HA/local/manual.zip")
+        progress.onPageStop(session, false)
+        heard.clear()
+        says(new, CONNECTED)
+        assertEquals("a load that replaced nothing leaves the page heard", listOf("page says connected"), heard)
+    }
+
+    private companion object {
+        const val HELLO = "\"h\":1"
+        const val CONNECTED = "\"n\":\"externalAppV2\",\"m\":\"connected\""
     }
 }
 

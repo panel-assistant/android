@@ -79,6 +79,11 @@ internal class GeckoDashboardSurface(
     private var url: String? = null
     private var historyList = SurfaceHistory(emptyList(), -1)
     private val questions = TopDocumentQuestions<WebExtension.Port>()
+    /**
+     * The document a started load is about to replace. The app gives the new page a session of its own when
+     * the load starts, while the old page still runs and speaks: what it says then is not the new page's.
+     */
+    private var leaving: WebExtension.Port? = null
     private var destroyed = false
 
 
@@ -232,6 +237,7 @@ internal class GeckoDashboardSurface(
             }
             message.has("x") -> questions.answer(port, message.optInt("x"), message.optString("r"))
             message.has("n") -> {
+                if (port === leaving) return
                 val name = message.optString("n")
                 val entry = listeners[name] ?: return Unit.also { Log.d(TAG, "GeckoView message for unknown listener $name") }
                 if (origin !in entry.origins) return Unit.also { Log.d(TAG, "GeckoView message for $name from $origin refused") }
@@ -348,10 +354,13 @@ internal class GeckoDashboardSurface(
             // page. Neither replaces the page.
             if (!serves(url)) return
             this@GeckoDashboardSurface.url = url
+            leaving = questions.port
             events.pageStarted(this@GeckoDashboardSurface, url)
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
+            // Still there when the load ends: a file or a stopped load replaced nothing.
+            leaving = null
             if (url != "about:blank") events.pageFinished(this@GeckoDashboardSurface)
         }
     }
