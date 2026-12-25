@@ -13,7 +13,7 @@ export function fixture(translations = {}, locale = 'en') {
     <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div><p id="cfg-status"></p><div id="cfg-groups"></div>
     <div id="proximity-learning-mount"></div>${HELP_POPOVER}
     <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
-    ${ADVANCED_VIEW}<script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
+    ${ADVANCED_VIEW}<script src="/assets/ha-sign-in.js"></script><script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
   </body></html>`;
 }
 

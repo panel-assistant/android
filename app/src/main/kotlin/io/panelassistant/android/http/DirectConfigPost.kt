@@ -283,7 +283,7 @@ internal class DirectConfigPost(
             )
         ) {
             call.respondText(
-                """{"ok":false,"error":"ha-sign-in-required","message":"Connect Home Assistant with Browser sign-in before selecting the Built-in renderer."}""",
+                """{"ok":false,"error":"ha-sign-in-required","message":"Sign in to Home Assistant before selecting the Built-in renderer."}""",
                 ContentType.Application.Json,
                 HttpStatusCode.Conflict,
             )

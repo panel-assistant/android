@@ -1301,8 +1301,8 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   // History loads independently of both button journeys.
   const history = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-brightness/history');
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await Promise.all([history, page.getByRole('button', { name: 'Connect' }).click()]);
-  await assert.doesNotReject(page.locator('#cfg-ha-oauth').getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
+  await Promise.all([history, page.getByRole('button', { name: 'Sign in', exact: true }).click()]);
+  await assert.doesNotReject(page.locator('.ha-oauth-status').getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
   await page.getByText('Proximity is ready', { exact: true }).waitFor();
   // Headless Chromium can stop delivering animation frames after OAuth's

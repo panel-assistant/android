@@ -546,6 +546,7 @@
       if (wasFiltering && !cfg.filterText) cfg.configCardGeometryChanged();
     }
     filter.addEventListener("input", function () {
+      cfg.hashJumpUntil = -1; // a jump still settling must not clear the filter being typed
       if (filterTimer) clearTimeout(filterTimer);
       filterTimer = setTimeout(applyFilter, 120);
     });

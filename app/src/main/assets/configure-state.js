@@ -37,6 +37,7 @@ window.ConfigurePage = {};
   // Viewer-local presentation state. None of it is a setting, so none of it is sent to the panel.
   cfg.descriptions = true;
   cfg.revealedGroups = Object.create(null);
+  cfg.linkedKey = null; // the setting a followed link names: drawn even while another setting makes it moot
   cfg.filterText = "";
   cfg.CONFIG_VIEW_STORAGE_KEY = "ha-paneld.configure.view.v1";
   cfg.haSourceItems = [];
@@ -142,6 +143,7 @@ window.ConfigurePage = {};
   cfg.haOauthButton = null;
   cfg.haOauthStatus = null;
   cfg.haOauthLinks = null;
+  cfg.haOauthEnterUrl = null;
   cfg.haOauthAuthorizationUrl = "";
   cfg.haOauthTargetUrl = "";
   cfg.haUserStatus = { phase: "unknown" };
