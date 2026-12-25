@@ -315,7 +315,7 @@ class RestoreExecutorTest {
                     currentValues = { mapOf("panel_id" to "before", "network_adb" to "false") },
                     commit = RestoreConfigCommit { values, _, _, _, publish, _, _, authOwner ->
                         assertEquals("true", values["network_adb"])
-                        publish("durable", applied(values), authOwner)
+                        publish("durable", ApplyAcceptedResult.Applied(emptyList(), listOf("network_adb")), authOwner)
                         caps = Capabilities(networkAdb = false)
                         error("network ADB apply failed after privilege was lost")
                     },
@@ -330,6 +330,7 @@ class RestoreExecutorTest {
                 val result = JSONObject(InstallProgress.json()).getJSONObject("result")
                 assertEquals("partial", result.getString("status"))
                 assertEquals("rollback_failed", result.getJSONObject("config").getString("status"))
+                assertEquals("a waiting setting is not counted as restored", 0, result.getJSONObject("config").getInt("items"))
             } finally {
                 InstallProgress.finish(ticket, "test cleanup")
             }
