@@ -1109,7 +1109,16 @@ class DashboardActivity private constructor(
             if (!pacer.screenAwake) pacer.scheduleDarkSettle()
             return
         }
-        if (page.connected || !pacer.screenAwake) return // frozen page reconnects itself on wake
+        if (!pacer.screenAwake) return // frozen page reconnects itself on wake
+        if (page.connected) {
+            // The network went and came back before the frontend noticed, so its socket may be dead: left alone it
+            // finds out from a ping, up to 45 seconds later. It counts as disconnected from here, so a page too stuck
+            // to answer meets the usual reload deadline.
+            Log.i(TAG, "network regained — asking the frontend to reconnect")
+            bridge.reconnect()
+            bridge.session?.let { loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.DISCONNECTED, page.generation, it) }
+            return
+        }
         if (page.phase != RendererPhase.RECONNECTING) {
             // A route returning is not HA's websocket reconnecting. Keep the live document and its
             // existing watchdog deadline while the frontend retries its own connection in place.
