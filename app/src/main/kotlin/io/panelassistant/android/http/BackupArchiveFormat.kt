@@ -209,8 +209,13 @@ internal fun RestoreConfigPlan.admitSignIn(config: Config, nowEpochSec: Long): R
     // Another spelling of the stored address is no server move, so the archive's sign-in is judged as for the same server.
     val plan = copy(values = values.withStoredHaUrlSpelling(config.haAuthSnapshot().url)).admitManagedSignIn(config)
     val admitted = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec)
-    return if (admitted.size == plan.values.size) plan
-    else plan.copy(values = admitted, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")
+    if (admitted.size == plan.values.size) return plan
+    // A backup of a panel that was not signed in stores blanks, so nothing in it expired.
+    val hadSignIn = listOf("ha_token", "ha_refresh_token").any { !plan.values[it].isNullOrEmpty() }
+    return plan.copy(
+        values = admitted,
+        warnings = if (hadSignIn) plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept" else plan.warnings,
+    )
 }
 
 internal fun entityBackupArchiveJson(
