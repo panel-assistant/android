@@ -241,21 +241,141 @@ class PanelAssistantLogsTest {
         } finally { fixture.close() }
     }
 
-    @Test fun acknowledgementTimeoutEndsTheGrantAndTheNextHelloCannotReuseIt() = runTest {
-        val first = Connection(sources = JSONObject().put("app", 5))
-        val second = Connection(sources = null)
+    @Test fun aLateAnswerKeepsTheSessionAndEachRecordIsDeliveredOnce() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, connection)
+        val receiver = Receiver(connection)
+        try {
+            fixture.start()
+            advanceTimeBy(20_000)
+            fixture.emit(line("W", "before the freeze"))
+            advanceTimeBy(20_000); runCurrent()
+            receiver.deliver(connection.reports.single())
+            runCurrent()
+            fixture.emit(line("W", "after the freeze"))
+            assertEquals("the late answer was not taken", 2, connection.reports.size)
+            receiver.deliver(connection.reports.last())
+            advanceTimeBy(60_000); runCurrent()
+            assertEquals(listOf("before the freeze", "after the freeze"), receiver.stored)
+            assertEquals(2, connection.reports.size)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, fixture.status.phase)
+        } finally { fixture.close() }
+    }
+
+    @Test fun aBatchThatIsNeverAnsweredIsSentAgainAndLoggingGoesOn() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, connection)
+        val receiver = Receiver(connection)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "stored without an answer"))
+            receiver.deliver(connection.reports.single(), answer = false)
+            advanceTimeBy(59_999); runCurrent()
+            assertEquals("not before the wait is over", 1, connection.reports.size)
+            advanceTimeBy(1); runCurrent()
+            val (first, again) = connection.reports
+            assertEquals(first.getLong("sequence"), again.getLong("sequence"))
+            assertEquals(first.getJSONArray("records").toString(), again.getJSONArray("records").toString())
+            receiver.deliver(again)
+            runCurrent()
+            fixture.emit(line("W", "later"))
+            assertEquals(3, connection.reports.size)
+            // A stale answer to the first request settles nothing: the newer batch still waits for its own.
+            connection.ack(first)
+            runCurrent()
+            fixture.emit(line("W", "last"))
+            assertEquals(3, connection.reports.size)
+            receiver.deliver(connection.reports.last())
+            runCurrent()
+            assertEquals(4, connection.reports.size)
+            receiver.deliver(connection.reports.last())
+            runCurrent()
+            assertEquals(listOf("stored without an answer", "later", "last"), receiver.stored)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, fixture.status.phase)
+        } finally { fixture.close() }
+    }
+
+    @Test fun aSocketThatAnswersNothingStillEndsByThePing() = runTest {
+        val first = Connection(JSONObject().put("app", 5), reliable = true, answerPings = false)
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
         val fixture = Fixture(this, first, second)
         try {
             fixture.start()
-            fixture.emit(line("W", "unacknowledged"))
-            assertEquals(1, first.reports.size)
-            advanceTimeBy(15_000)
-            runCurrent()
             advanceTimeBy(1_000)
+            fixture.emit(line("W", "never answered"))
+            advanceTimeBy(43_999); runCurrent()
+            assertTrue("ended before the ping's limit", second.hellos.isEmpty())
+            advanceTimeBy(1_001); runCurrent() // the ping at 30 s has 15 s, then the reconnect delay
+            assertEquals(1, second.hellos.size)
+            assertEquals(listOf("never answered"), second.reports.single().messages())
+        } finally { fixture.close() }
+    }
+
+    /** Panel Assistant discards a reliable batch without an answer when logs were turned off before it was delivered. */
+    @Test(timeout = 20_000) fun logsTurnedOffAndOnDeliverTheUnansweredBatchOnce() = runTest {
+        val connection = Connection(JSONObject().put("app", 5), reliable = true)
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val fixture = Fixture(this, connection, sharedSettings = config)
+        val receiver = Receiver(connection)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "in flight"))
+            connection.apply("s1", applyArgs("rev-a", 2, JSONObject()))
+            // Also fails when a resend that cannot go out keeps the transport loop spinning.
+            advanceTimeBy(120_000); runCurrent()
+            assertEquals(1, connection.reports.size)
+            connection.apply("s2", applyArgs("rev-b", 3, JSONObject().put("app", 5)))
             runCurrent()
-            assertEquals("panel_assistant/hello", second.hello.getString("type"))
-            fixture.emit(line("E", "new session has no log grant"))
-            assertTrue(second.reports.isEmpty())
+            assertEquals(listOf("applied", "applied"), connection.answers.map { it.getString("outcome") })
+            assertEquals(2, connection.reports.size)
+            receiver.deliver(connection.reports.last())
+            runCurrent()
+            fixture.emit(line("W", "later"))
+            receiver.deliver(connection.reports.last())
+            advanceTimeBy(120_000); runCurrent()
+            assertEquals(listOf("in flight", "later"), receiver.stored)
+            assertEquals(3, connection.reports.size)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, fixture.status.phase)
+        } finally { fixture.close() }
+    }
+
+    /** Panel Assistant 1.0 cannot tell a repeated batch from a new one, so it is never sent twice. */
+    @Test fun aLateAnswerFromAPanelAssistantWithoutReliableBatchesIsWaitedFor() = runTest {
+        val connection = Connection(JSONObject().put("app", 5))
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start()
+            advanceTimeBy(20_000)
+            fixture.emit(line("W", "before the freeze"))
+            fixture.emit(line("W", "queued"))
+            advanceTimeBy(20_000); runCurrent()
+            assertEquals(1, connection.reports.size)
+            connection.ack(connection.reports.single())
+            runCurrent()
+            assertEquals(listOf(listOf("before the freeze"), listOf("queued")), connection.reports.map { it.messages() })
+            assertEquals(0, connection.reports.sumOf { it.getInt("dropped") })
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, fixture.status.phase)
+        } finally { fixture.close() }
+    }
+
+    @Test fun aBatchWithoutReliableDeliveryThatIsNeverAnsweredIsCountedAsDropped() = runTest {
+        val connection = Connection(JSONObject().put("app", 5))
+        val fixture = Fixture(this, connection)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "never answered"))
+            fixture.emit(line("W", "queued"))
+            advanceTimeBy(59_999); runCurrent()
+            assertEquals(1, connection.reports.size)
+            advanceTimeBy(1); runCurrent()
+            assertEquals(listOf(listOf("never answered"), listOf("queued")), connection.reports.map { it.messages() })
+            assertEquals(1, connection.reports.last().getInt("dropped"))
+            // An answer to the batch given up does not end the wait for the current one.
+            connection.ack(connection.reports.first())
+            runCurrent()
+            fixture.emit(line("W", "later"))
+            assertEquals(2, connection.reports.size)
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, fixture.status.phase)
         } finally { fixture.close() }
     }
 
@@ -866,7 +986,6 @@ class PanelAssistantLogsTest {
             val regrant = pool.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
             Thread.sleep(100)
             val sender = pool.submit<Boolean> {
-                rig.fixture.sender.expire(0)
                 rig.fixture.sender.deadline()
                 rig.fixture.sender.next(91, 0, "probe") == null
             }
@@ -895,7 +1014,6 @@ class PanelAssistantLogsTest {
             Thread.sleep(200)
             assertFalse("the regrant is waiting on the capture", regrant.isDone)
             val probe = sender.submit<Boolean> {
-                rig.fixture.sender.expire(0)
                 rig.fixture.sender.deadline()
                 rig.fixture.sender.lease()
                 rig.fixture.sender.next(91, 0, "probe") == null
@@ -919,7 +1037,6 @@ class PanelAssistantLogsTest {
             val regrant = control.submit<Boolean> { rig.fixture.sender.regrant(lease, mapOf("app" to 6)) }
             assertTrue("the regrant must reach its own stalled sync", rig.stalled.await(5, TimeUnit.SECONDS))
             val probe = sender.submit<Boolean> {
-                rig.fixture.sender.expire(0)
                 rig.fixture.sender.deadline()
                 rig.fixture.sender.lease()
                 rig.fixture.sender.next(91, 0, "probe") == null
@@ -1513,7 +1630,7 @@ class PanelAssistantLogsTest {
         }
     }
 
-    private class Connection(private val sources: JSONObject?, private val reliable: Boolean = false, private val helloRefusals: List<String> = emptyList()) : PanelAssistantTransportConnection {
+    private class Connection(private val sources: JSONObject?, private val reliable: Boolean = false, private val helloRefusals: List<String> = emptyList(), private val answerPings: Boolean = true) : PanelAssistantTransportConnection {
         val inbound = Channel<String>(Channel.UNLIMITED)
         private val sent = mutableListOf<JSONObject>()
         val hellos: List<JSONObject> get() = sent.filter { it.optString("type") == "panel_assistant/hello" }
@@ -1547,7 +1664,7 @@ class PanelAssistantLogsTest {
                             if (reliable) { put("reliable", 1); put("stream", frame.getJSONObject("logs").optString("stream")) }
                         }) }).toString())
                 }
-                "ping" -> inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "pong").toString())
+                "ping" -> if (answerPings) inbound.trySend(JSONObject().put("id", frame.getLong("id")).put("type", "pong").toString())
                 "panel_assistant/command_result" -> inbound.trySend(JSONObject().put("id", frame.getLong("id"))
                     .put("type", "result").put("success", true).put("result", JSONObject()).toString())
             }
@@ -1583,6 +1700,20 @@ class PanelAssistantLogsTest {
         }
 
         override suspend fun close() { inbound.close() }
+    }
+
+    /** Panel Assistant's reliable log rule: a delivered sequence is stored only once. */
+    private class Receiver(private val connection: Connection) {
+        val stored = mutableListOf<String>()
+        private var receipt = 0L
+
+        fun deliver(frame: JSONObject, answer: Boolean = true) {
+            if (frame.getLong("sequence") > receipt) {
+                stored += frame.messages()
+                receipt = frame.getLong("sequence")
+            }
+            if (answer) connection.ack(frame)
+        }
     }
 
     private companion object {

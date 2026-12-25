@@ -1062,9 +1062,6 @@ internal class PanelAssistantTransportOwner(
             if (filtering?.expire(now) == true) {
                 throw PanelAssistantProtocolException("filter batch was not acknowledged")
             }
-            if (logs?.expire(now) == true) {
-                throw PanelAssistantProtocolException("log batch was not acknowledged")
-            }
             if (bluetooth?.expire(now) == true) {
                 throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
