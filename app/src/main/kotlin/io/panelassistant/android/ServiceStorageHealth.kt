@@ -170,6 +170,10 @@ internal class ServiceStorageHealth(
 
     private fun storageRemediationOperations(signal: CancellationSignal) = object : StorageRemediationOperations {
         override fun sweepDisposableFiles(): List<DisposableSweepResult> {
+            if (DashboardEngine.bundled == null) {
+                runCatching { removeBundledEngineLeftovers(context.filesDir, context.cacheDir) }
+                    .onFailure { Log.w(TAG, "bundled engine files not all removed (${it.javaClass.simpleName})") }
+            }
             // Only files written before this process existed can be orphans, judged against its start
             // in the oldest clock epoch it has run in. With no captured start nothing is provably
             // orphaned, so nothing is swept.
