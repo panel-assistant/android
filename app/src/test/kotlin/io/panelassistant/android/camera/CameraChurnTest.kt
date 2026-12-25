@@ -505,6 +505,36 @@ class CameraChurnTest {
         try { block() } finally { SystemClock.endSensorTest() }
     }
 
+    @Test fun aSessionThatHoldsTheCameraClosesItBeforeTheNextOneOpens() {
+        val owner = newOwner(overlayHeld = { true })
+        val state = owner.hidden<CameraSessionState>("state")
+        val camera = TestCamera {}
+        lateinit var stuck: StuckThread
+        waitingCaller(owner) { attempt ->
+            stuck = StuckThread(owner)
+            val mine = Class.forName("${CameraSessionOwner::class.java.name}\$Attempt").declaredConstructors
+                .first { it.parameterCount == 3 }.apply { isAccessible = true }.newInstance(owner, attempt, true)
+            mine.javaClass.getDeclaredField("device").apply { isAccessible = true }.set(mine, camera)
+            synchronized(owner.hidden<Any>("lock")) {
+                owner.javaClass.getDeclaredField("current").apply { isAccessible = true }.set(owner, mine)
+                assertTrue(state.openSucceeded(attempt))
+            }
+            until("the caller to be waiting for a frame") {
+                synchronized(owner.hidden<Any>("lock")) { state.hidden<List<*>>("frameWaiters").isNotEmpty() }
+            }
+            enabled = false
+            owner.onEnabledChanged()
+        }
+        enabled = true
+        var closedFirst: Boolean? = null
+        waitingCaller(owner) {
+            promote = { closedFirst = camera.closed; false }
+            stuck.letGo()
+        }
+        assertEquals("the camera is free for the next open", true, closedFirst)
+        owner.stop()
+    }
+
     @Test fun theLightAndTheStandingStayWhileALateOpenMayStillHoldTheCamera() {
         fun CameraSessionOwner.switchOff() { enabled = false; onEnabledChanged() }
         val endings = listOf<CameraSessionOwner.(Long) -> CompletableFuture<Unit>?>(

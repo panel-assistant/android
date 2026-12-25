@@ -280,7 +280,7 @@ class CameraSessionOwner(
                 generation = state.generation
             }
             when (release) {
-                Release.Close -> postAfterLateOpen { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+                Release.Close -> postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
                 Release.StopEncoder -> post { stopEncoderIfUnwanted() }
                 Release.None -> Unit
             }
@@ -411,7 +411,7 @@ class CameraSessionOwner(
         }
         // Decide on the ending, not on whether an attempt was current: inside a reopen window there is
         // no attempt, but the session still ended and its waiters, encoder and thread must be settled.
-        if (disabled) postAfterLateOpen { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+        if (disabled) postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
     }
 
     /** Refuse new leases; existing ones drain through [stop]. */
@@ -439,7 +439,7 @@ class CameraSessionOwner(
             if (!synchronized(lock) { stuckHoldsCamera.also { if (it) stopOwed = done } }) done.complete(Unit)
         }
         // On the camera thread even without a current attempt: an open that ended early may still be blocking it.
-        postAfterLateOpen(h, finish)
+        postAfterLateOpen(ended, h, finish)
         return done
     }
 
@@ -513,7 +513,7 @@ class CameraSessionOwner(
                 generation = state.generation
             }
             when (release) {
-                Release.Close -> postAfterLateOpen { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+                Release.Close -> postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
                 Release.StopEncoder -> post { stopEncoderIfUnwanted() }
                 Release.None -> Unit
             }
@@ -593,7 +593,7 @@ class CameraSessionOwner(
                 stop?.complete(Unit)
                 stuck?.quitSafely()
             }
-            postAfterLateOpen(h) { letGo() }
+            postAfterLateOpen(null, h) { letGo() }
             startThreadLocked()
         }
         Log.w(TAG, "camera open did not answer within ${OPEN_DEADLINE_MS}ms")
@@ -604,10 +604,12 @@ class CameraSessionOwner(
     /**
      * Runs [action] on [h] once a blocked open there has let go of the camera. Posted twice: an `openCamera` that
      * returns late has queued its `onOpened`, which closes the device, behind the first post and so ahead of the
-     * second. Inline when there is no thread, or its looper has quit.
+     * second. Inline when there is no thread, or its looper has quit. An [ended] attempt that already has its device
+     * has no open to wait for, and must close it before an open the next session may have posted meanwhile.
      */
-    private fun postAfterLateOpen(h: Handler? = synchronized(lock) { handler }, action: () -> Unit) {
-        if (h == null || !h.post { if (!h.post(action)) action() }) action()
+    private fun postAfterLateOpen(ended: Attempt?, h: Handler? = synchronized(lock) { handler }, action: () -> Unit) {
+        val opened = synchronized(lock) { ended?.device != null }
+        if (h == null || !h.post { if (opened || !h.post(action)) action() }) action()
     }
 
     /** Put the light out, or leave that to the stuck thread while it may still hold the camera. */
