@@ -629,10 +629,10 @@ class CameraSessionOwner(
         var over = false
         Thread({
             synchronized(gate) {
-                gate.wait(BLOCKED_REFRESH_MS)
+                gate.wait(OPENING_REFRESH_MS)
                 while (!over) {
                     runCatching { indicator.refresh() }
-                    gate.wait(BLOCKED_REFRESH_MS)
+                    gate.wait(OPENING_REFRESH_MS)
                 }
             }
         }, "ha-paneld-camera-light").start()
@@ -642,6 +642,16 @@ class CameraSessionOwner(
             // Waits out a refresh in progress, so none can land after the light has been put out.
             synchronized(gate) { over = true; gate.notifyAll() }
         }
+    }
+
+    /** The same while nothing blocks and Android has yet to answer; [tick] takes over once the session is live. */
+    private fun refreshWhileOpening(attemptId: Long, h: Handler) {
+        h.postDelayed({
+            if (synchronized(lock) { state.isCurrent(attemptId) && state.phase == Phase.OPENING }) {
+                indicator.refresh()
+                refreshWhileOpening(attemptId, h)
+            }
+        }, OPENING_REFRESH_MS)
     }
 
     private fun openNow(attemptId: Long) {
@@ -665,6 +675,7 @@ class CameraSessionOwner(
         if (blocked) return openFailed(attempt, CameraFault.OPEN, CameraRefusal.FAILED, "open_still_blocked")
         if (!indicator.show()) return openFailed(attempt, CameraFault.INDICATION, CameraRefusal.INDICATION, null)
         if (!stillWanted(attempt)) return
+        refreshWhileOpening(attemptId, h)
         if (!foreground.promote(attempt.id, FOREGROUND_WAIT_MS)) {
             return openFailed(attempt, CameraFault.FOREGROUND, CameraRefusal.FOREGROUND, null)
         }
@@ -732,7 +743,9 @@ class CameraSessionOwner(
         try {
             @Suppress("DEPRECATION")
             camera.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
-                override fun onConfigured(s: CameraCaptureSession) {
+                override fun onConfigured(s: CameraCaptureSession) = keepingTheLight { configured(s) }
+
+                private fun configured(s: CameraCaptureSession) {
                     val live = synchronized(lock) {
                         if (current === attempt && state.isCurrent(attempt.id) && state.phase == Phase.OPENING) {
                             attempt.session = s
@@ -1506,8 +1519,8 @@ class CameraSessionOwner(
         private const val OPEN_WAIT_MS = 8_000L
         /** Inside [OPEN_WAIT_MS], so an open that never answers is failed while its callers still wait. */
         private const val OPEN_DEADLINE_MS = 7_000L
-        /** How soon the light follows a screen that goes dark while a camera call blocks. */
-        private const val BLOCKED_REFRESH_MS = 1_000L
+        /** How soon the light follows a screen that goes dark while a session opens. */
+        private const val OPENING_REFRESH_MS = 1_000L
         private const val FOREGROUND_WAIT_MS = 3_000L
         private const val SNAPSHOT_WAIT_MS = 5_000L
         /** Codec start plus its first config buffer is well under a second; a bound, not a budget. */
