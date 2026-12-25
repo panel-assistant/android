@@ -20,7 +20,6 @@ import org.mozilla.geckoview.GeckoSession
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
-import java.net.URLClassLoader
 
 /**
  * Bundled GeckoView kiosk prefs and leave-page prompt handling, exercised through GeckoView's own
@@ -60,6 +59,10 @@ class GeckoKioskPrefsTest {
         assertEquals(true, parsed["media.devices.insecure.enabled"])
         assertEquals(true, parsed["media.getusermedia.insecure.enabled"])
         assertEquals(false, parsed["network.lna.blocking"])
+        // Shorter than the 10 seconds Home Assistant's page allows its connection, longer than the 5 and
+        // a little that GeckoView's second attempt can need.
+        val connectSeconds = parsed["network.http.connection-timeout"] as? Int
+        assertTrue("an unfinished connection attempt ends after $connectSeconds s", connectSeconds in 6..8)
     }
 
     @Test fun secureContextAllowlistHandlesPlainHttpHostsIpv4Ipv6MultiHostAndExcludesHttps() {
@@ -187,16 +190,7 @@ class GeckoKioskPrefsTest {
         assertEquals(listOf("dashboard"), loads)
     }
 
-    @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() {
-        // Gecko caches the UI thread on first use. An earlier test without a main looper can
-        // leave ThreadUtils permanently failed in this worker. Give the real delegate a fresh Gecko.
-        val classpath = System.getProperty("java.class.path").split(File.pathSeparator)
-            .map { File(it).toURI().toURL() }
-        URLClassLoader(classpath.toTypedArray(), ClassLoader.getSystemClassLoader().parent).use { loader ->
-            val check = loader.loadClass(BeforeUnloadCheck::class.java.name).getConstructor().newInstance()
-            (check as Runnable).run()
-        }
-    }
+    @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() = inFreshGecko(BeforeUnloadCheck::class.java)
 
     /** Parse [file] through GeckoView's own [DebugConfig.fromFile] in Android field-access mode. */
     private fun parseConfig(file: File): Map<String, Any?> {

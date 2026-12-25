@@ -389,16 +389,22 @@ internal class DashboardRendererPacer(
         }
     }
 
-    /** The frontend dropped its connection ([what] says how): give its own reconnect a grace window, then
+    /** The frontend dropped its connection ([event] says how): give its own reconnect a grace window, then
      *  reload — but only while awake (a frozen WebView can't reconnect; wake re-arms the handshake watchdog). */
-    fun onDisconnected(wasConnected: Boolean, what: String) {
+    fun onDisconnected(wasConnected: Boolean, event: ExternalBusProtocol.ConnectionEvent) {
         if (screenAwake && page.phase != RendererPhase.AUTH_LATCHED) {
             // Repeated websocket events belong to the same outage. They must neither shorten the
             // connected page's grace to the initial retry delay nor extend it indefinitely.
             if (awaitingFrontendReconnect) return
+            // The bundled engine cuts off the page being left as its replacement starts to load, and that is
+            // heard as the new page's. The load keeps the time it was given.
+            if (!wasConnected && watchdogArmed && event == ExternalBusProtocol.ConnectionEvent.DISCONNECTED) {
+                Log.i(TAG, "frontend 'disconnected' while a page loads — its deadline stands")
+                return
+            }
             awaitingFrontendReconnect = wasConnected
             val delay = retryPolicy.connectionFailureDelay(wasConnected)
-            Log.i(TAG, "frontend '$what' — arming retry watchdog in ${delay}ms (wasConnected=$wasConnected)")
+            Log.i(TAG, "frontend '${event.wireValue}' — arming retry watchdog in ${delay}ms (wasConnected=$wasConnected)")
             armWatchdog(delay)
         }
     }
