@@ -10,6 +10,7 @@ import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -292,6 +293,18 @@ class ProfileVaultRecoveryTest {
         assertFalse(EntityCatalogStorePreOpen.profileRestorePending(directory))
         val recovered = registry().resolveForStartup()
         assertEquals("the opened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
+    }
+
+    @Test fun aProfileStaysOwedWhileItsCopyCannotBeReadJustNow() {
+        val name = "one/aa.yaml"
+        val copy = checkNotNull(ConfigVault.write(vaultDir, ConfigVault.Export(listOf(row), mapOf(name to "first")), 1000L))
+        val bytes = copy.readBytes()
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, listOf(name)))
+        RandomAccessFile(copy, "rw").use { it.setLength(3L shl 30) }
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        copy.writeBytes(bytes)
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertEquals("first", File(imported, name).readText())
     }
 
     @Test fun aProfilePutBackIsNoLongerOwedSoDeletingItLaterSticks() {

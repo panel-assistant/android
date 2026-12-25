@@ -82,11 +82,11 @@ object ConfigVault {
             .sortedByDescending { stamp(it) }
 
     /** The newest generation, or null when it is damaged, whatever the older ones hold. Throws [NotReadableNow]. */
-    fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.let { decode(it.readTextOrNull()) }
+    fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.exportOrNull()
 
     /** The newest generation that verifies, or null when none does. Throws [NotReadableNow]. */
     fun newestValid(vaultDir: File): Export? =
-        generations(vaultDir).asSequence().mapNotNull { decode(it.readTextOrNull()) }.firstOrNull()
+        generations(vaultDir).firstNotNullOfOrNull { it.exportOrNull() }
 
     /**
      * Parses and verifies a generation. Returns null for anything unrecognised, truncated or whose
@@ -149,7 +149,7 @@ object ConfigVault {
 
     private fun prune(vaultDir: File, keep: Int, files: DurableFiles) {
         val generations = generations(vaultDir)
-        val usable = generations.firstOrNull { decode(it.readTextOrNull()) != null }
+        val usable = generations.firstOrNull { it.exportOrNull() != null }
         (generations.drop(keep.coerceAtLeast(1)) - setOfNotNull(usable)).forEach { runCatching { files.delete(it) } }
         // Abandoned partial writes are never restore candidates; do not let them accumulate. Older versions of the app
         // named theirs `.partial`.
@@ -160,7 +160,8 @@ object ConfigVault {
     private fun stamp(file: File): Long =
         file.name.removePrefix("config-").removeSuffix(".vault").toLongOrNull() ?: 0L
 
-    private fun File.readTextOrNull(): String? = unlessPassing { String(Files.readAllBytes(toPath()), Charsets.UTF_8) }
+    /** Not by java.nio: on Android that fails in an interrupted thread, and a good copy would look damaged. */
+    private fun File.exportOrNull(): Export? = unlessPassing { decode(String(readBytes(), Charsets.UTF_8)) }
 
     private fun <T> unlessPassing(read: () -> T): T? =
         runCatching(read).getOrElse { if (mayPass(it)) throw NotReadableNow(it) else null }
