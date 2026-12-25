@@ -46,6 +46,8 @@ class CameraRtspServer(
     /** Same monotonic origin as encoder PTS; Android supplies elapsed realtime. */
     private val clockUs: () -> Long = { System.nanoTime() / 1_000L },
     private val wallMs: () -> Long = System::currentTimeMillis,
+    /** Tests pass a socket whose accept fails. */
+    private val openSocket: () -> ServerSocket = ::ServerSocket,
 ) : CameraStreamTransport {
 
     private val lock = Any()
@@ -182,7 +184,7 @@ class CameraRtspServer(
         val current: Int? get() = bound.getNow(null)
 
         private fun run() {
-            val server = ServerSocket()
+            val server = openSocket()
             try {
                 server.reuseAddress = true
                 server.bind(InetSocketAddress(this@CameraRtspServer.port))
@@ -250,11 +252,17 @@ class CameraRtspServer(
     }
 
     private fun acceptLoop(owner: Listener, socket: ServerSocket) {
+        var failing = false
         while (!socket.isClosed) {
             val accepted = try {
-                socket.accept()
-            } catch (_: IOException) {
-                break
+                socket.accept().also { failing = false }
+            } catch (e: IOException) {
+                if (socket.isClosed) break
+                // The listening socket is still good after a failure such as too many open files.
+                if (!failing) log("rtsp accept failed, retrying: ${e.javaClass.simpleName}")
+                failing = true
+                Thread.sleep(ACCEPT_RETRY_MS)
+                continue
             }
             // The admission boundary: a connection beyond the bound is closed here, before it owns a
             // reader, a writer or a queue — so idle or half-open peers cannot multiply threads, and the
@@ -585,6 +593,8 @@ class CameraRtspServer(
         /** One and a half times the advertised session timeout: a peer that sends nothing for this long is gone. */
         const val READ_TIMEOUT_MS = RtspSession.SESSION_TIMEOUT_S * 1_500
         private const val JOIN_MS = 2_000L
+        /** Shorter than [JOIN_MS], so a stop never outwaits it. */
+        private const val ACCEPT_RETRY_MS = 500L
         private const val BIND_WAIT_MS = 2_000L
         private const val DRAIN_MS = 2_000L
         private const val MAX_HEAD_BYTES = 16 * 1024
