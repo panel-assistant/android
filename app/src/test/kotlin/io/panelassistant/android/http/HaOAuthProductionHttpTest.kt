@@ -17,7 +17,6 @@ import io.panelassistant.android.stableOwner
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setHaConnection
@@ -32,7 +31,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.Url
 import io.ktor.server.testing.testApplication
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import org.json.JSONObject
@@ -361,10 +360,9 @@ class HaOAuthProductionHttpTest {
                 exchangeResult
             }
             val transaction by lazy { oauthTransaction(fixture) }
-            // Source-text reason: exercise the production callback copy from the packaged catalogue.
             field("haOAuth", HaOAuthRuntime(
                 fixture.config,
-                { CatalogueLoader { File("src/main/assets", it).readText() } },
+                { packagedCatalogues() },
                 exchange,
                 AutoBrightnessHttpApi.UNAVAILABLE,
                 { accepted, owner, epoch, ownerAuthorized ->

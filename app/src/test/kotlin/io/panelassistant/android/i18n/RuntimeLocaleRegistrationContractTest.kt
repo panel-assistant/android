@@ -2,6 +2,7 @@ package io.panelassistant.android.i18n
 
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.http.browserI18nPayload
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -31,7 +32,7 @@ class RuntimeLocaleRegistrationContractTest {
     }
 
     @Test fun `every page is told the admitted locales and only the debug pseudolocale extra`() {
-        val strings = CatalogueLoader { assets.resolve(it).readText() }.strings("de")
+        val strings = packagedCatalogues().strings("de")
         val payload = JSONObject(browserI18nPayload(strings, setOf("shell.")))
         val locales = payload.getJSONArray("locales").let { array -> (0 until array.length()).map(array::getString) }
         assertExactSequence("page locale list", release + AppLocale.PSEUDO, locales)

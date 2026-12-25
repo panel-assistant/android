@@ -16,7 +16,7 @@ internal object EarlyAccessReviewHold {
 
     fun holdsText(locale: String, key: String, text: String): Boolean {
         val record = source.getJSONObject(key)
-        return locale in AppLocale.EARLY_ACCESS_LOCALES &&
+        return locale in EARLY_ACCESS_LOCALES &&
             record.getString("risk") == "consequential" &&
             text == record.getString("text")
     }

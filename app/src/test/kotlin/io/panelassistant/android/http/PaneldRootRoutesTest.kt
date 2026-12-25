@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -11,15 +11,13 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.testing.testApplication
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldRootRoutesTest {
-    // Source-text reason: bundled locale data is runtime input, not a source-shape assertion.
-    private val catalogue = CatalogueLoader { java.io.File("src/main/assets", it).readText() }
+    private val catalogue = packagedCatalogues()
 
     @Test fun `production root admits local reads and keeps shared write and host guards`() = testApplication {
         application {

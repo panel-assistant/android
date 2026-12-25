@@ -82,9 +82,21 @@ UKRAINIAN_ALPHABETIC_CHARACTERS = frozenset(
 )
 REQUIRED_FROZEN_LITERALS = ("Home Assistant", "dB")
 RENDERABLE_STATES = {"machine-cross-checked", "community-corrected"}
-# Mirrors Kotlin AppLocale.EARLY_ACCESS_LOCALES: for exactly these locales, Strings.resolve()
-# also renders a current machine-draft record instead of falling back to English.
+# The original machine-preview locales also show a current machine-draft record instead of falling
+# back to English.
 EARLY_ACCESS_LOCALES = {"nl", "pl", "uk", "cs", "pt-BR"}
+
+
+def renders(locale: str, record: dict[str, Any], source_record: dict[str, Any] | None) -> bool:
+    """Whether the app shows this translation; every other key of the locale is shown in English."""
+    return (
+        source_record is not None
+        and record["sourceHash"] == source_record["sourceHash"]
+        and (
+            record["state"] in RENDERABLE_STATES
+            or (locale in EARLY_ACCESS_LOCALES and record["state"] == "machine-draft")
+        )
+    )
 
 
 def held_for_review(locale: str, record: dict[str, Any], source_record: dict[str, Any]) -> bool:
@@ -1411,12 +1423,8 @@ def catalogue_report(
             if records[key]["sourceHash"] != source_strings[key]["sourceHash"]
         }
         current_keys = present_keys - stale_keys
-        renderable_states = (
-            RENDERABLE_STATES | {"machine-draft"} if locale in EARLY_ACCESS_LOCALES else RENDERABLE_STATES
-        )
         translated_keys = {
-            key for key in current_keys
-            if records[key]["state"] in renderable_states
+            key for key in current_keys if renders(locale, records[key], source_strings[key])
         }
         fallback_keys = source_keys - translated_keys
         state_counts = Counter(record["state"] for record in records.values())
@@ -1477,6 +1485,30 @@ def selected_targets(
     return selected
 
 
+def compact_catalogues(source_path: Path, target_dir: Path, output_dir: Path) -> None:
+    """Check every catalogue and write what the app reads: one {key: text} file per language."""
+    source = validate_source(source_path)["strings"]
+    targets = {path.stem: path for path in selected_targets(source_path, [], target_dir)}
+    if set(targets) != LOCALES:
+        raise CatalogueError(f"{target_dir}: catalogues do not match the supported locales")
+    texts = {"en": {key: record["text"] for key, record in source.items()}}
+    for locale, path in targets.items():
+        records = validate_target(path, {"strings": source}, expected_locale=locale)["strings"]
+        texts[locale] = {
+            key: record["text"] for key, record in records.items()
+            if renders(locale, record, source.get(key))
+        }
+    files = {
+        f"{locale}.json": json.dumps(strings, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        for locale, strings in texts.items()
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for earlier in output_dir.glob("*.json"):
+        earlier.unlink()
+    for name, content in files.items():
+        (output_dir / name).write_bytes(content)
+
+
 def entry_identity(path: Path) -> tuple[Path, str]:
     absolute = Path(os.path.abspath(path))
     return absolute.parent.resolve(), absolute.name
@@ -1530,6 +1562,10 @@ def parser() -> argparse.ArgumentParser:
     validate.add_argument("--source", type=Path, required=True)
     validate.add_argument("--target", type=Path, action="append", default=[])
     validate.add_argument("--target-dir", type=Path)
+    compact = sub.add_parser("compact", help="check the catalogues and write the files the app packages")
+    compact.add_argument("--source", type=Path, required=True)
+    compact.add_argument("--target-dir", type=Path, required=True)
+    compact.add_argument("--output-dir", type=Path, required=True)
     report = sub.add_parser(
         "report",
         help="report per-locale catalogue state, currency, and runtime fallback coverage as JSON",
@@ -1576,6 +1612,8 @@ def main() -> int:
             source = validate_source(args.source)
             for target in selected_targets(args.source, args.target, args.target_dir):
                 validate_target(target, source, expected_locale=target.stem)
+        elif args.command == "compact":
+            compact_catalogues(args.source, args.target_dir, args.output_dir)
         elif args.command == "report":
             context_path = report_context_path(args.source, args.context)
             report = catalogue_report(

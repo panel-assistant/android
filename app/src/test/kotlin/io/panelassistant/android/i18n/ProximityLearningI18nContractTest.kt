@@ -14,7 +14,7 @@ class ProximityLearningI18nContractTest {
 
     @Test fun `finite proximity learning catalogue is complete and promoted in every release locale`() {
         AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }.forEach { locale ->
-            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             assertEquals(
                 "$locale proximity-learning keys must exactly match English",
                 keys,

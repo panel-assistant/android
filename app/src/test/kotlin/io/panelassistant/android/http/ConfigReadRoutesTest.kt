@@ -4,7 +4,6 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings
-import io.panelassistant.android.i18n.sourceHash
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -122,46 +121,10 @@ class ConfigReadRoutesTest {
             .toString()
     }
 
-    private fun syntheticCatalogueLoader(): CatalogueLoader {
-        val revision = "a".repeat(40)
-        val checkedEnglish = "en:Checked"
-        val draftEnglish = "English fallback"
-        val source = """{
-          "schema":1,
-          "locale":"en",
-          "sourceRevision":"$revision",
-          "strings":{
-            "settings.checked.label":{
-              "text":"$checkedEnglish","sourceHash":"${sourceHash(checkedEnglish)}",
-              "surface":"settings","context":"Checked label","risk":"ordinary",
-              "siblings":[],"placeholders":[],"frozen":[],"softMaxChars":40,"hardMaxChars":80
-            },
-            "settings.draft.help":{
-              "text":"$draftEnglish","sourceHash":"${sourceHash(draftEnglish)}",
-              "surface":"settings","context":"Draft help","risk":"ordinary",
-              "siblings":[],"placeholders":[],"frozen":[],"softMaxChars":40,"hardMaxChars":80
-            }
-          }
-        }""".trimIndent()
-        return CatalogueLoader { path ->
-            if (path == "i18n/en.json") source else {
-                val locale = path.removePrefix("i18n/").removeSuffix(".json")
-                """{
-                  "schema":1,
-                  "locale":"$locale",
-                  "sourceRevision":"$revision",
-                  "strings":{
-                    "settings.checked.label":{
-                      "text":"$locale:Checked","sourceHash":"${sourceHash(checkedEnglish)}",
-                      "state":"machine-cross-checked"
-                    },
-                    "settings.draft.help":{
-                      "text":"$locale:Draft","sourceHash":"${sourceHash(draftEnglish)}",
-                      "state":"machine-draft"
-                    }
-                  }
-                }""".trimIndent()
-            }
-        }
+    /** One reviewed text per language; the other has no translation the app may show. */
+    private fun syntheticCatalogueLoader() = CatalogueLoader { path ->
+        val locale = path.removePrefix("i18n/").removeSuffix(".json")
+        val draft = if (locale == "en") ""","settings.draft.help":"English fallback"""" else ""
+        """{"settings.checked.label":"$locale:Checked"$draft}"""
     }
 }

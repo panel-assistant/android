@@ -48,7 +48,7 @@ class SettingsCatalogueContractTest {
         val settings = source.strings.filterKeys { it.startsWith("settings.") }
 
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText())
             assertEquals(
                 "$locale Settings key set must exactly match English",
                 settings.keys,

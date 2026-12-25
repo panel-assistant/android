@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.util.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -71,7 +71,7 @@ class HealthAuditTest {
 
 
     @Test fun aMissingAddressIsNotReportedAsAMissingDashboardApp() {
-        val strings = CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("en")
+        val strings = packagedCatalogues().strings("en")
         fun notice(addressMissing: Boolean) = noRendererNotice(
             HealthAudit.evaluate(false, "", hasRenderer = false, homeAssistantConfigured = true, updates = emptyList(), addressMissing = addressMissing).single(),
             strings,

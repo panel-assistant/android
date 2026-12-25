@@ -35,12 +35,11 @@ import io.panelassistant.android.device.profile.ProfileYaml
 import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.device.profile.testProfileDocument
 import io.panelassistant.android.http.ConfigValueProjection
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
-import java.io.File
 import java.nio.file.Files
 import org.json.JSONArray
 
@@ -153,9 +152,7 @@ class ConfigTransactionTest {
     }
 
     private fun assertBrightnessDefaults(config: Config, minimum: Int, maximum: Int) {
-        val strings = CatalogueLoader { path ->
-            File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
-        }.strings("en")
+        val strings = packagedCatalogues().strings("en")
         val schema = JSONArray(profileProjection(config).schemaJson(strings, Capabilities(), emptyMap(), null, null, false))
         val settings = (0 until schema.length()).map(schema::getJSONObject).associateBy { it.getString("key") }
         for ((key, expected) in listOf("auto_brightness_minimum_percent" to minimum, "auto_brightness_maximum_percent" to maximum)) {
@@ -179,9 +176,7 @@ class ConfigTransactionTest {
         assertEquals(85, JSONObject(projection.settingsValuesJson()).getInt("dashboard_zoom"))
         assertEquals("85", projection.currentValues()["dashboard_zoom"])
         // Execute Configure schema projection with the shipped English catalogue as input data.
-        val strings = CatalogueLoader { path ->
-            File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
-        }.strings("en")
+        val strings = packagedCatalogues().strings("en")
         val schema = JSONArray(projection.schemaJson(
             strings, Capabilities(), emptyMap(), null, null, false,
         ))

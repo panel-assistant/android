@@ -1335,6 +1335,124 @@ class CatalogueTest(unittest.TestCase):
                 with self.assertRaises(i18n.CatalogueError):
                     i18n.validate_target_language(candidate_key, candidate_text, "uk", record)
 
+    def packaged(self, root, source, targets):
+        """Runs the build's step over [targets] by locale; a locale left out has no translations yet."""
+        catalogues = root / "i18n"
+        self.write(catalogues / "en.json", source)
+        for locale in i18n.LOCALES:
+            self.write(catalogues / f"{locale}.json", {
+                "schema": 1, "locale": locale, "sourceRevision": "e" * 40, "strings": {}, **targets.get(locale, {}),
+            })
+        output = root / "packaged"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "compact", "--source", str(catalogues / "en.json"),
+             "--target-dir", str(catalogues), "--output-dir", str(output)],
+            capture_output=True, text=True,
+        )
+        return result, {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in output.glob("*.json")}
+
+    def test_compact_packages_only_the_texts_each_language_shows(self):
+        source = self.report_source()
+        states = {
+            "a": "machine-cross-checked", "b": "community-corrected", "c": "machine-draft", "d": "english-fallback",
+        }
+        def strings(text):
+            records = {
+                f"settings.{suffix}.label": {
+                    "text": f"English setting {suffix}." if state == "english-fallback" else f"{text} {suffix}.",
+                    "sourceHash": i18n.source_hash(f"English setting {suffix}."), "state": state,
+                } for suffix, state in states.items()
+            }
+            records["settings.removed.label"] = {
+                "text": "Alt.", "sourceHash": "0" * 64, "state": "machine-cross-checked",
+            }
+            records["settings.e.label"] = {
+                "text": f"{text} e.", "sourceHash": "0" * 64, "state": "machine-cross-checked",
+            }
+            return {"strings": records}
+        with tempfile.TemporaryDirectory() as directory:
+            result, packaged = self.packaged(
+                Path(directory), source, {"de": strings("Einstellung"), "nl": strings("Instelling")},
+            )
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        self.assertEqual({"en", *i18n.LOCALES}, set(packaged))
+        self.assertEqual({key: record["text"] for key, record in source["strings"].items()}, packaged["en"])
+        self.assertEqual({"settings.a.label": "Einstellung a.", "settings.b.label": "Einstellung b."}, packaged["de"])
+        self.assertEqual(
+            {"settings.a.label": "Instelling a.", "settings.b.label": "Instelling b.", "settings.c.label": "Instelling c."},
+            packaged["nl"],
+        )
+        self.assertEqual({}, packaged["fr"])
+
+    def test_compact_drops_a_language_that_is_no_longer_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root / "packaged" / "xx.json", {})
+            _, packaged = self.packaged(root, self.source(), {})
+        self.assertNotIn("xx", packaged)
+
+    def test_compact_writes_nothing_when_a_catalogue_is_damaged(self):
+        key = "settings.example.help"
+        def english(**changes):
+            return lambda source, _: source["strings"][key].update(changes)
+        def german(**changes):
+            return lambda _, target: target["strings"][key].update(changes)
+        damage = [
+            ("source root: expected keys", lambda source, _: source.update(extra=1)),
+            ("source root: unsupported schema or locale", lambda source, _: source.update(schema=2)),
+            ("source root: unsupported schema or locale", lambda source, _: source.update(locale="de")),
+            ("source root: sourceRevision must be", lambda source, _: source.update(sourceRevision="main")),
+            ("source root: strings must be", lambda source, _: source.update(strings={})),
+            ("invalid source record: Bad Key", lambda source, _: source["strings"].update({"Bad Key": source["strings"].pop(key)})),
+            ("help: expected keys ['context'", lambda source, _: source["strings"][key].pop("risk")),
+            ("help: text must be non-empty", english(text="", sourceHash=i18n.source_hash(""), placeholders=[], frozen=[])),
+            ("help: sourceHash mismatch", english(sourceHash="0" * 64)),
+            ("help: invalid surface or context", english(surface="nowhere")),
+            ("help: invalid surface or context", english(context=" ")),
+            ("help: invalid risk", english(risk="none")),
+            ("help: invalid layout budget", english(softMaxChars=81)),
+            ("help: placeholder metadata mismatch", english(placeholders=[])),
+            ("help.frozen: empty value", english(frozen=["HTTP", ""])),
+            ("help.frozen: duplicate value", english(frozen=["HTTP", "HTTP"])),
+            ("help: frozen literal missing from English text", english(frozen=["HTTPS"])),
+            ("target root: expected keys", lambda _, target: target.update(extra=1)),
+            ("target root: unsupported schema or locale", lambda _, target: target.update(schema=2)),
+            ("target root: locale fr does not match de", lambda _, target: target.update(locale="fr")),
+            ("target root: sourceRevision must be", lambda _, target: target.update(sourceRevision="main")),
+            ("target contains invalid record: Bad Key", lambda _, target: target["strings"].update({"Bad Key": target["strings"].pop(key)})),
+            ("help: expected keys ['sourceHash', 'state', 'text']", german(note="x")),
+            ("help: target text must be non-empty", german(text="")),
+            ("help: target text is unreasonably large", german(text="x" * 100_001, sourceHash="0" * 64)),
+            ("help: invalid source hash", german(sourceHash="nothex")),
+            ("help: invalid state", german(state="reviewed")),
+            ("help: English fallback does not equal its source", german(state="english-fallback")),
+            ("help: changed placeholders", german(text="{nom} über HTTP.")),
+            ("help: changed frozen literal", german(text="{name} über https.")),
+            ("help: hard length budget exceeded", german(text="{name} HTTP " + "ü" * 80)),
+        ]
+        for message, spoil in [("", None), *damage]:
+            source = self.source()
+            target = {"strings": {key: {
+                "text": "{name} über HTTP behalten.", "sourceHash": source["strings"][key]["sourceHash"],
+                "state": "machine-cross-checked",
+            }}}
+            if spoil:
+                spoil(source, target)
+            with self.subTest(message), tempfile.TemporaryDirectory() as directory:
+                result, packaged = self.packaged(Path(directory), source, {"de": target})
+                self.assertEqual(spoil is None, result.returncode == 0, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(spoil is None, bool(packaged))
+
+    def test_compact_refuses_a_missing_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.packaged(root, self.source(), {})
+            (root / "i18n" / "fi.json").unlink()
+            with self.assertRaisesRegex(i18n.CatalogueError, "supported locales"):
+                i18n.compact_catalogues(root / "i18n" / "en.json", root / "i18n", root / "again")
+            self.assertFalse((root / "again").exists())
+
     def test_report_counts_current_translation_and_effective_fallback_per_locale(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1615,7 +1733,7 @@ class CatalogueTest(unittest.TestCase):
 
             report = i18n.catalogue_report(source_path, [nl_path, de_path])
 
-            # nl is early-access (AppLocale.EARLY_ACCESS_LOCALES): the current machine-draft
+            # nl is early-access (EARLY_ACCESS_LOCALES): the current machine-draft
             # record joins the cross-checked one as translated/renderable.
             self.assertEqual(2, report["locales"]["nl"]["translated"]["count"])
             self.assertEqual(4, report["locales"]["nl"]["fallback"]["count"])

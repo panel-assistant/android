@@ -56,7 +56,7 @@ class ProfilesI18nContractTest {
         }
 
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             assertEquals("$locale Profiles key set must be exact", profiles.keys, target.strings.keys.filterTo(sortedSetOf()) { it.startsWith("profiles.") })
             profiles.forEach { (key, english) ->
                 val translated = checkNotNull(target.strings[key]) { "$locale is missing $key" }

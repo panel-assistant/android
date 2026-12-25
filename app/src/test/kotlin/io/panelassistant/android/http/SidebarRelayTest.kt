@@ -29,6 +29,7 @@ import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -160,8 +161,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
             val exchanges = CopyOnWriteArrayList<String>()
             PaneldServer::class.java.getDeclaredField("haOAuth").apply { isAccessible = true }.set(fixture.server, HaOAuthRuntime(
                 fixture.config,
-                // Source-text reason: exercise the callback's packaged translations through the runtime catalogue reader.
-                { io.panelassistant.android.i18n.CatalogueLoader { name -> java.io.File("src/main/assets", name).readText() } },
+                { packagedCatalogues() },
                 { _, code, client ->
                     exchanges += "$code|$client"
                     io.panelassistant.android.util.HaLink.AuthorizationCodeExchange.Rejected

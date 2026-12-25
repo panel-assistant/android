@@ -7,8 +7,8 @@ import android.test.mock.MockPackageManager
 import io.panelassistant.android.PanelStatus
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.DensityController
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.platform.RootShell
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.CompanionInstaller
 import kotlinx.coroutines.CoroutineScope
@@ -110,9 +110,7 @@ class CompanionSettingsCheckRootViewTest {
             it.values["dashboard_package"] = pkg
             adHocWarnings(
                 config = it.config,
-                // Source-text reason: load the shipped English catalogue as runtime input, so the banner is
-                // the text the panel shows rather than a key.
-                catalogueLoader = CatalogueLoader { name -> File("src/main/assets", name).readText() },
+                catalogueLoader = packagedCatalogues(),
                 directSuReady = true,
                 densityControllable = false,
                 radioStatus = { null },

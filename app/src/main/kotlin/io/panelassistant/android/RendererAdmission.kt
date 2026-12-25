@@ -190,7 +190,7 @@ internal object RendererAdmissionRuntime {
         if (!BuiltinDashboard.ownsActivity(owner)) return false
         synchronized(lock) {
             val previous = live?.takeIf { it.owner == owner }
-            live = Live(owner, previous?.record, previous?.frontendConnected ?: false, effectiveDark, previous?.frontendLostAtMs)
+            live = Live(owner, previous?.record, previous?.frontendConnected ?: false, effectiveDark, previous?.frontendLostAtMs, previous?.phase)
         }
         return true
     }
