@@ -143,4 +143,149 @@ class RefusedOffRecoveryTest {
         assertEquals(150, keyBl.level)
         assertFalse(keySc.isIntendedOff())
     }
+
+    @Test fun vendorRefusedFloorDimDarkenedStillRecoversThroughAndroidWhenVendorStillRefuses() {
+        var vendorNode: Int? = 150
+        var vendorRefuses = true
+        var androidDrivesNode = true
+        val vendorBl = object : Backlight {
+            var setting = 150
+            override fun getCommanded() = setting
+            override fun getBrightness() = vendorNode ?: setting
+            override fun setBrightness(level: Int) {
+                if (androidDrivesNode && level != setting && vendorNode != null) vendorNode = level
+                setting = level
+            }
+            override fun setBrightnessRaw(level: Int) {
+                if (androidDrivesNode && level != setting && vendorNode != null) vendorNode = level
+                setting = level
+            }
+        }
+        val vendor = object : VendorScreen {
+            override fun set(on: Boolean): Boolean = setOutcome(on) == VendorSetOutcome.ACCEPTED
+            override fun reachable() = true
+            override fun lit() = vendorNode?.let { it > 0 }
+            override fun level() = vendorNode
+            override fun setOutcome(on: Boolean): VendorSetOutcome {
+                if (vendorRefuses) return VendorSetOutcome.REFUSED
+                if (!on) vendorNode = 0 else if ((vendorNode ?: 0) <= 0) vendorNode = 128
+                return VendorSetOutcome.ACCEPTED
+            }
+            override fun relight(level: Int): Boolean {
+                if (vendorRefuses) return false
+                vendorNode = level
+                return true
+            }
+            override fun holdBrightness() = true
+            override fun holdBrightness(whileHeld: () -> Unit): Boolean { whileHeld(); return true }
+            override fun vendorDimmerActive() = false
+        }
+        val vendorPower = FakeScreenPower(interactive = true).apply {
+            canWrite = true
+            stayOnMask = 1
+            canWriteSecure = false
+            adminActive = false
+        }
+        val sc = ScreenController(
+            vendorBl, wakingPower(vendorPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), FakeWakeTap(), ScreenOff.VENDOR_RPC, vendor = vendor, nap = {},
+        )
+
+        // 1. Fresh vendor OFF refused while lit + Android sleep fails -> known floor refusal (10),
+        //    then panel goes dark while vendor is still reachable and refusing ON: Android stepping
+        //    relights the panel to 150 and verifies lit before clearing intendedOff.
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals(10, vendorBl.setting)
+        assertEquals(10, vendorNode)
+        vendorNode = 0
+        assertTrue("working Android restore must recover dark panel after known floor refusal", sc.recoverUnexpectedDark())
+        assertEquals(150, vendorBl.setting)
+        assertEquals(150, vendorNode)
+        assertFalse(sc.isIntendedOff())
+
+        // 2. Same known floor refusal + external dark, but Android does not drive the node (or node
+        //    is unreadable) while vendor refuses: fallback is unverified and must not claim ON.
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        androidDrivesNode = false
+        vendorNode = 0
+        assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
+        assertTrue(sc.isIntendedOff())
+        vendorNode = null
+        assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
+        assertTrue(sc.isIntendedOff())
+
+        // 3. Control: a real vendor OFF (not a floor refusal), or a repeat OFF that degraded to
+        //    floor without dismissing the earlier vendor overlay, must still refuse Android fallback
+        //    while the vendor is reachable and refusing ON, even when Android drives the node.
+        androidDrivesNode = true
+        vendorNode = 150
+        vendorBl.setting = 150
+        vendorRefuses = false
+        val wakeTap = FakeWakeTap()
+        val scControl = ScreenController(
+            vendorBl, wakingPower(vendorPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), wakeTap, ScreenOff.VENDOR_RPC, vendor = vendor, nap = {},
+        )
+        assertEquals(SleepOutcome.APPLIED, scControl.sleep())
+        assertEquals(0, vendorNode)
+        vendorRefuses = true
+        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertEquals("must not step Android brightness behind an active vendor overlay", 0, vendorNode)
+        assertTrue(scControl.isIntendedOff())
+
+        // Repeat OFF without wake window after an applied vendor OFF degrades to floor, yet the
+        // earlier vendor overlay was never dismissed: wake must still abort while vendor refuses.
+        wakeTap.canArm = false
+        assertEquals(SleepOutcome.REFUSED, scControl.sleep())
+        vendorNode = 0
+        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertEquals("repeat floor refusal must not bypass an undismissed vendor overlay", 0, vendorNode)
+        assertTrue(scControl.isIntendedOff())
+    }
+
+    @Test fun blPowerWakeAfterFloorDimAndOutsideChangeRespectsLatestOwnerLevel() {
+        val bl = object : Backlight {
+            var setting = 150
+            var node = 150
+            override fun getCommanded() = setting
+            override fun getBrightness() = node
+            override fun getFreshBrightness() = node
+            override fun setBrightness(level: Int) { setting = level; node = level }
+            override fun setBrightnessRaw(level: Int) { setting = level; node = level }
+        }
+        val wakeTap = FakeWakeTap(canArm = false)
+        val daemon = FakeDaemon(mapOf("BLPOWER" to "0", "SCREEN ON" to "OK"))
+        val sc = ScreenController(
+            bl, wakingPower(FakeScreenPower(interactive = true)), FakeRootShell(available = false, runResult = false),
+            daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {},
+        )
+
+        // 1. Floor dim to 10, then external change to 80 (both setting and node): SCREEN ON keeps 80.
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals(10, bl.setting)
+        bl.setting = 80
+        bl.node = 80
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals("bl_power wake after floor dim must keep owner's newer 80", 80, bl.setting)
+        assertEquals(80, bl.node)
+
+        // 2. Floor dim to 10 (saved 80 -> raise to 150 first), setting moved to 90 while node still
+        //    reads 10 (or 0): SCREEN ON respects floorRestoreLevel and writes 90, not stale 150.
+        bl.setBrightness(150)
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals(10, bl.setting)
+        bl.setting = 90
+        bl.node = 10
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals("bl_power wake with setting 90 and floor node 10 must write 90", 90, bl.setting)
+        assertEquals(90, bl.node)
+
+        // 3. Control: floor dim to 10 with no outside change still restores pre-refusal 150.
+        bl.setBrightness(150)
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals(10, bl.setting)
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals("bl_power wake still at floor 10 restores saved 150", 150, bl.setting)
+        assertEquals(150, bl.node)
+    }
 }

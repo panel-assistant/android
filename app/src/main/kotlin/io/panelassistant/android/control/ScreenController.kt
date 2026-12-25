@@ -315,6 +315,7 @@ class ScreenController(
     @Volatile private var intendedOff = false
     @Volatile private var appliedOffRoute: ScreenOff? = null
     @Volatile private var brightnessZeroOff = false // guarded by this transition monitor; excludes a visible safety dim
+    private var vendorFloorWithoutOverlay = false // guarded by this transition monitor; true only after a floor dim proven free of a vendor off overlay
     private var startupSuBlPowerReadUsed = false  // guarded by this monitor (adoptInheritedDark)
     // Durable report of the last off, kept across wake unlike [appliedOffRoute] above (which exists
     // only while intentionally off). [routeSelection] reads these two directly rather than probing.
@@ -570,6 +571,7 @@ class ScreenController(
                 automaticOffGeneration = 0L
                 intendedOff = false
                 brightnessZeroOff = false
+                vendorFloorWithoutOverlay = false
                 appliedOffRoute = null
                 wakeTap.disarm()
                 rendererAsleep = false
@@ -618,6 +620,7 @@ class ScreenController(
     private fun sleepInternal(automatic: Boolean): SleepOutcome {
         var androidSleepRefusal: String? = null
         var helperRefusedOff = false
+        var vendorOverlayAbsent = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
         pendingWakeGeneration = 0L
         // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
@@ -677,6 +680,7 @@ class ScreenController(
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
         observedDarkGeneration = 0L
         brightnessZeroOff = false
+        vendorFloorWithoutOverlay = false
         intendedOff = true
         refreshHeldAtFloor()
         if (refusal != null && route != ScreenOff.VENDOR_RPC) return dimToFloor(refusal)
@@ -705,11 +709,17 @@ class ScreenController(
             ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor(repeatsVendorOff, unresolvedLitVendorOff)) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
                 // No other route may blank it either while its level is not durable: stay at the floor.
-                is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else dimToFloor(off.reason)
-                is VendorOff.Refused -> when (val slept = sleepAndroid("the vendor screen RPC was refused (${off.reason}); fell back to the screen timeout")) {
-                    AndroidSleep.Touched -> return cancelOffByTouch()
-                    is AndroidSleep.Slept -> slept.route to slept.reason
-                    is AndroidSleep.Refused -> { androidSleepRefusal = "${off.reason}; ${slept.reason}"; null }
+                is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else {
+                    vendorFloorWithoutOverlay = !repeatsVendorOff && !inheritedOff
+                    dimToFloor(off.reason)
+                }
+                is VendorOff.Refused -> {
+                    vendorOverlayAbsent = refusal == null || (!repeatsVendorOff && !inheritedOff)
+                    when (val slept = sleepAndroid("the vendor screen RPC was refused (${off.reason}); fell back to the screen timeout")) {
+                        AndroidSleep.Touched -> return cancelOffByTouch()
+                        is AndroidSleep.Slept -> slept.route to slept.reason
+                        is AndroidSleep.Refused -> { androidSleepRefusal = "${off.reason}; ${slept.reason}"; null }
+                    }
                 }
             }
             ScreenOff.DEVICE_ADMIN ->
@@ -768,6 +778,7 @@ class ScreenController(
         // dark it cannot let a person out of, and degrades to the visible floor instead.
         if (route == ScreenOff.KEYEVENT) return dimToFloor("an unconfirmed keyevent sleep")
         if (route.sleepsAndroid || route == ScreenOff.VENDOR_RPC) {
+            if (route == ScreenOff.VENDOR_RPC) vendorFloorWithoutOverlay = vendorOverlayAbsent
             return dimToFloor(androidSleepRefusal ?: "an unconfirmed Android sleep")
         }
         val blPower = if (route.isBlPower()) observedBlPower() else null
@@ -1204,7 +1215,7 @@ class ScreenController(
         restoreDisplacedTimeout()
         val wakingRoute = when {
             route.isBlPower() -> route
-            route == ScreenOff.VENDOR_RPC && appliedOffRoute == ScreenOff.BRIGHTNESS_ZERO && vendor.lit() != true -> route
+            route == ScreenOff.VENDOR_RPC && isVisibleFloorDim() && vendor.lit() != true -> route
             else -> appliedOffRoute ?: route
         }
         when (wakingRoute) {
@@ -1218,7 +1229,7 @@ class ScreenController(
                     else -> null
                 }
                 if (poweredOn != null) {
-                    restoreLoweredBrightness(forceSaved = brightnessZeroOff || appliedOffRoute == ScreenOff.BRIGHTNESS_ZERO)
+                    restoreLoweredBrightness(forceSaved = brightnessZeroOff)
                     return completeWake("screen -> on ($poweredOn)", blPowerConfirmed = true)
                 }
                 if (holdsBlPowerOff()) {
@@ -1251,11 +1262,12 @@ class ScreenController(
             }
             ScreenOff.VENDOR_RPC -> {
                 val targetLevel = explicitLevel?.coerceIn(1, 255) ?: wakeRestoreLevel()
+                val knownFloorRefusal = isVisibleFloorDim() && vendorFloorWithoutOverlay
                 var lastReadable: Int? = initialVendorLevel
                 fun readNode(): Int? = vendor.level()?.also { lastReadable = it }
                 readNode()
                 val answered = vendor.set(true)
-                if (!answered && vendor.reachable()) {
+                if (!answered && vendor.reachable() && !knownFloorRefusal) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
                     // dismissed (including after a process replacement where appliedOffRoute is null):
                     // never run an Android-only wake path while its overlay may be up, or its minute
@@ -1281,6 +1293,13 @@ class ScreenController(
                 // and stays on through a late vendor write.
                 val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
                 settleAtAppLevel(targetLevel) { lastReadable = it }
+                if (knownFloorRefusal && !answered && vendor.reachable() && readNode()?.let { it > 0 } != true) {
+                    if (explicitLevel != null && priorCommanded != null && priorCommanded != backlight.getCommanded()) {
+                        backlight.setBrightnessRaw(priorCommanded.coerceIn(1, 255))
+                    }
+                    Log.w(TAG, "vendor floor-refusal fallback did not verify a lit backlight; keeping OFF owner")
+                    return false
+                }
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
                 if (explicitLevel == null && !admissionClosed.get()) {
                     val node = readNode()
@@ -1600,6 +1619,7 @@ class ScreenController(
         automaticOffGeneration = 0L
         intendedOff = false
         brightnessZeroOff = false
+        vendorFloorWithoutOverlay = false
         appliedOffRoute = null
         clearOnLevelRecord()
         wakeTap.disarm()
@@ -1723,6 +1743,7 @@ class ScreenController(
         pendingWakeGeneration = 0L
         intendedOff = false
         brightnessZeroOff = false
+        vendorFloorWithoutOverlay = false
         appliedOffRoute = null
         clearOnLevelRecord()
         wakeTap.disarm()
