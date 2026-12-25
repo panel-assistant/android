@@ -122,6 +122,8 @@ data class Capabilities(
     val canSetDisplay: Boolean = false,
     /** A helper or su route can write the nonpublic firmware audio setting for this normal APK. */
     val canControlBootChime: Boolean = false,
+    /** The firmware runs its own log recorder and root can switch it. */
+    val hasFirmwareLogRecorder: Boolean = false,
 )
 
 /**

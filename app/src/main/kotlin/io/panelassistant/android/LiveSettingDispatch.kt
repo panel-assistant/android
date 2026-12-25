@@ -42,6 +42,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     HOME_DASHBOARD("home_dashboard"),
     HA_AREA_PUBLISH_ONLY("ha_area"),
     HA_TIME_SYNC(SettingsRegistry.HA_TIME_SYNC_KEY),
+    FIRMWARE_LOG_RECORDER(SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY),
     DASHBOARD_THEME("dashboard_theme"),
     IDLE_RETURN("dashboard_idle_return_min"),
     DASHBOARD_FULLSCREEN("dashboard_fullscreen"),
@@ -157,6 +158,7 @@ internal interface LiveSettingHandlers {
     fun handleHaAreaPublishOnly()
     /** The clock worker reads durable intent before each write, without a network rebuild. */
     fun handleHaTimeSync(on: Boolean) {}
+    fun handleStopFirmwareLogRecorder(on: Boolean)
     fun handleDashboardTheme(option: ChannelOption)
     fun handleIdleReturn(minutes: Int)
     fun handleDashboardFullscreen(on: Boolean)
@@ -238,6 +240,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.HOME_DASHBOARD -> handlers.handleHomeDashboard(text(), previousValue)
         LiveSettingEffectOwner.HA_AREA_PUBLISH_ONLY -> handlers.handleHaAreaPublishOnly()
         LiveSettingEffectOwner.HA_TIME_SYNC -> handlers.handleHaTimeSync(on())
+        LiveSettingEffectOwner.FIRMWARE_LOG_RECORDER -> handlers.handleStopFirmwareLogRecorder(on())
         LiveSettingEffectOwner.DASHBOARD_THEME -> handlers.handleDashboardTheme(option())
         LiveSettingEffectOwner.IDLE_RETURN -> handlers.handleIdleReturn(integer())
         LiveSettingEffectOwner.DASHBOARD_FULLSCREEN -> handlers.handleDashboardFullscreen(on())

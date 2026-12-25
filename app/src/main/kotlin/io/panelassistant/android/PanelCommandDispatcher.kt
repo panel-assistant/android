@@ -92,6 +92,7 @@ internal class PanelCommandDispatcher(
     private val watchdog = controls.watchdog
     private val touchSound = controls.touchSound
     private val bootChime = controls.bootChime
+    private val firmwareLogRecorder = controls.firmwareLogRecorder
     private val zigbee = controls.zigbee
     private val relay = controls.relay
     private val cpu = controls.cpu
@@ -933,6 +934,12 @@ internal class PanelCommandDispatcher(
             }
             if (changed) HaTimeSyncStatus.preferenceChanged(on)
         }
+    }
+
+    override fun handleStopFirmwareLogRecorder(on: Boolean) {
+        val key = SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
+        check(config.commitRaw(config.specOf(key), on.toString())) { "$key could not be persisted" }
+        requireControlApplied(key, firmwareLogRecorder.apply(stop = on)) { "firmware log recorder could not be switched" }
     }
 
     /** Nothing to actuate: the server owns HA registry write-back. */

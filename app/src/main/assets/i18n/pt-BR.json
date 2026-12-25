@@ -9208,6 +9208,21 @@
       "sourceHash": "57dde483cc0e08a27cd85277831bd12459ec0e78b4672942353d031c00022f6f",
       "state": "machine-cross-checked"
     },
+    "settings.stop_firmware_log_recorder.help": {
+      "sourceHash": "5dbf471868b5f0aa8760d43bfc15aa71b2f60bf1202b81ddda4b4fd70685ba1f",
+      "state": "machine-cross-checked",
+      "text": "O firmware deste painel salva os logs do Android no armazenamento o tempo todo, o que o desgasta mais rápido. O Panel Assistant interrompe isso a cada inicialização. Os logs do próprio Panel Assistant não são afetados.\n\n**Desative esta opção** somente se você precisar dos arquivos de log do firmware. A gravação recomeça imediatamente."
+    },
+    "settings.stop_firmware_log_recorder.label": {
+      "sourceHash": "e8c91aff553eb3baead96f29a36149f67f5c4fac46c95958d5330d5c3d723172",
+      "state": "machine-cross-checked",
+      "text": "Parar os logs do firmware"
+    },
+    "settings.stop_firmware_log_recorder.summary": {
+      "sourceHash": "67a3cb418e85fe141d258f2fa6efe23fd632fe65953900d9c14b7546d29dba60",
+      "state": "machine-cross-checked",
+      "text": "Reduz o desgaste do armazenamento do painel."
+    },
     "settings.temperature.label": {
       "text": "Temperatura",
       "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",

@@ -9133,6 +9133,21 @@
       "sourceHash": "57dde483cc0e08a27cd85277831bd12459ec0e78b4672942353d031c00022f6f",
       "state": "machine-cross-checked"
     },
+    "settings.stop_firmware_log_recorder.help": {
+      "sourceHash": "5dbf471868b5f0aa8760d43bfc15aa71b2f60bf1202b81ddda4b4fd70685ba1f",
+      "state": "machine-cross-checked",
+      "text": "Le micrologiciel de ce panneau enregistre en permanence les journaux d’Android dans le stockage, ce qui l’use plus vite. Panel Assistant arrête cet enregistrement à chaque démarrage. Les journaux de Panel Assistant ne sont pas concernés.\n\n**Désactivez cette option** uniquement si vous avez besoin des fichiers journaux du micrologiciel. L’enregistrement reprend alors immédiatement."
+    },
+    "settings.stop_firmware_log_recorder.label": {
+      "sourceHash": "e8c91aff553eb3baead96f29a36149f67f5c4fac46c95958d5330d5c3d723172",
+      "state": "machine-cross-checked",
+      "text": "Arrêter le journal du micrologiciel"
+    },
+    "settings.stop_firmware_log_recorder.summary": {
+      "sourceHash": "67a3cb418e85fe141d258f2fa6efe23fd632fe65953900d9c14b7546d29dba60",
+      "state": "machine-cross-checked",
+      "text": "Réduit l’usure du stockage du panneau."
+    },
     "settings.temperature.label": {
       "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",
       "state": "machine-cross-checked",

@@ -29398,6 +29398,54 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.stop_firmware_log_recorder.help": {
+      "text": "This panel's firmware saves Android's logs to its storage all the time, which wears the storage out sooner. Panel Assistant stops it at every start. Panel Assistant's own logs are not affected.\n\n**Turn this off** only if you need the firmware's log files. The recorder then starts again straight away.",
+      "sourceHash": "5dbf471868b5f0aa8760d43bfc15aa71b2f60bf1202b81ddda4b4fd70685ba1f",
+      "surface": "settings",
+      "context": "Configure > System > Stop the firmware's log recorder: supporting help for the stop_firmware_log_recorder setting, shown only on panels whose own firmware keeps writing log files. The firmware is the panel vendor's system software, not Panel Assistant. Keep the two paragraphs and the Markdown bold lead-in.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.stop_firmware_log_recorder.label",
+        "settings.stop_firmware_log_recorder.summary"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Android",
+        "Panel Assistant"
+      ],
+      "softMaxChars": 420,
+      "hardMaxChars": 560
+    },
+    "settings.stop_firmware_log_recorder.label": {
+      "text": "Stop the firmware's log recorder",
+      "sourceHash": "e8c91aff553eb3baead96f29a36149f67f5c4fac46c95958d5330d5c3d723172",
+      "surface": "settings",
+      "context": "Configure > System: label for the stop_firmware_log_recorder setting, a switch that is on by default and stops the vendor firmware's own log recording.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.stop_firmware_log_recorder.summary",
+        "settings.stop_firmware_log_recorder.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 35
+    },
+    "settings.stop_firmware_log_recorder.summary": {
+      "text": "Reduces wear on the panel's storage.",
+      "sourceHash": "67a3cb418e85fe141d258f2fa6efe23fd632fe65953900d9c14b7546d29dba60",
+      "surface": "settings",
+      "context": "Configure > System: one-line summary shown under the stop_firmware_log_recorder setting's label; the full help opens behind an info button. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.stop_firmware_log_recorder.label",
+        "settings.stop_firmware_log_recorder.help"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
     "settings.temperature.label": {
       "text": "Temperature",
       "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",

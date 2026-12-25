@@ -7,6 +7,7 @@ import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.AndroidZigbeeGatewayHealthSource
 import io.panelassistant.android.control.AutoBrightnessController
 import io.panelassistant.android.control.BootChimeController
+import io.panelassistant.android.control.FirmwareLogRecorder
 import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BrightnessPreferenceOrigin
 import io.panelassistant.android.control.CpuController
@@ -39,6 +40,7 @@ import io.panelassistant.android.util.OwnedThread
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun preferredAdminHomeRepairRoute(
@@ -124,6 +126,8 @@ internal class ServiceSystemControls(
     lateinit var touchSound: TouchSoundController
         private set
     lateinit var bootChime: BootChimeController
+        private set
+    lateinit var firmwareLogRecorder: FirmwareLogRecorder
         private set
     lateinit var zigbee: ZigbeeController
         private set
@@ -399,6 +403,7 @@ internal class ServiceSystemControls(
         )
         touchSound = TouchSoundController(service, profile().touchClickGain)
         bootChime = BootChimeController(service, config())
+        firmwareLogRecorder = FirmwareLogRecorder { config().stopFirmwareLogRecorder }
         zigbee = ZigbeeController(profile())
         zigbeeHealth = ZigbeeHealthMonitor(
             configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
@@ -522,6 +527,18 @@ internal class ServiceSystemControls(
     fun warmUpRelay() {
         // Issue #93: read-only button-LED GPIO proof in its own coroutine, not queued behind prewarm().
         scope.launch(Dispatchers.IO) { relay.warmUp() }
+    }
+
+    /** Off the startup lane: root can be slow. Soon after a boot the firmware may switch it on again, so look twice. */
+    fun stopFirmwareLogRecorder() {
+        scope.launch(Dispatchers.IO) {
+            firmwareLogRecorder.applyAtStart()
+            val settling = FirmwareLogRecorder.BOOT_SETTLED_MS - android.os.SystemClock.elapsedRealtime()
+            if (settling > 0) {
+                delay(settling)
+                firmwareLogRecorder.applyAtStart()
+            }
+        }
     }
 
     /** The launcher, dashboard or URL changed: a new HOME policy generation, applied off the caller. */
@@ -660,7 +677,7 @@ internal class ServiceSystemControls(
 
     /** What commands drive on this owner. */
     fun commandInputs() = CommandControlInputs(
-        navigate, volume, system, navbar, watchdog, touchSound, bootChime, zigbee, relay, cpu, adb,
+        navigate, volume, system, navbar, watchdog, touchSound, bootChime, firmwareLogRecorder, zigbee, relay, cpu, adb,
         kioskApply = kiosk::apply,
         kioskRecover = kiosk::recoverPersistentState,
         onZigbeeExplicitRetry = zigbeeHealth::explicitRetry,

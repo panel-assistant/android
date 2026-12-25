@@ -285,6 +285,9 @@ internal abstract class PanelRuntimeRig {
         /** The identify overlay; a test records the names it was asked to show. */
         identify: (String) -> Boolean = { false },
         applyUsbAdbPersist: (Boolean) -> ControlApplyOutcome = { ControlApplyOutcome.UNAVAILABLE },
+        // Firmware without the recorder unless a test gives it one.
+        firmwareLogRecorder: io.panelassistant.android.control.FirmwareLogRecorder =
+            io.panelassistant.android.control.FirmwareLogRecorder({ true }, { "" }, io.panelassistant.android.control.Su),
         /** The panel's Back routes; by default neither root nor an accessibility service is there. */
         navigation: io.panelassistant.android.control.InteractiveController = io.panelassistant.android.control.InteractiveController(
             canSu = false,
@@ -515,6 +518,7 @@ internal abstract class PanelRuntimeRig {
                 touchSound = touchSoundHardware?.let { touchSoundController(context, it) }
                     ?: allocate(TouchSoundController::class.java),
                 bootChime = bootChime,
+                firmwareLogRecorder = firmwareLogRecorder,
                 zigbee = zigbee,
                 relay = relay,
                 cpu = cpu,

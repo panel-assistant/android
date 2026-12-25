@@ -1120,6 +1120,9 @@ class Config private constructor(
     /** Best effort alignment with the authenticated Home Assistant, enabled until this panel opts out. */
     val haTimeSyncEnabled: Boolean get() = boolPref(SettingsRegistry.HA_TIME_SYNC_KEY)
 
+    /** Whether the app stops the firmware's own log recorder at every start, on until the owner keeps it. */
+    val stopFirmwareLogRecorder: Boolean get() = boolPref(SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY)
+
     /** Owner opt-in for dashboard notification alerts and the native audio offer. */
     val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
 

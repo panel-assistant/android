@@ -10053,6 +10053,21 @@
       "sourceHash": "57dde483cc0e08a27cd85277831bd12459ec0e78b4672942353d031c00022f6f",
       "state": "machine-cross-checked"
     },
+    "settings.stop_firmware_log_recorder.help": {
+      "sourceHash": "5dbf471868b5f0aa8760d43bfc15aa71b2f60bf1202b81ddda4b4fd70685ba1f",
+      "state": "machine-cross-checked",
+      "text": "這台面板的韌體會持續將 Android 日誌寫入儲存空間，使其更快磨損。Panel Assistant 會在每次啟動時停止這項記錄。Panel Assistant 本身的日誌不受影響。\n\n只有在需要韌體日誌檔時才**關閉此選項**。關閉後會立即重新開始記錄。"
+    },
+    "settings.stop_firmware_log_recorder.label": {
+      "sourceHash": "e8c91aff553eb3baead96f29a36149f67f5c4fac46c95958d5330d5c3d723172",
+      "state": "machine-cross-checked",
+      "text": "停止韌體日誌記錄"
+    },
+    "settings.stop_firmware_log_recorder.summary": {
+      "sourceHash": "67a3cb418e85fe141d258f2fa6efe23fd632fe65953900d9c14b7546d29dba60",
+      "state": "machine-cross-checked",
+      "text": "減少面板儲存空間的磨損。"
+    },
     "settings.temperature.label": {
       "text": "溫度",
       "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",

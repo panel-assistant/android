@@ -965,6 +965,7 @@ class PaneldService internal constructor(
                 server.prewarm()
             }
             controls.warmUpRelay()
+            controls.stopFirmwareLogRecorder()
             initialNativeDemand = haLinks.currentPanelAssistantTransportDemand()
         }, complete = {
             // Demand construction reads configuration before this short, lock-admitted publication.

@@ -89,6 +89,7 @@ object SettingsRegistry {
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
     internal const val HA_TIME_SYNC_KEY = "ha_time_sync"
+    internal const val STOP_FIRMWARE_LOG_RECORDER_KEY = "stop_firmware_log_recorder"
     internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
@@ -414,6 +415,17 @@ object SettingsRegistry {
                 "Failures are logged; a large remaining clock error or timezone mismatch shows a warning. " +
                 "Android's automatic time settings and any configured NTP server are kept. " +
                 "Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+        ),
+
+        SettingSpec(
+            key = STOP_FIRMWARE_LOG_RECORDER_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Reduces wear on the panel's storage.",
+            label = "Stop the firmware's log recorder", default = "true", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "This panel's firmware saves Android's logs to its storage all the time, which wears the storage out sooner. " +
+                "Panel Assistant stops it at every start. Panel Assistant's own logs are not affected.\n\n" +
+                "**Turn this off** only if you need the firmware's log files. The recorder then starts again straight away.",
+            availableWhen = { it.hasFirmwareLogRecorder },
         ),
 
         // ---- Behaviour ---------------------------------------------------------------------------

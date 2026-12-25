@@ -42,6 +42,7 @@ class LiveSettingHandlerBindingTest {
         override fun handleHomeDashboard(payload: String, previousValue: String?) =
             record("handleHomeDashboard", payload, previousValue)
         override fun handleHaTimeSync(on: Boolean) = record("handleHaTimeSync", on)
+        override fun handleStopFirmwareLogRecorder(on: Boolean) = record("handleStopFirmwareLogRecorder", on)
         override fun handleHaAreaPublishOnly() = record("handleHaAreaPublishOnly")
         override fun handleDashboardTheme(option: ChannelOption) = record("handleDashboardTheme", option)
         override fun handleIdleReturn(minutes: Int) = record("handleIdleReturn", minutes)
@@ -130,6 +131,7 @@ class LiveSettingHandlerBindingTest {
             ),
             Case("ha_area", "Office", expected = invocation("handleHaAreaPublishOnly")),
             Case("ha_time_sync", "false", expected = invocation("handleHaTimeSync", false)),
+            Case("stop_firmware_log_recorder", "false", expected = invocation("handleStopFirmwareLogRecorder", false)),
             Case(
                 "dashboard_theme",
                 "Ambient",
@@ -232,6 +234,7 @@ class LiveSettingHandlerBindingTest {
             "auto_brightness_ha_entity",
             "ha_area",
             "ha_time_sync",
+            "stop_firmware_log_recorder",
         )
 
         assertEquals(expectedRejected, rejected)

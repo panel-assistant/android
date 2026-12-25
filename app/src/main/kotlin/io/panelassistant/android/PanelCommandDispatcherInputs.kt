@@ -3,6 +3,7 @@ package io.panelassistant.android
 import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.AutoBrightnessController
 import io.panelassistant.android.control.BootChimeController
+import io.panelassistant.android.control.FirmwareLogRecorder
 import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.ControlApplyOutcome
 import io.panelassistant.android.control.CpuController
@@ -43,6 +44,7 @@ internal class CommandControlInputs(
     val watchdog: WatchdogController,
     val touchSound: TouchSoundController,
     val bootChime: BootChimeController,
+    val firmwareLogRecorder: FirmwareLogRecorder,
     val zigbee: ZigbeeController,
     val relay: RelayController,
     val cpu: CpuController,

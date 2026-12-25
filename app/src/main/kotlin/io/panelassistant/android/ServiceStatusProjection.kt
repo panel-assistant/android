@@ -315,6 +315,7 @@ internal class ServiceStatusProjection(
                 canCaptureAndInput = typedShellControlReady,
                 canSetDisplay = typedShellControlReady,
                 canControlBootChime = typedShellControlReady,
+                hasFirmwareLogRecorder = directSuReady && controls().firmwareLogRecorder.present,
             ).also {
                 cost.work(units = 1)
                 // Config reads the presence default from the last measured sensor capabilities. A panel with no

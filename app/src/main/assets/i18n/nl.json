@@ -7953,6 +7953,21 @@
    "sourceHash": "57dde483cc0e08a27cd85277831bd12459ec0e78b4672942353d031c00022f6f",
    "state": "machine-cross-checked"
   },
+  "settings.stop_firmware_log_recorder.help": {
+    "sourceHash": "5dbf471868b5f0aa8760d43bfc15aa71b2f60bf1202b81ddda4b4fd70685ba1f",
+    "state": "machine-cross-checked",
+    "text": "De firmware van dit paneel slaat voortdurend Android-logboeken op in de opslag, waardoor die sneller slijt. Panel Assistant stopt dit bij elke start. De eigen logboeken van Panel Assistant blijven ongewijzigd.\n\n**Zet dit alleen uit** als je de logbestanden van de firmware nodig hebt. Het vastleggen begint dan meteen weer."
+  },
+  "settings.stop_firmware_log_recorder.label": {
+    "sourceHash": "e8c91aff553eb3baead96f29a36149f67f5c4fac46c95958d5330d5c3d723172",
+    "state": "machine-cross-checked",
+    "text": "Firmwarelogboek stoppen"
+  },
+  "settings.stop_firmware_log_recorder.summary": {
+    "sourceHash": "67a3cb418e85fe141d258f2fa6efe23fd632fe65953900d9c14b7546d29dba60",
+    "state": "machine-cross-checked",
+    "text": "Vermindert slijtage van de opslag van het paneel."
+  },
   "settings.temperature.label": {
    "text": "Temperatuur",
    "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",
