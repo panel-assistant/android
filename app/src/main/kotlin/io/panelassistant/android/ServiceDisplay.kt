@@ -255,11 +255,9 @@ internal class ServiceDisplay(
         }
     }
 
-    /** A card playing a camera keeps the screen on. A sleep refused meanwhile is not tried again by itself, so the
-     *  end of it starts the ordinary delay, as a wake does. */
-    fun holdAutomaticSleep(held: Boolean) {
-        screen.automaticSleepHeld = held
-        if (!held && !screen.isIntendedOff() && ::autoSleep.isInitialized) autoSleep.noteScreenWoken()
+    /** Somebody is watching the screen: the sleep delay starts again, as after a wake. It never lights a dark screen. */
+    fun noteWatched() {
+        if (!screen.isIntendedOff() && ::autoSleep.isInitialized) autoSleep.noteScreenWoken()
     }
 
     /** Power locks, the power-safety controller and auto-sleep. */

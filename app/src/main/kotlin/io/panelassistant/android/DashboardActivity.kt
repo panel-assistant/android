@@ -259,7 +259,6 @@ class DashboardActivity private constructor(
         }
         override fun onNotificationLive(live: Boolean) {
             notificationLive = live
-            PanelNotificationRuntime.holdAwake(live)
             applyRendererScreenPolicy()
         }
         override fun screenAwake() = pacer.screenAwake

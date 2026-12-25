@@ -57,20 +57,6 @@ class ScreenControllerProximityHoldTest {
     }
 
     @Test
-    fun aWatchedCardRefusesOnlyAutomaticSleepAndNeverLightsTheScreen() {
-        for (route in ScreenOff.entries) {
-            val screen = controller(route)
-            screen.automaticSleepHeld = true
-            assertNull(screen.sleepAutomatically())
-            assertFalse(screen.isIntendedOff())
-            screen.sleep()
-            assertTrue("someone turned the screen off: $route", screen.isIntendedOff())
-            screen.automaticSleepHeld = true
-            assertTrue("a card arriving in the dark lights nothing by itself", screen.isIntendedOff())
-        }
-    }
-
-    @Test
     fun ownerUsesIdentityAndRepeatedAcquireNeedsOnlyOneRelease() {
         data class Owner(val label: String)
         val owner = Owner("same")

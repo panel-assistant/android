@@ -41,7 +41,23 @@ class DashboardNotificationLiveTest {
     private fun live(on: Boolean) = page("notificationLive", """{"live":$on}""")
 
     @Before fun clock() = SystemClock.beginSensorTest()
-    @After fun realClock() { SystemClock.endSensorTest(); rig.close() }
+    @After fun realClock() { SystemClock.endSensorTest(); rig.close(); PanelNotificationRuntime.watched = {} }
+
+    @Test fun `the sleep delay is renewed while the card plays and left alone after it`() {
+        var renewed = 0
+        PanelNotificationRuntime.watched = { renewed++ }
+        ready()
+        live(true)
+        assertEquals("at once", 1, renewed)
+        SystemClock.advanceSensorTest(20_000)
+        assertEquals("inside the shortest delay, 5 s", 11, renewed)
+        live(false)
+        SystemClock.advanceSensorTest(20_000)
+        assertEquals(11, renewed)
+        live(true)
+        SystemClock.advanceSensorTest(300_000)
+        assertEquals("a page that never says its camera ended", 11 + 65, renewed)
+    }
 
     @Test fun `the hold follows the card`() {
         ready()

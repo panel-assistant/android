@@ -711,6 +711,13 @@ internal class DashboardFrontendBridge(
 
     private var notificationLive = false
     private val endNotificationLive = Runnable { setNotificationLive(false) }
+    /** Renewed rather than held, so nothing has to be undone when the card goes: the last delay just runs out. */
+    private val renewScreenDelay = object : Runnable {
+        override fun run() {
+            PanelNotificationRuntime.watched()
+            main.postDelayed(this, SCREEN_DELAY_RENEWAL_MS)
+        }
+    }
 
     /** The card ends its own live time; the limit here is for a page that can no longer say so. */
     private fun setNotificationLive(live: Boolean) {
@@ -718,6 +725,7 @@ internal class DashboardFrontendBridge(
         if (live) main.postDelayed(endNotificationLive, NOTIFICATION_LIVE_LIMIT_MS)
         if (live == notificationLive) return
         notificationLive = live
+        if (live) renewScreenDelay.run() else main.removeCallbacks(renewScreenDelay)
         host.onNotificationLive(live)
     }
 
@@ -860,5 +868,6 @@ internal class DashboardFrontendBridge(
         const val V2_MISSING_RELOAD_LIMIT = 2           // live-compatible HA but no V2 envelope after one retry
         const val EXTERNAL_APP_V2 = "externalAppV2"
         const val NOTIFICATION_LIVE_LIMIT_MS = 130_000L // past the card's own two minutes (LIVE_MS in notifications.js)
+        const val SCREEN_DELAY_RENEWAL_MS = 2_000L      // under the shortest sleep delay, 5 s (auto_sleep_touch_delay_seconds)
     }
 }

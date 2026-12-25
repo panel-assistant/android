@@ -801,26 +801,28 @@ class AutoSleepControllerTest {
         h.await { h.status().getString("reason") == "source_active" }
     }
 
-    /** A sleep refused while a card plays a camera is not tried again by itself, so the end of it starts a new delay. */
-    @Test fun aSleepThatCameDueWhileACardWasWatchedFollowsOnceItEnds() = Harness().use { h ->
+    /** A card playing a camera says so every two seconds: no sleep comes due meanwhile, and its last word starts the delay. */
+    @Test fun aWatchedCardRenewsTheSleepDelayAndLightsNothing() = runTest {
+        val h = virtualHarness()
         val display = DashboardRendererRig.allocate(ServiceDisplay::class.java)
         for ((name, owner) in listOf("screen" to h.screen, "autoSleep" to h.controller))
             ServiceDisplay::class.java.getDeclaredField(name).apply { isAccessible = true }.set(display, owner)
-        val request = h.start()
-        h.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+        fun at(minute: Long) { h.now.set(minute * MINUTE); h.controller.advanceToForTest(h.now.get()); h.settle() }
+        h.offer(aggregate(h.start(), 0L, HaPresenceValue.OFF))
         h.await { h.status().getString("phase") == "live" }
-        display.holdAutomaticSleep(true)
-        h.now.set(15 * MINUTE)
-        h.controller.advanceToForTest(h.now.get())
-        h.await { h.status().getString("reason") == "lease_expired" || !h.screen.isIntendedOff() }
-        assertFalse("the picture is being watched", h.screen.isIntendedOff())
 
-        display.holdAutomaticSleep(false)
-        h.await { h.controller.activitySnapshot().holdingAwake }
-        assertFalse("the ordinary delay starts now", h.screen.isIntendedOff())
-        h.now.set(30 * MINUTE)
-        h.controller.advanceToForTest(h.now.get())
-        h.await { h.screen.isIntendedOff() }
+        h.now.set(14 * MINUTE)
+        display.noteWatched()
+        h.settle()
+        at(15)
+        assertFalse("the delay started again at 14 minutes", h.screen.isIntendedOff())
+        at(30)
+        assertTrue("and ran out by itself", h.screen.isIntendedOff())
+
+        display.noteWatched()
+        at(31)
+        assertTrue("a dark screen stays dark", h.screen.isIntendedOff())
+        h.closeWithVirtualTime(::runCurrent)
     }
 
     @Test fun rawTouchBeforeTapCallbackTrainsExactlyOnce() = Harness().use { h ->
