@@ -1,5 +1,7 @@
 package io.panelassistant.android.device.profile
 
+import io.panelassistant.android.config.SettingType
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import org.junit.Assert.assertEquals
@@ -97,6 +99,45 @@ class ProfileYamlSecurityTest {
         assertTrue(issues.toString(), issues.any {
             it.severity == ProfileIssueSeverity.ERROR && it.path == "setting_defaults.bluetooth_proxy"
         })
+    }
+
+    @Test fun `profile defaults refuse Home Assistant sign-in and credential settings`() {
+        val sampleValues: Map<String, Any> = mapOf(
+            "ha_url" to "https://ha.example:8123",
+            "ha_token" to "eyJhbGciOiJIUzI1NiJ9.example",
+            "ha_refresh_token" to "refresh-token-example",
+            "ha_token_expiry" to 1900000000L,
+            "ha_client_id" to "https://ha.example:8123/",
+            "ha_trusted_certificates" to "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+        )
+        val forbiddenKeys = SettingsRegistry.SPECS
+            .filter { it.secret || it.type == SettingType.PASSWORD || it.key in SettingsRegistry.haSignInKeys }
+            .map { it.key }
+            .toSet()
+        assertEquals(sampleValues.keys, forbiddenKeys)
+
+        val control = testProfileDocument().copy(settingDefaults = mapOf("dashboard_zoom" to 85))
+        assertEquals(emptyList<ProfileIssue>(), ProfileValidator.validate(control, "1.0.0", bundled = false))
+
+        for ((key, value) in sampleValues) {
+            for (candidate in listOf(value, 123)) {
+                val document = control.copy(settingDefaults = control.settingDefaults + (key to candidate))
+                val parsed = ProfileYaml.parse(ProfileYaml.serialize(document))
+                assertTrue("$key=$candidate parse issues: ${parsed.issues}", parsed.issues.isEmpty())
+                val restored = requireNotNull(parsed.document)
+                val issues = ProfileValidator.validate(restored, "1.0.0", bundled = false)
+                assertEquals("$key=$candidate", listOf("setting_defaults.$key"), issues.map { it.path })
+                assertEquals(ProfileIssueSeverity.ERROR, issues.single().severity)
+                assertTrue(
+                    "$key=$candidate message: ${issues.single().message}",
+                    issues.single().message.contains("sign-in or credential"),
+                )
+                val constructed = runCatching {
+                    DataDeviceProfile(restored, "1.0.0", ProfileYaml.sha256(ProfileYaml.serialize(restored)), false)
+                }
+                assertTrue("$key=$candidate should refuse DataDeviceProfile construction", constructed.exceptionOrNull() is IllegalStateException)
+            }
+        }
     }
 
     @Test fun `profile setting defaults require a key value mapping`() {

@@ -21,12 +21,16 @@ internal object ProfileValidator {
         if (spec.readOnly || spec.transient) return Validation.Bad("$key: setting is not persistent and writable")
         if (key in SettingsRegistry.machineOwnedKeys) return Validation.Bad("$key: setting is machine-owned state")
         if (key in SettingsRegistry.ownerOnlyKeys) return Validation.Bad("$key: only the panel's owner sets this")
+        if (SettingsRegistry.isProfileForbiddenCredential(spec)) {
+            return Validation.Bad("$key: profiles cannot carry Home Assistant sign-in or credential settings")
+        }
         if (key == "bluetooth_proxy") return Validation.Bad("$key: requires explicit opt-in")
         val typeMatches = when (spec.type) {
             SettingType.BOOL -> value is Boolean
             SettingType.INT, SettingType.LONG -> value is Int || value is Long || value is java.math.BigInteger
             SettingType.FLOAT -> value is Number
-            SettingType.ENUM, SettingType.STRING, SettingType.PASSWORD -> value is String
+            SettingType.ENUM, SettingType.STRING -> value is String
+            SettingType.PASSWORD -> false
         }
         if (!typeMatches) return Validation.Bad("$key: " + when (spec.type) {
             SettingType.BOOL -> "use true or false, without quotes."

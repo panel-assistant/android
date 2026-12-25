@@ -1510,6 +1510,23 @@ object SettingsRegistry {
      */
     val ownerOnlyKeys: Set<String> = setOf("rest_api", "voice_wake_clips_until")
 
+    /**
+     * Home Assistant server binding, sign-in credentials and TLS trust. These belong to a panel's own
+     * Home Assistant connection, never to a shareable hardware profile's `setting_defaults`.
+     */
+    val haSignInKeys: Set<String> = setOf(
+        "ha_url",
+        "ha_token",
+        "ha_refresh_token",
+        "ha_token_expiry",
+        "ha_client_id",
+        io.panelassistant.android.security.HaServerTrust.SETTING_KEY,
+    )
+
+    /** True when [spec] carries a credential or Home Assistant sign-in setting that a profile may never supply. */
+    fun isProfileForbiddenCredential(spec: SettingSpec): Boolean =
+        spec.secret || spec.type == SettingType.PASSWORD || spec.key in haSignInKeys
+
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */
     val specializedUserOwnedKeys: Set<String> = setOf(

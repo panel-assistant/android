@@ -335,6 +335,70 @@ class ProfileRoutesTest {
     }
 
     @Test
+    fun previewAndImportRoutesRefuseHomeAssistantSignInSettingDefaults() = testApplication {
+        val directory = createTempDirectory("profile-routes-signin").toFile()
+        try {
+            val generic = ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true))
+            val facts = DeviceFacts("test-panel", "test-device", "fw-1")
+            val registry = RuntimeProfileRegistry(
+                filesDir = directory,
+                preferences = TransientProfilePreferences(),
+                bundledLoader = { mapOf("generic.yaml" to generic) },
+                facts = facts,
+                coreVersion = "1.1.0",
+                clock = { 1_000_000L },
+            )
+            application { routing { route("/api/v1") { profileRoutes(ProfileRouteDependencies(registry)) } } }
+
+            val cleanYaml = ProfileYaml.serialize(
+                testProfileDocument(facts = facts).copy(settingDefaults = mapOf("dashboard_zoom" to 85)),
+            )
+            val cleanPreview = JSONObject(
+                client.post("/api/v1/profiles/preview") {
+                    contentType(ContentType.parse("application/yaml"))
+                    setBody(cleanYaml)
+                }.bodyAsText(),
+            )
+            assertTrue(cleanPreview.getBoolean("compatible"))
+            val cleanToken = cleanPreview.getString("preview_token")
+
+            val signinYaml = ProfileYaml.serialize(
+                testProfileDocument(facts = facts).copy(
+                    settingDefaults = mapOf(
+                        "ha_url" to "https://ha.example:8123",
+                        "ha_token" to "secret-token",
+                    ),
+                ),
+            )
+            val previewResponse = client.post("/api/v1/profiles/preview") {
+                contentType(ContentType.parse("application/yaml"))
+                setBody(signinYaml)
+            }
+            assertEquals(HttpStatusCode.OK, previewResponse.status)
+            val preview = JSONObject(previewResponse.bodyAsText())
+            assertFalse(preview.getBoolean("compatible"))
+            assertFalse(preview.has("preview_token") && !preview.isNull("preview_token"))
+            val issues = preview.getJSONArray("issues")
+            val paths = (0 until issues.length()).map { issues.getJSONObject(it).getString("path") }.toSet()
+            assertEquals(setOf("setting_defaults.ha_url", "setting_defaults.ha_token"), paths)
+            assertTrue((0 until issues.length()).all {
+                issues.getJSONObject(it).getString("message").contains("sign-in or credential")
+            })
+
+            val importResponse = client.post("/api/v1/profiles/import") {
+                contentType(ContentType.parse("application/yaml"))
+                header("X-Profile-Preview-Token", cleanToken)
+                setBody(signinYaml)
+            }
+            assertEquals(HttpStatusCode.Conflict, importResponse.status)
+            assertFalse(JSONObject(importResponse.bodyAsText()).getBoolean("ok"))
+            assertEquals(1, registry.list().size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun activationRollbackAndDeleteRequireConfirmationAndCatalogCompareAndSet() = testApplication {
         val admin = FakeProfileAdmin()
         var restarts = 0

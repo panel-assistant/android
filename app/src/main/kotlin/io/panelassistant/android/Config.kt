@@ -1695,6 +1695,7 @@ class Config private constructor(
 
     /** Default for the active profile; reads never materialize it as a user preference. */
     fun effectiveDefault(spec: SettingSpec, caps: Capabilities? = null): String {
+        if (SettingsRegistry.isProfileForbiddenCredential(spec)) return spec.default
         val declared = profile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
