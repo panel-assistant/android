@@ -728,8 +728,12 @@ internal class PanelStateCore(
         proximityPublication.serialized { clearProximityStateLocked() }
     }
 
+    /** The channels can stay described without a calibration, so a cleared reading is reported as none now,
+     *  in the same serialization as the readings it must not overtake. */
     private fun ProximityPublicationState.clearProximityStateLocked() {
-        clear()
+        if (!clear()) return
+        reconcile("proximity")
+        reconcile("proximity_level")
     }
 
     // Rounded at report (1dp temp, integer humidity) so precision wobble can't create recorder rows.

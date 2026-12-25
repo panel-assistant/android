@@ -190,6 +190,7 @@ internal abstract class PanelRuntimeRig {
         roomClimate: () -> io.panelassistant.android.metrics.RoomClimate? = { io.panelassistant.android.metrics.PanelMetrics.shared.roomClimate() },
         hasCamera: Boolean = false,
         cameraAvailability: () -> Boolean? = { hasCamera },
+        learnedProximityEligibility: () -> Boolean = { true },
         learnedProximityState: () -> Boolean? = { null },
         lightChannel: () -> Boolean? = { true },
         led: LedController = object : LedController {
@@ -461,7 +462,7 @@ internal abstract class PanelRuntimeRig {
                 hasHumidity = hasHumidity,
                 lightChannel = lightChannel,
                 wifiOutages = wifiOutages,
-                learnedProximityEligibility = { true },
+                learnedProximityEligibility = learnedProximityEligibility,
                 learnedProximityState = learnedProximityState,
                 battery = battery,
                 roomClimate = roomClimate,
