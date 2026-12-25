@@ -135,7 +135,8 @@ class StatusSurfaceInstrumentedTest {
                         "probe · výsledek ok",
                         "probe · postup vpřed: 42",
                         "storage (42 MiB volných v souborovém systému)",
-                        "database během startup",
+                        // English until the translation pass: see native-strings-pending-translation.txt.
+                        "database Detail: startup.",
                     ),
                     listOf(
                         "probe" + activity.getString(R.string.guard_db_outcome, "ok"),
