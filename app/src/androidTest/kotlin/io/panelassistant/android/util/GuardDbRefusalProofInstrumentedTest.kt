@@ -13,6 +13,7 @@ import java.io.File
 import java.security.MessageDigest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -88,13 +89,39 @@ class GuardDbRefusalProofInstrumentedTest {
         assertEquals("a second link outside the folder", expected(alphaLinks = 2), fingerprint())
     }
 
-    private fun fingerprint(): String? = proveExactARefusalUnderB(
-        context,
-        prepared,
-        staging,
-        inspectStaged = ::inspection,
-        readInstalled = { prepared.bSha256 to prepared.bVersionCode },
-    )?.databaseInventorySha256
+    @Test fun refusalProofNeedsTheExactPreparedBuilds() {
+        val staged = inspection(File(context.filesDir, "guard-db-candidate-a.apk"))
+        val installed = prepared.bSha256 to prepared.bVersionCode
+        val proof = proof()
+        assertNotNull("the exact prepared builds are accepted", proof)
+        assertEquals(prepared.aSha256 to prepared.aVersionCode, proof!!.aSha256 to proof.aVersionCode)
+        assertEquals(installed, proof.installedBSha256 to proof.installedBVersionCode)
+
+        mapOf(
+            "size" to staged.copy(bytes = staged.bytes + 1),
+            "digest" to staged.copy(sha256 = prepared.bSha256),
+            "version" to staged.copy(versionCode = prepared.bVersionCode),
+            "signer" to staged.copy(signerSha256 = "9".repeat(64)),
+            "oldest schema" to staged.copy(contractMinimum = staged.contractMinimum + 1),
+            "newest schema" to staged.copy(contractMaximum = staged.contractMaximum + 1),
+            "expected schema" to staged.copy(expectedSchema = staged.expectedSchema + 1),
+        ).forEach { (what, other) -> assertNull("staged build with another $what", proof(inspectStaged = { other })) }
+        assertNull("installed build with another digest", proof { prepared.aSha256 to prepared.bVersionCode })
+        assertNull("installed build with another version", proof { prepared.bSha256 to prepared.aVersionCode })
+        var reads = 0
+        assertNull(
+            "installed build replaced during the check",
+            proof { if (reads++ == 0) installed else prepared.aSha256 to prepared.aVersionCode },
+        )
+    }
+
+    private fun fingerprint(): String? = proof()?.databaseInventorySha256
+
+    private fun proof(
+        inspectStaged: (File) -> GuardDbCandidateInspection? = ::inspection,
+        readInstalled: () -> Pair<String, Long>? = { prepared.bSha256 to prepared.bVersionCode },
+    ): GuardDbExactARefusalProof? =
+        proveExactARefusalUnderB(context, prepared, staging, inspectStaged = inspectStaged, readInstalled = readInstalled)
 
     /** The fingerprint of the fixture as arranged, except for the named differences. */
     private fun expected(alpha: String = "payload 1", alphaLinks: Int = 1, zuluMode: String = "640"): String {
