@@ -1504,13 +1504,13 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
                 atomic_store(&lease->renewed, (unsigned)renewed);
                 atomic_store(&lease->ever_armed, 1);
                 atomic_store(&lease->armed, 1);
-                if (!set_network(0) && !atomic_load(&lease->recovered) && !recovery_fence(0)) { atomic_store(&lease->security_unverified, 0); reply = "OK\n"; }
+                if (!set_network(0) && !atomic_load(&lease->recovered) && !recovery_fence(0)) { recovery_pending = 0; atomic_store(&lease->security_unverified, 0); reply = "OK\n"; }
                 else { note_recovery_cause(2); recovery_pending = 1; }
                 atomic_store(&lease->actuator, 0);
             }
             (void)write_all(fd, reply, strlen(reply));
         } else if (sscanf(line, "BEAT %64s %c", candidate, &extra) == 1 && nonce_valid(candidate) && !strcmp(candidate, nonce)) {
-            if (managed && !hold && !atomic_load(&lease->recovering) && owner_actuator()) {
+            if (managed && !hold && !recovery_pending && !atomic_load(&lease->recovering) && owner_actuator()) {
                 renewed = now_ms(); atomic_store(&lease->renewed, (unsigned)renewed);
                 if (!set_network(0) && !atomic_load(&lease->recovered)) reply = "OK\n";
                 else { note_recovery_cause(2); recovery_pending = 1; }
@@ -1731,7 +1731,7 @@ int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
      * decision and the guardian's retirement, or expiry can still be in flight. */
     long long until = now_ms() + 6000;
     while (!owner_actuator()) {
-        if (now_ms() >= until) return -1;
+        if (now_ms() >= until) { owner_draining = 0; return -1; }
         usleep(20000);
     }
     int failed = 0;
@@ -1746,18 +1746,18 @@ int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
         else guardian = -1;
     }
     atomic_store(&lease->actuator, 0);
-    if (failed) return -1;
+    if (failed) { owner_draining = 0; return -1; }
     for (int i = 0; i < MAX_EXECUTORS; i++) {
         int group = atomic_exchange(&lease->groups[i], 0);
         if (group > 1) (void)kill(-group, SIGKILL);
         if (workers[i] > 0) {
             (void)kill(workers[i], SIGKILL);
-            if (bounded_reap(workers[i], NULL) < 0) return -1;
+            if (bounded_reap(workers[i], NULL) < 0) { owner_draining = 0; return -1; }
             workers[i] = 0;
         }
     }
     (void)reap_capacity();
-    for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) return -1;
+    for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) { owner_draining = 0; return -1; }
     return 0;
 }
 void adb_recovery_owner_poll(int timeout_ms) {
@@ -1859,7 +1859,7 @@ static int retire_stale_launch(pid_t incumbent, int directory, long long deadlin
     close(process);
     return result;
 }
-static int bootstrap_adb_listener_open(void) {
+int adb_recovery_network_listener_open(void) {
     char service[32];
     return !property("init.svc.adbd", service, sizeof service) &&
         !strcmp(service, "running") && tcp_listener(1) == 1;
@@ -1922,7 +1922,7 @@ int adb_recovery_bootstrap(void) {
         if (remaining > 0) {
             /* Canonical /data/local/hapaneld-helper upgrades only via its own Guard replacement. */
             if (!guard_maintenance_bootstrap_upgrade_app(
-                    peer.pid, name, bootstrap_adb_listener_open, (unsigned)remaining)) {
+                    peer.pid, name, adb_recovery_network_listener_open, (unsigned)remaining)) {
                 close(fd); close(directory); return 0;
             }
         }

@@ -755,6 +755,45 @@ static void combined_frame_test(void) {
         close(fd);
     }
 }
+static void failed_uninstall_drain_clears_draining_test(void) {
+    prepare();
+    pid_t child = fork();
+    if (!child) {
+        if (adb_recovery_owner_init()) _exit(91);
+        put("init.svc.adbd", "stopped"); put("tcp", ""); put("loopback-only", "yes");
+        int drain_rc = adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL);
+        unlink(fixture_path("loopback-only"));
+        if (drain_rc != -1) _exit(92);
+        int channel[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, channel)) _exit(93);
+        char arm_line[80]; snprintf(arm_line, sizeof arm_line, "ARM %s", fixture_nonce);
+        owner_request(channel[0], arm_line, NULL, 0);
+        char reply[16] = {0};
+        ssize_t n = read(channel[1], reply, sizeof reply - 1);
+        close(channel[1]);
+        if (n != 3 || strcmp(reply, "OK\n")) {
+            if (guardian > 0) (void)kill(guardian, SIGKILL);
+            _exit(94);
+        }
+        /* The acknowledged close must survive subsequent owner ticks without reopening ADB. */
+        owner_tick();
+        int survived = effective_managed() && !recovery_pending && tcp_listener(0) == 0;
+        /* A BEAT arriving while recovery_pending is set must be refused rather than acknowledged and reopened. */
+        recovery_pending = 1;
+        int bchan[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, bchan)) _exit(96);
+        char beat_line[80]; snprintf(beat_line, sizeof beat_line, "BEAT %s", fixture_nonce);
+        owner_request(bchan[0], beat_line, NULL, 0);
+        char breply[16] = {0};
+        ssize_t bn = read(bchan[1], breply, sizeof breply - 1);
+        close(bchan[1]);
+        int beat_refused = bn == 4 && !strcmp(breply, "ERR\n");
+        if (guardian > 0) (void)kill(guardian, SIGKILL);
+        _exit(survived && beat_refused ? 0 : 95);
+    }
+    int status = 0; while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "failed uninstall drain clears owner_draining and an acknowledged ARM survives the next tick");
+    prepare();
+}
 static void guardian_drain_exec_test(void) {
     pid_t child = fork();
     if (!child) {
@@ -1798,7 +1837,7 @@ int main(int argc,char **argv) {
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
     retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
     bootstrap_retires_stale_launch_test(); bootstrap_upgrades_canonical_helper_test();
-    ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
+    ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); failed_uninstall_drain_clears_draining_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();

@@ -2,6 +2,7 @@
 // replacement reconciliation, and uninstall retirement. Split out of guard_maintenance.c.
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
+#include "adb_recovery.h"
 #include <stddef.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -1235,6 +1236,72 @@ done:
     return result;
 }
 
+#ifndef GUARD_STALE_MOUNT_UPGRADE_TIMEOUT_MS
+#define GUARD_STALE_MOUNT_UPGRADE_TIMEOUT_MS 10000U
+#endif
+
+/* Identify a live incumbent trapped in a different mount namespace whose /data/data view no longer
+ * matches the installed app in init's mount namespace (Android 11+ per-app mount isolation left
+ * behind by an earlier build after uninstall and reinstall). */
+static int stale_mount_namespace_incumbent(pid_t *peer_pid_out) {
+    if (!peer_pid_out) return 0;
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    memcpy(address.sun_path + 1, SOCK_NAME, sizeof SOCK_NAME - 1);
+    int socket_fd = guard_connect_socket_bounded(&address,
+        (socklen_t)(offsetof(struct sockaddr_un, sun_path) + sizeof SOCK_NAME),
+        GUARD_STALE_CONNECT_TIMEOUT_MS);
+    if (socket_fd < 0) return 0;
+    struct ucred peer;
+    socklen_t peer_size = sizeof peer;
+    int valid_peer = getsockopt(socket_fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) == 0 &&
+        peer.uid == 0 && peer.pid > 1 && peer.pid != getpid();
+    close(socket_fd);
+    if (!valid_peer) return 0;
+
+    char peer_ns_buf[64], peer_app_buf[PATH_MAX];
+    int n = snprintf(peer_ns_buf, sizeof peer_ns_buf, "/proc/%ld/ns/mnt", (long)peer.pid);
+    if (n <= 0 || (size_t)n >= sizeof peer_ns_buf) return 0;
+    const char *self_ns_path = "/proc/self/ns/mnt";
+    const char *peer_ns_path = peer_ns_buf;
+    const char *app_data_path = APP_DATA;
+    const char *peer_app_path = peer_app_buf;
+#ifdef HAPANELD_TEST
+    const char *override = getenv("HAPANELD_TEST_SELF_MNT_NS");
+    if (override && *override) self_ns_path = override;
+    override = getenv("HAPANELD_TEST_PEER_MNT_NS");
+    if (override && *override) peer_ns_path = override;
+    override = getenv("HAPANELD_TEST_APP_DATA");
+    if (override && *override) app_data_path = override;
+    override = getenv("HAPANELD_TEST_PEER_APP_DATA");
+    if (override && *override) {
+        peer_app_path = override;
+    } else
+#endif
+    {
+        n = snprintf(peer_app_buf, sizeof peer_app_buf, "/proc/%ld/root%s",
+                     (long)peer.pid, app_data_path);
+        if (n <= 0 || (size_t)n >= sizeof peer_app_buf) return 0;
+    }
+
+    struct stat self_ns, peer_ns;
+    if (stat(self_ns_path, &self_ns) != 0 || stat(peer_ns_path, &peer_ns) != 0) return 0;
+    if (self_ns.st_dev == peer_ns.st_dev && self_ns.st_ino == peer_ns.st_ino) return 0;
+
+    struct stat live_app, peer_app;
+    if (stat(app_data_path, &live_app) != 0 || !S_ISDIR(live_app.st_mode) ||
+        live_app.st_uid == 0) return 0;
+    if (stat(peer_app_path, &peer_app) != 0) {
+        if (errno != ENOENT && errno != ENOTDIR) return 0;
+    } else if (S_ISDIR(peer_app.st_mode) &&
+               peer_app.st_uid == live_app.st_uid &&
+               peer_app.st_dev == live_app.st_dev &&
+               peer_app.st_ino == live_app.st_ino) {
+        return 0;
+    }
+    *peer_pid_out = peer.pid;
+    return 1;
+}
+
 int guard_maintenance_reconcile_stale_replacement(void) {
     if (geteuid() != 0) return -1;
     helper_transaction_lock transaction;
@@ -1256,8 +1323,20 @@ int guard_maintenance_reconcile_stale_replacement(void) {
     if (known_file_present(dir, GUARD_REPLACEMENT_TMP) == 1) { result = guard_reconcile_prior_boot_stale_tmp_at(parent, dir) == 0 ? 1 : -1; goto done; }
     int present = known_file_present(dir, GUARD_REPLACEMENT);
     if (present == 0) {
-        if (acquire_owner_lock(dir) == 0 && retirement_owner_lock_exact(dir) &&
-            empty_inventory_safe(dir)) result = 0;
+        if (acquire_owner_lock(dir) == 0) {
+            if (retirement_owner_lock_exact(dir) && empty_inventory_safe(dir)) result = 0;
+            goto done;
+        }
+        pid_t stale_peer = -1;
+        if (stale_mount_namespace_incumbent(&stale_peer)) {
+            close(dir);
+            close(parent);
+            pthread_mutex_unlock(&guard_lock);
+            if (release_helper_transaction_lock(&transaction) != 0) return -1;
+            return guard_maintenance_bootstrap_upgrade_app(
+                stale_peer, SOCK_NAME, adb_recovery_network_listener_open,
+                GUARD_STALE_MOUNT_UPGRADE_TIMEOUT_MS) == 0 ? 1 : -1;
+        }
         goto done;
     }
     guard_replacement replacement;
