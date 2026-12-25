@@ -789,4 +789,30 @@ class EntityCatalogDowngradeReconcileTest {
         upgrade.afterEveryStep(check)
         upgrade.whenEveryStepIsRefused(check)
     }
+
+    /** After a rollback and a second upgrade: the snapshot is the only way back until a new copy replaces it. */
+    @Test fun `an earlier snapshot of the same version stays until the new copy replaces it`() {
+        fun start(room: Long, files: DurableFiles) = io.panelassistant.android.dashboard.reconcilePreOpen(
+            target,
+            DatabaseCompatibilityBoundary(1, target.name, 11, 14),
+            DatabaseCompatibilityObservation(PrimaryDatabaseObservation.Readable(12), emptyList()),
+            freeSpace = { room },
+            files = files,
+        ).action
+        val refuses = object : DurableFiles by DeviceFiles {
+            override fun copyAndSync(source: File, target: File) = throw java.io.IOException("refused")
+        }
+        writeDb(target, "live")
+        writeDb(premig(12), "old")
+        writeDb(premig(13), "newer")
+
+        assertEquals(SchemaReconcileAction.NONE, start(Long.MAX_VALUE, refuses))
+        assertEquals("a refused copy", setOf(premig(12), premig(13)), premigFiles().toSet())
+        assertEquals(SchemaReconcileAction.NONE, start(0L, DeviceFiles))
+        assertEquals("no room for a copy", setOf(premig(12)), premigFiles().toSet())
+        writeDb(premig(13), "newer")
+        assertEquals(SchemaReconcileAction.BACKED_UP, start(Long.MAX_VALUE, DeviceFiles))
+        assertEquals(setOf(premig(12), premig(13)), premigFiles().toSet())
+        assertArrayEquals(target.readBytes(), premig(12).readBytes())
+    }
 }

@@ -183,8 +183,8 @@ private fun listVersioned(target: File, suffix: String): List<VersionedFile> {
     }
 }
 
-private fun pruneVersioned(target: File, suffix: String, keep: Int) {
-    listVersioned(target, suffix).sortedByDescending { it.version }.drop(keep.coerceAtLeast(0))
+private fun pruneOtherVersions(target: File, suffix: String, version: Int, keep: Int) {
+    listVersioned(target, suffix).filter { it.version != version }.sortedByDescending { it.version }.drop(keep.coerceAtLeast(0))
         .forEach { runCatching { it.file.delete() } }
 }
 
@@ -209,11 +209,12 @@ private fun writePreMigrationBackup(
         // Retain at most keepBackups-1 existing snapshots so the new copy stays within budget, then drop
         // further snapshots while disk space is tight. An upgrade must never fail for lack of room to
         // archive a rollback copy: a reduced or absent backup is acceptable, a failed upgrade is not.
+        // An earlier snapshot of this same version holds the new copy's slot until the copy replaces it.
         var keepExisting = (keepBackups - 1).coerceAtLeast(0)
-        pruneVersioned(target, PREMIGRATE_SUFFIX, keepExisting)
+        pruneOtherVersions(target, PREMIGRATE_SUFFIX, version, keepExisting)
         while (freeSpace(dir) < size + SPACE_MARGIN_BYTES && keepExisting > 0) {
             keepExisting--
-            pruneVersioned(target, PREMIGRATE_SUFFIX, keepExisting)
+            pruneOtherVersions(target, PREMIGRATE_SUFFIX, version, keepExisting)
         }
         if (freeSpace(dir) < size + SPACE_MARGIN_BYTES) return false // no room even after pruning — skip
         try {
