@@ -129,7 +129,7 @@ class PanelAssistantVoiceTest {
             supportsPipelineSelection = rig.voice::supportsPipelineSelection,
         )
         coordinator.start()
-        DashboardAssist.serveWith({ true }, coordinator::triggerDashboardAssist)
+        DashboardAssist.serveWith({ true }, start = coordinator::triggerDashboardAssist)
         try {
             val payload = JSONObject().put("pipeline_id", pipeline).put("start_listening", false)
             val message = JSONObject().put("type", "assist/show").put("payload", payload)
