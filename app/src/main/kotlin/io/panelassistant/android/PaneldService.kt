@@ -1499,10 +1499,16 @@ class PaneldService internal constructor(
     /** The next start puts a damaged database aside and fills a new one with its settings. */
     private fun restartForDamagedDatabase() {
         val processAgeMs = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
-        if (EntityCatalogStorePreOpen.damageAwaitsStart(this, processAgeMs) && recoveryRestart.request()) {
+        val delayMs = EntityCatalogStorePreOpen.damageRestartDelay(this, processAgeMs) ?: return
+        if (delayMs > 0) {
+            mainHandler.removeCallbacks(damageRestart)
+            mainHandler.postDelayed(damageRestart, delayMs)
+        } else if (recoveryRestart.request()) {
             Log.e(TAG, "the settings database is damaged; restarting to restore the settings")
         }
     }
+
+    private val damageRestart = Runnable(::restartForDamagedDatabase)
 
     private fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {
         if (::haLinks.isInitialized) haLinks.announcePanelAssistantRestart(scope, reason, expectedBackMs)
@@ -1595,6 +1601,7 @@ class PaneldService internal constructor(
                         restartLease::completeTeardown,
                         "shutdown_not_clean",
                     )
+                    EntityCatalogStorePreOpen.keepLastSettings(this)
                     Log.i(TAG, "$reason; entering a clean process boundary")
                     kotlin.system.exitProcess(0)
                 } else {

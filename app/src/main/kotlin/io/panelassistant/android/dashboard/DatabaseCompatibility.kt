@@ -278,10 +278,12 @@ private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): Database
         SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
         onCorruption,
     ).use { database ->
-        val integrityValid = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
+        fun checkPasses() = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
                 !cursor.moveToNext()
         }
+        // SQLite also lists a page that it could not read just now, which is no damage, so a failed check runs again.
+        val integrityValid = checkPasses() || checkPasses()
         // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
         // creation that failed or died leaves it alone at user_version 0. Only that exact table is passed over: one
         // of any other shape could hold data, and the next locale refresh would erase it.

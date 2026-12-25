@@ -498,6 +498,23 @@ class DamagedDatabaseTest {
         assertStartsAgainWith(SETTINGS)
     }
 
+    /** The settings are read once per process, so on a quiet panel these two are the first to meet the damage. */
+    @Test fun aBackupAndTheHealthCheckReportADamagedSettingsPage() {
+        for (check in listOf<(EntityCatalogStore) -> Unit>(
+            { readLiveCatalog(context, EntityCatalogStorePreOpen::readAppStateRows) },
+            { it.storageHealthObservation() },
+        )) {
+            val pages = configuredPanel()
+            EntityCatalogStore(context).use { store ->
+                damagePage(pages, pages.middleLeafOf("app_state"))
+                assertFalse(restartWanted())
+                runCatching { check(store) }
+                assertTrue(restartWanted())
+            }
+            assertStartsAgainWithMostSettings()
+        }
+    }
+
     /** While Guard may be working on the file, the next start would not put it aside, so a restart would only repeat. */
     @Test fun damageMetWhileGuardMayBeWorkingOnTheFileChangesNothing() {
         val pages = configuredPanel()
@@ -534,6 +551,7 @@ class DamagedDatabaseTest {
         runningApp { settings, _, _ ->
             damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
             assertThrows(DatabaseCompatibilityException::class.java) { EntityCatalogStore(context) }
+            assertTrue(restartWanted())
             assertTrue(save(settings, "saved afterwards"))
             assertTrue(database.exists())
         }
@@ -562,6 +580,21 @@ class DamagedDatabaseTest {
         assertTrue(restartWanted())
         endProcess()
         assertStartsAgainWith(SETTINGS + (MIDDLE_SETTING to "changed"))
+    }
+
+    /** The row of the setting can still be read, but a damaged index makes its save fail. */
+    @Test fun aSaveThatADamagedIndexRefusesComesBackFromTheMemoryOfTheApp() {
+        val pages = configuredPanel()
+        val index = pages.middleLeafOf("ix_app_state_updated")
+        context = ownProcess()
+        val preferences = AppState.preferences(context, "config")
+        damagePage(pages, index)
+        assertFalse(preferences.edit().putString(MIDDLE_SETTING, "changed").remove("setting_010").commit())
+        assertTrue(restartWanted())
+        preferences.edit().putString(URL, "changed before the restart").commit()
+        EntityCatalogStorePreOpen.keepLastSettings(context)
+        endProcess()
+        assertStartsAgainWith(SETTINGS - "setting_010" + mapOf(MIDDLE_SETTING to "changed", URL to "changed before the restart"))
     }
 
     // ---- The panel, and starting it ----
@@ -684,7 +717,7 @@ class DamagedDatabaseTest {
         assertTrue("the next start is told", restartWanted())
     }
 
-    private fun restartWanted(processAgeMs: Long = 0) = EntityCatalogStorePreOpen.damageAwaitsStart(context, processAgeMs)
+    private fun restartWanted(processAgeMs: Long = 0) = EntityCatalogStorePreOpen.damageRestartDelay(context, processAgeMs) == 0L
 
     private fun passesTheCheck(): Boolean {
         val copy = database.copyTo(File(context.cacheDir, "check.db"), overwrite = true)
@@ -728,11 +761,14 @@ class DamagedDatabaseTest {
     }
 
     /** The app's context as a separate process would hold it, so no state cached by another test is reused. */
-    private fun ownProcess() = object : ContextWrapper(context) {
-        override fun getApplicationContext(): Context = this
-        override fun getPackageName() = "${context.packageName}.damaged"
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-            context.getSharedPreferences("damaged-$name", mode)
+    private fun ownProcess(): Context {
+        val panel = context
+        return object : ContextWrapper(panel) {
+            override fun getApplicationContext(): Context = this
+            override fun getPackageName() = "${panel.packageName}.$suite"
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                panel.getSharedPreferences("damaged-$name", mode)
+        }
     }
 
     // ---- Doing the damage ----

@@ -3,6 +3,7 @@ package io.panelassistant.android.dashboard
 import android.util.Log
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -28,8 +29,11 @@ internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
  */
 internal class DamagedDatabaseFiles(
     private val target: File,
-    /** False when the file does not give its settings. Throws when the storage refuses the copy. */
-    private val saveSettings: (File) -> Boolean,
+    /**
+     * False when the file does not give its settings. Throws when the storage refuses the copy. The number is what
+     * [mark] was given.
+     */
+    private val saveSettings: (File, Long?) -> Boolean,
     /** Whether the copy that [saveSettings] made last can be read back. */
     private val copyReadable: () -> Boolean,
     /** Puts the whole of the new database on storage. */
@@ -57,18 +61,15 @@ internal class DamagedDatabaseFiles(
     ): DatabaseCompatibilityObservation {
         val settled = attempt {
             kept().filter { it.rest == MOVING }.forEach(::finish)
-            if (marked()) {
-                // The check below can pass a file that the running app could not read, so it is not asked.
-                if (exists(target)) setAside()
-                unmark()
-            }
+            // The check below can pass a file that the running app could not read, so it is not asked.
+            if (marked() && exists(target)) setAside()
         }
         var found = observe()
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
         if (settled && corrupt && attempt(::setAside)) found = observe()
         attempt(::deleteOlderSets)
         if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoomToCopy)
-        if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt(::copySettings))) {
+        if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt { copySettings(); unmark() })) {
             return found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
         }
         if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoom)
@@ -79,13 +80,17 @@ internal class DamagedDatabaseFiles(
     /** Whether a damaged database is what a start without a database is missing. */
     fun present(): Boolean = newestSet() != null
 
-    /** Makes the next start put the database aside, whatever its own check says of it. */
-    fun mark() = files.writeAndSync(mark, ByteArray(0))
+    /**
+     * Makes the next start put the database aside, whatever its own check says of it. [heldAt] is the time that every
+     * setting in the last copy of the app's memory carries, if there is such a copy.
+     */
+    fun mark(heldAt: Long?) = files.replace(mark, heldAt?.toString().orEmpty().toByteArray())
 
     fun marked(): Boolean = exists(mark)
 
     /** Before a new database exists: the mark would put that one aside too. */
     private fun unmark() {
+        if (!marked()) return
         delete(mark)
         files.syncDirectory(directory)
     }
@@ -129,7 +134,7 @@ internal class DamagedDatabaseFiles(
             files.syncDirectory(directory)
             throw IOException("the settings copied out of ${set.file.name} cannot be read")
         }
-        if (!saveSettings(set.file)) return
+        if (!saveSettings(set.file, runCatching { mark.readText().toLong() }.getOrNull())) return
         rename(set.file, File(set.file.path + SAVED))
         files.syncDirectory(directory)
         Log.w(TAG, "copied the settings out of ${set.file.name}")

@@ -101,6 +101,24 @@ class DamagedSettingsTest {
         assertEquals(setOf(url, volume), vaulted()?.toSet())
     }
 
+    /** Damage makes saves fail, so the file still holds what the owner has changed or removed since. */
+    @Test fun `settings held in memory win over the file, except over what was saved after they were copied`() {
+        fun at(time: Long, key: String, value: String, group: String = "config") = row(group, key, value).copy(updatedAt = time)
+        val held = listOf(at(500, "ha_url", "https://new.example.test"), at(500, "name", "held"))
+        val notLoaded = at(90, "outages", "vault", "wifi-stability")
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(held + notLoaded, emptyMap()), 500))
+        val file = listOf(
+            at(100, "ha_url", "https://old.example.test"), at(100, "token", "signed out since"), at(501, "name", "saved later"),
+            at(100, "outages", "file", "wifi-stability"),
+        )
+        val expected = setOf(held[0], file[2], file[3])
+        // The second time is a start that repeats a copy whose end was cut off.
+        repeat(2) {
+            assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, file, 2_000L + it, lost = emptySet(), heldAt = 500))
+            assertEquals(expected, vaulted()?.toSet())
+        }
+    }
+
     /** The file is deleted once a new database works, so a reason that may pass must stop the start instead. */
     @Test fun `only damage counts as a file that does not give its settings`() {
         val full = 0L

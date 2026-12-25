@@ -261,9 +261,9 @@ class DamagedDatabaseFilesTest {
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
-        val saveSettings = { damaged: File ->
+        val saveSettings = { damaged: File, heldAt: Long? ->
             val content = damaged.readText()
-            if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
+            if ("unusable" !in content) files.replace(File(root, VAULT), ("settings of $content" + heldAt?.let { " and memory of $it" }.orEmpty()).toByteArray())
             "unusable" !in content
         }
         return DamagedDatabaseFiles(target, saveSettings, copyReadable, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {
@@ -290,9 +290,9 @@ class DamagedDatabaseFilesTest {
         )
         val VAULTED = mapOf(VAULT to "settings of corrupt old database")
         const val MARK = "$NAME.damaged"
-        val MARKED = mapOf(NAME to "healthy", "$NAME-wal" to "its log", MARK to "")
+        val MARKED = mapOf(NAME to "healthy", "$NAME-wal" to "its log", MARK to "123")
         val MARKED_AND_SAVED =
-            mapOf("$NAME.damaged-1.saved" to "healthy", "$NAME.damaged-1-wal" to "its log", VAULT to "settings of healthy")
+            mapOf("$NAME.damaged-1.saved" to "healthy", "$NAME.damaged-1-wal" to "its log", VAULT to "settings of healthy and memory of 123")
         val NEW = mapOf(NAME to "healthy", "$NAME-wal" to "its log")
         fun keptAs(number: Int, rest: String = "") = DAMAGED.mapKeys { (name, _) ->
             if (name == NAME) "$NAME.damaged-$number$rest" else name.replace(NAME, "$NAME.damaged-$number")

@@ -261,6 +261,7 @@ internal fun <T> readLiveCatalog(context: Context, read: (SQLiteDatabase) -> T):
         read,
     )
 } catch (failure: SQLiteDatabaseCorruptException) {
+    EntityCatalogStorePreOpen.keepDamageForNextStart(context)
     StorageHealthRuntime.recordDatabaseFailure("backup-read", failure)
     throw failure
 }
@@ -338,6 +339,7 @@ internal object EntityCatalogStorePreOpen {
             )
             (observation.primary as? PrimaryDatabaseObservation.Unreadable)?.let { unreadable ->
                 val failure = SQLException(unreadable.detail ?: "database observation unreadable")
+                if (unreadable.reportedCorrupt && target.path in clearedToOpen) keepDamageForNextStart(context)
                 retainDatabaseFailure("database-version-read", failure)
             }
             val outcome = reconcilePreOpen(
@@ -361,20 +363,30 @@ internal object EntityCatalogStorePreOpen {
 
     /**
      * The running app met damage. Its connections go on saving into the file, so only a start may put it aside: this
-     * marks the file for the next one, and the service restarts for that ([damageAwaitsStart]). The settings in memory
-     * go into the vault first, for those the file no longer gives. While Guard or a restore may be working on the file,
-     * a start leaves it alone, so it gets no mark.
+     * marks the file for the next one, and the service restarts for that ([damageRestartDelay]). While Guard or a
+     * restore may be working on the file, a start leaves it alone, so it gets no mark.
      */
     internal fun keepDamageForNextStart(context: Context) {
         synchronized(damageLock) {
             val damaged = damagedFiles(context)
             val restore = DatabaseRestoreTransaction(context.getDatabasePath(EntityCatalogStore.DATABASE_NAME))
             if (damaged.marked() || guardDbSessionPresent(context) || restore.hasRestoreEvidence()) return
-            runCatching { vaultSettingsInMemory(context) }.onFailure { retainDatabaseFailure("database-vault-memory", it) }
-            runCatching { damaged.mark() }.onSuccess { markedByThisProcess = true }
-                .onFailure { Log.e("EntityCatalogStore", "could not mark a damaged database", it) }
+            mark(context, damaged)
         }
         StorageHealthRuntime.recordDatabaseFailure("database-damaged", SQLiteDatabaseCorruptException())
+    }
+
+    /** What was changed since the mark may not have reached the damaged file, so an orderly stop copies it again. */
+    internal fun keepLastSettings(context: Context) = synchronized(damageLock) {
+        if (markedByThisProcess) mark(context, damagedFiles(context))
+    }
+
+    /** Failing to copy the memory is no reason to stay on a damaged file; failing to mark it is. */
+    private fun mark(context: Context, damaged: DamagedDatabaseFiles) {
+        fun <T> logged(step: () -> T) = runCatching(step).onFailure { Log.e("EntityCatalogStore", "damaged database", it) }
+        val copy = logged { vaultSettingsInMemory(context) }
+        if (copy.isFailure && damaged.marked()) return
+        if (logged { damaged.mark(copy.getOrNull()) }.isSuccess) markedByThisProcess = true
     }
 
     private val damageLock = Any()
@@ -382,27 +394,36 @@ internal object EntityCatalogStorePreOpen {
     @Volatile
     internal var markedByThisProcess = false
 
-    /** What is in memory is newer than any copy. A group of settings that is not loaded keeps its last copy. */
-    private fun vaultSettingsInMemory(context: Context) {
+    /**
+     * Copies the settings the app holds in memory, which are newer than any other copy, and returns the time they
+     * carry. A group that is not loaded keeps its last copy. Null when no group is loaded.
+     */
+    private fun vaultSettingsInMemory(context: Context): Long? {
         val now = System.currentTimeMillis()
-        val held = AppState.rowsInMemory(context, now).ifEmpty { return }
+        val held = AppState.rowsInMemory(context, now).ifEmpty { return null }
         val older = ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY))?.rows.orEmpty()
         vaultGeneration(context.filesDir, lasting(held.values.flatten() + older.filter { it.namespace !in held }), now)
+            ?: throw IOException("could not copy the settings in memory")
+        return now
     }
 
     /**
-     * Whether to restart for a damaged database now. Two cases mean that the storage is failing, and wait until the
-     * process has run for a while, so that the panel does not spend its time restarting: this start found the mark but
-     * could not put the file aside, or the database is damaged that replaced a damaged one and has not been through a
-     * second start.
+     * How long to wait before a restart restores the settings of a damaged database, or null when none is marked. Two
+     * cases mean that the storage is failing, and wait until the process has run for a while, so that the panel does
+     * not spend its time restarting: this start found the mark but could not put the file aside, or the database is
+     * damaged that replaced a damaged one and has not been through a second start.
      */
-    internal fun damageAwaitsStart(context: Context, processAgeMs: Long): Boolean = damagedFiles(context).let {
-        it.marked() && (processAgeMs >= REPEATED_DAMAGE_RESTART_MS || markedByThisProcess && !it.present())
+    internal fun damageRestartDelay(context: Context, processAgeMs: Long): Long? = damagedFiles(context).let {
+        when {
+            !it.marked() -> null
+            markedByThisProcess && !it.present() -> 0
+            else -> (REPEATED_DAMAGE_RESTART_MS - processAgeMs).coerceAtLeast(0)
+        }
     }
 
     private fun damagedFiles(context: Context) = DamagedDatabaseFiles(
         context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
-        saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
+        saveSettings = { file, heldAt -> saveSettingsOf(file, context.filesDir, heldAt = heldAt) },
         copyReadable = { ConfigVault.newest(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null },
         checkpoint = ::checkpointDatabaseFile,
         clearCache = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } },
@@ -475,11 +496,12 @@ internal object EntityCatalogStorePreOpen {
         damaged: File,
         filesDir: File,
         freeSpace: Long = damaged.usableSpace,
+        heldAt: Long? = null,
         read: (File, (Throwable) -> Boolean) -> DamagedSettings = ::readDamagedSettings,
     ): Boolean {
         val passing = { failure: Throwable -> mayPass(failure, freeSpace) }
         val settings = runCatching { read(damaged, passing) }.getOrElse { if (passing(it)) throw it else return false }
-        return saveDamagedSettings(filesDir, settings.rows, System.currentTimeMillis(), lost = settings.lost)
+        return saveDamagedSettings(filesDir, settings.rows, System.currentTimeMillis(), lost = settings.lost, heldAt = heldAt)
     }
 
     /**
@@ -527,6 +549,9 @@ internal object EntityCatalogStorePreOpen {
      * Makes the rows of a damaged database the newest vault generation, which fills the new database. A value that does
      * not parse would stop the panel from reading its whole group, so it counts as lost, and a lost setting takes its
      * value from the last generation. When [lost] is null, every setting of that generation that [rows] lacks does.
+     *
+     * With [heldAt], the last generation has the settings that the app held in memory when it met the damage, and they
+     * carry that time. Saves were failing by then, so in a group with such settings only what was saved later counts.
      * False when nothing is left, or when only the last generation names a Home Assistant. Throws when the storage
      * refuses the copy, because a database created now would be filled with older settings.
      */
@@ -536,10 +561,15 @@ internal object EntityCatalogStorePreOpen {
         now: Long,
         files: DurableFiles = DeviceFiles,
         lost: Set<Pair<String, String>>? = emptySet(),
+        heldAt: Long? = null,
     ): Boolean {
-        val (usable, garbled) = rows.partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
         val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
         val newest = ConfigVault.newestValid(vaultDir)
+        val held = newest?.rows.orEmpty().filter { it.updatedAt == heldAt }
+        val heldGroups = held.map { it.namespace }.toSet()
+        val (decoded, garbled) = rows.filter { it.namespace !in heldGroups || it.updatedAt > checkNotNull(heldAt) }
+            .partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
+        val usable = (decoded + held).distinctBy { it.namespace to it.key }
         val inOlder = newest?.rows.orEmpty().map { it.namespace to it.key }
         val missing = (lost ?: inOlder) + garbled.map { it.namespace to it.key } - usable.map { it.namespace to it.key }.toSet()
         val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
