@@ -513,7 +513,7 @@
   // A tried setting is suggested only when it heard better than the settings the wizard started with, whose
   // wake-word test (step 3) is the baseline; a tie, at the two decimals shown, keeps the starting settings.
   function bestSource() {
-    function shown(peak) { return Math.round(peak * 100); }
+    function shown(peak) { return Number(fixed(peak, 2)); }
     var wake = wizard.wake || {};
     var best = wake.peak == null ? null : { source: null, fired: wake.fired || 0, peak: wake.peak };
     wizard.sources.forEach(function (s) {

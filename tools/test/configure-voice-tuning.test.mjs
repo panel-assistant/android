@@ -441,15 +441,15 @@ for (const engine of engines) {
     const { p, h } = await open(t);
     await p.click('#voice-tuning-start');
     await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
-    h.voice.test.peak = 0.991; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+    h.voice.test.peak = 0.97107846; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
     await eventually('heard three times', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
     await p.click('#voice-tuning-next');
     await eventually('the source step', async () => (await text(p, 'voice-tuning-step')) === 'Step 4 of 4: compare settings (optional)' || await text(p, 'voice-tuning-step'));
     await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
     await p.click('#voice-tuning-try');
     await eventually('the other source is tried', async () => h.writes.includes('voice_audio_source=mic') && h.voice.test !== null || JSON.stringify(h.writes), 6000);
-    h.voice.test.peak = 0.994; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
-    await eventually('the score is read', async () => (await text(p, 'voice-tuning-progress')) === 'Heard 3 of 3. Best score 0.99, needs 0.97.' || await text(p, 'voice-tuning-progress'));
+    h.voice.test.peak = 0.975; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+    await eventually('the score is read', async () => (await text(p, 'voice-tuning-progress')) === 'Heard 3 of 3. Best score 0.97, needs 0.97.' || await text(p, 'voice-tuning-progress'));
     await p.click('#voice-tuning-skip');
     await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
     assert.doesNotMatch(await text(p, 'voice-tuning-progress'), /Heard best with/, 'a tie keeps the starting settings');
