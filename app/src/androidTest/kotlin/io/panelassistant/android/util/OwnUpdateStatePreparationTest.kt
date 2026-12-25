@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.panelassistant.android.Config
-import io.panelassistant.android.CoreInstrumentation
 import io.panelassistant.android.http.RevisionStore
 import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
 import io.panelassistant.android.persistence.AppState
@@ -17,8 +16,8 @@ import org.junit.runner.RunWith
 /**
  * What the app does to its own settings before it replaces itself, from the installer's entry point with the
  * real database and files. The install command is answered here instead of run, so nothing is installed.
+ * Dedicated runner: a fresh process and cleared data, because core tests delete the database this process holds open.
  */
-@CoreInstrumentation
 @RunWith(AndroidJUnit4::class)
 class OwnUpdateStatePreparationTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
