@@ -53,6 +53,8 @@ internal class DashboardLoader(
     private var refreshRejects = 0
     /** The connected load has had its login pages dropped from the history and its cookies saved. */
     private var clearedThisLoad = false
+    /** A link was let through and no page has come of it yet. */
+    private var linkOpening = false
 
     // --- loads the app starts ---
 
@@ -176,6 +178,7 @@ internal class DashboardLoader(
             if (!rotate(surface, config, generation)) return false
             bridge.expectPageStart(url)
             pacer.loadStarted()
+            linkOpening = true
         }
         return allowed
     }
@@ -216,6 +219,7 @@ internal class DashboardLoader(
      */
     fun pageShown(surface: DashboardSurface, config: Config, generation: Long, url: String) {
         if (!page.current(generation, surface)) return
+        linkOpening = false
         page.shown.onCommitVisible(url)
         // The bus session is suspended for any other document (the reconnecting page, by the cover that shows
         // it), so only a Home Assistant document can commit here.
@@ -249,6 +253,14 @@ internal class DashboardLoader(
         if (!page.current(generation, surface)) return
         page.pull?.isRefreshing = false
         mainFrameFailed(description)
+    }
+
+    /** The link last let through opened a file. The page on screen stays, but its connection was let go when the
+     *  link was; load it again now instead of when the watchdog notices. */
+    fun fileArrived(surface: DashboardSurface, generation: Long) {
+        if (!page.current(generation, surface) || !linkOpening) return
+        linkOpening = false
+        pacer.reload("a link opened a file, not a page")
     }
 
     /** A main-frame HTTP error only logs; recovery is the handshake watchdog's job (no `connected` will

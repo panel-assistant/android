@@ -187,6 +187,7 @@ internal class PanelHaSignInClient(
             if (host.isCurrent(surface)) retryOrGiveUp(surface)
         }
 
+        override fun fileArrived(surface: DashboardSurface) = Unit
         override fun alert(surface: DashboardSurface, message: String, done: () -> Unit) = done()
         override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) = answer(false)
         override fun captureRequested(surface: DashboardSurface, request: CaptureRequest) = request.deny()

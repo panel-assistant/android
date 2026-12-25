@@ -29,6 +29,7 @@ import org.mozilla.geckoview.GeckoSession.PermissionDelegate.MediaSource
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.util.Locale
 import java.util.UUID
@@ -359,6 +360,11 @@ internal class GeckoDashboardSurface(
         /** The new document's first paint: the previous page is no longer drawn. */
         override fun onFirstContentfulPaint(session: GeckoSession) {
             url?.let { events.pageShown(this@GeckoDashboardSurface, it) }
+        }
+
+        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+            runCatching { response.body?.close() }
+            events.fileArrived(this@GeckoDashboardSurface)
         }
 
         override fun onCrash(session: GeckoSession) = gone(crashed = true)

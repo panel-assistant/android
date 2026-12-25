@@ -103,6 +103,9 @@ internal interface DashboardSurfaceEvents {
     /** The main-frame load failed; [description] is the engine's reason. */
     fun loadFailed(surface: DashboardSurface, description: String)
 
+    /** The address being opened is a file, not a page: the page on screen stays. */
+    fun fileArrived(surface: DashboardSurface)
+
     /** The page asked to show [message] with an OK button; [done] ends the call. */
     fun alert(surface: DashboardSurface, message: String, done: () -> Unit)
 

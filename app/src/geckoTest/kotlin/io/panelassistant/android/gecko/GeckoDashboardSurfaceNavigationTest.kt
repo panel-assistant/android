@@ -4,9 +4,11 @@ import android.os.Looper
 import io.panelassistant.android.DashboardRendererRig
 import io.panelassistant.android.DashboardSurfaceEvents
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.lang.reflect.Proxy
 import java.net.URLClassLoader
@@ -26,6 +28,7 @@ internal fun inFreshGecko(check: Class<out Runnable>) {
 class GeckoDashboardSurfaceNavigationTest {
     @Test fun aNewSessionsBlankPageIsNotALoad() = inFreshGecko(BlankPageCheck::class.java)
     @Test fun aRefusedLinkLeavesThePageAsItWas() = inFreshGecko(RefusedLinkCheck::class.java)
+    @Test fun aFileIsReportedAndItsBytesLetGo() = inFreshGecko(FileCheck::class.java)
     @Test fun aLinkForANewWindowStartsNoLoad() = inFreshGecko(NewWindowCheck::class.java)
 }
 
@@ -64,7 +67,7 @@ internal abstract class NavigationCheck : Runnable {
         return navigation.onLoadRequest(session, request)!!.poll(0)
     }
 
-    private fun delegate(name: String) =
+    protected fun delegate(name: String) =
         GeckoDashboardSurface::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(surface)
     private fun set(name: String, value: Any) =
         GeckoDashboardSurface::class.java.getDeclaredField(name).apply { isAccessible = true }.set(surface, value)
@@ -97,6 +100,19 @@ internal class RefusedLinkCheck : NavigationCheck() {
         assertEquals(AllowOrDeny.DENY, ask("https://example.com/", where = 1))
         assertEquals("only asked about", listOf("loadAllowed https://example.com/ true"), heard)
         assertEquals("messages are still matched to the page on screen", "$HA/lovelace", surface.getUrl())
+    }
+}
+
+internal class FileCheck : NavigationCheck() {
+    override fun check() {
+        var closed = false
+        val body = object : java.io.ByteArrayInputStream(ByteArray(1)) {
+            override fun close() { closed = true }
+        }
+        val content = delegate("content") as GeckoSession.ContentDelegate
+        content.onExternalResponse(session, WebResponse.Builder("$HA/local/manual.zip").body(body).build())
+        assertEquals(listOf("fileArrived"), heard)
+        assertTrue("the download is not left running", closed)
     }
 }
 
