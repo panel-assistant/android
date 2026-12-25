@@ -85,6 +85,41 @@ class DamagedDatabaseTest {
         assertStartsAgainWithMostSettings()
     }
 
+    /** Every index entry still looks sound, but one names a setting that does not exist. */
+    @Test fun aSettingIsNeverRestoredUnderAnotherName() {
+        val pages = configuredPanel()
+        val bytes = String(database.readBytes(), Charsets.ISO_8859_1)
+        val leaf = pages.offsetOf(pages.middleLeafOf(INDEX_OF_NAMES))
+        val entry = bytes.indexOf("setting_", leaf)
+        assertTrue("precondition: the name is on that page", entry in leaf until leaf + pages.size)
+        damage(database, entry, 1)
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        assertStartsAgainWithMostSettings()
+    }
+
+    /** With the index of the names damaged too, the other index still says where the rows are. */
+    @Test fun aDamagedSettingsPageAndADamagedIndexCostOnlyTheSettingsOnThePage() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_NAMES))
+        // Loses: the settings on that page, and the history.
+        assertStartsAgainWithMostSettings()
+    }
+
+    /** The file is deleted later, so a failure that may pass must reach the start, wherever it comes up. */
+    @Test fun aFailureThatMayPassIsNeverTakenForDamage() {
+        val pages = configuredPanel()
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        for (first in 0..1) {
+            var asked = 0
+            assertThrows(SQLiteDatabaseCorruptException::class.java) {
+                EntityCatalogStorePreOpen.readDamagedSettings(database) { asked++ == first }
+            }
+            assertEquals(first + 1, asked)
+        }
+        assertTrue(database.exists())
+    }
+
     /** Without the table's first page nothing leads to its rows. */
     @Test fun aDamagedFirstSettingsPageLeavesAnEmptyPanelAndNoFile() {
         val pages = configuredPanel()
@@ -627,6 +662,9 @@ class DamagedDatabaseTest {
         const val OPENED = "opened schema ${EntityCatalogSchema.CURRENT_VERSION}"
         const val URL = "ha_url"
         const val MIDDLE_SETTING = "setting_150"
+
+        /** SQLite's own index for the key of the settings table. */
+        const val INDEX_OF_NAMES = "sqlite_autoindex_app_state_1"
         val FRESH_AND_EMPTY = Start("fresh", emptyMap<String, String>())
         val NOW = System.currentTimeMillis()
         val SETTINGS = mapOf(URL to "https://ha.example.test") +

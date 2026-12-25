@@ -1,5 +1,6 @@
 package io.panelassistant.android.dashboard
 
+import android.database.Cursor
 import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import java.io.File
@@ -273,6 +274,11 @@ internal object EntityCatalogStorePreOpen {
     /** Beside the generations; [ConfigVault] reads only its own `config-*.vault` names. */
     private const val PROFILE_RESTORE_PENDING = "profile-restore-pending"
 
+    private const val SELECT_STATE_ROWS = "SELECT namespace,state_key,value_type,value_text,updated_at FROM app_state"
+
+    /** SQLite needs a few pages for the log's index; with this much free, an I/O error is not for lack of space. */
+    private const val LOG_INDEX_BYTES = 1L * 1024 * 1024
+
     // ---- Schema downgrade safety net (Tier-2). See reconcilePreOpen() below. ----
     internal val DATABASE_RESTORE_OPEN_LEASE = DatabaseRestoreOpenLease()
 
@@ -362,23 +368,17 @@ internal object EntityCatalogStorePreOpen {
 
     /** Every `app_state` row as the vault and the backup archive store it. */
     internal fun readAppStateRows(db: SQLiteDatabase): List<ConfigVault.StateRow> = db.rawQuery(
-        "SELECT namespace,state_key,value_type,value_text,updated_at FROM app_state",
+        SELECT_STATE_ROWS,
         emptyArray(),
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                add(
-                    ConfigVault.StateRow(
-                        namespace = cursor.getString(0),
-                        key = cursor.getString(1),
-                        type = cursor.getString(2),
-                        valueText = if (cursor.isNull(3)) null else cursor.getString(3),
-                        updatedAt = cursor.getLong(4),
-                    ),
-                )
-            }
-        }
-    }
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(stateRow(cursor)) } }
+
+    private fun stateRow(cursor: Cursor) = ConfigVault.StateRow(
+        namespace = cursor.getString(0),
+        key = cursor.getString(1),
+        type = cursor.getString(2),
+        valueText = if (cursor.isNull(3)) null else cursor.getString(3),
+        updatedAt = cursor.getLong(4),
+    )
 
     /**
      * Copies configuration and imported device profiles into the vault before the structure changes.
@@ -433,37 +433,44 @@ internal object EntityCatalogStorePreOpen {
      * index. With space left it is a bad place in the flash, and waiting for it would keep the panel off for good.
      */
     private fun mayPass(failure: Throwable, freeSpace: Long): Boolean = when (failure) {
-        is SQLiteDiskIOException -> freeSpace < NEW_DATABASE_BYTES
+        is SQLiteDiskIOException -> freeSpace < LOG_INDEX_BYTES
         is OutOfMemoryError, is SQLiteOutOfMemoryException, is SQLiteFullException, is SQLiteCantOpenDatabaseException,
         is SQLiteDatabaseLockedException, is SQLiteTableLockedException,
         -> true
-        else -> false
+        // By name: Android had this class from the start, but apps may only name it from Android 13.
+        else -> failure.javaClass.name == "android.database.CursorWindowAllocationException"
     }
 
-    /** Row by row when the table cannot be read in one go: one bad page or value must not cost the settings beside it. */
-    private fun readDamagedSettings(database: File, passing: (Throwable) -> Boolean): DamagedSettings = openForReading(database).use { db ->
-        runCatching { DamagedSettings(readAppStateRows(db)) }.getOrElse { failure ->
-            if (passing(failure)) throw failure
-            val names = db.rawQuery("SELECT rowid,namespace,state_key FROM app_state ORDER BY namespace,state_key", emptyArray())
-                .use { index -> buildList { while (index.moveToNext()) add(Triple(index.getLong(0), index.getString(1), index.getString(2))) } }
-            val rows = names.mapNotNull { (id, namespace, key) ->
-                runCatching { readRow(db, id, namespace, key) }.getOrElse { if (passing(it)) throw it else null }
+    /**
+     * Row by row when the table cannot be read in one go: one bad page or value must not cost the settings beside it.
+     * An index only says where to look, since it can be damaged too: a row names itself.
+     */
+    internal fun readDamagedSettings(database: File, passing: (Throwable) -> Boolean): DamagedSettings = openForReading(database).use { db ->
+        fun <T> unlessPassing(read: () -> T): Result<T> = runCatching(read).onFailure { if (passing(it)) throw it }
+        unlessPassing { DamagedSettings(readAppStateRows(db)) }.getOrElse {
+            val names = unlessPassing {
+                db.rawQuery("SELECT rowid,namespace,state_key FROM app_state ORDER BY namespace,state_key", emptyArray()).use { index ->
+                    buildList { while (index.moveToNext()) add(index.getLong(0) to (index.getString(1) to index.getString(2))) }
+                }
+            }.getOrDefault(emptyList())
+            val places = names.map { (place, _) -> place }.ifEmpty {
+                db.rawQuery("SELECT rowid FROM app_state INDEXED BY ix_app_state_updated", emptyArray())
+                    .use { index -> buildList { while (index.moveToNext()) add(index.getLong(0)) } }
             }
-            DamagedSettings(rows, names.map { (_, namespace, key) -> namespace to key }.toSet() - rows.map { it.namespace to it.key }.toSet())
+            val rows = places.mapNotNull { place -> unlessPassing { readRow(db, place) }.getOrNull() }
+                .distinctBy { it.namespace to it.key }
+            DamagedSettings(rows, names.map { (_, name) -> name }.toSet() - rows.map { it.namespace to it.key }.toSet())
         }
     }
 
-    private fun readRow(db: SQLiteDatabase, id: Long, namespace: String, key: String): ConfigVault.StateRow? =
-        db.rawQuery("SELECT value_type,value_text,updated_at FROM app_state NOT INDEXED WHERE rowid=$id", emptyArray()).use { row ->
-            if (!row.moveToFirst()) return null
-            ConfigVault.StateRow(namespace, key, row.getString(0), if (row.isNull(1)) null else row.getString(1), row.getLong(2))
-        }
+    private fun readRow(db: SQLiteDatabase, place: Long): ConfigVault.StateRow? =
+        db.rawQuery("$SELECT_STATE_ROWS NOT INDEXED WHERE rowid=$place", emptyArray()).use { if (it.moveToFirst()) stateRow(it) else null }
 
     /**
      * Makes the rows of a damaged database the newest vault generation, which fills the new database. A value that does
      * not parse would stop the panel from reading its whole group, so it counts as lost, and a lost setting takes its
-     * value from the last generation. False when nothing is left, or when no Home Assistant is named and the vault
-     * already holds something better. Throws when the storage refuses the copy, because a database created now would be
+     * value from the last generation. False when nothing is left, or when only the last generation names a Home
+     * Assistant. Throws when the storage refuses the copy, because a database created now would be
      * filled with older settings.
      */
     internal fun saveDamagedSettings(
@@ -480,8 +487,9 @@ internal object EntityCatalogStorePreOpen {
         val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
         val lasting = (usable + older)
             .filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }
-        val connected = lasting.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
-        if (lasting.isEmpty() || (!connected && newest != null)) return false
+        fun connected(settings: List<ConfigVault.StateRow>) =
+            settings.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
+        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty()))) return false
         // The same storage may refuse to read a profile. The files stay where they are, so the last copy will do.
         val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
             .getOrElse { newest?.profiles.orEmpty() }

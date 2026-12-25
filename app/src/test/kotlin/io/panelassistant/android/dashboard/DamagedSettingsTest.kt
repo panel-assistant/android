@@ -1,5 +1,6 @@
 package io.panelassistant.android.dashboard
 
+import android.database.CursorWindowAllocationException
 import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteDatabaseLockedException
@@ -52,7 +53,7 @@ class DamagedSettingsTest {
         val garbledUrl = row("config", "ha_url", "x", "no such type")
         assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(name, garbledUrl), 2_000, lost = lost))
         assertEquals(setOf(name, volume, older), vaulted()?.toSet())
-        assertFalse("nothing but older values", EntityCatalogStorePreOpen.saveDamagedSettings(directory, emptyList(), 3_000, lost = lost))
+        assertFalse("nothing but older values", EntityCatalogStorePreOpen.saveDamagedSettings(directory, emptyList(), 3_000, lost = lost + ("config" to "ha_url")))
     }
 
     /** The file is deleted once a new database works, so a reason that may pass must stop the start instead. */
@@ -63,6 +64,7 @@ class DamagedSettingsTest {
             EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, space) { _, _ -> throw failure }
         for (failure in listOf(
             SQLiteFullException(), SQLiteCantOpenDatabaseException(), SQLiteDatabaseLockedException(), OutOfMemoryError(),
+            CursorWindowAllocationException("no buffer"),
         )) assertThrows(failure.javaClass) { ask(roomy, failure) }
         assertThrows(SQLiteDiskIOException::class.java) { ask(full, SQLiteDiskIOException()) }
         assertFalse("a bad place in the flash", ask(roomy, SQLiteDiskIOException()))
@@ -84,6 +86,9 @@ class DamagedSettingsTest {
         assertTrue(save(unconnected))
         assertEquals(unconnected, vaulted())
         assertFalse("no rows at all", save(emptyList()))
+        val newer = listOf(row("config", "panel_id", "newer"))
+        assertTrue("the older copy names none either", save(newer))
+        assertEquals(newer, vaulted())
     }
 
     @Test fun `imported profiles are carried and the last copy stands in for unreadable ones`() {
