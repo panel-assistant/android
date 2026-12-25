@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallPageHttpTest {
-    @Test fun `install supplies the localized WebView guide action for asynchronous audits`() {
+    @Test fun `install carries the localized texts its script shows later for audits and failed restores`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableInstallPage(root = false)
@@ -22,6 +22,7 @@ class InstallPageHttpTest {
                 val bridge = html.substringAfter("<script id=\"ha-i18n\" type=\"application/json\">").substringBefore("</script>")
                 val strings = org.json.JSONObject(bridge).getJSONObject("strings")
                 assertEquals("Wie und warum aktualisieren", strings.optString("dashboard.banner.webview_old.update_action"))
+                assertEquals("Der Profilneustart konnte nicht geplant werden. Versuche es erneut.", strings.optString("profiles.result.profile-restart-unavailable"))
             }
         }
     }

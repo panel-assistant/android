@@ -15,15 +15,17 @@ class SettingsCatalogueContractTest {
     @Test fun `authoritative English catalogue exactly covers visible Settings copy`() {
         val catalogue = SourceCatalogue.parse(catalogueFile.readText())
         val expected = linkedMapOf<String, String>()
-        SettingsRegistry.SPECS.forEach { spec ->
+        // A hidden setting is never on a page, so it needs no text.
+        val visible = SettingsRegistry.SPECS.filterNot { it.hidden }
+        visible.forEach { spec ->
             expected[spec.labelKey] = spec.label
             if (spec.help.isNotEmpty()) expected[spec.helpKey] = spec.help
             if (spec.summary.isNotEmpty()) expected[spec.summaryKey] = spec.summary
             if (spec.promotedHelp.isNotEmpty()) expected[spec.promotedHelpKey] = spec.promotedHelp
         }
 
-        assertEquals(100, SettingsRegistry.SPECS.size)
-        assertEquals(270, expected.size)
+        assertEquals(91, visible.size)
+        assertEquals(252, expected.size)
         val settings = catalogue.strings.filterKeys { it.startsWith("settings.") }
         assertEquals("Settings must remain an exact independently-owned subset", expected.keys, settings.keys)
         expected.forEach { (key, text) ->
