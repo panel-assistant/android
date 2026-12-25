@@ -210,8 +210,11 @@ internal class ManageOperations(
 
     private val lock = Any()
     private val operationLifetimes = mutableSetOf<ManageOperationLifetime>()
-    /** Command answers by origin approval key, then command ID, oldest first; a running command has none. */
-    private val remembered = HashMap<String, LinkedHashMap<String, Recorded>>()
+    /**
+     * Command answers by origin approval key, least recently used first, then command ID, oldest first; a
+     * running command has none. A browser's key is its address, which IPv6 changes daily, so keys are bounded too.
+     */
+    private val remembered = LinkedHashMap<String, LinkedHashMap<String, Recorded>>(16, 0.75f, true)
     private val subscriptions = HashMap<String, LinkedHashMap<String, FamilySubscription>>()
 
     /**
@@ -257,6 +260,10 @@ internal class ManageOperations(
             while (byId.size > maxRememberedPerOrigin) {
                 val oldest = byId.entries.firstOrNull { it.value.answer != null } ?: break
                 byId.remove(oldest.key)
+            }
+            while (remembered.size > MAX_REMEMBERED_ORIGINS) {
+                val idle = remembered.entries.firstOrNull { (_, answers) -> answers.values.all { it.answer != null } } ?: break
+                remembered.remove(idle.key)
             }
             null
         }
@@ -488,10 +495,10 @@ internal class ManageOperations(
         private fun offer(update: Update, append: Boolean) {
             val send = synchronized(slot) {
                 if (outstanding) {
-                    // Latest wins for a replacing family; an append family keeps every line, oldest first.
+                    // Latest wins for a replacing family; an append family keeps its newest lines, oldest first.
                     val queued = unsent
                     unsent = if (append && queued != null && queued.known && update.known) {
-                        Update(concat(queued.value as JSONArray, update.value as JSONArray), true)
+                        Update(newest(queued.value as JSONArray, update.value as JSONArray), true)
                     } else update
                     false
                 } else {
@@ -542,6 +549,7 @@ internal class ManageOperations(
     private companion object {
         const val TAG = "ha-paneld/manage"
         const val MAX_LOG_LINES = 512
+        const val MAX_REMEMBERED_ORIGINS = 32
         /** [FamilySubscription]'s record of an unreadable family; no [encode] output is empty. */
         const val UNAVAILABLE = ""
 
@@ -551,9 +559,12 @@ internal class ManageOperations(
             else -> JSONObject().put("v", value).toString()
         }
 
-        fun concat(first: JSONArray, second: JSONArray): JSONArray = JSONArray().apply {
-            for (i in 0 until first.length()) put(first.get(i))
-            for (i in 0 until second.length()) put(second.get(i))
+        /** The last [MAX_LOG_LINES] of [first] then [second], so a viewer that stops reading holds no more than that. */
+        fun newest(first: JSONArray, second: JSONArray): JSONArray = JSONArray().apply {
+            val lines = first.length() + second.length()
+            for (i in (lines - MAX_LOG_LINES).coerceAtLeast(0) until lines) {
+                put(if (i < first.length()) first.get(i) else second.get(i - first.length()))
+            }
         }
     }
 }
