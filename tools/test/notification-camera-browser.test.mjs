@@ -162,17 +162,20 @@ for (const engine of Object.keys(engines)) {
   });
 
   check('a wake tries the camera again in place of the sender\'s picture', { setup: () => { window.still = null; window.state = null; } }, async (p) => {
-    const screen = (on) => p.evaluate((v) => window.__panelNotifications.screen(v), on);
+    // Read in the same turn as the wake: a camera that gives nothing hands back to the picture at once.
+    const wakes = () => p.evaluate(() => {
+      window.__panelNotifications.screen(false); window.__panelNotifications.screen(true);
+      return !document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-image').hidden;
+    });
     await ring(p, 'door', { image: '/local/door.png' });
     await until(p, (s) => s.image, 'the picture sent with it');
     for (const wake of [1, 2, 3]) {
-      await screen(false); await screen(true);
-      assert.equal((await look(p)).image, false, `wake ${wake} starts with the camera`);
+      assert.equal(await wakes(), false, `wake ${wake} starts with the camera`);
       const back = await until(p, (s) => s.image, `the picture after wake ${wake}`);
       assert.deepEqual([back.urls, back.picture, back.players], [1, false, 0], 'one picture is kept');
     }
     await p.evaluate(() => { window.still = { width: 960, height: 960 }; window.state = 'idle'; });
-    await screen(false); await screen(true);
+    await wakes();
     const live = await until(p, isLive, 'live once the camera answers');
     assert.deepEqual([live.image, live.players], [false, 1], 'nothing stands beside the video');
   });
