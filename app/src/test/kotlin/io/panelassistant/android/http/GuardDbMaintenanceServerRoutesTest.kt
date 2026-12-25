@@ -4,6 +4,7 @@ import io.panelassistant.android.GuardDbMaintenanceService
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbArmManifest
 import io.panelassistant.android.util.GuardDbExactARefusalProof
@@ -329,6 +330,37 @@ class GuardDbMaintenanceServerRoutesTest {
         assertTrue("grace was $graceMs ms", graceMs in 500L until GuardDbSuccessorAlarm.DELAY_MS)
     }
 
+    @Test fun `an approved cancel restarts the service that serves it`() = testApplication {
+        val exited = CountDownLatch(1)
+        var alarms = 0
+        val service = GuardDbMaintenanceService().apply {
+            publishSuccessorAlarm = { alarms++ }
+            sleep = {}
+            exitProcess = { exited.countDown() }
+        }
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY)
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        fixture.transport.currentStatus = fixture.empty()
+        install(fixture, service.maintenanceServer(
+            context = null, fixture.sentinel, GuardDbMaintenanceClient(fixture.transport), fixture.staging,
+            fixture.preparedStore, fixture.sentinelStore, fixture.security, bootstrapExport = null,
+        ))
+        suspend fun cancel() = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(generationBody(fixture.session, 0L))
+        }
+        val broker = LocalApprovalBroker.instance.apply { clear() }
+        assertEquals(HttpStatusCode.Accepted, cancel().status)
+        assertEquals("nothing restarts before approval", 0, alarms)
+        assertTrue(broker.approve(broker.pending().single().id))
+        assertEquals(HttpStatusCode.OK, cancel().status)
+        assertEquals("the successor is scheduled", 1, alarms)
+        assertTrue("the process exits", exited.await(10, TimeUnit.SECONDS))
+    }
+
     @Test fun `ARM commit revalidates exact custody authority and submits once after approval`() {
         testApplication {
             val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply {
@@ -640,13 +672,13 @@ class GuardDbMaintenanceServerRoutesTest {
         assertTrue(fixture.broker.pending().isEmpty())
     }
 
-    private fun ApplicationTestBuilder.install(fixture: Fixture) {
+    private fun ApplicationTestBuilder.install(fixture: Fixture, server: GuardDbMaintenanceServer = fixture.server) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
                 context.mutableOriginConnectionPoint.remoteAddress =
                     context.request.headers[TEST_PEER_HEADER] ?: "127.0.0.1"
             }
-            fixture.server.configureGuardDbMaintenanceApplication(this)
+            server.configureGuardDbMaintenanceApplication(this)
         }
     }
 
@@ -776,7 +808,7 @@ class GuardDbMaintenanceServerRoutesTest {
             settingsAuthority = settingsAuthority,
             securityAuthorityEpoch = 41L,
         )
-        private val staging = GuardDbAppStaging(
+        val staging = GuardDbAppStaging(
             directory = directory,
             inspect = { null },
             syncDirectory = { true },
