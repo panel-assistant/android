@@ -190,8 +190,16 @@ for (const engine of engines) {
     const p = await open(t, '/', { width: 480, height: 480 }, AUTO_SLEEP);
     const link = p.getByRole('link', { name: 'Set up proximity on panel' });
     for (const what of ['first click', 'second click']) {
-      // At the foot of the window, so the card after it is out of sight.
-      await link.evaluate((node) => node.scrollIntoView({ block: 'end' }));
+      // At the foot of the window, so the card after it is out of sight, and pressed once it holds still: cards above
+      // take their real height only as they near the window, and WebKit does not hold the page in place while they do.
+      await link.evaluate(async (node) => {
+        for (let still = 0, top; still < 10; still++) {
+          node.scrollIntoView({ block: 'end' });
+          await new Promise(requestAnimationFrame);
+          const now = node.getBoundingClientRect().top;
+          if (now !== top) { still = 0; top = now; }
+        }
+      });
       await link.click();
       await assertPressable(p, 'cfg-proximity-learning', what);
     }
