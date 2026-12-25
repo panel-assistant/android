@@ -42,6 +42,7 @@ class HaPaneldApp : Application() {
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
+        keepWebViewStatisticsInMemory(base.noBackupFilesDir)
         // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
         // snapshot is read lazily at the first refused handshake, never here: no database at attach.
         HaServerTrust.install()
