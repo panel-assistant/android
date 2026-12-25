@@ -333,7 +333,14 @@ internal class ServiceVoiceAudio(
         io.panelassistant.android.assist.DashboardAssist.serveWith(
             whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
             hasMicrophone = { microphonePresence().offered },
-            start = voice::triggerDashboardAssist,
+            start = object : io.panelassistant.android.assist.DashboardAssist.Starter {
+                override fun start(pipelineId: String?) = voice.triggerDashboardAssist(pipelineId)
+                // Off the main thread: the coordinator can be loading a wake-word model under its lock.
+                override fun end() {
+                    val stop = voice.endTurn()
+                    scope.launch { stop() }
+                }
+            },
         )
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()

@@ -1653,6 +1653,86 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
     }
 
+    /** What the card's touch does, on the service's own turn runner: [VoiceOverlays] calls exactly this. */
+    private fun tapCard(c: VoiceAssistantCoordinator) {
+        if (conversation.close()) c.endTurn()()
+    }
+
+    @Test
+    fun `a tap on the card ends the turn while it listens, thinks or replies, and the wake word hears again`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val phases = listOf(VoiceState.LISTENING, VoiceState.PROCESSING, VoiceState.RESPONDING)
+        for ((index, phase) in phases.withIndex()) {
+            if (index > 0) engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
+            val turn = side.turn()
+            if (phase != VoiceState.LISTENING) {
+                side.event(turn, "listen_end")
+                side.event(turn, "transcript", "text" to "What is the weather")
+            }
+            if (phase == VoiceState.RESPONDING) {
+                sounding = CompletableDeferred()
+                side.event(turn, "play", "url" to "/api/tts_proxy/x.mp3", "continue_conversation" to true)
+            }
+            awaitState(phase)
+            tapCard(c)
+            settleUntil { !c.running }
+            assertFalse("$phase: the turn ended", c.running)
+            assertEquals("$phase", VoiceState.IDLE, state.current())
+            assertNull("$phase: the card went with it", conversation.card)
+            assertTrue("$phase: no capture is left for the turn", mic.leases.none { it.purpose == MicPurpose.ASSIST && !it.closed })
+            assertTrue("$phase: the wake word hears again", c.listening && !mic.leases.first().paused)
+        }
+        assertEquals("the question's follow-up never listened", phases.size, cues.size)
+    }
+
+    /** The tap's work runs a moment later, off the main thread: a message that arrives in between is not its business. */
+    @Test
+    fun `a tap ends only the exchange it was on, whenever its work runs`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        for (playing in listOf(false, true)) {
+            if (playing) engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
+            side.turn()
+            awaitState(VoiceState.LISTENING)
+            assertTrue(conversation.close())
+            val endTapped = c.endTurn()
+            sounding = CompletableDeferred()
+            val stopped = CompletableDeferred<Boolean>()
+            c.announce(VoiceAnnouncement("notice-$playing.mp3", null, listenAfter = false) { stopped.complete(it) })
+            if (playing) settleUntil { "notice-true.mp3" in played }
+            endTapped()
+            settleUntil { "notice-$playing.mp3" in played }
+            assertTrue("the message plays on", c.running && !stopped.isCompleted)
+            sounding?.complete(Unit)
+            assertFalse("and is reported as heard", runBlocking { withTimeout(2_000) { stopped.await() } })
+            awaitRunFinished(c)
+        }
+    }
+
+    @Test
+    fun `a tap on a card whose exchange is over only closes it`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val turn = side.turn()
+        side.event(turn, "transcript", "text" to "Turn on the lights")
+        side.event(turn, "end")
+        awaitRunFinished(c)
+        // An announcement plays under the finished card: the tap is not for it.
+        sounding = CompletableDeferred()
+        val stopped = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { stopped.complete(it) })
+        settleUntil { "notice.mp3" in played }
+        tapCard(c)
+        assertNull(conversation.card)
+        assertTrue("the announcement plays on", c.running)
+        sounding?.complete(Unit)
+        assertFalse(runBlocking { withTimeout(2_000) { stopped.await() } })
+    }
+
     @Test
     fun `an error outside a conversation, such as a failed microphone check, shows no card`() {
         state.setChangeListener { conversation.state(state.current()) }
@@ -2408,7 +2488,7 @@ class VoiceAssistantCoordinatorTest {
     }
 
     /** How a turn ends; every ending hands the microphone back to the wake word the same way. */
-    private enum class TurnEnding { ANSWERED, NOT_UNDERSTOOD, FAILED, DUPLICATE, REPLACED_BY_ANNOUNCEMENT, STOP_WORD }
+    private enum class TurnEnding { ANSWERED, NOT_UNDERSTOOD, FAILED, DUPLICATE, REPLACED_BY_ANNOUNCEMENT, STOP_WORD, TAPPED }
 
     private fun ListenerRig.end(turn: ScriptedRunner, ending: TurnEnding) {
         when (ending) {
@@ -2421,6 +2501,7 @@ class VoiceAssistantCoordinatorTest {
                 c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { announced.complete(Unit) })
                 runBlocking { withTimeout(2_000) { announced.await() } }
             }
+            TurnEnding.TAPPED -> c.endTurn()()
             TurnEnding.STOP_WORD -> {
                 // The reply plays until something stops it; the owner says the stop word over it.
                 sounding = CompletableDeferred()
@@ -2464,6 +2545,7 @@ class VoiceAssistantCoordinatorTest {
     @Test fun `a duplicate wake turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.DUPLICATE)
     @Test fun `a turn an announcement replaced leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.REPLACED_BY_ANNOUNCEMENT)
     @Test fun `a turn the stop word ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.STOP_WORD)
+    @Test fun `a turn a tap ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.TAPPED)
 
     /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
     @Test

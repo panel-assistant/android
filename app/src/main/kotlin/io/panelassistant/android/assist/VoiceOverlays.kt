@@ -15,7 +15,7 @@ import io.panelassistant.android.R
 /**
  * The voice assistant's marks over the dashboard: the listening ripple and edge glow, the conversation card,
  * and the microphone mute chip. Each is a child of the decor view, so every content swap keeps it on top;
- * only the card takes a touch, which closes it. [show] attaches them once per window (the card afresh, in
+ * only the card takes a touch, which closes it and ends the exchange. [show] attaches them once per window (the card afresh, in
  * the dashboard's current theme) and connects [VoiceAttention] to them while the dashboard is resumed;
  * [hide] disconnects them when it pauses.
  */
@@ -77,7 +77,7 @@ internal object VoiceOverlays {
 /**
  * [VoiceAttention.conversation] as a Notice at the foot of the dashboard, with the Notice's margin on every
  * side: the phase in the pill, what was heard as the hero, the reply as the line and the three steps as the
- * track. A tap anywhere on it closes it; otherwise it leaves when the conversation says.
+ * track. A tap anywhere on it closes it and ends the exchange if one is still under way; otherwise it leaves when the conversation says.
  */
 private class VoiceNotice(private val activity: Activity, decor: ViewGroup) {
     // Direct Boot: settings unreadable means the dark dashboard, and so the light card.
@@ -98,7 +98,7 @@ private class VoiceNotice(private val activity: Activity, decor: ViewGroup) {
     init {
         notice.setBody(hero, line, track.view)
         view.visibility = View.GONE
-        view.setOnClickListener { VoiceAttention.conversation.close() }
+        view.setOnClickListener { if (VoiceAttention.conversation.close()) DashboardAssist.end() }
         val margin = notice.px(Notice.MARGIN)
         decor.addView(view, FrameLayout.LayoutParams(
             notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,

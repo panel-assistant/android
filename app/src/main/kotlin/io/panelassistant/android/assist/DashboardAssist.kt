@@ -22,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 internal object DashboardAssist {
     fun interface Starter {
         fun start(pipelineId: String?): VoiceTestTrigger.Result
+
+        /** End the exchange the card shows. Called on the main thread, so it must not block. */
+        fun end() {}
     }
 
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
@@ -90,6 +93,11 @@ internal object DashboardAssist {
         return runCatching {
             start.start(pipelineId?.takeIf { it.isNotEmpty() && it != LAST_USED })
         }.getOrElse { error -> VoiceTestTrigger.Result.Unavailable(error.javaClass.simpleName) }
+    }
+
+    /** A tap on the conversation card: end the exchange it shows. */
+    fun end() {
+        starter?.end()
     }
 
     /** What the panel says about a press: nothing where a turn's overlay shows, else why nothing listens. */
