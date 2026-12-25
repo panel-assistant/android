@@ -59,6 +59,7 @@ internal class ServiceStorageHealth(
     }
 
     private var storageHealthSubscription: AutoCloseable? = null
+    private var failureSubscription: AutoCloseable? = null
     private val storageHealthLifecycleLock = Any()
     private var storageHealthRecoveryLifecycle: StorageHealthRecoveryLifecycle? = null
     private val storageHealthObservationQueue = StorageHealthObservationQueue(
@@ -66,13 +67,17 @@ internal class ServiceStorageHealth(
         cancel = CancellationSignal::cancel,
     )
 
-    fun subscribe(onSnapshot: (StorageHealthSnapshot) -> Unit) {
+    /** [onFailure] runs on the thread that met the failure, so it may only look and post. */
+    fun subscribe(onSnapshot: (StorageHealthSnapshot) -> Unit, onFailure: () -> Unit) {
         storageHealthSubscription = StorageHealthRuntime.subscribe(onSnapshot)
+        failureSubscription = StorageHealthRuntime.subscribeDatabaseFailures(onFailure)
     }
 
     fun close() {
         storageHealthSubscription?.close()
         storageHealthSubscription = null
+        failureSubscription?.close()
+        failureSubscription = null
         val recoveryLifecycle = synchronized(storageHealthLifecycleLock) {
             storageHealthRecoveryLifecycle.also { storageHealthRecoveryLifecycle = null }
         }

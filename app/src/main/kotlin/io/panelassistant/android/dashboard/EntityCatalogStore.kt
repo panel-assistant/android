@@ -2,6 +2,7 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -25,7 +26,14 @@ class EntityCatalogStore internal constructor(
     context: Context,
     databaseUsageNowMs: () -> Long,
     measureUsage: (EntityCatalogStore) -> DatabaseUsage,
-) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
+) : SQLiteOpenHelper(
+    context,
+    DATABASE_NAME,
+    null,
+    VERSION,
+    // Without a handler, Android deletes the database when a query meets damage.
+    DatabaseErrorHandler { EntityCatalogStorePreOpen.keepDamageForNextStart(context.applicationContext ?: context) },
+) {
     constructor(context: Context) : this(context, Cached.MONOTONIC_MS, { it.measureDatabaseUsage() })
 
     /** Held for the config vault: a freshly created database may need configuration restored into it. */
