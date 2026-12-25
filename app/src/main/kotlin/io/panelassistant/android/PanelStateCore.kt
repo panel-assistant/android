@@ -860,9 +860,9 @@ internal class PanelStateCore(
             Log.i(TAG, "screen became physically dark outside the panel's API — syncing OFF")
             syncLog.record(SystemClock.elapsedRealtime(), "screen →OFF (physical)")
             publishScreenOff()
-        } else if (physicallyDark == false && lastScreenBrightness < 0) {
+        } else if (physicallyDark == false && (lastScreenBrightness < 0 || screen.isIntendedOff())) {
             val reconciled = !screen.isIntendedOff() || screen.reconcileObservedLit(observedOffGeneration)
-            if (reconciled) {
+            if (reconciled && (lastScreenBrightness < 0 || !screen.isIntendedOff())) {
                 val level = brightness.getCommanded().coerceAtLeast(1)
                 Log.i(TAG, "screen became physically lit outside the panel's API — syncing ON")
                 syncLog.record(SystemClock.elapsedRealtime(), "screen →ON (physical)")

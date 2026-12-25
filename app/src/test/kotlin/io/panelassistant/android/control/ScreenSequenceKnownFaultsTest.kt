@@ -10,7 +10,6 @@ import io.panelassistant.android.control.Happening.Pin
 import io.panelassistant.android.control.Happening.PowerKey
 import io.panelassistant.android.control.Happening.SettingsWritable
 import io.panelassistant.android.control.Happening.Touch
-import io.panelassistant.android.control.Happening.VendorIs
 import io.panelassistant.android.control.Happening.WakeWindowAllowed
 import io.panelassistant.android.control.OwnerView.KnownFault
 import io.panelassistant.android.control.Step.AutoOff
@@ -30,11 +29,6 @@ import org.junit.Test
  * with the fault, so that [ScreenSequenceTest] holds the app to the rule from then on.
  */
 class ScreenSequenceKnownFaultsTest {
-    @Test fun aVendorThatRefusesLeavesALitPanelThatIgnoresTouches() = stillBreaks(
-        KnownFault.REFUSED_VENDOR_OFF_COUNTS_AS_DONE, "off-told-truly", PanelTraits(ScreenOff.VENDOR_RPC),
-        Happens(VendorIs(Vendor.REFUSES)), Off,
-    )
-
     @Test fun aSecondOffWithoutItsTouchWindowStrandsTheBacklight() = stillBreaks(
         KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT, "tap-lights", PanelTraits(ScreenOff.DAEMON_BLPOWER),
         Off, Happens(WakeWindowAllowed(false)), Off,

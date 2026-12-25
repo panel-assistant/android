@@ -19,8 +19,6 @@ import kotlin.math.abs
 internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entries.toSet()) : ScreenSequenceRules {
     /** Faults found by these sequences and not yet repaired; [ScreenSequenceKnownFaultsTest] fails once one is gone. */
     internal enum class KnownFault {
-        /** While the vendor does not answer, a lit panel counts as off: its dashboard is frozen and swallows touches. */
-        REFUSED_VENDOR_OFF_COUNTS_AS_DONE,
         /** An off that finds the backlight's power already off falls back to its level, so no wake restores the power. */
         OFF_FORGETS_POWERED_OFF_BACKLIGHT,
         /** A wake that nothing confirms counts as done and takes the touch away from a panel that is still dark. */
@@ -158,11 +156,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val offFellToLevel = m.turnsOff && !after.lit && mayFall &&
             (lowered || (helperFails && (Happening.Touch in m.others || !after.conditions.settingsWritable)))
         val unproven = helperFails && after.conditions.helper != Helper.REFUSES_WRITES
-        // A vendor that answers well may still be fading the panel out, which is no fault.
-        val vendorFails = (listOf(before.conditions.vendor, after.conditions.vendor) + m.others.filterIsInstance<Happening.VendorIs>().map { it.mode })
-            .any { it == Vendor.REFUSES || it == Vendor.LOSES_REPLY }
         return when {
-            vendorRoute() && after.lit && !after.dashboardRuns && vendorFails -> KnownFault.REFUSED_VENDOR_OFF_COUNTS_AS_DONE
             powersBacklight() && (offFellToLevel || m.turnsOff && m.refused && !after.lit) -> KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT
             powersBacklight() && unproven && !m.turnsOff && !m.kills() && dead(after) &&
                 before.touch == TouchDoes.WAKES_THROUGH_APP -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH

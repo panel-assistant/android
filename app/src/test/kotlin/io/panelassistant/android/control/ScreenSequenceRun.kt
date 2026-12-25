@@ -248,7 +248,10 @@ internal class ScreenSequenceRun(
         if (dark == true) screen.noteObservedDark(off)
         val becameOff = dark == true && lastLevel >= 0
         if (becameOff) publishOff()
-        else if (dark == false && lastLevel < 0 && (!screen.isIntendedOff() || screen.reconcileObservedLit(off))) publishOn()
+        else if (dark == false && (lastLevel < 0 || screen.isIntendedOff())) {
+            val reconciled = !screen.isIntendedOff() || screen.reconcileObservedLit(off)
+            if (reconciled && (lastLevel < 0 || !screen.isIntendedOff())) publishOn()
+        }
         if (!becameOff && !screen.isIntendedOff() && lastLevel >= 0) {
             val level = app.backlight.getCommanded()
             if (SyncGate.settled(level, previousPassLevel, lastLevel, LEVEL_DEADBAND, SETTLE_BAND)) publishLevel(level.coerceAtLeast(1))
