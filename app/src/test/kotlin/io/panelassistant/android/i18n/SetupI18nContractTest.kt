@@ -46,7 +46,6 @@ class SetupI18nContractTest {
         val expectedBrowserKeys = sourceCatalogue.strings.keys
             .filterTo(sortedSetOf()) { it.startsWith("setup.") && it !in frameKeys }
         val bindings = mutableListOf<Pair<String, String>>()
-        var tupleConsumerCount = 0
 
         jsCalls(setupJs, "i18nText").forEach { arguments ->
             require(arguments.size >= 2) { "i18nText call has no fallback: $arguments" }
@@ -63,21 +62,10 @@ class SetupI18nContractTest {
                         bindings += key to decodeJsString(fallbackExpression)
                     }
                 }
-                keyExpression == "reasonCopy[0]" && fallbackExpression == "reasonCopy[1]" -> {
-                    tupleConsumerCount++
-                }
                 keyExpression.contains("setup.") -> error("Unrecognised Setup i18n call: $arguments")
             }
         }
 
-        val tupleBindings = Regex(
-            "(?m)^\\s*[a-z_]+:\\s*\\[\\s*(\"setup\\.[a-z0-9._-]+\")\\s*,\\s*(\"(?:\\\\.|[^\"\\\\])*\")\\s*]",
-        ).findAll(setupJs).map { match ->
-            decodeJsString(match.groupValues[1]) to decodeJsString(match.groupValues[2])
-        }.toList()
-        assertEquals("Discovery's key/fallback tuples need exactly one deliberate dynamic consumer", 1, tupleConsumerCount)
-        assertTrue("The finite discovery-reason tuple table must not disappear", tupleBindings.isNotEmpty())
-        bindings += tupleBindings
         bindings += setupPluralBindings()
 
         assertEquals(

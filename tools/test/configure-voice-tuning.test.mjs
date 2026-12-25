@@ -186,8 +186,19 @@ for (const engine of engines) {
     assert.equal(await text(p, 'voice-last-reply'), 'Replied: Sorry, I could not find that device');
     assert.equal(await text(p, 'voice-last-result'), 'Result: not understood.');
     h.voice.last = { ...h.voice.last, code: 'stt-no-text-recognized', heard: null, reply: null };
-    await eventually('a failure says its code', async () => (await text(p, 'voice-last-result')) === 'Result: failed (stt-no-text-recognized).' || await text(p, 'voice-last-result'));
+    await eventually('a known failure says what to do', async () => (await text(p, 'voice-last-result')) === 'Result: no words were recognised. Speak closer to the panel, or select Tune the microphone.' || await text(p, 'voice-last-result'));
     assert.equal(await text(p, 'voice-last-heard'), 'Assist heard nothing it could transcribe. Woke at 0.98.');
+
+    await p.evaluate(() => {
+      const t = window.PaneldTransport, real = t.request;
+      t.request = function (op) {
+        if (op !== 'voice.diagnostics.set') return real.apply(t, arguments);
+        t.request = real;
+        return Promise.resolve({ outcome: 'refused', code: 'expired', result: null });
+      };
+    });
+    await p.click('#voice-level-toggle');
+    await eventually('a refusal without a body is still a refusal', async () => /could not start that.*expired/.test(await text(p, 'voice-tuning-status')) || await text(p, 'voice-tuning-status'));
 
     await p.click('#voice-level-toggle');
     h.voice.hearing = { rms_dbfs: -41.3, peak_dbfs: -20, floor_dbfs: -62.6, clipped: 0 };
@@ -260,6 +271,21 @@ for (const engine of engines) {
     assert.deepEqual(h.writes.sort(), ['voice_mic_gain_db=20', 'voice_sensitivity=high']);
     assert.equal(h.voice.session, null, 'the wizard lets the microphone go');
     assert.equal(h.voice.unmarked, 0);
+  });
+
+  test(`${engine.name}: a wake word held for want of speech is not blamed on sensitivity`, async (t) => {
+    const { p, h } = await open(t);
+    await p.click('#voice-tuning-start');
+    await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+    await eventually('the panel starts the wake word test', async () => h.voice.test !== null || 'not started');
+    // It met its cutoff, yet the panel never woke: High would only let more noise match.
+    h.voice.lastTest = { ...h.voice.test, peak: 0.99, cutoff: 0.97, fired: 0, state: 'done', remaining_ms: 0 };
+    h.voice.test = null; h.voice.session = h.voice.level ? h.voice.session : null;
+    await eventually('the test ran out, so the owner may go on', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+    await p.click('#voice-tuning-next');
+    await p.click('#voice-tuning-skip');
+    await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
+    assert.match(await text(p, 'voice-tuning-progress'), /Wake word sensitivity: Normal/);
   });
 
   test(`${engine.name}: cancelling the wizard puts back the audio source it tried`, async (t) => {

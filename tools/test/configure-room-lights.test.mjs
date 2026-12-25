@@ -100,7 +100,7 @@ browserTest('Room lights follow Panel Assistant and the stream past a pending or
   });
   const box = await openRoomLights(t, harness);
   await box.getByText('Waiting for Panel Assistant to list this panel’s lights…').waitFor();
-  await box.getByText('Every counted light is unavailable, so lights add nothing now.').waitFor({ timeout: 5_000 });
+  await box.getByText('Loading lights…').waitFor({ timeout: 5_000 });
   await box.getByText('Ceiling · On').waitFor({ timeout: 5_000 });
   const settled = reads;
   await new Promise((resolve) => setTimeout(resolve, 2_500));

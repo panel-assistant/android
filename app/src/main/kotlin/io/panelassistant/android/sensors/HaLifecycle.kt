@@ -311,7 +311,9 @@ internal object HaLifecycleMessage {
         val elapsed = snap.elapsedMs
         val overdue = expected != null && elapsed != null && elapsed > expected
         val headline = if (overdue) "Taking longer than usual"
-        else text(snap.state) ?: "Home Assistant has gone offline — controls may be temporarily unavailable."
+        else text(snap.state)
+            ?: ("This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. " +
+                "If this lasts, check that Home Assistant is running and the network is up.")
         val reason = when (snap.reason) {
             HaLifecycleReason.RESTART -> "Home Assistant restart"
             HaLifecycleReason.HOST_REBOOT -> "Host reboot"

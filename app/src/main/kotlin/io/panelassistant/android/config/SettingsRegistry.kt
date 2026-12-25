@@ -1,5 +1,6 @@
 package io.panelassistant.android.config
 
+import io.panelassistant.android.assist.wakeword.SpeechGate
 import io.panelassistant.android.assist.wakeword.WakeWordCatalog
 import io.panelassistant.android.audio.MicrophoneGain
 import io.panelassistant.android.i18n.AppLocale
@@ -236,6 +237,24 @@ object SettingsRegistry {
                 return Validation.Bad("voice_wake_words: \"$entry\" is not a wake-word id")
             }
             if (entry in ids) return Validation.Bad("voice_wake_words: duplicate wake word \"$entry\"")
+            ids += entry
+        }
+        return Validation.Ok(JSONArray(ids).toString())
+    }
+
+    /** `voice_require_speech`: a JSON array of the wake words the speech check may hold, stored sorted. */
+    private fun validateVoiceRequireSpeech(raw: String): Validation {
+        val array = try {
+            JSONArray(raw)
+        } catch (e: JSONException) {
+            return Validation.Bad("voice_require_speech: expected a JSON array of wake-word model ids")
+        }
+        val ids = sortedSetOf<String>()
+        for (index in 0 until array.length()) {
+            val entry = array.opt(index) as? String
+            if (entry == null || entry !in SpeechGate.HOLDABLE) {
+                return Validation.Bad("voice_require_speech: \"$entry\" is not one of ${SpeechGate.HOLDABLE.joinToString()}")
+            }
             ids += entry
         }
         return Validation.Ok(JSONArray(ids).toString())
@@ -665,13 +684,13 @@ object SettingsRegistry {
         // because they bound what a stream URL may ask for rather than being things to operate.
         SettingSpec(
             key = "camera_enabled", type = SettingType.BOOL, group = "Camera",
-            tier = Tier.BASIC, summary = "Serve the panel camera as an RTSP stream and JPEG snapshot.",
+            tier = Tier.BASIC, summary = "Stream the panel camera over RTSP, with room sound where available.",
             label = "Camera", default = "false", scope = Scope.DEVICE,
             // The Configure page turns RTSP into a link; Home Assistant provides JPEG snapshots. The text is
             // written so it still reads correctly where those links are not rendered.
-            help = "Off by default. Serves RTSP video with room audio where a microphone is available " +
-                "and permitted, and JPEG snapshots for Home Assistant. Capture starts only when a " +
-                "client requests media, and the panel shows a red light while the camera is open.",
+            help = "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. " +
+                "Home Assistant takes its still pictures from the same video. The camera opens only when " +
+                "something asks for the video, and the panel shows a red light while it is open.",
             availableWhen = { it.hasCamera },
         ),
         SettingSpec(
@@ -826,7 +845,7 @@ object SettingsRegistry {
             validate = { raw ->
                 if (raw.isBlank()) Validation.Ok("")
                 else normalizeHttpOriginUrl(raw)?.let(Validation::Ok)
-                    ?: Validation.Bad("ha_url: expected an http:// or https:// URL with no embedded credentials")
+                    ?: Validation.Bad("ha_url: enter a complete address such as http://homeassistant.local:8123, without a user name, password or anything after a ? or #")
             },
         ),
         SettingSpec(
@@ -1094,6 +1113,18 @@ object SettingsRegistry {
             availableWhen = { it.microphone.offered },
         ),
         SettingSpec(
+            key = "voice_require_speech", type = SettingType.STRING, group = "Voice", picker = "voice_require_speech",
+            tier = Tier.ADVANCED, summary = "Ignore a wake word heard while nobody speaks.",
+            label = "Require speech to wake", default = "[]", scope = Scope.DEVICE,
+            maxChars = 512,
+            help = "A ticked wake word wakes the panel only if the panel also hears someone speaking at that moment.\n\n" +
+                "**Tick one** if the panel wakes by itself in a quiet room. This does not stop wakes set off by a " +
+                "television or a conversation, and the panel may occasionally ignore you.\n\n" +
+                "Only the wake words this check works well with are listed.",
+            availableWhen = { it.microphone.offered },
+            validate = ::validateVoiceRequireSpeech,
+        ),
+        SettingSpec(
             key = "voice_mic_gain_db", type = SettingType.INT, group = "Voice",
             tier = Tier.ADVANCED, summary = "Amplify speech sent to Home Assistant for transcription.",
             label = "Microphone gain (dB)", default = "0",
@@ -1150,13 +1181,13 @@ object SettingsRegistry {
         // Wake clips (protocol section 29): an end time, never a switch, so collection always stops by itself.
         SettingSpec(
             key = "voice_wake_clips_until", type = SettingType.LONG, group = "Voice", picker = "voice_wake_clips",
-            tier = Tier.ADVANCED, summary = "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
+            tier = Tier.ADVANCED, summary = "Let Home Assistant keep the sound that set off the wake word, so you can hear it.",
             label = "Keep wake clips", default = "0", scope = Scope.DEVICE,
-            help = "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home " +
-                "Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was " +
-                "recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most " +
-                "${io.panelassistant.android.assist.WakeClips.MAX_CLIPS} clips while Home Assistant cannot take them, " +
-                "and saves nothing more until they are collected.",
+            help = "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home " +
+                "Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after " +
+                "receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take " +
+                "clips, the panel holds at most ${io.panelassistant.android.assist.WakeClips.MAX_CLIPS}, then saves " +
+                "no more until some are collected.",
             availableWhen = { it.microphone.offered && it.wakeClips },
             validate = ::validateWakeClipsUntil,
         ),
@@ -1290,7 +1321,8 @@ object SettingsRegistry {
             key = "diag_cpu", type = SettingType.INT, group = "Diagnostics",
             tier = Tier.BASIC, summary = "Overall CPU busy percentage.",
             label = "CPU usage", default = "",
-            help = "Overall CPU busy percentage (root/su panels; unavailable on sandbox-walled panels).",
+            help = "How busy the panel's processor is overall, as a percentage. " +
+                "If this panel cannot provide it, there is no reading.",
             haExposedByDefault = false,
             ha = haEntity("sensor", "diag_cpu", readOnly = true, periodicRefresh = true) {
                 unit("%")
@@ -1313,7 +1345,7 @@ object SettingsRegistry {
             key = "diag_soc_temp", type = SettingType.FLOAT, group = "Diagnostics",
             tier = Tier.BASIC, summary = "Processor temperature.",
             label = "SoC temperature", default = "",
-            help = "System-on-chip temperature (root/su panels; unavailable on sandbox-walled panels).",
+            help = "Processor temperature. If this panel cannot provide it, there is no reading.",
             haExposedByDefault = false,
             ha = haEntity("sensor", "diag_soc_temp", readOnly = true, periodicRefresh = true) {
                 deviceClass("temperature")

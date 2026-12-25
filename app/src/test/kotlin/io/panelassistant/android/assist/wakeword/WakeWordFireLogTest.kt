@@ -42,7 +42,7 @@ class WakeWordFireLogTest {
     private val scorer = ScriptedScorer()
 
     private fun engine(cutoff: Float) = requireNotNull(
-        MicroWakeWordEngineFactory(load = { LoadedWakeWordModel(config(cutoff), scorer) }, log = { logs += it })
+        MicroWakeWordEngineFactory(load = { LoadedWakeWordModel(config(cutoff), scorer) }, log = { logs += it }, speechHolds = { emptySet() })
             .create(listOf("okay_nabu")) { activations += it },
     )
 

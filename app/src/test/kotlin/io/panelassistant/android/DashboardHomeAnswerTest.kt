@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -29,17 +30,10 @@ import kotlin.coroutines.CoroutineContext
  */
 class DashboardHomeAnswerTest {
     private val mainThread = QueuedMain()
-    /** Counts the times building the dashboard starts over, once entity learning is on with nothing learned: the
-     *  build then begins with a hold screen, and goes no further here. */
-    private var buildsStarted = 0
-    private val holdScreens = CoroutineScope(object : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) { buildsStarted++ }
-    })
     /** What an answer's handling threw. Left to the JVM, it would fail whichever coroutine test runs next. */
     private var thrown: Throwable? = null
     private val rig = DashboardRendererRig(
         activityScope = CoroutineScope(mainThread + CoroutineExceptionHandler { _, error -> thrown = error }),
-        entityGateScope = holdScreens,
     )
     private var address = "$HA/lovelace/0"
     private val page = object : RecordingWebView(null, answerScripts = true) {
@@ -55,6 +49,7 @@ class DashboardHomeAnswerTest {
         rig.admitted("/lovelace")
         rig.aimedAt("/lovelace")
         rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/lovelace/0") // the frontend opens a dashboard's first view by itself, once it has connected
         page.calls.clear()
     }
 
@@ -71,6 +66,11 @@ class DashboardHomeAnswerTest {
         rig.config.setHomeDashboard(path)
         rig.relaunch(null)
         return asked()
+    }
+
+    private fun lovelaceHasYetToOpenItsFirstView() {
+        rig.aimedAt("/other")
+        rig.aimedAt("/lovelace")
     }
 
     private fun asked(): DashboardRendererRig.HomeQuestion {
@@ -218,13 +218,319 @@ class DashboardHomeAnswerTest {
     @Test fun anIdleReturnToTheOldHomeLeavesTheAnswerToMoveThePage() {
         val sent = rig.liveBus()
         val question = homeChangesTo("/garden")
-        address = "$HA/lovelace/2"
+        pageMovesTo("/lovelace/2")
         rig.config.edit { putInt("dashboard_idle_return_min", 1) }
         rig.untouchedFor(minutes = 10)
         rig.idleCheck()
+        pageMovesTo("/lovelace")
+        pageMovesTo("/lovelace/0")
         question.answered("/garden")
 
         assertEquals("home as shown, then the new home", listOf("lovelace", "garden"), sent.map { if ("garden" in it) "garden" else "lovelace" })
+    }
+
+    /** The entity filter changes with the home, and reloads the page: often before it has got to the new one. */
+    @Test fun aReloadWhileThePageIsMovingOpensTheNewHome() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.pace("reload", "test")
+        rig.pace("reload", "test")
+        assertEquals("not the old home, however often", listOf("garden", "garden"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/garden")
+        rig.pace("reload", "test")
+        assertEquals("once there, a reload is one again", listOf("reload"), loads)
+    }
+
+    /** A busy page can open its own first view, or say where it is again, after it was told to move. */
+    @Test fun anOldHomeStillSettlingDoesNotEndTheMove() {
+        lovelaceHasYetToOpenItsFirstView()
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/lovelace")
+        pageMovesTo("/lovelace/0")
+        rig.pace("reload", "test")
+        assertEquals("a reload opens the new home", listOf("garden"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/lovelace/0")
+        SystemClock.advanceSensorTest(10_000)
+        assertEquals("and so does the check", listOf("garden"), loads)
+    }
+
+    /** Home Assistant and the idle return name a dashboard without its slash. */
+    @Test fun beingSentToTheNewHomeAgainDoesNotEndTheMove() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("garden"), loads)
+    }
+
+    /** Only the first view is the old home settling: the next one is someone's choice, and ends the move. */
+    @Test fun aViewOpenedOnTheOldHomeOnceItSettledIsKept() {
+        lovelaceHasYetToOpenItsFirstView()
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/lovelace/0")
+        pageMovesTo("/lovelace/2")
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals("not loaded over", emptyList<String>(), loads)
+
+        rig.pace("reload", "test")
+        assertEquals("and a reload is one", listOf("reload"), loads)
+    }
+
+    /** The home changes again while the page is still on its way: nothing opens the one in between any more. */
+    @Test fun aHomeChangedAgainOnTheWayIsNotOpenedMeanwhile() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        SystemClock.advanceSensorTest(10_000)
+        assertEquals("not by the check of the first move", emptyList<String>(), loads)
+        rig.pace("reload", "test")
+        assertEquals("nor by a reload", listOf("reload"), loads)
+
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the old home once more, reloaded: still not someone's choice
+        again.answered("/attic")
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** Changed to a setting that comes to the same home: the page has yet to reach it, so it is still moved. */
+    @Test fun aHomeChangedToTheSameOneOnTheWayIsStillReached() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.pace("reload", "test")
+        pageMovesTo("/lovelace/0") // reloaded where it was
+        page.calls.clear()
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("garden"), loads)
+    }
+
+    @Test fun aHomeReachedBeforeItIsNamedAgainIsLeftAlone() {
+        val sent = rig.liveBus()
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        pageMovesTo("/garden")
+        pageMovesTo("/garden/0")
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals("the one navigation of the first move", 1, sent.size)
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** Moved twice in a row, the page may still say it is at either of the places it is leaving. */
+    @Test fun placesLeftOnTheWayDoNotEndTheSecondMove() {
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/attic").answered("/attic")
+        pageMovesTo("/lovelace/0")
+        pageMovesTo("/garden")
+        pageMovesTo("/garden/0")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** Named twice before the page got there, a home still opens its first view only once. */
+    @Test fun aViewOpenedOnAHomeNamedTwiceIsKept() {
+        val sent = rig.liveBus()
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/lovelace").answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        pageMovesTo("/garden/0")
+        val question = homeChangesTo("/attic")
+        pageMovesTo("/garden/2")
+        question.answered("/attic")
+
+        assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
+    }
+
+    /** The same dashboard with another ending is one dashboard to the page, which opens its first view only once. */
+    @Test fun aViewOpenedOnAHomeWhoseEndingChangedIsKept() {
+        val sent = rig.liveBus()
+        homeChangesTo("/lovelace?kiosk=1").answered("/lovelace?kiosk=1")
+        pageMovesTo("/lovelace?kiosk=1")
+        pageMovesTo("/lovelace/0?kiosk=1")
+        SystemClock.advanceSensorTest(60_000)
+        val question = homeChangesTo("/attic")
+        pageMovesTo("/lovelace/2")
+        question.answered("/attic")
+
+        assertEquals("the new ending is sent", 1, sent.count { "kiosk=1" in it })
+        assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
+    }
+
+    @Test fun aViewOpenedWhileTheEndingOfHomeChangesIsKept() {
+        val sent = rig.liveBus()
+        homeChangesTo("/lovelace?kiosk=1").answered("/lovelace?kiosk=1")
+        val question = homeChangesTo("/attic")
+        pageMovesTo("/lovelace/2")
+        question.answered("/attic")
+
+        assertEquals("the page is not pulled away", 0, sent.count { "attic" in it })
+    }
+
+    @Test fun aViewOpenedOnAHomeLeftTwiceIsKept() {
+        for (home in listOf("/garden", "/attic", "/garden", "/attic")) homeChangesTo(home).answered(home)
+        pageMovesTo("/garden")
+        pageMovesTo("/garden/0")
+        pageMovesTo("/garden/2")
+        rig.pace("reload", "test")
+
+        assertEquals("a reload is one", listOf("reload"), loads)
+    }
+
+    /** Home went and came back before the page had moved: once that is settled, going to the other one is a choice. */
+    @Test fun aHomeThePageNeverLeftIsReachedAfterTenSeconds() {
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/lovelace").answered("/lovelace")
+        SystemClock.advanceSensorTest(10_000)
+        pageMovesTo("/garden")
+        rig.pace("reload", "test")
+
+        assertEquals("a reload is one", listOf("reload"), loads)
+    }
+
+    @Test fun aHomeNamedTwiceOnTheWayIsReachedOnce() {
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/attic").answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        pageMovesTo("/garden/0")
+        rig.pace("reload", "test")
+
+        assertEquals("a reload is one", listOf("reload"), loads)
+    }
+
+    /** A reload cancels what the bus had yet to do, so going to that home later is someone's choice. */
+    @Test fun aHomeAReloadCancelledCanBeOpenedLater() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/lovelace")
+        rig.pace("reload", "test")
+        pageMovesTo("/lovelace/0")
+        rig.phase = RendererPhase.CONNECTED
+        again.answered("/lovelace")
+        page.calls.clear()
+        pageMovesTo("/garden")
+        rig.pace("reload", "test")
+
+        assertEquals("a reload is one", listOf("reload"), loads)
+    }
+
+    /** Going home from home, the page has its first view open already: the next one is someone's choice. */
+    @Test fun aViewOpenedAfterGoingHomeFromHomeIsKept() {
+        val sent = rig.liveBus()
+        val question = homeChangesTo("/garden")
+        rig.homeChoice.navigate("lovelace")
+        pageMovesTo("/lovelace/2")
+        question.answered("/garden")
+
+        assertEquals("the page is not pulled away", 0, sent.count { "garden" in it })
+    }
+
+    /** Home Assistant took the reload's request and sends nothing: the page only says where it is going. */
+    @Test fun aLoadStillPendingAfterTenSecondsHasNotArrived() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.pace("reload", "test")
+        address = "$HA/garden"
+        SystemClock.advanceSensorTest(10_000)
+        page.calls.clear()
+        rig.pace("reload", "test")
+
+        assertEquals("tried again, not the old home", listOf("garden"), loads)
+    }
+
+    /** Home went and came back before the page had moved: it still goes to the other one first. */
+    @Test fun sayingItIsStillAtHomeDoesNotEndTheMoveBack() {
+        homeChangesTo("/garden").answered("/garden")
+        homeChangesTo("/lovelace").answered("/lovelace")
+        pageMovesTo("/lovelace/0")
+        pageMovesTo("/garden")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("lovelace"), loads)
+    }
+
+    @Test fun returningToADashboardLeftEarlierIsAChoice() {
+        val sent = rig.liveBus()
+        pageMovesTo("/other/0")
+        val question = homeChangesTo("/garden")
+        pageMovesTo("/lovelace/0")
+        question.answered("/garden")
+
+        assertEquals("the page is not pulled away", 0, sent.count { "garden" in it })
+    }
+
+    @Test fun goingBackOnTheWayEndsTheMove() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.homeChoice.wentBack()
+        rig.pace("reload", "test")
+
+        assertEquals("a reload is one", listOf("reload"), loads)
+    }
+
+    /** The dashboard button or an idle return goes to the home in between, the only one known until the answer. */
+    @Test fun goingHomeBetweenTwoChangesDoesNotEndTheMove() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the reload got there first, so the page never left
+        again.answered("/attic")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    @Test fun goingHomeBeforeTheSameHomeIsNamedAgainStillReachesIt() {
+        homeChangesTo("/garden").answered("/garden")
+        val again = homeChangesTo("/attic")
+        rig.homeChoice.navigate("garden")
+        rig.pace("reload", "test")
+        page.calls.clear()
+        pageMovesTo("/lovelace/0") // the reload got there first, so the page never left
+        again.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("garden"), loads)
+    }
+
+    @Test fun eachMoveGetsItsOwnTenSeconds() {
+        homeChangesTo("/garden").answered("/garden")
+        SystemClock.advanceSensorTest(7_000)
+        homeChangesTo("/attic").answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        SystemClock.advanceSensorTest(5_000)
+        assertEquals("the first move's check is over", emptyList<String>(), loads)
+        SystemClock.advanceSensorTest(5_000)
+        assertEquals(listOf("garden"), loads)
+    }
+
+    @Test fun aReloadAfterSomeoneLeftTheMovingPageKeepsTheirs() {
+        homeChangesTo("/garden").answered("/garden")
+        pageMovesTo("/other/0")
+        rig.pace("reload", "test")
+
+        assertEquals(listOf("reload"), loads)
+    }
+
+    /** Refused while the move is still being checked: the page saying so is not loaded over either. */
+    @Test fun aLoginRefusedRightAfterTheMoveIsNotLoadedOver() {
+        rig.withoutPhoneSignIn()
+        rig.setCover("dark", { true })
+        homeChangesTo("/garden").answered("/garden")
+        rig.refuseLogin()
+        address = "about:blank"
+
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals(emptyList<String>(), loads)
+    }
+
+    /** With the connection lost, a page is not trusted to say who moved it; what it repeats once back is. */
+    @Test fun aViewOpenedWhileDisconnectedCountsOnceThePageIsBack() {
+        val sent = rig.liveBus()
+        val question = homeChangesTo("/garden")
+        rig.phase = RendererPhase.LOADING
+        pageMovesTo("/lovelace/2")
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/lovelace/2")
+        question.answered("/garden")
+
+        assertEquals(emptyList<String>(), sent)
     }
 
     @Test fun aPageStillLoadingIsSentToTheNewHomeByALoad() {
@@ -284,16 +590,63 @@ class DashboardHomeAnswerTest {
 
     /** The panel tries again by itself, behind a page it never takes away. */
     @Test fun aListThatCannotBeReadLeavesThePageAndIsAskedForAgain() {
+        val sent = rig.liveBus()
         homeChangesTo("/garden").unanswered()
 
         assertEquals("the page stays", emptyList<String>(), page.calls)
         assertEquals("nothing covers it", emptyList<AdmissionOutcome>(), rig.blocked)
-        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
-        assertEquals(0, buildsStarted)
+        rig.setupQuestion = true // building the dashboard again would start with this question
         SystemClock.advanceSensorTest(120_000)
-        assertTrue("asked for again", buildsStarted > 0)
+        assertNull("nothing is built again to ask", rig.question)
+        val again = asked()
         assertEquals("the page's own home is still home", "/lovelace", rig.home)
         assertEquals("and the page stays", emptyList<String>(), page.calls)
+
+        again.answered("/garden")
+        assertEquals("the late answer still moves it", 1, sent.count { "garden" in it })
+    }
+
+    /** The retry belonged to a question the owner's next choice has settled since. */
+    @Test fun aRetryLeftOverFromAnAnsweredHomeLeavesThePageAlone() {
+        rig.liveBus()
+        homeChangesTo("/garden").unanswered()
+        homeChangesTo("/attic").answered("/attic")
+        pageMovesTo("/attic")
+        pageMovesTo("/other/0") // someone opens another dashboard
+        page.calls.clear()
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNull("the dashboard is not built again", rig.question)
+        assertNull("nor is Home Assistant asked", rig.homeCheckingFor)
+        assertEquals("/attic", rig.home)
+        assertEquals("the page stays", emptyList<String>(), page.calls)
+    }
+
+    /** The retry comes due when the owner's new choice is saved but the renderer has yet to hear of it. */
+    @Test fun aRetryDueBeforeANewHomeIsTakenUpLeavesThePageAlone() {
+        homeChangesTo("/garden").unanswered()
+        rig.config.setHomeDashboard("/attic")
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNull("the dashboard is not built again", rig.question)
+        assertNull("nor is Home Assistant asked", rig.homeCheckingFor)
+        assertEquals("the page stays", emptyList<String>(), page.calls)
+    }
+
+    /** With no page to keep, the retry starts the build over, on the home remembered from last time. */
+    @Test fun aLaunchThatCouldNotReadTheListBuildsAgain() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.launchesWithNoPage()
+        asked().unanswered()
+        // The blocked screen arms this same retry; the JVM cannot paint that screen.
+        rig.statusScreens.retryQuietly(AdmissionOutcome.DASHBOARD_LIST_UNREADABLE, R.string.dashboard_list_unavailable)
+        rig.setupQuestion = true
+        SystemClock.advanceSensorTest(120_000)
+
+        assertNotNull("the build starts again", rig.question)
+        assertEquals("/garden", rig.home)
     }
 
     @Test fun aListThatCannotBeReadBeforeThereIsAPageSaysSo() {
@@ -335,7 +688,8 @@ class DashboardHomeAnswerTest {
         assertNull("nothing to open yet", rig.buildingAt)
 
         val question = asked()
-        assertFalse("an answer this process already has will do", question.forceLive)
+        assertEquals("an answer this process already has will do, unless only Home Assistant manages the filter",
+            BuildConfig.ENTITY_FILTER_CENTRAL_ONLY, question.forceLive)
         question.answered("/garden")
         assertEquals("/garden", rig.buildingAt)
     }
@@ -348,11 +702,11 @@ class DashboardHomeAnswerTest {
         rig.homeChoice.resolve(rig.config)
         val question = asked()
         rig.set("networkRecovery", NetworkRecoveryGate(initiallyAvailable = true).also { it.onLost() })
-        rig.config.edit { putBoolean("dashboard_entity_learning", true); putBoolean("device_local_setup_ever_completed", true) }
+        rig.setupQuestion = true // building the dashboard starts with this question
         rig.call("onNetworkAvailable")
 
         assertFalse("the old question is dropped", question.stillCurrent())
-        assertEquals("and the build starts again", 1, buildsStarted)
+        assertNotNull("and the build starts again", rig.question)
     }
 
     /** A launch builds the page on the home remembered from last time, before Home Assistant has answered. */
@@ -377,6 +731,141 @@ class DashboardHomeAnswerTest {
         asked().answered("/attic")
 
         assertEquals(listOf("attic"), loads)
+    }
+
+    /** With a filter Home Assistant manages, the page is built some time after the remembered home was chosen for it. */
+    @Test fun aPageBuiltLaterOnTheRememberedHomeMovesToADifferentOne() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        page.calls.clear()
+        asked().answered("/attic")
+
+        assertEquals(listOf("attic"), loads)
+    }
+
+    /** Every cold launch: the page connects, its frontend opens the first view, and only then comes the answer. */
+    @Test fun aLaunchThatSettledOnItsFirstViewStillMoves() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        pageMovesTo("/garden")
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/garden/0")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals("the page is sent to the new home", listOf(true), sent.map { "attic" in it })
+    }
+
+    @Test fun aViewOpenedAfterTheFirstOneIsKept() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        pageMovesTo("/garden/0") // before it connects, as when it is quick
+        rig.phase = RendererPhase.CONNECTED
+        pageMovesTo("/garden/2")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    /** Home Assistant sent the panel somewhere while it had no page; the page built opens there, not on home. */
+    @Test fun aNavigationTheBuildOpensOnIsKept() {
+        launchedOnGardenWithNoPage()
+        BuiltinDashboard.navPath = "other"
+        rig.built(page, "/garden")
+        asked().answered("/attic")
+
+        assertEquals(listOf("other"), loads)
+    }
+
+    @Test fun aNavigationThePageBuiltAtOnceOpensOnIsKept() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.phase = RendererPhase.NONE
+        rig.buildsAtOnce = page
+        page.calls.clear()
+        BuiltinDashboard.navPath = "other"
+        rig.launchesWithNoPage()
+        asked().answered("/attic")
+
+        assertEquals(listOf("other"), loads)
+    }
+
+    /** The recovery's fresh load opens a navigation that was waiting; the answer it asked for does not take it back. */
+    @Test fun aNavigationTheRecoveryOpensOnIsKept() {
+        rig.phase = RendererPhase.NONE
+        rig.pacer.loadStarted()
+        repeat(600) { if (loads.size < 2) SystemClock.advanceSensorTest(1_000) }
+        BuiltinDashboard.navPath = "other"
+        repeat(600) { if (loads.size < 3) SystemClock.advanceSensorTest(1_000) }
+        asked().answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals(listOf("reload", "reload", "other"), loads)
+    }
+
+    /** A page may only be made for the dashboard its filter is for; one already up is left alone while home is asked. */
+    @Test fun aHomeTheFilterIsNotForYetStaysUpUntilTheAnswer() {
+        rig.config.setHomeDashboard("/lovelace")
+        rig.filterServedFor("/garden")
+        rig.admitted("/lovelace")
+        val sent = rig.liveBus()
+        val question = homeChangesTo("")
+        assertEquals("the page is still home", "/lovelace", rig.home)
+        question.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+
+        assertEquals("the page is sent to the new home", listOf(true), sent.map { "garden" in it })
+        assertEquals("and is not made again", emptyList<String>(), page.calls)
+        assertEquals("/garden", rig.home)
+    }
+
+    /** The same home opens nothing once the page it was up on is gone. */
+    @Test fun aHomeTheFilterIsNotForIsNotOpenedByABuild() {
+        rig.config.setHomeDashboard("/lovelace")
+        rig.filterServedFor("/garden")
+        rig.admitted("/lovelace")
+        val question = homeChangesTo("")
+        rig.launchScreenUp()
+        rig.web = null
+        rig.homeChoice.resolve(rig.config)
+
+        val refused = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY
+        assertEquals(if (refused) null else "/lovelace", rig.buildingAt)
+        (if (refused) asked() else question).answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        assertEquals("/garden", rig.buildingAt)
+    }
+
+    /** Home Assistant refused the login: that page stays, and the new home is kept for when someone asks again. */
+    @Test fun aRefusedLoginIsNotLoadedOverByTheAnswer() {
+        rig.withoutPhoneSignIn()
+        rig.setCover("dark", { true })
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        rig.refuseLogin()
+        page.calls.clear()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), loads)
+        assertEquals("/attic", rig.home)
+    }
+
+    /** A notification card's link is someone's choice, even to a view the frontend could have opened by itself. */
+    @Test fun aLinkFollowedBeforeTheFirstViewOpensIsKept() {
+        launchedOnGardenWithNoPage()
+        rig.built(page, "/garden")
+        rig.phase = RendererPhase.CONNECTED
+        rig.homeChoice.linkFollowed("/garden/lights")
+        pageMovesTo("/garden/lights")
+        val sent = rig.liveBus()
+        asked().answered("/attic")
+
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    private fun launchedOnGardenWithNoPage() {
+        homeChangesTo("/garden").answered("/garden")
+        rig.phase = RendererPhase.NONE
+        rig.launchesWithNoPage()
+        assertEquals("the build waits for its filter", "/garden", rig.buildingAt)
+        page.calls.clear()
     }
 
     /** The recovery's fresh load goes to the home known then; the answer behind it still moves the page. */

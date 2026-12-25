@@ -1,5 +1,6 @@
 package io.panelassistant.android.assist
 
+import io.panelassistant.android.panelassistant.VoiceTurnEvent
 import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
 import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
 import io.panelassistant.android.assist.wakeword.WakeWordDetector
@@ -1178,7 +1179,7 @@ class VoiceAssistantCoordinatorTest {
         }
         val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(load = { id ->
             if (id == model.id) LoadedWakeWordModel(model, scorer) else null
-        }))
+        }, speechHolds = { emptySet() }))
         val frameNs = 10_000_000L
         fun sayPhrase(atNs: Long) {
             mic.pushFrame(phrase, timestampNs = atNs)
@@ -1209,6 +1210,51 @@ class VoiceAssistantCoordinatorTest {
         val second = awaitRunner(1)
         assertEquals(VoiceTurnRequest(model.id, heardAtNs = secondPhraseNs + frameNs), second.requests.single())
         second.release.complete(AssistOutcome())
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a wake word set to require speech starts no turn on noise, starts one when spoken, and follows the setting`() {
+        class Scripted(var next: Int = 0) : WakeWordScorer {
+            override fun score(samples: ShortArray, count: Int) = next
+            override fun reset() = Unit
+            override fun close() = Unit
+        }
+        val wake = Scripted()
+        val speech = Scripted()
+        var requireSpeech = setOf("hey_jarvis")
+        val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(
+            load = { id -> LoadedWakeWordModel(model(id, id, window = 2), wake) },
+            speechModel = { LoadedWakeWordModel(model("vad", "vad", window = 2).copy(probabilityCutoff = 0.5f), speech) },
+            speechHolds = { requireSpeech },
+        ))
+        settings = settings.copy(wakeWords = listOf("hey_jarvis"))
+        var frame = 0L
+        fun hear(frames: Int, wakeScore: Int, speechScore: Int) {
+            wake.next = wakeScore
+            speech.next = speechScore
+            repeat(frames) { mic.pushFrame(timestampNs = frame++ * 10_000_000L) }
+        }
+
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 20, wakeScore = 255, speechScore = 0)
+        assertFalse("noise nobody speaks starts no turn", c.running)
+        hear(frames = 20, wakeScore = 0, speechScore = 0)
+
+        hear(frames = 5, wakeScore = 0, speechScore = 255)
+        hear(frames = 2, wakeScore = 255, speechScore = 255)
+        assertEquals("hey_jarvis", awaitRunner(0).requests.single().wakeWordId)
+        runners[0].release.complete(AssistOutcome())
+        awaitRunFinished(c)
+
+        // The owner clears the setting: the service starts the listener afresh, and noise wakes it again.
+        requireSpeech = emptySet()
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 2, wakeScore = 255, speechScore = 0)
+        assertEquals("hey_jarvis", awaitRunner(1).requests.single().wakeWordId)
+        runners[1].release.complete(AssistOutcome())
         awaitRunFinished(c)
     }
 
@@ -1319,6 +1365,21 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceConversation.Phase.MISSED, card?.phase)
         assertEquals("a failed exchange has no step under way", null, card?.current)
         assertEquals(VoiceConversation.LEAVE_MIN_MS, card?.leaveAtMs)
+
+        conversation.begin()
+        conversation.event(VoiceTurnEvent.Transcript("open the door"))
+        conversation.state(VoiceState.ERROR)
+        assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
+        assertEquals("a hint stands in for the missing answer, with time to read it",
+            VoiceConversation.FAILED_HINT_MS, conversation.card?.leaveAtMs)
+
+        conversation.begin()
+        conversation.event(VoiceTurnEvent.Transcript("open the door"))
+        conversation.event(VoiceTurnEvent.Play("http://ha.invalid/reply.mp3", continueConversation = false))
+        conversation.state(VoiceState.ERROR)
+        assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
+        assertEquals("an answer came back, so the card must not say none did", false, conversation.card?.unanswered)
+        assertEquals(VoiceConversation.LEAVE_MIN_MS, conversation.card?.leaveAtMs)
     }
 
     /** Panel Assistant's end of the voice link, played from the test thread as the session loop plays it. */
@@ -2242,7 +2303,7 @@ class VoiceAssistantCoordinatorTest {
             settings = { settings },
             microphone = { MicrophonePresence.PROVEN },
             source = { fanout },
-            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }),
+            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }, speechHolds = { emptySet() }),
             runnerFactory = { ScriptedRunner().also(runners::add) },
             playback = playback,
             foregroundMicrophone = { true },

@@ -703,7 +703,7 @@ browserTest('Top processes explains when resident RAM is unavailable from an old
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   await page.locator('.top-process-mode[data-mode="ram"]').click();
 
-  await assert.doesNotReject(page.locator('#topproc').getByText('RAM data unavailable').waitFor());
+  await assert.doesNotReject(page.locator('#topproc').getByText('Memory use by process is not available').waitFor());
   assert.equal(await page.locator('#topproc tr').count(), 2);
 });
 
@@ -1060,7 +1060,7 @@ browserTest('Configure localizes unavailable adaptive brightness without display
     if (path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-brightness') return json({ available: false, localSourcePresent: true, sourceRevision: 1, detail: rawDetail });
     if (path === '/api/v1/auto-brightness/history') return json({ points: [], sourceRevision: 1 });
-  }, () => fixture({ 'configure.brightness.runtime_unavailable': '自适应亮度运行时不可用。' }, 'zh-Hans'));
+  }, () => fixture({ 'configure.brightness.load_failed': '自适应亮度运行时不可用。' }, 'zh-Hans'));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -1302,7 +1302,7 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   const history = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-brightness/history');
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   await Promise.all([history, page.getByRole('button', { name: 'Connect' }).click()]);
-  await assert.doesNotReject(page.getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
+  await assert.doesNotReject(page.locator('#cfg-ha-oauth').getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
   await page.getByText('Proximity is ready', { exact: true }).waitFor();
   // Headless Chromium can stop delivering animation frames after OAuth's
@@ -1905,7 +1905,7 @@ browserTest('upload-busy offers Discard only when the panel actually holds a pen
   // text stands alone, without a button that would answer "nothing was pending".
   await page.setInputFiles('#apk-file', { name: 'a.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('a') });
   await assert.doesNotReject(() => page.waitForFunction(
-    () => document.querySelector('#apk-preview')?.textContent.includes('busy with another APK'),
+    () => document.querySelector('#apk-preview')?.textContent.includes('Another APK is still being uploaded'),
   ));
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole('button', { name: 'Discard pending upload' }).count(), 0,
@@ -2399,15 +2399,15 @@ browserTest('Configure stops promising a value is about to apply once the panel 
   const chime = page.locator('#cfg-silence_boot_chime .apply-pending-status');
   const touch = page.locator('#cfg-touch_sound .apply-pending-status');
   await chime.waitFor();
-  assert.match(await chime.textContent(), /hardware application is pending/,
+  assert.match(await chime.textContent(), /has not applied this yet/,
     'while the panel may still apply it, waiting is the truthful thing to say');
-  assert.match(await touch.textContent(), /hardware application is pending/);
+  assert.match(await touch.textContent(), /has not applied this yet/);
 
   // Two independent boots have now found no apply path for the boot chime. Touch sound has not stalled.
   stalled = ['silence_boot_chime'];
   await chime.getByText(/no way to apply it yet/).waitFor();
-  assert.doesNotMatch(await chime.textContent(), /pending/, 'the stalled key must not still be promised');
-  assert.match(await touch.textContent(), /hardware application is pending/,
+  assert.doesNotMatch(await chime.textContent(), /tries again/, 'the stalled key must not still be promised');
+  assert.match(await touch.textContent(), /has not applied this yet/,
     'a key that has not stalled keeps the ordinary note');
   assert.equal(documents, 1, 'the open page follows the panel without reloading');
 
@@ -2482,7 +2482,7 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
   assert.equal(await source.inputValue(), 'automatic', 'a refused source shows the panel’s source again');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
-  await page.locator('#auto-sleep-summary').getByText('Phase: Source unavailable').waitFor();
+  await page.locator('#auto-sleep-summary').getByText('Phase: Unavailable').waitFor();
 });
 
 for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {

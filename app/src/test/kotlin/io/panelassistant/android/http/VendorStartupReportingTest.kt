@@ -12,7 +12,6 @@ import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.AtomicFactoryCache
 import io.panelassistant.android.persistence.SqliteStatePreferences
@@ -26,12 +25,12 @@ import io.panelassistant.android.platform.VendorSoftwareMonitor
 import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.platform.VendorTransition
 import io.panelassistant.android.sensors.HaApiSessionProvider
-import io.panelassistant.android.testsupport.TestSources
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.Executors
@@ -339,8 +338,7 @@ class VendorStartupReportingTest {
         const val ANDROID_RELEASE = "11"
         const val HALL_FINGERPRINT = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys"
         const val HALL_DISPLAY = "tpa10-userdebug 11 RD2A.211001.002 2.6.8-beta.33 release-keys"
-        // Source-text reason: diagnostics consumes the shipped catalogue as mounted status does.
-        val catalogue = CatalogueLoader { TestSources.asset(it).readText() }
+        val catalogue = packagedCatalogues()
 
         fun withBuildFields(fingerprint: String, display: String, block: () -> Unit) {
             val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe

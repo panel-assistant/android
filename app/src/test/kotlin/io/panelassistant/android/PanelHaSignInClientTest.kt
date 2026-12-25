@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.content.ContextWrapper
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -21,8 +22,9 @@ import java.lang.reflect.Proxy
 class PanelHaSignInClientTest {
     private val retries = mutableListOf<Long>()
     private var unreachable = 0
+    private var current = true
     private val client = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
-        override fun isCurrent(view: DashboardSurface) = true
+        override fun isCurrent(view: DashboardSurface) = current
         override fun retryLater(view: DashboardSurface, delayMs: Long) { retries += delayMs }
         override fun showUnreachable() { unreachable++ }
         override fun onSignedIn(view: DashboardSurface) = error("no sign-in completes here")
@@ -59,6 +61,24 @@ class PanelHaSignInClientTest {
 
         assertEquals("every failure retried quietly", 8, retries.size)
         assertEquals("the sign-in stayed", 0, unreachable)
+    }
+
+    private class Gone : RenderProcessGoneDetail() {
+        override fun didCrash() = true
+        override fun rendererPriorityAtExit() = 0
+    }
+
+    /** Android ends the whole app when a WebView's client does not answer for its dead page. */
+    @Test fun aSignInPageThatDiesGivesTheVerdictAndTheAppLivesOn() {
+        assertTrue("the app is not ended", client.onRenderProcessGone(page, Gone()))
+        assertEquals("the dead page is released", listOf("destroy"), page.calls)
+        assertEquals("sign-in page unavailable, with its Retry", 1, unreachable)
+    }
+
+    @Test fun aSignInPageAlreadyReplacedDiesQuietly() {
+        current = false
+        assertTrue("the app is not ended", client.onRenderProcessGone(page, Gone()))
+        assertEquals("the page that replaced it stays", 0, unreachable)
     }
 
     /** The panel's server refused the start page: its one-time token had expired before the page loaded. */

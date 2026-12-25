@@ -63,6 +63,7 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
@@ -70,6 +71,7 @@ import java.sql.DriverManager
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
@@ -118,6 +120,40 @@ class ConfigPostProductionRouteTest {
                     assertTrue(refused.bodyAsText().startsWith("ui_language: must be one of "))
                     assertEquals(language, config.uiLanguage, "a refusal must preserve the saved language")
                 }
+            }
+        }
+
+    @Test fun `choosing the Companion as the dashboard reads its address again at once`() =
+        withFullReadServer { _, fixture ->
+            // The shared fixture's observations are stopped, so they never refresh; this server needs running ones.
+            val stopped = PaneldServer::class.java.getDeclaredField("managementObservations")
+                .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+            val observations = ManagementObservations(
+                fixture.context, io.panelassistant.android.control.DensityController(canSu = false),
+                { error("Unexpected management probe") }, { _, _ -> error("Unexpected diagnostics") },
+                scope, { false },
+                root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+            )
+            observations.snapCache.set(checkNotNull(stopped.snapCache.peek()))
+            setField(fixture.server, "managementObservations", observations)
+            val companion = observations.companionServerCache
+            val lastRead = io.panelassistant.android.control.CompanionDb.ServerObservation.UNKNOWN
+            companion.set(lastRead)
+            companion.invalidate()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        append("dashboard_package", "io.homeassistant.companion.android.minimal")
+                    }) { accept(ContentType.Application.Json) }
+                    assertEquals(HttpStatusCode.OK, saved.status)
+                    val deadline = System.nanoTime() + 20_000_000_000L
+                    while (companion.peek() == lastRead && System.nanoTime() < deadline) Thread.sleep(5)
+                    assertEquals(io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY, companion.peek())
+                }
+            } finally {
+                scope.cancel()
             }
         }
 
@@ -497,7 +533,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals("de", friendly.getString("labelLanguage"))
                 val byKey = (0 until entries.length()).map(entries::getJSONObject)
                     .associateBy { it.getString("key") }
-                val german = io.panelassistant.android.i18n.CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("de")
+                val german = packagedCatalogues().strings("de")
                 fun list(field: JSONObject, name: String) = field.getJSONArray(name).let { a -> (0 until a.length()).map(a::getString) }
                 for (key in listOf("navbar_mode", "camera_resolution", "ui_language")) {
                     val spec = io.panelassistant.android.config.SettingsRegistry.SPECS.single { it.key == key }
@@ -855,8 +891,8 @@ class ConfigPostProductionRouteTest {
                     val configResult = result.getJSONObject("config")
                     assertEquals("partial", configResult.getString("status"))
                     val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("voice_enabled"), unavailable)
-                    assertTrue(unavailable.contains("network_adb"), unavailable)
+                    assertTrue(unavailable.contains("Voice assistant: not restored"), unavailable)
+                    assertTrue(unavailable.contains("Network ADB: not restored"), unavailable)
                     assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)
@@ -1133,8 +1169,8 @@ class ConfigPostProductionRouteTest {
                     val configResult = result.getJSONObject("config")
                     assertEquals("partial", configResult.getString("status"))
                     val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("voice_enabled"), unavailable)
-                    assertTrue(unavailable.contains("network_adb"), unavailable)
+                    assertTrue(unavailable.contains("Voice assistant: not restored"), unavailable)
+                    assertTrue(unavailable.contains("Network ADB: not restored"), unavailable)
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals("Force IPv4", config.addressFamily)
                     val exported = requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
@@ -1467,6 +1503,7 @@ class ConfigPostProductionRouteTest {
                 "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
+                "voice_require_speech" to "[\"hey_jarvis\"]",
                 "voice_mic_gain_db" to "6",
                 "camera_enabled" to "true",
                 "camera_resolution" to "1080p",

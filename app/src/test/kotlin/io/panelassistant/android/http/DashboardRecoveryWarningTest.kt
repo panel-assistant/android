@@ -13,20 +13,18 @@ class DashboardRecoveryWarningTest {
     }
 
     @Test
-    fun builtinWarningNamesWebViewAndExplicitReload() {
+    fun builtinWarningOffersAnExplicitReload() {
         val notice = requireNotNull(recoveryNotice(DashboardRecoveryState.BUILTIN_RENDERER, englishCatalogue))
         val warning = notice.wire()
         assertEquals(NoticeSeverity.ACTION_NEEDED, notice.severity)
-        assertTrue(warning.contains("Built-in renderer"))
-        assertTrue(warning.contains("System WebView"))
-        assertTrue(warning.contains("Reload dashboard"))
-        assertTrue(!warning.contains("Companion app"))
+        assertEquals("The built-in dashboard could not stay open", notice.title)
+        assertTrue(warning.contains("Press Reload"))
     }
 
     @Test
     fun externalWarningRetainsDashboardAppRemediation() {
         val notice = requireNotNull(recoveryNotice(DashboardRecoveryState.EXTERNAL_RENDERER, englishCatalogue))
-        assertEquals("Dashboard app is crash-looping", notice.title)
-        assertTrue(notice.wire().contains("dashboard/Companion app"))
+        assertEquals("The dashboard app does not stay open", notice.title)
+        assertTrue(notice.wire().contains("choose another Dashboard app"))
     }
 }

@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.res.nativeStringsPendingTranslation
 import io.panelassistant.android.util.HaTransportFault
 import io.panelassistant.android.i18n.AppLocale
 import java.io.File
@@ -28,15 +29,17 @@ class NativeDynamicPresentationTest {
         }
         val required = setOf(
             "approval_list_item", "approval_request_detail", "approval_exact_detail",
-            "cannot_reach_ha_detail", "ha_transport_not_ready", "ha_transport_tls_trust",
-            "ha_transport_tls_other", "ha_transport_dns", "ha_transport_timeout", "ha_transport_refused",
-            "ha_transport_unreachable", "ha_transport_http_status", "ha_transport_protocol", "ha_transport_unknown",
+            "cannot_check_ha_detail", "ha_transport_not_ready", "ha_transport_tls_trust",
+            "ha_transport_secure_connection", "ha_transport_name_not_found", "ha_transport_timeout", "ha_transport_refused",
+            "ha_transport_no_route", "ha_transport_error_answer", "ha_transport_unusable_answer", "ha_transport_unexplained",
         )
+        val pending = nativeStringsPendingTranslation()
         directories.forEach { directory ->
+            val expected = if (directory == "values") required else required - pending
             val values = strings(File("src/main/res/$directory/strings.xml"))
-            assertEquals("missing dynamic resources in $directory", emptySet<String>(), required - values.keys)
+            assertEquals("missing dynamic resources in $directory", emptySet<String>(), expected - values.keys)
             if (directory != "values") {
-                required.forEach { key ->
+                expected.forEach { key ->
                     assertFalse("$directory left $key blank", values.getValue(key).isBlank())
                 }
             }
@@ -46,7 +49,7 @@ class NativeDynamicPresentationTest {
             .map { it.attributes.getNamedItem("name").nodeValue }
             .toSet()
         directories.drop(1).forEach { directory ->
-            assertEquals("release resource parity drifted in $directory", base, strings(File("src/main/res/$directory/strings.xml")).keys)
+            assertEquals("release resource parity drifted in $directory", base - pending, strings(File("src/main/res/$directory/strings.xml")).keys)
         }
     }
 

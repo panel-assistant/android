@@ -408,6 +408,13 @@ public:
     /// task and does not wait for this call.
     void loop();
 
+    /// @brief Blocks until loop() has something to deliver or wake() is called, or for at most
+    /// `timeout_ms`. Call from the main loop.
+    void wait_for_work(uint32_t timeout_ms);
+
+    /// @brief Ends the current wait_for_work(), or the next one. Any thread.
+    void wake();
+
     // ========================================
     // Role registration (call before start())
     // ========================================

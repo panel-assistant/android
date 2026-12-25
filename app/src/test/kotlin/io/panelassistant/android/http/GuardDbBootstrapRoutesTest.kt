@@ -5,6 +5,7 @@ import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.storage.ProcessStartBoundary
 import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.storage.DisposableSweepResult
@@ -39,6 +40,8 @@ import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -301,10 +304,6 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(accepted.bodyAsText().contains("\"role\":\"A\""))
         assertTrue(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A) != null)
         assertTrue(fixture.broker.pending().isEmpty())
-        assertEquals(
-            "guard-db-candidate-staging-finished",
-            JSONObject(InstallProgress.json()).getJSONObject("presentation").getString("code"),
-        )
 
         val consumed = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.Conflict, consumed.status)
@@ -344,6 +343,49 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(fixture.broker.deny(changedPeer.id))
 
         assertEquals(HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
+    }
+
+    @Test fun `the panel itself is asked to approve one exact stage request for the device that sent it and no other`() {
+        val broker = LocalApprovalBroker.instance
+        val approvalIds = mutableListOf<String>()
+        PaneldServerHttpFixture().use { server ->
+            val fixture = stageFixture()
+            // The production approval over the fixture's candidate; the panel shows what this shared broker holds.
+            val production = guardDbBootstrapDependencies(
+                server.context, server.config, CoroutineScope(SupervisorJob()), fixture.pending, fixture.staging,
+                remoteDebugOff = { error("Unexpected debug read") },
+            )
+            try {
+                testApplication {
+                    installRoutes(fixture.dependencies().copy(authorize = production.authorize))
+                    suspend fun challenge(peer: String): String {
+                        val response = postStage(fixture.token, "A", peer)
+                        assertEquals(peer, HttpStatusCode.Accepted, response.status)
+                        val id = JSONObject(response.bodyAsText()).getString("approval_id").also(approvalIds::add)
+                        val shown = broker.pending().singleOrNull { it.id == id }
+                        assertNotNull("the panel is not asked to approve the request from $peer", shown)
+                        assertEquals(peer, shown!!.peer)
+                        assertTrue(shown.summary, shown.summary.contains("vc${fixture.inspection.versionCode}"))
+                        return id
+                    }
+
+                    val asked = challenge(DIRECT_PEER)
+                    assertTrue(broker.approve(asked))
+                    assertTrue(broker.deny(challenge(OTHER_DIRECT_PEER)))
+                    // The owner is shown the same words for this candidate, but approved another one.
+                    fixture.inspection = fixture.inspection.copy(settingsAuthoritySha256 = "f".repeat(64))
+                    assertTrue(broker.deny(challenge(DIRECT_PEER)))
+                    fixture.inspection = fixture.inspection.copy(settingsAuthoritySha256 = "e".repeat(64))
+                    assertNotNull(fixture.pending.peek(fixture.token))
+                    assertNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+
+                    assertEquals(HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
+                    assertNotNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+                }
+            } finally {
+                approvalIds.forEach { broker.deny(it) }
+            }
+        }
     }
 
     @Test fun `route refuses loopback public and malformed peers before approval`() = testApplication {

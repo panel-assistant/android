@@ -100,10 +100,11 @@ internal class MicroWakeWordEngineFactory(
      */
     private val speechModel: (() -> LoadedWakeWordModel?)? = null,
     /**
-     * Whether the speech check holds a wake nobody was heard saying. Off, it only measures: each fire line
-     * says what it heard and whether it would have held, so real and false wakes can be compared first.
+     * The wake words the speech check holds when nobody was heard saying them (`voice_require_speech`), read
+     * each time the listener is armed. For the others it only measures: each fire line says what it heard and
+     * whether it would have held.
      */
-    private val speechHolds: Boolean = false,
+    private val speechHolds: () -> Set<String>,
 ) : WakeWordEngineFactory {
     override fun create(modelIds: List<String>, onActivation: (WakeWordActivation) -> Unit): WakeWordEngine? {
         val models = ArrayList<LoadedWakeWordModel>()
@@ -111,12 +112,13 @@ internal class MicroWakeWordEngineFactory(
         try {
             modelIds.mapNotNullTo(models, load)
             if (models.isEmpty()) return null
+            val holds = speechHolds().intersect(models.mapTo(HashSet()) { it.config.id })
             speechModel?.let { loadSpeech ->
                 speech = loadSpeech()?.let(::SpeechGate)
                 log(
                     when {
                         speech == null -> "wake word speech check unavailable; wakes fire without it"
-                        speechHolds -> "wake word speech check armed"
+                        holds.isNotEmpty() -> "wake word speech check armed for ${holds.sorted().joinToString(", ")}"
                         else -> "wake word speech check measuring; wakes fire without it"
                     },
                 )
@@ -139,7 +141,7 @@ internal class MicroWakeWordEngineFactory(
                 nearMiss = { id, mean -> log("wake word $id heard at ${score(mean)}, short of its cutoff, ${level()}") },
                 cutoffOffset = io.panelassistant.android.assist.wakeword.WakeWordDetector.cutoffOffset(sensitivity()),
                 speech = speech,
-                holdWithoutSpeech = speechHolds,
+                holdWithoutSpeech = holds,
                 held = { hit ->
                     log(
                         "wake word ${hit.modelId} held at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), nobody speaking, " +
@@ -1113,7 +1115,7 @@ class VoiceAssistantCoordinator internal constructor(
             val owner = diagnosticsSession
             val owned = owner == sessionId
             if (owner != null && !owned && (levelLease != null || wakeTest != null)) {
-                return "another browser is tuning this panel's microphone"
+                return OTHER_SESSION_REASON
             }
             when (action) {
                 VoiceDiagnosticsControl.ACTION_STOP -> {
@@ -1175,7 +1177,7 @@ class VoiceAssistantCoordinator internal constructor(
 
     /** Tap the armed listener's own scores for [wakeTestMs]; a wake word said meanwhile starts no run. */
     private fun startWakeTestLocked(sessionId: String): String? {
-        val listener = engine ?: return "the wake word is not listening"
+        val listener = engine ?: return NOT_LISTENING_REASON
         if (runJob != null) return "a voice run is already in progress"
         endWakeTestLocked()
         diagnosticsSession = sessionId
@@ -1371,5 +1373,16 @@ class VoiceAssistantCoordinator internal constructor(
         const val MUTED_REASON = "the microphone is muted"
         const val BUSY_REASON = "a voice run is already in progress"
         const val PAGE_REASON = "a dashboard page is using the microphone"
+        const val OTHER_SESSION_REASON = "another browser is tuning this panel's microphone"
+        const val NOT_LISTENING_REASON = "the wake word is not listening"
+
+        /** The code Configure words a refused tuning action by; null leaves the panel's own reason to show. */
+        fun diagnosticsRefusalCode(reason: String): String? = when (reason) {
+            MUTED_REASON -> "muted"
+            PAGE_REASON -> "page_recording"
+            OTHER_SESSION_REASON -> "other_session"
+            NOT_LISTENING_REASON -> "not_listening"
+            else -> null
+        }
     }
 }

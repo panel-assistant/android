@@ -251,7 +251,7 @@ class HaAmbientLuxSubscriber internal constructor(
                 !HaAmbientLuxProtocol.hasUsableLux(state, entityId) -> HaAmbientSourceValidation.Rejected(
                     422,
                     "ha-source-unavailable",
-                    "The selected entity is not currently reporting a numeric light level.",
+                    "That entity is not reporting a light level in Home Assistant right now. Check the sensor there, or choose another one.",
                 )
                 owner == null -> HaAmbientSourceValidation.Rejected(
                     409,

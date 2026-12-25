@@ -2,7 +2,10 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.i18n.Strings as AppStrings
 
-internal fun entitiesBody(strings: AppStrings, enabled: Boolean): String = if (!enabled) {
+internal fun entitiesBody(strings: AppStrings, enabled: Boolean, managed: Boolean = false): String = if (managed) {
+    """<div class="cards"><div class="card"><h2>${esc(strings.get("entities.filter.title"))}</h2>
+        <p>${esc(strings.get("entities.error.managed"))}</p></div></div>"""
+} else if (!enabled) {
     val disabled = entityOwnedMarkup(
         strings.get("entities.disabled.body"),
         linkedMapOf(
@@ -26,7 +29,7 @@ internal fun entitiesBody(strings: AppStrings, enabled: Boolean): String = if (!
             <div id="entity-action-result" class="entity-action-result muted" role="status" aria-live="polite"></div>
             <fieldset class="entity-policy"><legend>${esc(strings.get("entities.policy.legend"))}</legend>
               <label><input type="checkbox" id="entity-auto-static"> ${esc(strings.get("entities.policy.static"))}</label>
-              <label><input type="checkbox" id="entity-auto-runtime"> ${entityOwnedMarkup(strings.get("entities.policy.runtime"), linkedMapOf("hass.states" to "<code>hass.states</code>"))}</label>
+              <label><input type="checkbox" id="entity-auto-runtime"> ${esc(strings.get("entities.policy.runtime"))}</label>
               <p class="muted">${esc(strings.get("entities.policy.note"))}</p>
             </fieldset>
           </div>

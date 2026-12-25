@@ -7,7 +7,8 @@ import java.nio.ByteOrder
 
 /**
  * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so each wake can say
- * whether anyone was heard saying it, and a wake word that room noise sets off could be held rather than fired.
+ * whether anyone was heard saying it, and a wake word the owner chose in `voice_require_speech` is held rather
+ * than fired when nobody was.
  *
  * It follows the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
  * as the wake words, every inference enters a ring of [MicroWakeWordModelConfig.slidingWindowSize], and speech
@@ -83,9 +84,16 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
 
     override fun close() = model.close()
 
-    private companion object {
+    companion object {
+        /**
+         * The bundled wake words an owner may choose to hold. Measured on synthesised and recorded phrases, the
+         * check misses fewer than 1 in 100 of these; it misses about 7 in 100 of Alexa, and an imported model has
+         * not been measured, so neither is offered.
+         */
+        val HOLDABLE: Set<String> = setOf("hey_jarvis", "hey_mycroft", "okay_nabu")
+
         // Covers a second of inferences at the 10 ms frame rate, the finest stride a model can have.
-        const val RECENT_INFERENCES = 128
+        private const val RECENT_INFERENCES = 128
     }
 }
 

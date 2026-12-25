@@ -248,6 +248,16 @@ class FleetScalarProximityTest {
         assertFalse(wrongTier.restore(saved))
     }
 
+    /** The baseline is the 15th percentile and the noise figure the spread of the quieter half, so one spike moves neither far. */
+    @Test
+    fun theLearnedBaselineAndNoiseComeFromTheQuietReadingsInAnyOrder() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        var now = 1_000L
+        val last = listOf(114f, 110f, 150f, 112f, 111f, 113f).map { reading -> proc.observe(reading, now).also { now += 100L } }.last()
+        assertEquals(110.75f, last.baseline!!, 1e-4f)
+        assertEquals(1.4826f * 0.75f, last.noiseSigma!!, 1e-4f)
+    }
+
     @Test
     fun manualCalibrationTakesStrictTierAPrecedenceOverPreTouchAuto() {
         val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")

@@ -31,7 +31,7 @@ class StatesNoticeSlotTest {
 
     @Test fun `the notice names the status and the log line to look for`() {
         val text = statesFallbackNotice(failure)
-        assertTrue(text, text.startsWith("Home Assistant answered /api/states with HTTP 500 Internal Server Error"))
+        assertTrue(text, text.endsWith("(/api/states: HTTP 500 Internal Server Error)"))
         assertEquals(1, Regex("Unable to serialize to JSON").findAll(text).count())
     }
 }

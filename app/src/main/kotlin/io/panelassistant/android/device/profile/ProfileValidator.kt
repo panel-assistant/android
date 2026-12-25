@@ -28,7 +28,12 @@ internal object ProfileValidator {
             SettingType.FLOAT -> value is Number
             SettingType.ENUM, SettingType.STRING, SettingType.PASSWORD -> value is String
         }
-        if (!typeMatches) return Validation.Bad("$key: expected a YAML ${spec.type.name.lowercase()} scalar")
+        if (!typeMatches) return Validation.Bad("$key: " + when (spec.type) {
+            SettingType.BOOL -> "use true or false, without quotes."
+            SettingType.INT, SettingType.LONG -> "use a whole number, without quotes or units."
+            SettingType.FLOAT -> "use a plain number such as 0.5, without quotes or units."
+            SettingType.ENUM, SettingType.STRING, SettingType.PASSWORD -> "use text, with quotes around a number, true or false."
+        })
         val admitted = SettingValue.validate(spec, value.toString())
         if (admitted is Validation.Ok && spec.type == SettingType.INT && admitted.normalized.toIntOrNull() == null) {
             return Validation.Bad("$key: integer exceeds the stored Int range")
@@ -70,8 +75,8 @@ internal object ProfileValidator {
         }
         document.metadata.links.forEachIndexed { index, link ->
             val path = "metadata.links[$index]"
-            if (!seenLinkUrls.add(link.url)) reject("$path.url", "Duplicate profile link URL.", "duplicate-profile-link-url")
-            if (!seenLinkLabels.add(link.label.lowercase())) reject("$path.label", "Profile link labels must be unique.", "duplicate-profile-link-label")
+            if (!seenLinkUrls.add(link.url)) reject("$path.url", "This address is already listed, as another link or as the source. Remove this link or change its address.", "duplicate-profile-link-url")
+            if (!seenLinkLabels.add(link.label.lowercase())) reject("$path.label", "This label is already used by another link, or by the source page, which is always “Panel details”. Choose a different one.", "duplicate-profile-link-label")
         }
         document.soc?.let { soc ->
             val architectures = mutableSetOf<String>()
@@ -85,12 +90,12 @@ internal object ProfileValidator {
             }
             if (totalCores > 256) reject("soc.cpu_cores", "At most 256 total CPU cores are allowed.", "cpu-total-count-limit")
         }
-        if (document.match.fallback && (!bundled || document.id != "generic")) reject("match.fallback", "Only the bundled generic profile may be a fallback.", "generic-fallback-only")
+        if (document.match.fallback && (!bundled || document.id != "generic")) reject("match.fallback", "Only the supplied generic profile can be the fallback. In a custom profile, set fallback to false and use match.any to say which hardware it is for.", "generic-fallback-only")
         if (!document.match.fallback && document.match.any.isEmpty()) reject("match.any", "At least one match group is required.", "match-group-required")
         document.requires.minCoreVersion?.let {
             if (isReleaseVersion(it) && (UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
                 "requires.min_core_version",
-                "Requires Panel Assistant $it or newer; this core is $coreVersion.",
+                "This profile needs Panel Assistant $it or newer, and this panel has $coreVersion. Update Panel Assistant on the panel, then try again.",
                 "core-version-required",
                 mapOf("required" to it, "current" to coreVersion),
             )
@@ -137,8 +142,8 @@ internal object ProfileValidator {
         }
         val screenOff = ScreenOff.ofYaml(document.hardware.screenOff)
         if (screenOff == ScreenOff.SU_BLPOWER && !document.platform.appCanSu) reject("hardware.screen_off", "su-blpower requires app_can_su: true.", "su-blpower-needs-app-su")
-        if (screenOff == ScreenOff.DAEMON_BLPOWER && document.platform.appCanSu) reject("hardware.screen_off", "daemon-blpower is reserved for sandbox-walled profiles.", "daemon-blpower-sandbox-only")
-        if (LedMechanism.ofYaml(document.hardware.led.mechanism) in setOf(LedMechanism.RK3576_IOCTL_DAEMON, LedMechanism.SYSFS_DAEMON) && document.platform.appCanSu) reject("hardware.led.mechanism", "Daemon-only LED routes are reserved for sandbox-walled profiles.", "daemon-led-sandbox-only")
+        if (screenOff == ScreenOff.DAEMON_BLPOWER && document.platform.appCanSu) reject("hardware.screen_off", "daemon-blpower cannot be used with app_can_su: true. Use su-blpower, or set app_can_su to false if apps on this panel cannot use su.", "daemon-blpower-sandbox-only")
+        if (LedMechanism.ofYaml(document.hardware.led.mechanism) in setOf(LedMechanism.RK3576_IOCTL_DAEMON, LedMechanism.SYSFS_DAEMON) && document.platform.appCanSu) reject("hardware.led.mechanism", "This LED mechanism cannot be used with app_can_su: true. Choose another mechanism, or set app_can_su to false if apps on this panel cannot use su.", "daemon-led-sandbox-only")
         if (document.hardware.relayBaseFallbacks.size != document.hardware.relayBaseFallbacks.toSet().size || document.hardware.relayBase in document.hardware.relayBaseFallbacks) {
             reject("hardware.relay_base_fallbacks", "Relay class paths must be unique.", "relay-paths-unique")
         }
@@ -263,7 +268,7 @@ internal object ProfileValidator {
                 else -> reject(path, "An active diagonal, or both active width and height, is required.", "display-geometry-invalid")
             }
             DisplayGeometryResolver.derive(entry, entry.widthPx, entry.heightPx)?.let {
-                if (it.ppi !in 50.0..1000.0) reject(path, "Physical PPI must be between 50 and 1000.", "physical-ppi-range")
+                if (it.ppi !in 50.0..1000.0) reject(path, "The active size and pixel count do not fit together: they give a density outside 50 to 1000 PPI. Check both.", "physical-ppi-range")
             }
             val selector = listOf(entry.widthPx, entry.heightPx).sorted() to entry.productVersionPrefixes.toSet()
             if (!geometrySelectors.add(selector)) reject(path, "Another variant already selects these pixels and product versions.", "display-geometry-invalid")
@@ -272,18 +277,18 @@ internal object ProfileValidator {
         document.input.evdevButtons.forEachIndexed { index, button ->
             val path = "input.evdev_buttons[$index]"
             if (button.deviceName == null && !Regex("^/dev/input/event[0-9]{1,3}$").matches(button.node)) {
-                reject("$path.node", "Only /dev/input/eventN device nodes are supported.", "evdev-device-node-invalid")
+                reject("$path.node", "Set node to an input device such as /dev/input/event3, or use device_name instead.", "evdev-device-node-invalid")
             }
             button.deviceName?.let {
                 if (button.node.isNotEmpty() || button.grab || button.sw) reject(path, "Named Android key mappings cannot also select a node, grab, or switch.", "evdev-device-name-invalid")
             }
-            if (!evdevCodes.add(Triple(button.deviceName, button.sw, button.code))) reject(path, "Duplicate device/type/code mapping.", "duplicate-evdev-mapping")
+            if (!evdevCodes.add(Triple(button.deviceName, button.sw, button.code))) reject(path, "An earlier button already uses this code with the same sw value. Remove one of them, or change its code.", "duplicate-evdev-mapping")
         }
         document.input.proximityKeys?.let { keys ->
             val path = "input.proximity_keys"
             if (!isInputDeviceName(keys.deviceName)) reject(path, "Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid")
             if (keys.nearCode !in 1..767 || keys.farCode !in 1..767 || keys.nearCode == keys.farCode) reject(path, "Use two distinct Linux input codes between 1 and 767.", "linux-input-code-range")
-            if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "Proximity key codes cannot also be buttons.", "duplicate-evdev-mapping")
+            if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "A button already uses the near or far code. Use different codes for the proximity keys, or remove that button.", "duplicate-evdev-mapping")
         }
         document.provisioning.software.webView?.let { webView ->
             if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
@@ -305,15 +310,15 @@ internal object ProfileValidator {
         val seenPackages = mutableSetOf<String>()
         document.provisioning.packages.forEachIndexed { index, candidate ->
             val path = "provisioning.packages[$index]"
-            if (!seenPackages.add(candidate.packageName)) reject("$path.package", "Duplicate package desired state.", "duplicate-package-desired-state")
+            if (!seenPackages.add(candidate.packageName)) reject("$path.package", "This package is already listed above. Keep only one entry for it.", "duplicate-package-desired-state")
         }
         val seenRecipes = mutableSetOf<String>()
         document.provisioning.recipes.forEachIndexed { index, recipe ->
             val path = "provisioning.recipes[$index].id"
-            if (!seenRecipes.add(recipe.id)) reject(path, "Duplicate recipe selection.", "duplicate-recipe-selection")
+            if (!seenRecipes.add(recipe.id)) reject(path, "This recipe is already listed above. Keep only one entry for it.", "duplicate-recipe-selection")
         }
         expectedDrivers(document).forEach { driver ->
-            if (driver !in document.requires.drivers) reject("requires.drivers", "Capability requires core driver '$driver'.", "capability-driver-required", mapOf("value" to driver))
+            if (driver !in document.requires.drivers) reject("requires.drivers", "A setting in this profile needs the driver '$driver'. Add it to the requires.drivers list, or correct that setting.", "capability-driver-required", mapOf("value" to driver))
         }
         document.requires.drivers.filterNot { it in expectedDrivers(document) }.forEach {
             warn("requires.drivers", "Driver '$it' is declared but no field currently uses it.", "unused-driver-declared", mapOf("value" to it))

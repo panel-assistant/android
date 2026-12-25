@@ -65,8 +65,12 @@ class WakeWordCatalog(
 
     sealed interface ImportResult {
         data class Imported(val config: MicroWakeWordModelConfig) : ImportResult
-        /** [incomplete]: the files never arrived whole, so trying again later may succeed. */
-        data class Refused(val reason: String, val incomplete: Boolean = false) : ImportResult
+        /**
+         * [incomplete]: the files never arrived whole, so trying again later may succeed. [cause]: what the
+         * owner can put right, their files or the name the model file gives the wake word.
+         */
+        data class Refused(val reason: String, val incomplete: Boolean = false, val cause: Cause? = null) : ImportResult
+        enum class Cause { FILES, NAME }
     }
 
     /** Whether [id] names a model shipped with the app rather than one a user imported. */
@@ -115,18 +119,18 @@ class WakeWordCatalog(
     /** [import], marking the model as one Panel Assistant sent when [sent], in the same swap. */
     @Synchronized
     private fun install(name: String, manifest: ByteArray, model: ByteArray, sent: Boolean): ImportResult {
-        val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits")
-        if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word")
-        if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large")
-        if (model.isEmpty() || model.size > MAX_MODEL_BYTES) return ImportResult.Refused("the .tflite file is empty or too large")
+        val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits", cause = ImportResult.Cause.NAME)
+        if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word", cause = ImportResult.Cause.NAME)
+        if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large", cause = ImportResult.Cause.FILES)
+        if (model.isEmpty() || model.size > MAX_MODEL_BYTES) return ImportResult.Refused("the .tflite file is empty or too large", cause = ImportResult.Cause.FILES)
         val config = try {
             MicroWakeWordModelConfig.parse(id, manifest.toString(Charsets.UTF_8))
         } catch (invalid: IllegalArgumentException) {
-            return ImportResult.Refused(invalid.message ?: "the .json file is not a microWakeWord manifest")
+            return ImportResult.Refused(invalid.message ?: "the .json file is not a microWakeWord manifest", cause = ImportResult.Cause.FILES)
         }
-        unfit(config)?.let { return ImportResult.Refused(it) }
+        unfit(config)?.let { return ImportResult.Refused(it, cause = ImportResult.Cause.FILES) }
         if (config.modelFile == "$id$JSON" || config.modelFile == SENT_MARKER) {
-            return ImportResult.Refused("the model file cannot share the manifest's name")
+            return ImportResult.Refused("the model file cannot share the manifest's name", cause = ImportResult.Cause.FILES)
         }
         recover()
         val bundledIds = bundled.ids().toSet()
@@ -135,7 +139,7 @@ class WakeWordCatalog(
             return ImportResult.Refused("a panel holds at most $MAX_WAKE_WORDS wake words")
         }
         if (!accepts(direct(model), config)) {
-            return ImportResult.Refused("the model was not accepted by the wake-word engine")
+            return ImportResult.Refused("the model was not accepted by the wake-word engine", cause = ImportResult.Cause.FILES)
         }
         importDir.mkdirs()
         val staging = File(importDir, ".staging-$id")

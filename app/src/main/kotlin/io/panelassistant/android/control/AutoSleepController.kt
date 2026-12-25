@@ -16,7 +16,6 @@ import io.panelassistant.android.AutoSleepActivitySnapshot
 import io.panelassistant.android.sensors.HaPresenceAggregate
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisite
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
-import io.panelassistant.android.sensors.HaAuthenticationException
 import io.panelassistant.android.sensors.HaPresenceHistoryLimitException
 import io.panelassistant.android.sensors.HaPresencePhase
 import io.panelassistant.android.sensors.HaPresenceRequest
@@ -409,8 +408,7 @@ internal class AutoSleepController private constructor(
 
     private fun historyFailureDetail(error: Exception): String = when {
         error is HaPresenceHistoryLimitException -> "history_limit"
-        error is HaAuthenticationException -> "history_auth"
-        error.message in setOf("history_transport", "history_parse", "history_limit") -> error.message!!
+        error.message in setOf("history_transport", "history_limit") -> error.message!!
         error.message?.contains("sources changed", ignoreCase = true) == true -> "sources_changed"
         error.message?.contains("sources are unavailable", ignoreCase = true) == true -> "runtime_unavailable"
         else -> "history_unavailable"

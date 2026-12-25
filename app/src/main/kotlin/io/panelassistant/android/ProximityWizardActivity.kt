@@ -76,7 +76,7 @@ internal fun proximityWizardSpeech(
             ProximityWizardCapabilities.BOTH -> R.string.proximity_wizard_speech_review_both
             ProximityWizardCapabilities.PRESENCE_ONLY -> R.string.proximity_wizard_speech_review_presence
             ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_speech_review_wave
-            ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_speech_review_neither
+            ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_speech_review_nothing_to_save
         },
     )
     "saved" -> when (capabilities) {
@@ -85,9 +85,9 @@ internal fun proximityWizardSpeech(
         ProximityWizardCapabilities.WAVE_ONLY -> ProximityWizardSpeech("saved|wave", R.string.proximity_wizard_speech_saved_wave)
         ProximityWizardCapabilities.NEITHER -> null
     }
-    "cancelled" -> ProximityWizardSpeech("cancelled", R.string.proximity_wizard_speech_cancelled)
-    "timed_out" -> ProximityWizardSpeech("timed_out", R.string.proximity_wizard_speech_timed_out)
-    "failed" -> ProximityWizardSpeech("failed", R.string.proximity_wizard_speech_failed)
+    "cancelled" -> ProximityWizardSpeech("cancelled", R.string.proximity_wizard_speech_stopped)
+    "timed_out" -> ProximityWizardSpeech("timed_out", R.string.proximity_wizard_speech_took_too_long)
+    "failed" -> ProximityWizardSpeech("failed", R.string.proximity_wizard_speech_not_finished)
     else -> null
 }
 
@@ -460,7 +460,7 @@ class ProximityWizardActivity : AppCompatActivity() {
                 ProximityWizardCapabilities.BOTH -> R.string.proximity_wizard_review_verified
                 ProximityWizardCapabilities.PRESENCE_ONLY -> R.string.proximity_wizard_review_presence_only
                 ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_review_wave_only
-                ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_review_neither
+                ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_review_nothing_to_save
             }
             "saving" -> R.string.proximity_wizard_saving to R.string.proximity_wizard_saving_hint
             "saved" -> R.string.proximity_wizard_saved to when (capabilities) {
@@ -469,16 +469,17 @@ class ProximityWizardActivity : AppCompatActivity() {
                 ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_saved_wave_only
                 ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_unchanged
             }
-            "cancelled" -> R.string.proximity_wizard_cancelled to R.string.proximity_wizard_unchanged
+            "cancelled" -> R.string.proximity_wizard_stopped to R.string.proximity_wizard_unchanged
             "timed_out" -> R.string.proximity_wizard_timed_out to R.string.proximity_wizard_unchanged
-            "failed" -> R.string.proximity_wizard_failed to R.string.proximity_wizard_unchanged
-            else -> R.string.proximity_wizard_unavailable to R.string.proximity_wizard_unavailable_hint
+            "failed" -> R.string.proximity_wizard_not_finished to R.string.proximity_wizard_unchanged
+            else -> R.string.proximity_wizard_unavailable to R.string.proximity_wizard_run_again_hint
         }
-        val failureDetail = snapshot.optString("message").takeIf {
+        // Not "message": a later sensor loss rewrites that, and an owner's own Cancel needs no reason.
+        val failureDetail = snapshot.optString("endReason").takeIf {
             it.isNotBlank() && stage in setOf("failed", "cancelled", "timed_out")
         }
         // Do not re-announce unchanged instructions four times per second to accessibility services.
-        val presentation = "$stage|$cue|$waveCount|$capabilities|${snapshot.optBoolean("canSave")}|${snapshot.optString("health")}|${snapshot.optString("message")}|${snapshot.optString("mode")}|${snapshot.optInt("acceptedGestures")}|${snapshot.optInt("requiredGestures", 3)}"
+        val presentation = "$stage|$cue|$waveCount|$capabilities|${snapshot.optBoolean("canSave")}|${snapshot.optString("health")}|${snapshot.optString("endReason")}|${snapshot.optString("mode")}|${snapshot.optInt("acceptedGestures")}|${snapshot.optInt("requiredGestures", 3)}"
         if (presentation != lastPresentation) {
             lastPresentation = presentation
             instruction.setText(title)
@@ -567,7 +568,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         if (action == "retry") sessionId?.let { ProximityWizardHost.action(it, "visible") }
         val accepted = sessionId?.let { ProximityWizardHost.action(it, action) } == true
         refresh()
-        if (!accepted && stage != "unavailable") detail.setText(R.string.proximity_wizard_action_failed)
+        if (!accepted && stage != "unavailable") detail.setText(R.string.proximity_wizard_last_tap_pending)
     }
 
     private fun cancelAndFinish() {

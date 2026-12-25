@@ -443,6 +443,31 @@ class SetupRoutesHttpTest {
         }
     }
 
+    @Test fun `the finished journey says the panel is listening only while voice is on and not muted`() {
+        fun voiceOn(microphone: Boolean = true, enabled: Boolean = true, muted: Boolean = false, attested: Boolean = true): Boolean {
+            var on = false
+            withSetup(microphoneOffered = microphone) { fixture ->
+                val config = fixture.config
+                config.setHaConnection("http://ha.example", "fixture-token")
+                config.setRaw(requireNotNull(SettingsRegistry.spec("voice_enabled")), enabled.toString())
+                config.setRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), muted.toString())
+                testApplication {
+                    application { fixture.mount(this) }
+                    if (attested) client.post("/api/v1/setup/attest")
+                    val state = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    assertEquals(attested, state.getBoolean("complete"))
+                    on = state.getBoolean("voice_on")
+                }
+            }
+            return on
+        }
+        assertTrue(voiceOn())
+        assertFalse(voiceOn(microphone = false))
+        assertFalse(voiceOn(enabled = false))
+        assertFalse(voiceOn(muted = true))
+        assertFalse(voiceOn(attested = false))
+    }
+
     @Test fun `a panel Panel Assistant handed over goes from identity straight to the render proof`() = withSetup { fixture ->
         fixture.config.setHaSetupHandover(true)
         fixture.config.setHaConnection("http://ha.example", "fixture-token")
@@ -505,10 +530,11 @@ class SetupRoutesHttpTest {
         webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
         profileId: String = "tpa10",
         configOverride: Config? = null,
+        microphoneOffered: Boolean = false,
         block: (PaneldServerHttpFixture) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
-            wireSetup(fixture, configOverride ?: fixture.config, webView, profileId)
+            wireSetup(fixture, configOverride ?: fixture.config, webView, profileId, microphoneOffered)
             block(fixture)
         }
     }
@@ -519,6 +545,7 @@ class SetupRoutesHttpTest {
         config: Config,
         webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
         profileId: String = "tpa10",
+        microphoneOffered: Boolean = false,
     ) {
         run {
             config.setDashboardPackage("com.example.dashboard")
@@ -574,6 +601,7 @@ class SetupRoutesHttpTest {
                     borrow = { null },
                     persist = { error("Unexpected renderer persistence") },
                 ),
+                { microphoneOffered },
             ))
         }
     }

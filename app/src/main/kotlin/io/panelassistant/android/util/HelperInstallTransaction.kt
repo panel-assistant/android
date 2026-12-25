@@ -68,7 +68,7 @@ internal class HelperInstallTransaction(
             }
             DaemonStreamResult.NotSubmitted -> {
                 deleteInput()
-                return refusal ?: InstallOutcome.Retryable("install failed: daemon unreachable")
+                return refusal ?: helperUnreachable(component)
             }
             DaemonStreamResult.Indeterminate -> {
                 deleteInput()
@@ -99,7 +99,7 @@ internal class HelperInstallTransaction(
             }
             DaemonLongResult.NotSubmitted -> {
                 staging.release(owned, delete = true)
-                refusal ?: InstallOutcome.Retryable("install failed: daemon unreachable")
+                refusal ?: helperUnreachable(component)
             }
             DaemonLongResult.Indeterminate -> {
                 staging.release(owned, delete = false)
@@ -142,6 +142,11 @@ internal class HelperInstallTransaction(
         return if (reason.durable) InstallOutcome.Rejected(message, presentation)
         else InstallOutcome.Retryable(message, presentation)
     }
+
+    private fun helperUnreachable(component: String): InstallOutcome.Retryable = InstallOutcome.Retryable(
+        "install failed: daemon unreachable",
+        InstallPresentation("install-helper-unreachable", mapOf("component" to component)),
+    )
 
     private fun indeterminate(component: String, detail: String): InstallOutcome.Retryable = InstallOutcome.Retryable(
         "install outcome unknown: $detail",

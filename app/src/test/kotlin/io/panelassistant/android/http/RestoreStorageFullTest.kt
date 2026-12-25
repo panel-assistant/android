@@ -85,6 +85,12 @@ class RestoreStorageFullTest {
         assertEquals(HttpStatusCode.InsufficientStorage, restore(bundle, freeBytes = needed - 1L).first)
     }
 
+    @Test fun aFileOverTheFixedLimitIsTooLargeHoweverLittleIsFree() {
+        val tooLarge = HttpStatusCode.PayloadTooLarge to """{"ok":false,"error":"bundle-too-large"}"""
+        val file = ByteArray(65 * 1024 * 1024)
+        for (free in listOf(0L, 132L * 1024L * 1024L, Long.MAX_VALUE)) assertEquals("$free free", tooLarge, restore(file, freeBytes = free))
+    }
+
     @Test fun aBodyWithoutADeclaredSizeKeepsTheFixedReserve() {
         assertEquals(HttpStatusCode.InsufficientStorage, restore(archive(), freeBytes = 64L * 1024L * 1024L, declared = false).first)
         assertEquals(HttpStatusCode.OK, restore(archive(), freeBytes = 80L * 1024L * 1024L, declared = false).first)

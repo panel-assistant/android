@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** How the last explicit Request join on a stock 4.x gateway ended, as far as its broker and log show. */
 enum class ZigbeeJoinOutcome(val wireValue: String) {
-    /** The router was turned off, or the app stopped, before the search was sent. */
+    /** The router was turned off, or the app stopped, before the join was sent or while it was open. */
     CANCELLED("cancelled"),
     /** The publish to the gateway's broker did not complete. */
     SEND_FAILED("send_failed"),
@@ -20,7 +20,7 @@ enum class ZigbeeJoinOutcome(val wireValue: String) {
     NO_REPLY("no_reply"),
     /** The gateway answered `pairing` true and its countdown is still running. */
     SEARCHING("searching"),
-    /** The search ended without a network: answered false, its countdown ran out, or the router went off. */
+    /** The search ended without a network: answered false, or its countdown ran out. */
     SEARCH_ENDED("search_ended"),
     /** After the search the gateway published the network it joined (`paired`, or `pair-information`). */
     JOINED("joined"),

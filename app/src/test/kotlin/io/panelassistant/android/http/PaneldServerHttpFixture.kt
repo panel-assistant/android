@@ -17,6 +17,7 @@ import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.guardDbAppStaging
 import io.ktor.server.application.Application
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
@@ -198,7 +199,7 @@ internal class PaneldServerHttpFixture(
         field("onInstallComponent", installComponent)
         field("haOAuth", HaOAuthRuntime(
             config,
-            { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
+            { packagedCatalogues() },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
             { _, _, _, _ -> error("Unexpected OAuth commit") },
@@ -432,9 +433,21 @@ internal class PaneldServerHttpFixture(
                 builtinPackage = "builtin", state = { error("Unexpected renderer preparation") },
                 borrow = { null }, persist = { error("Unexpected renderer persistence") },
             ),
+            { false },
         ))
     }
 
+
+    fun setProximitySensor(present: Boolean) {
+        val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
+            isAccessible = true
+            get(server)
+        }
+        SensorReporter::class.java.getDeclaredField("proximityAcquisition").apply {
+            isAccessible = true
+        }.set(sensor, if (present) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
+            else io.panelassistant.android.sensors.ProximityAcquisition.ABSENT)
+    }
 
     /** Cached management observations keep Configure on the real banner path without Android probes. */
     fun enableConfigurePage(proximity: Boolean = false, root: Boolean = false) {
@@ -442,14 +455,7 @@ internal class PaneldServerHttpFixture(
         config.setDashboardPackage(io.panelassistant.android.control.SystemController.BUILTIN_DASHBOARD)
         server.field("pendingLiveSettings", { emptyMap<String, String>() })
         server.field("stalledLiveSettings", { emptySet<String>() })
-        val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
-            isAccessible = true
-            get(server)
-        }
-        SensorReporter::class.java.getDeclaredField("proximityAcquisition").apply {
-            isAccessible = true
-        }.set(sensor, if (proximity) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
-            else io.panelassistant.android.sensors.ProximityAcquisition.ABSENT)
+        setProximitySensor(proximity)
         val privilege = io.panelassistant.android.control.PrivilegedRouteObservation(
             directSuReady = root,
             helperRootReady = false,
@@ -592,8 +598,4 @@ internal class PaneldServerHttpFixture(
  * Make the process-wide catalogue loader, which the server's routes and the dashboard share, read the shipped
  * catalogues from disk instead of Android's AssetManager. A test that installed its own loader first keeps it.
  */
-internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = {
-    // Source-text reason: load runtime catalogues as the app does, so full-mount requests
-    // exercise locale negotiation and translated responses without Android's AssetManager.
-    CatalogueLoader { File("src/main/assets", it).readText() }
-})
+internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = ::packagedCatalogues)

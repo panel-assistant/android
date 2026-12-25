@@ -318,7 +318,7 @@ class CompanionUrlRepairTest {
 
         val message = repairThroughService()
 
-        assertEquals("error: helper socket thread died after submission", message)
+        assertTrue(message, message.startsWith("error: ") && message.contains("(helper socket thread died after submission)"))
         assertTrue(operationState.isPending())
         assertTrue(CompanionDataOperationGate.blocks(pkg))
         system.launchHome(pkg)

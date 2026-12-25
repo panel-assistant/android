@@ -289,6 +289,7 @@ internal class ServiceVoiceAudio(
                 log = { Log.i(TAG, it) },
                 sensitivity = { config().voiceSensitivity },
                 speechModel = { io.panelassistant.android.assist.wakeword.SpeechModel.load(service) },
+                speechHolds = { config().voiceRequireSpeech },
             ),
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },

@@ -41,13 +41,20 @@ function paint(id,rows){
  while(t.children.length>rows.length)t.removeChild(t.lastChild);
 }
 // Top-processes: persistent header + reconciled data rows (or a single muted message row).
-function paintTop(top,msg){
+var perfSeen=false,perfRender=false;
+// Why the list is empty: nothing read yet, no helper answer, or an older helper that ranks CPU only.
+function topEmptyText(){
+ if(!perfSeen)return i18nText('dashboard.status.sampling','sampling…');
+ if(topMode==='ram'&&(perfRender||(topCpu&&topCpu.length)))return i18nText('dashboard.top_processes.ram_unavailable','Memory use by process is not available from this panel\'s helper. Select CPU for the other list.');
+ return perfRender?i18nText('dashboard.status.sampling','sampling…'):i18nText('dashboard.top_processes.needs_root','No process list yet. It needs the panel\'s helper, which has not answered. The dashboard works without it.');
+}
+function paintTop(top){
  var t=document.getElementById('topproc');
  if(!t._h){var hr=document.createElement('tr'),a=document.createElement('th');a.textContent=i18nText('dashboard.top_processes.process','Process');
   var b=document.createElement('th');b.className='num';hr.appendChild(a);hr.appendChild(b);
   t.textContent='';t.appendChild(hr);t._h=true;}
  t.children[0].children[1].textContent=topMode==='ram'?'RAM':'% CPU';
- var empty=!top||!top.length,data=empty?[{name:msg||i18nText('dashboard.top_processes.needs_root','needs root (su)')}]:top;
+ var empty=!top||!top.length,data=empty?[{name:topEmptyText()}]:top;
  t.children[0].style.display=empty?'none':'';
  for(var i=0;i<data.length;i++){var p=data[i],tr=t.children[i+1];
   if(!tr){tr=document.createElement('tr');tr.appendChild(document.createElement('td'));
@@ -65,7 +72,7 @@ function paintTop(top,msg){
 function setTopMode(mode){
  if(mode!=='cpu'&&mode!=='ram')return;topMode=mode;
  document.querySelectorAll('.top-process-mode').forEach(function(button){var on=button.dataset.mode===mode;button.setAttribute('aria-pressed',on?'true':'false');});
- paintTop(mode==='ram'?topRam:topCpu,mode==='ram'?i18nText('dashboard.top_processes.ram_unavailable','RAM data unavailable'):i18nText('dashboard.top_processes.needs_root','needs root (su)'));hwm('topproc');
+ paintTop(mode==='ram'?topRam:topCpu);hwm('topproc');
 }
 // Noisy state-stream contributors: one sortable-looking data shape instead of repeating the same
 // "Noisy entity" key/value label for every contributor.
@@ -77,7 +84,7 @@ function paintNoisy(entities,identified){
    h.textContent=label;if(index)h.className=index===1?'num rate':'num payload';hr.appendChild(h);});
   t.textContent='';t.appendChild(hr);t._h=true;}
  t.children[0].style.display=empty?'none':'';
- var data=empty?[{entityId:identified?i18nText('dashboard.noisy.none','No noisy contributors in this sample'):i18nText('dashboard.noisy.aggregate_only','Aggregate only — enable automatic entity learning to identify contributors')}]:rows;
+ var data=empty?[{entityId:identified?i18nText('dashboard.noisy.none','No noisy contributors in this sample'):i18nText('dashboard.noisy.aggregate_only','Busy entities are listed here only when the built-in renderer runs with Entity filtering on (Configure → Dashboard).')}]:rows;
  for(var i=0;i<data.length;i++){var e=data[i],tr=t.children[i+1];
   if(!tr){tr=document.createElement('tr');tr.appendChild(document.createElement('td'));
    var updates=document.createElement('td');updates.className='num rate';tr.appendChild(updates);
@@ -137,9 +144,9 @@ function causeLabel(c){return ({ha_network_path:i18nText('dashboard.cause.ha_net
  no_clear_dominant_cause:i18nText('dashboard.cause.no_clear_dominant_cause','No clear dominant cause')})[c]||i18nText('dashboard.cause.collecting','Collecting evidence');}
 function rendererMeasurement(mode,r){
  var text=typeof i18nText==='function'?i18nText:function(key,fallback,vars){return fallback.replace(/\{([A-Za-z0-9_]+)\}/g,function(all,name){return vars&&vars[name]!=null?String(vars[name]):all;});};
- if(mode==='builtin_unavailable')return {header:text('dashboard.renderer.observer_unavailable_header','· built-in observer unavailable'),
-  title:text('dashboard.renderer.observer_unavailable_title','The built-in renderer is active without its live browser observer'),
-  rows:[{label:text('dashboard.renderer.measurement_mode','Measurement mode'),val:text('dashboard.renderer.observer_unavailable','built-in live observer unavailable'),col:'var(--dim)'},
+ if(mode==='builtin_unavailable')return {header:text('dashboard.renderer.observer_unavailable_header','· no live measurements'),
+  title:text('dashboard.renderer.observer_unavailable_title','This card has no measurements from the built-in dashboard'),
+  rows:[{label:text('dashboard.renderer.measurement_mode','Measurement mode'),val:text('dashboard.renderer.observer_unavailable','no live measurements from the dashboard'),col:'var(--dim)'},
    {label:text('dashboard.renderer.restore','How to restore it'),val:text('dashboard.renderer.reload_to_retry','reload the built-in dashboard to retry'),
     suf:text('dashboard.renderer.update_webview','· if this persists, update the panel WebView')}]};
  if(r&&r.status!=='no-renderer'){
@@ -148,7 +155,7 @@ function rendererMeasurement(mode,r){
   if(r.jankPct!=null)rows.push({label:text('dashboard.renderer.rendering_proxy','Rendering proxy'),val:text('dashboard.renderer.janky_percent','{percent}% janky',{percent:r.jankPct}),suf:r.p99!=null?text('dashboard.renderer.worst_frame','· worst frame {milliseconds} ms',{milliseconds:r.p99}):''});
   return {header:text('dashboard.renderer.external_proxy_header','· external renderer proxy'),title:text('dashboard.renderer.measuring','measuring {package}',{package:r.pkg}),rows:rows};
  }
- return {header:'',title:'',rows:[{label:text('dashboard.renderer.measurement_mode','Measurement mode'),val:text('dashboard.renderer.needs_root','External renderer proxy needs root/helper access'),col:'var(--dim)'}]};
+ return {header:'',title:'',rows:[{label:text('dashboard.renderer.measurement_mode','Measurement mode'),val:r?text('dashboard.renderer.not_running','no running dashboard app seen yet'):text('dashboard.renderer.needs_root','no measurement yet; some panels cannot give one'),col:'var(--dim)'}]};
 }
 var PT=window.PaneldTransport;
 function perf(d,known){   // the transport pauses the `perf` family while the tab is hidden
@@ -167,7 +174,7 @@ function perf(d,known){   // the transport pauses the `perf` family while the ta
    opt('load',i18nText('dashboard.performance.load_average','Load avg'),!!(d.load&&d.load.length),d.load?d.load.join('  '):''),
    opt('temp',i18nText('dashboard.performance.temperature','Temperature'),d.tempC!=null,d.tempC!=null?d.tempC.toFixed(1)+' °C':'')];
   paint('perf',rows.filter(Boolean));
-  topCpu=d.top;topRam=d.topRam;paintTop(topMode==='ram'?topRam:topCpu,topMode==='ram'?i18nText('dashboard.top_processes.ram_unavailable','RAM data unavailable'):null);
+  topCpu=d.top;topRam=d.topRam;perfSeen=true;perfRender=d.render!=null;paintTop(topMode==='ram'?topRam:topCpu);
   topProcessMemoryReady(topCpu);
   var r=d.render,smh=document.getElementById('smhdr'),dash=d.dashboard;
   perfMode=dash&&dash.mode||'';var direct=perfMode==='builtin_direct';
@@ -176,7 +183,7 @@ function perf(d,known){   // the transport pauses the `perf` family while the ta
   var bRows=[],b=d.builtin;
   if(b){
    if(b.ttiColdMs>=0)bRows.push({label:i18nText('dashboard.responsiveness.time_to_interactive','Time to interactive'),val:i18nText('dashboard.responsiveness.cold_seconds','{seconds}s cold',{seconds:(b.ttiColdMs/1000).toFixed(1)}),suf:b.ttiWarmMedianMs>=0?i18nText('dashboard.responsiveness.reload_seconds','· reload {seconds}s',{seconds:(b.ttiWarmMedianMs/1000).toFixed(1)}):i18nText('dashboard.responsiveness.launch_ready','· launch → dashboard ready')});
-   bRows.push({label:i18nText('dashboard.responsiveness.renderer_reloads','Renderer reloads (24h)'),val:''+b.reloads24h,col:b.reloads24h>0?'var(--fg-warn)':'var(--dim)',suf:b.reloads24h>0?i18nText('dashboard.responsiveness.heap_churn','· heap/OOM churn'):i18nText('dashboard.common.stable','· stable')});
+   bRows.push({label:i18nText('dashboard.responsiveness.renderer_reloads','Renderer reloads (24h)'),val:''+b.reloads24h,col:b.reloads24h>0?'var(--fg-warn)':'var(--dim)',suf:b.reloads24h>0?i18nText('dashboard.responsiveness.heap_churn','· reloaded by itself'):i18nText('dashboard.common.stable','· stable')});
   }
   if(direct&&dash){
    smh.textContent=i18nText('dashboard.responsiveness.live_instrumentation','· built-in live instrumentation');var it=dash.interaction||{},bl=dash.blocking||{};
@@ -329,30 +336,24 @@ function cameraCard(tbl,hdr){
  }
  function actionText(action){
   switch(action){
-   case 'turn on the camera setting to serve snapshots and a stream':return i18nText('dashboard.camera.action.enable','turn on the camera setting to serve snapshots and a stream');
-   case 'turn the camera setting off and on again, then grant the permission when Android asks':return i18nText('dashboard.camera.action.reenable_permission','turn the camera setting off and on again, then grant the permission when Android asks');
-   case 'grant the camera permission on the panel when prompted':return i18nText('dashboard.camera.action.grant_permission','grant the camera permission on the panel when prompted');
-   case 'check the camera hardware; a new client after the hold retries':return i18nText('dashboard.camera.action.check_hardware','check the camera hardware; a new client after the hold retries');
-   case 'the profile declares a camera this board does not expose; correct hardware.camera in the profile':return i18nText('dashboard.camera.action.misdeclared_profile','the profile declares a camera this board does not expose; correct hardware.camera in the profile');
-   case 'wake the panel: a camera session can only start while the dashboard is visible':return i18nText('dashboard.camera.action.wake_panel','wake the panel: a camera session can only start while the dashboard is visible');
-   case 'the camera-in-use light could not be shown; check overlay permission and the LED':return i18nText('dashboard.camera.action.check_indicator','the camera-in-use light could not be shown; check overlay permission and the LED');
-   case "the camera delivers frames but they could not be encoded; report this with the panel's diagnostics":return i18nText('dashboard.camera.action.report_encode_failure',"the camera delivers frames but they could not be encoded; report this with the panel's diagnostics");
-   case 'no hardware H.264 encoder fits the camera bitrate cap; snapshots still work, streaming does not':return i18nText('dashboard.camera.action.encoder_unavailable','no hardware H.264 encoder fits the camera bitrate cap; snapshots still work, streaming does not');
+   case 'turn on the camera setting to serve a stream':return i18nText('dashboard.camera.action.enable','Turn Camera on in Configure → Camera to stream from this panel.');
+   case 'turn the camera setting off and on again, then grant the permission when Android asks':return i18nText('dashboard.camera.action.reenable_permission','Panel Assistant is not allowed to use the camera. Turn Camera off and on again in Configure → Camera, then allow it when Android asks on the panel. If Android does not ask, allow the camera for Panel Assistant in the panel\'s Android settings.');
+   case 'grant the camera permission on the panel when prompted':return i18nText('dashboard.camera.action.grant_permission','Android has not yet allowed Panel Assistant to use the camera. Wake the panel, open Panel Assistant on its screen, and allow the camera when Android asks.');
+   case 'check the camera hardware; a new client after the hold retries':return i18nText('dashboard.camera.action.check_hardware','The camera kept failing, so the panel closed it. Open the stream again after 30 seconds. If it still fails, download the Diagnostics dump from this page and open an issue.');
+   case 'the profile declares a camera this board does not expose; correct hardware.camera in the profile':return i18nText('dashboard.camera.action.misdeclared_profile','This panel\'s device profile lists a camera, but Android finds none, so there is nothing to stream. Turn Camera off in Configure → Camera.');
+   case 'wake the panel: a camera session can only start while the dashboard is visible':return i18nText('dashboard.camera.action.wake_panel','The camera could not open. Android may block it while Panel Assistant is not on the panel\'s screen. Wake the panel, open Panel Assistant there, then open the stream again after 30 seconds.');
+   case 'the camera-in-use light could not be shown; check overlay permission and the LED':return i18nText('dashboard.camera.action.check_indicator','The camera is closed because the panel could not show its red camera light. Wake the panel, wait 30 seconds, then open the stream again. If the screen was already on, allow Panel Assistant to display over other apps in the panel\'s Android settings.');
+   case 'another app is using the camera; close it, then retry after the hold':return i18nText('dashboard.camera.action.in_use','Another app was using this panel\'s camera. Close that app, wait 30 seconds, then open the stream again.');
+   case 'this panel has no hardware H.264 encoder, so its camera cannot stream':return i18nText('dashboard.camera.action.encoder_missing','Android lists no hardware video encoder that this panel can use, so its camera cannot stream. No setting changes this. Turn Camera off in Configure → Camera.');
+   case "the hardware H.264 encoder does not support the stream's picture size; choose another resolution":return i18nText('dashboard.camera.action.encoder_size','This panel\'s video encoder does not support the stream\'s picture size. Choose a different Resolution in Configure → Camera, or change it in the stream\'s address if it is set there. Then wait 30 seconds and open the stream again.');
+   case 'the H.264 encoder failed or did not start; a new client after the hold retries':return i18nText('dashboard.camera.action.encoder_unavailable','The panel\'s video encoder failed or did not start, so the stream stopped. Open the stream again after 30 seconds. If it still fails, download the Diagnostics dump from this page and open an issue.');
    default:return action;
   }
  }
  function faultText(fault){
   switch(fault){
-   case 'indication':return i18nText('dashboard.camera.fault.indication','camera-use indication failed');
-   case 'foreground':return i18nText('dashboard.camera.fault.foreground','foreground service refused');
-   case 'permission':return i18nText('dashboard.camera.fault.permission','camera permission missing');
-   case 'open':return i18nText('dashboard.camera.fault.open','camera could not open');
-   case 'configure':return i18nText('dashboard.camera.fault.configure','camera configuration failed');
    case 'device_error':return i18nText('dashboard.camera.fault.device_error','camera device error');
    case 'disconnected':return i18nText('dashboard.camera.fault.disconnected','camera disconnected');
-   case 'starved':return i18nText('dashboard.camera.fault.starved','camera stopped delivering frames');
-   case 'encode':return i18nText('dashboard.camera.fault.encode','frame encoding failed');
-   case 'stream_encoder':return i18nText('dashboard.camera.fault.stream_encoder','stream encoder failed');
    default:return fault.replace(/_/g,' ');
   }
  }
@@ -362,33 +363,22 @@ function cameraCard(tbl,hdr){
   var enc=(typeof d.encoder==='string'&&d.encoder)?d.encoder:null;
   var streams=n(d.stream_clients)||0;
   var w=n(d.encode_width),h=n(d.encode_height),bound=n(d.encode_fps),cap=n(d.encode_kbps);
-  // What the stream client asked the URL for, which is NOT always what the encoder was given: a
-  // session already open for a snapshot fixes the capture rate, and a later stream asking for more
-  // joins that session rather than reconfiguring it. Showing only the bound rate would report
-  // "15 of 15" to somebody who asked for 30 and answer their question with the wrong number.
+  // What the stream client asked the URL for.
   var asked=n(d.requested_fps);
   var got=n(d.delivered_fps),gotKbps=n(d.delivered_kbps);
   if(!enc){
-   // Nothing is encoding, and WHY differs. "Idle costs nothing" is true only of a camera that is
-   // actually closed — a snapshot client holds it open and pays for every frame it converts, and a
-   // stream client waiting for its encoder to start is a stream, not a snapshot.
-   if(d.state==='idle')rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.nothing','nothing is being encoded'),col:'var(--dim)',suf:i18nText('dashboard.camera.encoding.idle_cost','· an idle camera costs the panel nothing')});
-   else if(streams>0)rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.waiting','waiting for the encoder'),col:'var(--dim)',suf:asked?i18nText('dashboard.camera.encoding.waiting_with_rate','· a stream asked for {rate} fps and the encoder has not started yet',{rate:asked}):i18nText('dashboard.camera.encoding.waiting_without_rate','· the stream has not been given an encoder yet')});
-   else if(d.state==='live'||d.state==='opening')rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.no_stream','no stream is encoding'),col:'var(--dim)',suf:i18nText('dashboard.camera.encoding.snapshot','· the camera is open for a snapshot')});
+   // Nothing is encoding, and WHY differs. A failed open or encoder drops its viewers, so the session is
+   // already idle: say what failed rather than that an idle camera costs nothing.
+   if(d.state==='idle'&&!act)rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.nothing','nothing is being encoded'),col:'var(--dim)',suf:i18nText('dashboard.camera.encoding.idle_cost','· an idle camera costs the panel nothing')});
+   else if(streams>0)rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.waiting','waiting for the encoder'),col:'var(--dim)',suf:i18nText('dashboard.camera.encoding.waiting_with_rate','· a stream asked for {rate} fps and the encoder has not started yet',{rate:asked})});
    else rows.push({label:i18nText('dashboard.camera.label.encoding','Encoding'),val:i18nText('dashboard.camera.encoding.no_stream','no stream is encoding'),col:'var(--dim)',suf:act?'· '+act:''});
    forget();
    head('· '+session(d));
    return rows;
   }
-  rows.push({label:i18nText('dashboard.camera.label.encoder','Encoder'),val:enc,suf:(w&&h)?'· '+w+'×'+h:i18nText('dashboard.camera.encoder.output_unavailable','· output size unavailable')});
-  // The rate the verdict is measured against is the rate the stream ASKED for, when the panel knows
-  // it, and the bound rate only when it does not. A session that could not give the stream the rate
-  // it wanted is a shortfall the person needs to see, not one the card hides by moving the target.
+  rows.push({label:i18nText('dashboard.camera.label.encoder','Encoder'),val:enc,suf:(w&&h)?'· '+w+'×'+h:''});
+  // The verdict is measured against the rate the stream ASKED for, when the panel knows it.
   var want=asked!=null?asked:bound;
-  if(asked!=null&&bound!=null&&asked!==bound){
-   rows.push({label:i18nText('dashboard.camera.label.requested','Requested'),val:i18nText('dashboard.camera.requested.value','{rate} fps asked for',{rate:asked}),col:'var(--fg-warn)',bold:true,
-    suf:i18nText('dashboard.camera.requested.bound','· the session is bound to {rate} fps, set when the camera was opened',{rate:bound})});
-  }
   var age=n(d.last_frame_age_ms);
   var fault=(typeof d.fault==='string'&&d.fault&&d.fault!=='none')?faultText(d.fault):null;
   // An encoder bound to a session that has stopped receiving frames reports no delivered rate at all,
@@ -400,13 +390,9 @@ function cameraCard(tbl,hdr){
    forget();
    head('· '+stalled);
   }else if(got==null){
-   rows.push({label:i18nText('dashboard.camera.label.frame_rate','Frame rate'),val:i18nText('dashboard.camera.status.starting','starting…'),col:'var(--dim)',suf:want?i18nText('dashboard.camera.frame_rate.asked','· asked for {rate} fps',{rate:want}):i18nText('dashboard.camera.frame_rate.request_unavailable','· requested rate unavailable')});
+   rows.push({label:i18nText('dashboard.camera.label.frame_rate','Frame rate'),val:i18nText('dashboard.camera.status.starting','starting…'),col:'var(--dim)',suf:want?i18nText('dashboard.camera.frame_rate.asked','· asked for {rate} fps',{rate:want}):''});
    forget();
    head('· '+i18nText('dashboard.camera.status.starting_plain','starting'));
-  }else if(!want){
-   rows.push({label:i18nText('dashboard.camera.label.frame_rate','Frame rate'),val:i18nText('dashboard.camera.frame_rate.delivered','{rate} fps delivered',{rate:one(got)}),suf:i18nText('dashboard.camera.frame_rate.request_unavailable','· requested rate unavailable'),col:'var(--dim)'});
-   forget();
-   head('· '+one(got)+' fps');
   }else{
    observe(got<want*CAMERA_SHORTFALL_RATIO,now);
    rows.push({label:i18nText('dashboard.camera.label.frame_rate','Frame rate'),val:i18nText('dashboard.camera.frame_rate.of_requested','{delivered} of {requested} fps',{delivered:one(got),requested:want}),bold:verdict==='short',col:verdict==='short'?'var(--fg-warn)':'',
@@ -416,9 +402,8 @@ function cameraCard(tbl,hdr){
   // Bitrate is a cap, never a target: a still scene needs fewer bits and using fewer is the encoder
   // working, not failing. It is shown for the trade — resolution and rate are what spend it — and it
   // is deliberately kept out of the shortfall verdict, which is about frame rate alone.
-  if(stalled)rows.push({label:i18nText('dashboard.camera.label.bitrate','Bitrate'),val:i18nText('dashboard.camera.bitrate.nothing','nothing delivered'),col:'var(--dim)',suf:cap?i18nText('dashboard.camera.bitrate.cap','· cap {cap} kbps',{cap:cap}):i18nText('dashboard.camera.bitrate.cap_unavailable','· cap unavailable')});
-  else if(gotKbps==null)rows.push({label:i18nText('dashboard.camera.label.bitrate','Bitrate'),val:i18nText('dashboard.camera.status.starting','starting…'),col:'var(--dim)',suf:cap?i18nText('dashboard.camera.bitrate.cap','· cap {cap} kbps',{cap:cap}):i18nText('dashboard.camera.bitrate.cap_unavailable','· cap unavailable')});
-  else if(!cap)rows.push({label:i18nText('dashboard.camera.label.bitrate','Bitrate'),val:gotKbps+' kbps',col:'var(--dim)',suf:i18nText('dashboard.camera.bitrate.cap_unavailable','· cap unavailable')});
+  if(stalled)rows.push({label:i18nText('dashboard.camera.label.bitrate','Bitrate'),val:i18nText('dashboard.camera.bitrate.nothing','nothing delivered'),col:'var(--dim)',suf:cap?i18nText('dashboard.camera.bitrate.cap','· cap {cap} kbps',{cap:cap}):''});
+  else if(gotKbps==null)rows.push({label:i18nText('dashboard.camera.label.bitrate','Bitrate'),val:i18nText('dashboard.camera.status.starting','starting…'),col:'var(--dim)',suf:cap?i18nText('dashboard.camera.bitrate.cap','· cap {cap} kbps',{cap:cap}):''});
   // Measured on a WF1589T at 1080p: 4846 kbps against a 2000 kbps cap. The encoder can overshoot the
   // bitrate it was given, so the row cannot assume the delivered figure sits under the cap and call
   // every reading normal — that would print reassurance over the one number that had gone wrong.
@@ -450,10 +435,10 @@ function cameraCard(tbl,hdr){
    lastReadingAt=now;
    paint(tbl,render(d,now));hwm(tbl);
   }catch(e){
-   // The panel did not answer, so every figure on this card is now of unknown age. Showing the last
+   // No usable status arrived, so every figure on this card is now of unknown age. Showing the last
    // ones under a live heading would be the reassuring-but-wrong answer; drop them and say so.
    forget();lastReadingAt=0;
-   paint(tbl,[{label:i18nText('dashboard.camera.label.camera','Camera'),val:i18nText('dashboard.camera.error.status_unavailable','status unavailable'),col:'var(--dim)',suf:i18nText('dashboard.camera.error.no_answer','· the panel did not answer')}]);hwm(tbl);
+   paint(tbl,[{label:i18nText('dashboard.camera.label.camera','Camera'),val:i18nText('dashboard.camera.error.status_unavailable','status unavailable'),col:'var(--dim)',suf:i18nText('dashboard.camera.error.no_answer','· this page could not get the camera\'s status. Reload this page. If that does not help, check that the panel is on and connected to your network.')}]);hwm(tbl);
    head('· '+i18nText('dashboard.camera.session.unavailable','unavailable'));
   }finally{
    cardSizeSourceReady('camera');
@@ -499,12 +484,17 @@ window.addEventListener('resize',fitControls);
 if(document.readyState!=='loading')fitControls();else document.addEventListener('DOMContentLoaded',fitControls);
 // Transport reply headers (lower-case names) behind the Headers.get() shape the screenshot code reads.
 function replyHeaders(reply){var h=reply.headers||{};return {get:function(name){var v=h[String(name).toLowerCase()];return v==null?null:v;}};}
-function inspApply(d){
+function viewOnlyText(){return i18nText('dashboard.common.view_only','This page can only view the panel, so that was not carried out. Open the panel from Panel Assistant in Home Assistant and try again there.');}
+function restOff(reply){return !!(reply.result&&reply.result.error==='rest_api_off');}
+// The sidebar answers a request it lost with a bare failure, so the panel may still have acted on it.
+function unanswered(reply){return !reply.status&&reply.outcome==='failed'&&reply.code==='failed';}
+function inspApply(d,stopping){
  var hdr=document.getElementById('insthdr'),hint=document.getElementById('insthint');
  hdr.textContent=d.running?i18nText('dashboard.inspect.on','· on'):i18nText('dashboard.inspect.off','· off');
- if(d.status==='no-socket')hint.textContent=i18nText('dashboard.inspect.enable_in_companion','Enable it on the dashboard first: Companion → Settings → Troubleshooting → "WebView remote debugging", then relaunch the dashboard and press Enable again.');
- else if(d.status==='needs-root')hint.textContent=i18nText('dashboard.inspect.needs_root','Needs root (su) on this panel.');
- else if(d.status==='failed'||d.status==='no-binary')hint.textContent=i18nText('dashboard.inspect.start_failed','Could not start the relay.');
+ if(d.status==='no-socket')hint.textContent=perfMode.indexOf('builtin')===0?i18nText('dashboard.inspect.enable_builtin','The panel found no dashboard open to remote debugging, so nothing was started. The built-in renderer allows it only while Network ADB is on (Configure → System), and a change there takes effect after the panel restarts. Network ADB is a security risk, so turn it on only while you need it.'):i18nText('dashboard.inspect.enable_in_companion','The panel found no dashboard app open to remote debugging, so nothing was started. In Home Assistant Companion, turn on Settings → Troubleshooting → "WebView remote debugging". Then restart the dashboard app and press Enable again.');
+ else if(d.status==='needs-root')hint.textContent=i18nText('dashboard.inspect.needs_root','Remote debugging is not available, because it needs system access that Panel Assistant does not have on this panel. Nothing was changed, and the dashboard is not affected.');
+ else if(d.status==='failed'&&d.running)hint.textContent=i18nText('dashboard.inspect.stop_failed','Remote debugging may still be open to your network, because the panel could not confirm that it is closed. Press Stop. If this message returns, restart the panel.');
+ else if((d.status==='failed'||d.status==='no-binary')&&!stopping)hint.textContent=i18nText('dashboard.inspect.start_failed','Remote debugging could not be started. The dashboard is not affected. Press Enable to try again.');
  else if(d.running)hint.textContent=i18nText('dashboard.inspect.running','Relay on. In chrome://inspect the dashboard now appears under Remote Target — click inspect. If it does not show, the host must be added before enabling — add {host} in Configure…, then refresh chrome://inspect. Exposes DevTools to the LAN while on; press Stop when done.',{host:location.hostname+':'+d.port});
  else hint.textContent=(perfMode==='builtin_direct'?i18nText('dashboard.inspect.direct_instrumentation','The performance cards above use direct built-in instrumentation without DevTools.')+' ':'')+i18nText('dashboard.inspect.instructions','For deeper inspection, open chrome://inspect → Configure…, add {host}, then press Enable. Companion also requires Settings → Troubleshooting → WebView remote debugging and a dashboard relaunch. The relay needs root.',{host:location.hostname+':'+d.port});
  cardSizeSourceReady('inspect');
@@ -513,11 +503,16 @@ async function insp(){try{var d=(await PT.request('inspect')).result;inspApply(d
 // The hint is a live region only once its buttons are used: every page load fills it with a long instruction.
 function inspStart(){var hint=document.getElementById('insthint');if(hint)hint.setAttribute('role','status');
  PT.request('inspect.start').then(function(reply){
-  if(reply.outcome!=='applied')throw new Error(reply.code||reply.outcome);
-  inspApply(reply.result);
- }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.start_failed','Could not start the relay.');});}
+  if(unanswered(reply))throw new Error('no answer');
+  if(reply.outcome==='applied')inspApply(reply.result);
+  else if(hint)hint.textContent=restOff(reply)?viewOnlyText():i18nText('dashboard.inspect.start_failed','Remote debugging could not be started. The dashboard is not affected. Press Enable to try again.');
+ }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.start_unconfirmed','The panel did not answer, so remote debugging may or may not be on. Reload this page to check.');});}
 function inspStop(){var hint=document.getElementById('insthint');if(hint)hint.setAttribute('role','status');
- PT.request('inspect.stop').then(function(r){return r.result;}).then(inspApply).catch(function(){});}
+ PT.request('inspect.stop').then(function(reply){
+  if(restOff(reply)){if(hint)hint.textContent=viewOnlyText();return;}
+  if(reply.outcome!=='applied'||!reply.result)throw new Error('stop not confirmed');
+  inspApply(reply.result,true);
+ }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.stop_failed','Remote debugging may still be open to your network, because the panel could not confirm that it is closed. Press Stop. If this message returns, restart the panel.');});}
 
 // Send to the developer (Capabilities card): the first press says what is sent and who reads it, the second
 // sends. The panel uploads the report itself (support_report) and answers the reference, or an error that
@@ -551,13 +546,16 @@ scheduleDashboardColumnAlignment();
 // Dashboard only foregrounds the effective renderer; Reload is the separate recovery action. Reboot confirms first.
 function controlMessage(text){var zone=document.getElementById('ctlzone');if(!zone)return;
  var note=document.getElementById('ctlmsg');if(!note){note=document.createElement('p');note.id='ctlmsg';note.className='note';note.setAttribute('role','status');note.setAttribute('aria-live','polite');zone.appendChild(note);}note.textContent=text||'';}
+function actionUnconfirmed(a){controlMessage(a==='reboot'?i18nText('dashboard.actions.reboot_no_answer','The panel is not answering, which is normal while it reboots. Reload this page in a few minutes. If it does not open, check the panel.'):i18nText('dashboard.actions.failed_network','The panel did not confirm that action, so it may or may not have run. Check the panel before you try again.'));}
 function act(a){if(a==='reboot'&&!confirm(i18nText('dashboard.actions.confirm_reboot','Reboot this panel now?')))return;
  (a==='reload'||a==='reboot'?PT.command(a):a==='dashboard'?PT.request('action.dashboard'):PT.request('action',{a:a}))
  .then(function(reply){
-  if(reply.outcome!=='applied'){
-   controlMessage(i18nText('dashboard.actions.failed_http','Action failed (HTTP {status}).',{status:reply.status||reply.code||reply.outcome}));
-  }else controlMessage('');
- }).catch(function(){controlMessage(i18nText('dashboard.actions.failed_network','Action failed (network).'));});}
+  if(reply.outcome==='applied')controlMessage('');
+  else if(restOff(reply))controlMessage(viewOnlyText());
+  else if(a==='reboot'&&((reply.result&&reply.result.error==='device-credential')||(!reply.status&&reply.code==='not_commandable')))controlMessage(i18nText('dashboard.actions.reboot_screen_lock','The panel was not rebooted, because it has a screen lock and someone would have to unlock it afterwards. Restart it at the panel when you are there to unlock it.'));
+  else if(unanswered(reply))actionUnconfirmed(a);
+  else controlMessage(i18nText('dashboard.actions.failed_http','The panel could not complete that action. Wait a few seconds, then try again. ({status})',{status:reply.status||reply.code||reply.outcome}));
+ }).catch(function(){actionUnconfirmed(a);});}
 
 // Reveal toggle for .secret fields (blurred by default). Auto-re-blurs after 20s so it can't be left
 // revealed for a screenshot. Focusing a blurred input also un-blurs it (see info.css) so config stays editable.
@@ -599,16 +597,20 @@ function installScreenshotBlob(card,blob,generation,headers,seedCache){
   next.onerror=function(){URL.revokeObjectURL(objectUrl);resolve(false);};next.src=objectUrl;
  });
 }
+// Resolves to what the refresh came to: 'updated', 'failed' or 'view_only', or null when a tap overtook it.
 function refreshScreenshot(card){
- var sc=card&&card.querySelector('.shot'),im=sc&&sc.querySelector('img');if(!im||im.dataset.refreshing==='1')return;
- var state=screenshotState(card);if(state.tapping)return;
+ var sc=card&&card.querySelector('.shot'),im=sc&&sc.querySelector('img');if(!im)return Promise.resolve(null);
+ var state=screenshotState(card);if(state.tapping)return Promise.resolve(null);
+ if(im.dataset.refreshing==='1')return state.refresh;
  var generation=++state.generation;im.dataset.refreshing='1';
- PT.request('screenshot',{t:Date.now()}).then(function(r){if(r.outcome!=='applied')throw new Error('capture failed');
-  return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true);})
- .catch(function(){return false;})
- .then(function(updated){if(generation!==state.generation)return;im.dataset.refreshing='0';
+ state.refresh=PT.request('screenshot',{t:Date.now()}).then(function(r){
+  if(r.outcome!=='applied')return restOff(r)?'view_only':'failed';
+  return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true).then(function(updated){return updated?'updated':'failed';});})
+ .catch(function(){return 'failed';})
+ .then(function(outcome){if(generation!==state.generation)return null;im.dataset.refreshing='0';
   // With no earlier picture to keep, say so instead of shimmering for ever.
-  if(!updated&&!sc.classList.contains('loaded'))sc.classList.add('failed');});
+  if(outcome!=='updated'&&!sc.classList.contains('loaded'))sc.classList.add('failed');return outcome;});
+ return state.refresh;
 }
 function showAndRefreshScreenshot(card,cachedUrl){
  var im=card&&card.querySelector('img');if(!im)return;
@@ -654,9 +656,9 @@ function fallbackScreenshot(card,dialog,generation,tapConfirmed){var state=scree
   return PT.request('screenshot',{t:Date.now()});
  }).then(function(r){if(r.outcome!=='applied')throw new Error('capture failed');var headers=replyHeaders(r);screenshotTrace(dialog,headers);
    return installScreenshotBlob(card,r.result,generation,headers);
- }).then(function(updated){screenshotStatus(updated?(tapConfirmed?i18nText('dashboard.screenshot.updated','Screenshot updated.'):i18nText('dashboard.screenshot.outcome_unknown_refreshed','Tap outcome unknown; current screenshot refreshed.')):
-  (tapConfirmed?i18nText('dashboard.screenshot.tap_completed_update_failed','The tap completed, but the screenshot could not be updated.'):i18nText('dashboard.screenshot.outcome_unknown_update_failed','Tap outcome unknown; the screenshot could not be updated.')),!updated);return updated;})
- .catch(function(){screenshotStatus(tapConfirmed?i18nText('dashboard.screenshot.tap_completed_update_failed','The tap completed, but the screenshot could not be updated.'):i18nText('dashboard.screenshot.outcome_unknown_update_failed','Tap outcome unknown; the screenshot could not be updated.'),true);return false;});
+ }).then(function(updated){screenshotStatus(updated?(tapConfirmed?i18nText('dashboard.screenshot.updated','Screenshot updated.'):i18nText('dashboard.screenshot.outcome_unknown_refreshed','The panel did not confirm the tap. This screenshot is new, so check it before you tap again.')):
+  (tapConfirmed?i18nText('dashboard.screenshot.tap_completed_update_failed','The tap was sent to the panel, but this picture is from before it. Select Refresh to see the result.'):i18nText('dashboard.screenshot.outcome_unknown_update_failed','The panel did not confirm the tap, and this picture is from before it. Select Refresh and check the panel before you tap again.')),!updated);return updated;})
+ .catch(function(){screenshotStatus(tapConfirmed?i18nText('dashboard.screenshot.tap_completed_update_failed','The tap was sent to the panel, but this picture is from before it. Select Refresh to see the result.'):i18nText('dashboard.screenshot.outcome_unknown_update_failed','The panel did not confirm the tap, and this picture is from before it. Select Refresh and check the panel before you tap again.'),true);return false;});
 }
 function sendScreenshotTap(ev,card,dialog,image){
  if(!ev||ev.detail<=0||ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey)return;
@@ -671,19 +673,20 @@ function sendScreenshotTap(ev,card,dialog,image){
  PT.request('input',{x:point.x,y:point.y,capture:1},{deadline_ms:60000})
  .then(function(r){var headers=replyHeaders(r);screenshotTrace(dialog,headers);
   var route=headers.get('X-ha-paneld-Input-Route');
-  if(r.outcome!=='applied'){var e=new Error('tap request failed');e.status=r.code||r.outcome;e.tapConfirmed=!!route;
+  if(r.outcome!=='applied'){var e=new Error('tap request failed');e.status=r.code||r.outcome;e.outcome=r.outcome;e.tapConfirmed=!!route;
    e.code=r.result&&typeof r.result==='object'?r.result.error:undefined;throw e;}
   var blob=r.result;if(!blob||typeof blob!=='object'||String(blob.type||'').toLowerCase().indexOf('image/png')<0){
    var bad=new Error('capture response was not a PNG');bad.tapConfirmed=true;throw bad;}
   return installScreenshotBlob(card,blob,generation,headers);
- }).then(function(updated){screenshotStatus(updated?i18nText('dashboard.screenshot.updated','Screenshot updated.'):i18nText('dashboard.screenshot.tap_completed_update_failed','The tap completed, but the screenshot could not be updated.'),!updated);
+ }).then(function(updated){screenshotStatus(updated?i18nText('dashboard.screenshot.updated','Screenshot updated.'):i18nText('dashboard.screenshot.tap_completed_update_failed','The tap was sent to the panel, but this picture is from before it. Select Refresh to see the result.'),!updated);
   if(!updated)return fallbackScreenshot(card,dialog,generation,true);return true;
  }).catch(function(error){
   // A route header proves execution reached a tap route; completion-unknown and network/abort failures
   // are ambiguous. Queue expiry is explicitly not a tap and must not masquerade as success.
   if(error.tapConfirmed||error.code==='completion-unknown')return fallbackScreenshot(card,dialog,generation,!!error.tapConfirmed);
   if(error.status==null)return fallbackScreenshot(card,dialog,generation,false);
-  screenshotStatus(i18nText('dashboard.screenshot.tap_rejected','Tap was not accepted.'),true);return false;
+  var refused=error.outcome==='refused'||error.code==='tap-expired'||error.code==='control-plane-stopping';
+  screenshotStatus(error.code==='rest_api_off'?viewOnlyText():refused?i18nText('dashboard.screenshot.tap_rejected','The tap was not carried out. Wait a moment, then tap again.'):i18nText('dashboard.screenshot.tap_unconfirmed','The panel could not confirm the tap. Select Refresh and check the picture before you tap again.'),true);return false;
  }).then(function(){if(generation===state.generation){state.tapping=false;image.classList.remove('pending');}});
 }
 function createScreenshotDialog(card,shot){
@@ -691,7 +694,11 @@ function createScreenshotDialog(card,shot){
  var bar=document.createElement('div');bar.className='screenshot-dialog-bar';
  var title=document.createElement('h2');title.id='screenshot-dialog-title';title.textContent=i18nText('dashboard.screenshot.dialog_title','Screenshot · live panel');bar.appendChild(title);
  var refresh=document.createElement('button');refresh.type='button';refresh.className='pbtn screenshot-dialog-refresh';refresh.textContent=i18nText('dashboard.screenshot.refresh','Refresh');
- refresh.addEventListener('click',function(){refreshScreenshot(card);screenshotStatus(i18nText('dashboard.screenshot.refreshing','Refreshing screenshot…'),false);});
+ refresh.addEventListener('click',function(){
+  if(screenshotState(card).tapping)return;
+  screenshotStatus(i18nText('dashboard.screenshot.refreshing','Refreshing screenshot…'),false);
+  refreshScreenshot(card).then(function(outcome){if(!outcome)return;
+   screenshotStatus(outcome==='updated'?i18nText('dashboard.screenshot.updated','Screenshot updated.'):outcome==='view_only'?viewOnlyText():i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),outcome!=='updated');});});
  bar.appendChild(refresh);
  var close=document.createElement('button');close.type='button';close.className='pbtn screenshot-dialog-close';close.textContent=i18nText('dashboard.screenshot.close','Close');
  close.addEventListener('click',function(){dialog.close();});bar.appendChild(close);dialog.appendChild(bar);

@@ -111,7 +111,7 @@ internal class ManagementObservations(
         diagnosticReport(checkNotNull(snapCache.peek()) {
             "diagnostics require the management snapshot to be built first"
         }, { termuxBridgeCache.get() }) +
-            (DiagReader.companionDbLine(companionServerCache.peek())?.let { "$it\n" } ?: "")
+            (DiagReader.companionDbLine(companionServerCache.get())?.let { "$it\n" } ?: "")
     }
 
     /** Call after any write that changes probed state (config apply/import/restore, density, tame),
@@ -160,17 +160,23 @@ internal class ManagementObservations(
         return false
     }
 
-    fun companionServersStaleOk(): CompanionDb.ServerObservation =
-        companionServerCache.staleWhileRevalidate { refresh, releaseAdmission ->
+    /** Read again only where the answer can be shown: elsewhere each status poll would copy the Companion's
+     *  database to storage for a warning no surface renders. */
+    fun companionServersStaleOk(dashboardPackage: String): CompanionDb.ServerObservation {
+        if (!CompanionDb.warningApplies(dashboardPackage)) {
+            return companionServerCache.peek() ?: CompanionDb.ServerObservation.UNKNOWN
+        }
+        return companionServerCache.staleWhileRevalidate { refresh, releaseAdmission ->
             if (isStopping()) return@staleWhileRevalidate false
             val job = scope.launch(Dispatchers.IO) { runCatching { refresh() } }
             job.invokeOnCompletion { releaseAdmission() }
             !job.isCancelled
         }
+    }
 
     /** Dashboard rendering never performs the cold root/SQLite read; startup prewarm owns that path. */
-    fun companionServersForRender(): CompanionDb.ServerObservation? =
-        companionServerCache.peek()?.let { companionServersStaleOk() }
+    fun companionServersForRender(dashboardPackage: String): CompanionDb.ServerObservation? =
+        companionServerCache.peek()?.let { companionServersStaleOk(dashboardPackage) }
 
     /** Complete last-known support report. Its own expensive probes run only in the single-flight
      * refresh, never in a warm HTTP response and never by forcing a simultaneous facts refresh. */

@@ -289,10 +289,10 @@ class CameraSessionOwner(
         return synchronized(lock) {
             when {
                 !present -> CameraPresentation.absent(reason)
-                state.phase == Phase.STOPPING -> current(facts, address)
+                state.phase == Phase.STOPPING -> current(facts, address, reason)
                 !enabled() -> CameraPresentation.disabled()
                 !permissionGranted() -> CameraPresentation.permissionNeeded(streamPort = facts.port)
-                else -> current(facts, address)
+                else -> current(facts, address, reason)
             }
         }
     }
@@ -1277,7 +1277,7 @@ class CameraSessionOwner(
         )
     }
 
-    private fun current(facts: StreamTransportFacts, address: String?): CameraPresentation {
+    private fun current(facts: StreamTransportFacts, address: String?, reason: CameraCapabilityReason): CameraPresentation {
         val now = nowMs()
         val last = state.lastFrameAtMs
         val phase = state.phase
@@ -1316,19 +1316,25 @@ class CameraSessionOwner(
                 Phase.IDLE -> "camera closed; nobody is watching; $stream"
             },
             action = when {
-                // Ahead of the degraded branch on purpose: when the profile declares a camera the board
-                // does not expose, every open fails here and "check the camera hardware" sends somebody
-                // to look for a fault in a board that is behaving correctly. The profile is the fault.
-                faultDetail == "no_camera_id" ->
+                // The causes the panel knows come ahead of the degraded branch on purpose: "check the camera
+                // hardware" would send somebody to look for a fault in a board that is behaving correctly.
+                // A camera service that failed to answer also leaves no_camera_id, so the profile is
+                // blamed only when Android really listed no camera.
+                faultDetail == "no_camera_id" && reason == CameraCapabilityReason.MISDECLARED ->
                     "the profile declares a camera this board does not expose; correct hardware.camera in the profile"
+                fault == CameraFault.FOREGROUND -> "wake the panel: a camera session can only start while the dashboard is visible"
+                fault == CameraFault.INDICATION -> "the camera-in-use light could not be shown; check overlay permission and the LED"
+                phase != Phase.LIVE && (faultDetail == "error_1" || faultDetail == "cae_4") ->
+                    "another app is using the camera; close it, then retry after the hold"
                 // The switch is deliberately not offered as a remedy: endSession clears neither the retry
                 // backoff nor the degraded phase, so toggling it does not retry, and the text used to say
                 // it did (privacy contract §6).
                 phase == Phase.DEGRADED -> "check the camera hardware; a new client after the hold retries"
-                fault == CameraFault.FOREGROUND -> "wake the panel: a camera session can only start while the dashboard is visible"
-                fault == CameraFault.INDICATION -> "the camera-in-use light could not be shown; check overlay permission and the LED"
-                fault == CameraFault.ENCODE -> "the camera delivers frames but they could not be encoded; report this with the panel's diagnostics"
-                fault == CameraFault.STREAM_ENCODER -> "no hardware H.264 encoder fits the camera bitrate cap; snapshots still work, streaming does not"
+                fault == CameraFault.STREAM_ENCODER -> when (faultDetail) {
+                    "no_hardware_encoder" -> "this panel has no hardware H.264 encoder, so its camera cannot stream"
+                    "size_unsupported" -> "the hardware H.264 encoder does not support the stream's picture size; choose another resolution"
+                    else -> "the H.264 encoder failed or did not start; a new client after the hold retries"
+                }
                 else -> "none"
             },
             streamClients = streaming,

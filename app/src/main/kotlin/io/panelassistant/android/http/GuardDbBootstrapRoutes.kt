@@ -198,7 +198,6 @@ private object GuardDbTerminalRetirementOperationLane {
             InstallProgress.finish(
                 it,
                 result,
-                presentation = InstallPresentation("guard-db-retirement-settled"),
             )
         }
         ticket = null
@@ -722,7 +721,6 @@ private suspend fun discardGuardDbCandidate(
         InstallProgress.finish(
             ticket,
             "Guard DB candidate discard finished",
-            presentation = InstallPresentation("guard-db-candidate-discard-finished"),
         )
     }
 }
@@ -790,7 +788,6 @@ private suspend fun stageGuardDbCandidate(
         InstallProgress.finish(
             ticket,
             "Guard DB candidate staging finished",
-            presentation = InstallPresentation("guard-db-candidate-staging-finished"),
         )
     }
 }
@@ -913,7 +910,6 @@ private suspend fun armGuardDbCanary(
         if (!handedOff) InstallProgress.finish(
             ticket,
             "Guard DB ARM did not start",
-            presentation = InstallPresentation("guard-db-arm-not-started"),
         )
         // On success the one-way CAPTURE/INSTALL_B handoff kills this process. The ticket deliberately
         // remains occupied until then; the durable sentinel gates every successor and mutation path.

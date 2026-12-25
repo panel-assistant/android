@@ -7,13 +7,16 @@ import android.test.mock.MockPackageManager
 import io.panelassistant.android.PanelStatus
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.DensityController
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.platform.RootShell
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.CompanionInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,12 +49,16 @@ class CompanionSettingsCheckRootViewTest {
         scratch.deleteRecursively()
     }
 
+    /** How many times the app went to root for the Companion's database. */
+    private val rootReads = java.util.concurrent.atomic.AtomicInteger()
+
     /** The app's root session: what it can see is [view]; `/data/data/<companion>` is not in it. */
     private val appRootSession = object : RootShell {
         override fun available() = true
         override fun run(cmd: String) = runOutput(cmd) != null
         override fun runBytes(cmd: String): ByteArray? = runOutput(cmd)?.toByteArray()
         override fun runOutput(cmd: String): String? {
+            rootReads.incrementAndGet()
             val mapped = cmd.replace("/data/", "${view.path}/data/").replace("/data_mirror/", "${view.path}/data_mirror/")
             val process = ProcessBuilder("/bin/sh", "-c", mapped).apply { environment()["PATH"] = bin.path }.start()
             val out = process.inputStream.bufferedReader().readText()
@@ -91,9 +98,9 @@ class CompanionSettingsCheckRootViewTest {
         File(view, "data_mirror/data_ce/null/0/$pkg/databases/HomeAssistantDB").writeText("db")
     }
 
-    private fun observations() = ManagementObservations(
+    private fun observations(report: () -> String = { error("Unexpected diagnostic probe") }) = ManagementObservations(
         companionInstalled, DensityController(canSu = false),
-        { error("Unexpected management probe") }, { _, _ -> error("Unexpected diagnostic probe") },
+        { error("Unexpected management probe") }, { _, _ -> report() },
         scope, { false }, root = appRootSession,
     )
 
@@ -103,9 +110,7 @@ class CompanionSettingsCheckRootViewTest {
             it.values["dashboard_package"] = pkg
             adHocWarnings(
                 config = it.config,
-                // Source-text reason: load the shipped English catalogue as runtime input, so the banner is
-                // the text the panel shows rather than a key.
-                catalogueLoader = CatalogueLoader { name -> File("src/main/assets", name).readText() },
+                catalogueLoader = packagedCatalogues(),
                 directSuReady = true,
                 densityControllable = false,
                 radioStatus = { null },
@@ -264,5 +269,60 @@ class CompanionSettingsCheckRootViewTest {
             isAccessible = true
             get(null) as Unsafe
         }
+    }
+
+    /** Every refresh the observations started has finished. */
+    private fun settle() = runBlocking { scope.coroutineContext.job.children.toList().joinAll() }
+
+    /** A status poll arrives every 30 s, and each read copies the database to storage. */
+    @Test fun statusPollsDoNotReadTheCompanionWhenItIsNotTheDashboard() {
+        companionDatabaseOnlyUnderTheMirror()
+        installSqlite3("1\u001f\u001fhttps://ha.example")
+        val observations = observations()
+        observations.companionServerCache.get()
+        assertEquals(1, rootReads.get())
+        for (dashboard in listOf("", "builtin", "com.example.dashboard")) {
+            observations.companionServerCache.invalidate()
+            observations.companionServersStaleOk(dashboard)
+            observations.companionServersForRender(dashboard)
+            settle()
+        }
+        assertEquals("no read after start-up", 1, rootReads.get())
+    }
+
+    @Test fun aCompanionDashboardStillLearnsThatItsAddressWentMissing() {
+        companionDatabaseOnlyUnderTheMirror()
+        installSqlite3("1\u001fhttp://ha.local:8123\u001fhttps://ha.example")
+        val observations = observations()
+        assertNull(CompanionDb.warning(pkg, observations.companionServerCache.get(), true))
+        installSqlite3("1\u001f\u001fhttps://ha.example")
+        observations.companionServerCache.invalidate()
+
+        observations.companionServersStaleOk(pkg)
+        settle()
+
+        assertEquals(CompanionDb.Warning.NeedsRepair(1), CompanionDb.warning(pkg, observations.companionServersStaleOk(pkg), true))
+        assertEquals(2, rootReads.get())
+    }
+
+    /** Diagnostics read the Companion themselves, so a failure at start-up does not stay in every later report. */
+    @Test fun diagnosticsDropACompanionFailureThatHasPassed() {
+        File(view, "data/data/io.panelassistant.android").mkdirs()
+        installSqlite3("1\u001fhttp://ha.local:8123\u001fhttps://ha.example")
+        val observations = observations { "report\n" }
+        observations.snapCache.set(ManagementSnapshot(
+            emptyMap(), emptyMap(), io.panelassistant.android.config.Capabilities(), emptyList(),
+            io.panelassistant.android.control.PrivilegedRouteObservation(false, false), null, null, 1f, false,
+        ))
+        observations.companionServerCache.get() // the start-up read, which fails
+        assertTrue("[companion-db] read failed" in observations.diagStaleOk())
+        companionDatabaseOnlyUnderTheMirror()
+        observations.companionServerCache.invalidate()
+        observations.diagCache.invalidate()
+
+        observations.diagStaleOk()
+        settle()
+
+        assertEquals("report\n", observations.diagCache.peek())
     }
 }

@@ -197,7 +197,7 @@ class HaOAuthRoutesTest {
             "/api/v1/ha/oauth/callback?state=${state(cancelledUrl)}&error=access_denied&error_description=PRIVATE_PROVIDER_DETAIL",
         ) { panelHost() }
         assertEquals(HttpStatusCode.BadRequest, cancelled.status)
-        assertTrue(cancelled.bodyAsText().contains("sign-in was cancelled"))
+        assertTrue(cancelled.bodyAsText().contains("ended this sign-in before it was complete"))
         assertFalse(cancelled.bodyAsText().contains("PRIVATE_PROVIDER_DETAIL"))
 
         val blankCodeUrl = start(client, "https://ha.example")
@@ -225,14 +225,19 @@ class HaOAuthRoutesTest {
         assertEquals(HttpStatusCode.BadRequest, callback(client, start(client), "transient").status)
         harness.exchangeResult = HaLink.AuthorizationCodeExchange.Success(TOKENS)
         harness.completionResult = HaOAuthCompletion.Stale
-        assertTrue(callback(client, start(client), "stale").bodyAsText().contains("settings changed"))
+        assertTrue(callback(client, start(client), "stale").bodyAsText().contains("connection changed"))
         harness.completionResult = HaOAuthCompletion.CommitFailed
         assertTrue(callback(client, start(client), "failed").bodyAsText().contains("could not save"))
+        harness.completionResult = HaOAuthCompletion.Busy
+        assertTrue(callback(client, start(client), "busy").bodyAsText().contains("busy with another change"))
+        harness.completionResult = HaOAuthCompletion.Success()
+        assertTrue(callback(client, start(client), "clean").bodyAsText().contains("location.assign"))
         harness.completionResult = HaOAuthCompletion.Success(ambientWarning = true, reloadMayBeNeeded = true)
         val success = callback(client, start(client), "success")
         assertEquals(HttpStatusCode.OK, success.status)
-        assertTrue(success.bodyAsText().contains("manual reload"))
-        assertTrue(success.bodyAsText().contains("ambient-light source needs attention"))
+        assertTrue(success.bodyAsText().contains("select Reload on the Dashboard tab"))
+        assertTrue(success.bodyAsText().contains("Check Ambient light source"))
+        assertFalse("a warning stays until it is read", success.bodyAsText().contains("location.assign"))
     }
 
     @Test fun `claimed Setup callback keeps its canonical locale localized copy and closed return path`() = testApplication {
@@ -434,7 +439,7 @@ class HaOAuthRoutesTest {
         val response = callback(client, start(client, "https://older-ha.example"), "claimed-before-new-start")
 
         assertEquals(HttpStatusCode.BadRequest, response.status)
-        assertTrue(response.bodyAsText().contains("settings changed"))
+        assertTrue(response.bodyAsText().contains("connection changed"))
         assertEquals(1, harness.exchanges)
         assertEquals(1, harness.completions)
     }

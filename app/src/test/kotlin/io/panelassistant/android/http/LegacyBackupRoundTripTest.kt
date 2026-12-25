@@ -151,7 +151,7 @@ class LegacyBackupRoundTripTest {
                 assertEquals(currentSignIn, config.haAuthSnapshot())
                 assertTrue("The live HA address lost its trusted certificate (archive includes one: $withCertificate)",
                     config.stringPref(key) == currentCertificate)
-                assertEquals(withCertificate, result.getJSONObject("config").getString("detail").contains(key))
+                assertEquals(withCertificate, result.getJSONObject("config").getString("detail").contains("Home Assistant certificate:"))
             }
         }
     }

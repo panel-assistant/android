@@ -65,7 +65,7 @@ class PanelAssistantVoiceTest {
             val rig = rig(voiceRunPipeline = advertisement)
             for (pipeline in listOf("preferred", "01Kitchen")) {
                 assertEquals(
-                    R.string.dashboard_assist_other_assistant,
+                    R.string.dashboard_assist_cannot_choose_assistant,
                     DashboardAssist.notice(pressDashboard(rig, pipeline)),
                 )
             }

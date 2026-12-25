@@ -239,7 +239,7 @@ class ZigbeeJoinAttemptTest {
         val controller = controller(root, clock)
         assertTrue(controller.join { wanted })
         assertEquals(2, root.logReads, "no log read after the router was turned off")
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
     }
 
     @Test fun anOffDuringALogReadDropsWhatThatReadSaw() {
@@ -247,7 +247,7 @@ class ZigbeeJoinAttemptTest {
         val root = ScriptedRoot(log = { if (it == 1) { wanted = false; "$received\n$answered\n$network" } else "$received\n$answered" })
         val controller = controller(root)
         assertTrue(controller.join { wanted })
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
     }
 
@@ -258,7 +258,7 @@ class ZigbeeJoinAttemptTest {
         })
         controller = controller(root)
         assertTrue(controller.join()) // the setting reads ON again by the time the read returns
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
         assertEquals(2, root.logReads, "no log read after the gateway was stopped")
     }
@@ -274,7 +274,7 @@ class ZigbeeJoinAttemptTest {
         })
         controller = controller(root)
         assertTrue(controller.join())
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
     }
 

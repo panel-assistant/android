@@ -76,7 +76,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.equal(await message.textContent(), 'Restoring…');
     assert.equal(await panel.locator('#rs-preview button').isDisabled(), true);
     await sidebar.evaluate(() => window.answerHeld({ outcome: 'refused', code: 'forbidden' }));
-    await message.filter({ hasText: 'Could not start:' }).waitFor({ timeout: 5000 });
+    await message.filter({ hasText: 'could not confirm that the restore started' }).waitFor({ timeout: 5000 });
     assert.equal(await panel.locator('#rs-preview button').isEnabled(), true, 'the restore can be tried again');
     assert.deepEqual(await sidebar.evaluate(() => window.frames_seen), ['blob.upload', 'restore', 'blob.upload', 'restore']);
   });
@@ -87,7 +87,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.equal(await message.textContent(), 'Building encrypted backup…');
     assert.equal(await panel.locator('#bk-download').isDisabled(), true);
     await sidebar.evaluate(() => window.answerHeld({ outcome: 'refused', code: 'forbidden', result: { error: 'rest_api_off' } }));
-    await message.filter({ hasText: 'rest_api_off' }).waitFor({ timeout: 5000 });
+    await message.filter({ hasText: 'switched off on this panel' }).waitFor({ timeout: 5000 });
     assert.equal(await panel.locator('#bk-download').isEnabled(), true, 'the backup can be tried again');
   });
 }
@@ -95,8 +95,9 @@ for (const engine of ['Chromium', 'WebKit']) {
 const inspectedApk = { outcome: 'applied', result: { ok: true, package: 'io.example.fetched', version: '1.2.3', signer: 'abcd', token: 'preview-token' } };
 const fetchResults = [
   ['success', inspectedApk, 'io.example.fetched'],
-  ['refusal', { outcome: 'refused', code: 'forbidden', result: { ok: false, error: 'rest_api_off' } }, 'rest_api_off'],
-  ['download failure', { outcome: 'failed', result: { ok: false, error: 'fetch-failed' } }, 'the panel could not download that link'],
+  ['refusal', { outcome: 'refused', code: 'forbidden', result: { ok: false, error: 'rest_api_off' } }, 'Changes from this page are switched off'],
+  ['a lost panel', { outcome: 'failed', code: 'failed' }, 'did not confirm this download'],
+  ['download failure', { outcome: 'failed', result: { ok: false, error: 'fetch-failed' } }, 'The panel could not download this link'],
 ];
 for (const engine of ['Chromium', 'WebKit']) {
   for (const [name, answer, finalText] of fetchResults) {

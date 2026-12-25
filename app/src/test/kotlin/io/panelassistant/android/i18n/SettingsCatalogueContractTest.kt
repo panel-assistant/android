@@ -22,8 +22,8 @@ class SettingsCatalogueContractTest {
             if (spec.promotedHelp.isNotEmpty()) expected[spec.promotedHelpKey] = spec.promotedHelp
         }
 
-        assertEquals(99, SettingsRegistry.SPECS.size)
-        assertEquals(267, expected.size)
+        assertEquals(100, SettingsRegistry.SPECS.size)
+        assertEquals(270, expected.size)
         val settings = catalogue.strings.filterKeys { it.startsWith("settings.") }
         assertEquals("Settings must remain an exact independently-owned subset", expected.keys, settings.keys)
         expected.forEach { (key, text) ->
@@ -48,7 +48,7 @@ class SettingsCatalogueContractTest {
         val settings = source.strings.filterKeys { it.startsWith("settings.") }
 
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText())
             assertEquals(
                 "$locale Settings key set must exactly match English",
                 settings.keys,

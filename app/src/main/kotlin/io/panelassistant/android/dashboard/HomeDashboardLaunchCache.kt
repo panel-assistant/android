@@ -59,10 +59,14 @@ internal object HomeDashboardLaunchCache {
 
     enum class RefreshOutcome { CONFIRMED, CORRECTED, NO_LEGAL_DASHBOARDS }
 
-    /** True when both routes name the same dashboard, ignoring the view within it. */
-    fun sameDashboardRoute(observed: String?, claimed: String?): Boolean =
-        observed?.trim()?.substringBefore('?')?.substringBefore('#')?.trimEnd('/') ==
-            claimed?.trim()?.substringBefore('?')?.substringBefore('#')?.trimEnd('/')
+    /** True when both name the same dashboard and view, however each writes its slashes, query and fragment. */
+    fun sameDashboardRoute(observed: String, claimed: String): Boolean = route(observed) == route(claimed)
+
+    /** True when [observed] is a view of the dashboard whose root is [claimed] (`/alpha/0` of `/alpha`). */
+    fun isViewOf(observed: String, claimed: String): Boolean =
+        '/' !in route(claimed) && route(observed).substringBeforeLast('/', missingDelimiterValue = "") == route(claimed)
+
+    private fun route(path: String) = path.trim().substringBefore('?').substringBefore('#').trim('/')
 
     /**
      * Whether the page's reported location proves a correction landed: membership is by dashboard

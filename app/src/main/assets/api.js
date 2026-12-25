@@ -257,7 +257,7 @@
       });
     }).catch(function (error) {
       status.textContent = "";
-      var label = el("b", null, t("api.status.error", "error"));
+      var label = el("b", null, t("api.status.error", "No complete answer reached this browser, so the request may or may not have run. Check the panel before sending it again."));
       label.style.color = "var(--fg-bad)";
       status.appendChild(label);
       status.appendChild(document.createTextNode(" "));

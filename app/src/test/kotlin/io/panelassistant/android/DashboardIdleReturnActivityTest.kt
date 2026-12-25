@@ -118,7 +118,7 @@ class DashboardIdleReturnActivityTest {
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
         rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // A notification card's link to another view of home, before the frontend opens the first view.
-        rig.homeChoice.linkFollowed()
+        rig.homeChoice.linkFollowed("/dashboard-nspanel/lights")
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("each due tick returns home from the linked view", 3L, ticks(3))

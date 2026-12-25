@@ -68,7 +68,6 @@ internal class DashboardLoader(
         // A reload accepted after this page is chosen keeps its own relaunch.
         val observedReloads = BuiltinDashboard.reloadRequests()
         val target = targetUrl(config, homePath)
-        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         surface.loadUrl(target)
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
@@ -95,9 +94,7 @@ internal class DashboardLoader(
         // Unresolved here means the credential or home setting has just changed; its rebuild loads the new home.
         val homePath = home.path(config) ?: return
         if (!rotate(w, config, page.generation)) return
-        home.pageChosen()
         val target = targetUrl(config, homePath)
-        home.aimedAt(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         w.loadUrl(target)
         pacer.loadStarted()
@@ -105,7 +102,7 @@ internal class DashboardLoader(
 
     /** Re-load the dashboard: a plain reload normally, but a fresh loadUrl of the real dashboard when
      *  the WebView is currently showing the "Reconnecting…" interstitial (reloading THAT would just
-     *  re-show the interstitial forever). */
+     *  re-show the interstitial forever), and of the new home while the page is on its way there. */
     override fun reloadTarget(): Boolean {
         val w = page.surface ?: return false
         val config = readConfig()
@@ -116,7 +113,7 @@ internal class DashboardLoader(
                 readmitForHome("reload over the reconnecting page")
                 return false
             }
-        } else null
+        } else home.movingTo
         if (!rotate(w, config, page.generation)) return false
         if (homePath != null) {
             val target = targetUrl(config, homePath)
@@ -138,20 +135,21 @@ internal class DashboardLoader(
         host.build(readConfig())
     }
 
-    /** The URL to show: a pending navigate path (consumed — one-shot, so crash rebuilds and
+    /** The URL to load now: a pending navigate path (consumed — one-shot, so crash rebuilds and
      *  interstitial recoveries return to home rather than replaying a stale navigate), else the
-     *  resolved home dashboard [homePath]. */
-    private fun targetUrl(config: Config, homePath: String): String = ExternalAuthProtocol.dashboardUrl(
-        config.haEffectiveUrl,
-        BuiltinDashboard.consumeNavPath() ?: homePath,
-    )
+     *  resolved home dashboard [homePath]. The home is told which of them the page is sent to. */
+    private fun targetUrl(config: Config, homePath: String): String {
+        val path = BuiltinDashboard.consumeNavPath() ?: homePath
+        home.sentTo(path)
+        return ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, path)
+    }
 
     private fun rotate(view: DashboardSurface, config: Config, generation: Long): Boolean = try {
         bridge.openDocumentForNavigation(view, config, generation)
         true
     } catch (error: ExternalV2BridgeUnavailable) {
         Log.e(TAG, "secure V2 listener attachment failed", error)
-        host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_stopped_loading_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
+        host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_lost_by_viewer_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
         false
     }
 
@@ -207,7 +205,7 @@ internal class DashboardLoader(
             .onSuccess { pacer.loadStarted() }
             .onFailure {
                 Log.e(TAG, "secure V2 document rotation failed", it)
-                host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_stopped_loading_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
+                host.block(R.string.home_assistant_stopped_loading, R.string.home_assistant_lost_by_viewer_detail, AdmissionOutcome.BRIDGE_ATTACH_FAILED)
             }
     }
 
@@ -250,7 +248,7 @@ internal class DashboardLoader(
     fun loadFailed(surface: DashboardSurface, generation: Long, description: String) {
         if (!page.current(generation, surface)) return
         page.pull?.isRefreshing = false
-        mainFrameFailed(description.replace("<", "&lt;"))
+        mainFrameFailed(description)
     }
 
     /** A main-frame HTTP error only logs; recovery is the handshake watchdog's job (no `connected` will
@@ -368,7 +366,7 @@ internal class DashboardLoader(
     override fun handshakeTimedOut(): Boolean = bridge.handshakeTimedOut()
 
     override fun blockHandshakeMissed() =
-        host.block(R.string.home_assistant_unresponsive, R.string.home_assistant_unresponsive_detail, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED)
+        host.block(R.string.home_assistant_unresponsive, R.string.home_assistant_did_not_start_detail, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED)
 
     /** Shown for every retry, read out for the first one only, and not when the reconnecting cover has said it. */
     override fun recoveryStarting() = screens.announceDeliberateRestart(
@@ -413,7 +411,7 @@ internal class DashboardLoader(
             loadHome()
             // A failed bus rotation already replaced the page with a blocked screen; resolving now would
             // build a renderer over it.
-            if (page.surface != null) home.resolveBehindLoad(config)
+            if (page.surface != null) home.resolve(config)
         }
         // No renderer means a native screen took over and owns its own recovery.
         if (page.surface == null) return

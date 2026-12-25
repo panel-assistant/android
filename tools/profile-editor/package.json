@@ -7,7 +7,6 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "node check.mjs",
-    "sbom": "node sbom.mjs",
     "test": "node --test schema-completion.test.mjs"
   },
   "dependencies": {

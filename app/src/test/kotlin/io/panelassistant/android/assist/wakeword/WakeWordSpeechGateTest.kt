@@ -53,19 +53,19 @@ class WakeWordSpeechGateTest {
     private val speech = ScriptedScorer()
     private var clockNs = 0L
 
-    /** [holds] null builds the factory as the service does, leaving whether the check holds to its default. */
+    /** [holds] is the owner's `voice_require_speech` choice, read when the engine is built. */
     private fun engine(
         speechModel: (() -> LoadedWakeWordModel?)? = { LoadedWakeWordModel(speechConfig, speech) },
-        holds: Boolean? = true,
+        holds: Set<String> = setOf("okay_nabu"),
+        words: List<String> = listOf("okay_nabu"),
     ): WakeWordEngine {
-        val load = { _: String -> LoadedWakeWordModel(wakeConfig, wake) }
-        val log = { line: String -> logs += line }
-        val factory = if (holds == null) {
-            MicroWakeWordEngineFactory(load = load, log = log, speechModel = speechModel)
-        } else {
-            MicroWakeWordEngineFactory(load = load, log = log, speechModel = speechModel, speechHolds = holds)
-        }
-        return requireNotNull(factory.create(listOf("okay_nabu")) { activations += it })
+        val factory = MicroWakeWordEngineFactory(
+            load = { id -> LoadedWakeWordModel(wakeConfig.copy(id = id), wake) },
+            log = { logs += it },
+            speechModel = speechModel,
+            speechHolds = { holds },
+        )
+        return requireNotNull(factory.create(words) { activations += it })
     }
 
     /** [frames] 10 ms frames of room sound, the wake word scored [wakeScore] and speech [speechScore]. */
@@ -106,7 +106,20 @@ class WakeWordSpeechGateTest {
             ),
             events(),
         )
-        assertEquals("wake word speech check armed", logs.first())
+        assertEquals("wake word speech check armed for okay_nabu", logs.first())
+    }
+
+    @Test
+    fun `only the wake words the owner chose are held`() {
+        // Both words match the same noise; the owner chose one of them, and one the panel does not listen for.
+        val engine = engine(holds = setOf("hey_jarvis", "hey_mycroft"), words = listOf("okay_nabu", "hey_jarvis"))
+        engine.warm()
+        engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
+        engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
+
+        assertEquals(listOf("okay_nabu"), activations.map { it.modelId })
+        assertEquals("wake word speech check armed for hey_jarvis", logs.first())
+        assertEquals(listOf("wake word okay_nabu fired", "wake word hey_jarvis held"), events().map { it.substringBefore(" at ") })
     }
 
     @Test
@@ -229,6 +242,17 @@ class WakeWordSpeechGateTest {
     }
 
     @Test
+    fun `a held match cut off by a gap in the stream is not logged later`() {
+        val engine = engine()
+        engine.warm()
+        engine.hear(frames = 10, wakeScore = 255, speechScore = 0)
+        engine.onDropped(3)
+        engine.hear(frames = 200, wakeScore = 0, speechScore = 0)
+
+        assertEquals(emptyList<String>(), events())
+    }
+
+    @Test
     fun `speech heard before an Assist turn does not let noise after it wake the panel`() {
         val engine = engine()
         engine.warm()
@@ -246,8 +270,7 @@ class WakeWordSpeechGateTest {
 
     @Test
     fun `a measuring speech check fires on noise nobody speaks and says it would have held it`() {
-        // Built as the service builds it: the check only measures unless told to hold.
-        val engine = engine(holds = null)
+        val engine = engine(holds = emptySet())
         engine.warm()
         engine.hear(frames = 4, wakeScore = 255, speechScore = 0)
 
@@ -264,7 +287,7 @@ class WakeWordSpeechGateTest {
 
     @Test
     fun `a measuring speech check reports the speech it heard before a wake`() {
-        val engine = engine(holds = false)
+        val engine = engine(holds = emptySet())
         engine.warm()
         engine.hear(frames = 5, wakeScore = 0, speechScore = 255)
         engine.hear(frames = 20, wakeScore = 0, speechScore = 0)

@@ -82,9 +82,21 @@ UKRAINIAN_ALPHABETIC_CHARACTERS = frozenset(
 )
 REQUIRED_FROZEN_LITERALS = ("Home Assistant", "dB")
 RENDERABLE_STATES = {"machine-cross-checked", "community-corrected"}
-# Mirrors Kotlin AppLocale.EARLY_ACCESS_LOCALES: for exactly these locales, Strings.resolve()
-# also renders a current machine-draft record instead of falling back to English.
+# The original machine-preview locales also show a current machine-draft record instead of falling
+# back to English.
 EARLY_ACCESS_LOCALES = {"nl", "pl", "uk", "cs", "pt-BR"}
+
+
+def renders(locale: str, record: dict[str, Any], source_record: dict[str, Any] | None) -> bool:
+    """Whether the app shows this translation; every other key of the locale is shown in English."""
+    return (
+        source_record is not None
+        and record["sourceHash"] == source_record["sourceHash"]
+        and (
+            record["state"] in RENDERABLE_STATES
+            or (locale in EARLY_ACCESS_LOCALES and record["state"] == "machine-draft")
+        )
+    )
 
 
 def held_for_review(locale: str, record: dict[str, Any], source_record: dict[str, Any]) -> bool:
@@ -377,7 +389,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "dashboard.live.volume"): "Volume",
     ("nl", "dashboard.noisy.payload"): "Payload",
     ("nl", "dashboard.performance.clock_max"): "/ {gigahertz} GHz max",
-    ("nl", "dashboard.responsiveness.heap_churn"): "· heap/OOM churn",
     ("nl", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
     ("nl", "dashboard.runtime.database.schema"): "schema {version}",
     ("nl", "dashboard.sensors.volume"): "Volume",
@@ -463,8 +474,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.presentation.backup_companion_too_large"): ("Companion",),
     ("uk", "install.companion.urls_repaired.other"): ("Companion",),
     ("uk", "install.companion.urls_repaired.one"): ("Companion",),
-    ("uk", "install.companion.error.helper_unavailable"): ("Companion",),
-    ("uk", "install.companion.error.helper_busy"): ("Companion",),
     ("uk", "install.backup.restore.description.with_companion"): ("Companion",),
     ("uk", "install.backup.dynamic.preview_companion"): ("Companion",),
     ("uk", "install.backup.companion.include_login"): ("Companion",),
@@ -484,8 +493,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "settings.kiosk_lock.help"): ("root",),
     ("uk", "configure.oauth.enter_url"): ("URL",),
     ("uk", "configure.oauth.valid_url_first"): ("URL",),
-    ("uk", "configure.proximity.detail.local"): ("Touch-to-wake",),
-    ("uk", "configure.proximity.message.test_cancelled"): ("Wave",),
     ("uk", "configure.proximity.setup.local"): ("Touch-to-wake",),
     ("uk", "configure.proximity.setup.no_source"): ("Wake-to-wave", "Touch-to-wake"),
     ("uk", "configure.zigbee.join_confirm"): ("Repeater",),
@@ -498,7 +505,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "dashboard.banner.zoom.explanation"): ("Companion",),
     ("uk", "dashboard.capability.note.daemon_sandbox_path"): ("root",),
     ("uk", "dashboard.capability.note.led_unreachable"): ("root",),
-    ("uk", "dashboard.capability.note.preferred_route_prefix"): ("root",),
     ("uk", "dashboard.capability.note.rockchip_led_direct"): ("Rockchip", "app-direct"),
     ("uk", "dashboard.capability.note.rockchip_led_helper"): ("Rockchip", "ioctl", "root"),
     ("uk", "dashboard.capability.note.root_or_helper"): ("root",),
@@ -507,7 +513,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "dashboard.inspect.instructions"): ("Companion",),
     # Chrome DevTools exposes these controls in English on chrome://inspect.
     ("uk", "dashboard.inspect.running"): ("Remote Target", "inspect"),
-    ("uk", "dashboard.responsiveness.heap_churn"): ("heap",),
     ("uk", "dashboard.responsiveness.tap_breakdown"): ("ms",),
     ("uk", "dashboard.state_stream.main_thread_detail"): ("ms",),
     ("uk", "entities.issue.button-card-limited-support.reason"): ("config-template",),
@@ -525,14 +530,7 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.components.play_managed"): ("Play",),
     ("uk", "install.presentation.companion_prior_files_retained"): ("Companion",),
     ("uk", "install.presentation.companion_relaunch_unconfirmed"): ("Companion",),
-    ("uk", "install.presentation.guard_db_arm_not_started"): ("Guard DB", "ARM"),
-    ("uk", "install.presentation.guard_db_candidate_discard_finished"): ("Guard",),
-    ("uk", "install.presentation.guard_db_candidate_staging_finished"): ("Guard",),
-    ("uk", "install.presentation.guard_db_retirement_settled"): ("Guard DB",),
     ("uk", "install.presentation.install_guard_db_owned"): ("Guard DB",),
-    ("uk", "install.presentation.restore_app_state_invalid"): ("app_state",),
-    ("uk", "install.presentation.restore_companion_section_invalid"): ("Companion",),
-    ("uk", "install.presentation.restore_entity_object_invalid"): ("entity_state",),
     ("uk", "install.presentation.status_external_renderer_crash_loop"): ("Companion",),
     ("uk", "install.presentation.status_no_renderer"): ("ℹ",),
     ("uk", "install.presentation.status_storage_critical"): ("WAL",),
@@ -1425,12 +1423,8 @@ def catalogue_report(
             if records[key]["sourceHash"] != source_strings[key]["sourceHash"]
         }
         current_keys = present_keys - stale_keys
-        renderable_states = (
-            RENDERABLE_STATES | {"machine-draft"} if locale in EARLY_ACCESS_LOCALES else RENDERABLE_STATES
-        )
         translated_keys = {
-            key for key in current_keys
-            if records[key]["state"] in renderable_states
+            key for key in current_keys if renders(locale, records[key], source_strings[key])
         }
         fallback_keys = source_keys - translated_keys
         state_counts = Counter(record["state"] for record in records.values())
@@ -1491,6 +1485,30 @@ def selected_targets(
     return selected
 
 
+def compact_catalogues(source_path: Path, target_dir: Path, output_dir: Path) -> None:
+    """Check every catalogue and write what the app reads: one {key: text} file per language."""
+    source = validate_source(source_path)["strings"]
+    targets = {path.stem: path for path in selected_targets(source_path, [], target_dir)}
+    if set(targets) != LOCALES:
+        raise CatalogueError(f"{target_dir}: catalogues do not match the supported locales")
+    texts = {"en": {key: record["text"] for key, record in source.items()}}
+    for locale, path in targets.items():
+        records = validate_target(path, {"strings": source}, expected_locale=locale)["strings"]
+        texts[locale] = {
+            key: record["text"] for key, record in records.items()
+            if renders(locale, record, source.get(key))
+        }
+    files = {
+        f"{locale}.json": json.dumps(strings, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        for locale, strings in texts.items()
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for earlier in output_dir.glob("*.json"):
+        earlier.unlink()
+    for name, content in files.items():
+        (output_dir / name).write_bytes(content)
+
+
 def entry_identity(path: Path) -> tuple[Path, str]:
     absolute = Path(os.path.abspath(path))
     return absolute.parent.resolve(), absolute.name
@@ -1544,6 +1562,10 @@ def parser() -> argparse.ArgumentParser:
     validate.add_argument("--source", type=Path, required=True)
     validate.add_argument("--target", type=Path, action="append", default=[])
     validate.add_argument("--target-dir", type=Path)
+    compact = sub.add_parser("compact", help="check the catalogues and write the files the app packages")
+    compact.add_argument("--source", type=Path, required=True)
+    compact.add_argument("--target-dir", type=Path, required=True)
+    compact.add_argument("--output-dir", type=Path, required=True)
     report = sub.add_parser(
         "report",
         help="report per-locale catalogue state, currency, and runtime fallback coverage as JSON",
@@ -1590,6 +1612,8 @@ def main() -> int:
             source = validate_source(args.source)
             for target in selected_targets(args.source, args.target, args.target_dir):
                 validate_target(target, source, expected_locale=target.stem)
+        elif args.command == "compact":
+            compact_catalogues(args.source, args.target_dir, args.output_dir)
         elif args.command == "report":
             context_path = report_context_path(args.source, args.context)
             report = catalogue_report(

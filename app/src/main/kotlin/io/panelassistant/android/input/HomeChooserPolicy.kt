@@ -93,6 +93,23 @@ internal class HomeChooserAnswer(
     private var coveredSelection: Pair<ChooserHome, ChooserWindow>? = null
     private var resettingSelection: Pair<ChooserHome, ChooserWindow>? = null
     private var resetAbandoned = false
+    /** Never reset, not even by [connected]: a read from an old connection must not match a new one. */
+    private var reads = 0L
+
+    /** [read] on [worker], then [publish] and answer on [main]: only the newest read, and only while [live]. */
+    fun <T : Any> answerAfter(
+        read: () -> T?, publish: (T) -> Unit, live: () -> Boolean, worker: (Runnable) -> Unit, main: (Runnable) -> Unit,
+    ) {
+        val current = ++reads
+        worker(Runnable {
+            val done = read() ?: return@Runnable
+            main(Runnable {
+                if (current != reads || !live()) return@Runnable
+                publish(done)
+                answer()
+            })
+        })
+    }
 
     fun connected() {
         shown = false

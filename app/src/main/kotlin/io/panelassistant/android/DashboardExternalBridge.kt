@@ -7,6 +7,7 @@ import io.panelassistant.android.sensors.HaAmbientTransport
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
+import io.panelassistant.android.sensors.HaHttpStatusException
 import io.panelassistant.android.sensors.KtorHaAmbientTransport
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.HaTransportFault
@@ -191,6 +192,8 @@ internal class DashboardV2CompatibilityProbe(
             DashboardV2ProbeResult.AuthenticationFailed
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (answered: HaHttpStatusException) {
+            unavailable(answered.message, HaTransportFault.evidenceOfHttpStatus(answered.code))
         } catch (error: Throwable) {
             unavailable(error.message, HaTransportFault.evidenceOf(error))
         }

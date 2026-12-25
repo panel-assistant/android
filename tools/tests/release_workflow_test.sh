@@ -798,7 +798,7 @@ fi
 seal_case="$TMP/renderer-seal"
 mkdir -p "$seal_case/release-input"
 for input in android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk \
-    profile-editor-runtime.cdx.json release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
+    release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
   printf '%s\n' "$input" > "$seal_case/release-input/$input"
 done
 seal_step=$(extract_named_step 'Seal exact release inputs')
@@ -1019,7 +1019,6 @@ test_public_key_sha256=$(openssl pkey -pubin \
   -in "$descriptor_case/test-release-public-key.pem" \
   -outform DER | sha256sum | cut -d' ' -f1)
 printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-android-gradle-runtime.cdx.json"
-printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-profile-editor-runtime.cdx.json"
 printf 'APK Signature Scheme v4 fixture\n' > "$descriptor_case/dist/$apk_name.idsig"
 (cd "$descriptor_case/dist" && sha256sum "$apk_name" > "$apk_name.sha256")
 export GITHUB_SHA=0123456789012345678901234567890123456789

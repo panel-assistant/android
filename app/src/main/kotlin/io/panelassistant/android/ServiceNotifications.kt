@@ -135,6 +135,7 @@ internal class ServiceNotifications(private val service: Service) {
         NotificationCompat.Builder(service, channelId)
             .setContentTitle(service.nativeString(R.string.app_name))
             .setContentText(statusText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(statusText))
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -172,7 +173,7 @@ internal class ServiceNotifications(private val service: Service) {
                     storageHealthDestination,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-                val (title, body) = localizedStorageHealthNotification(snapshot)
+                val (title, body) = localizedStorageHealthNotification(snapshot, decision.databaseFileOnly)
                 val notification = NotificationCompat.Builder(service, STORAGE_HEALTH_CHANNEL_ID)
                     .setContentTitle(title)
                     .setContentText(body)
@@ -191,7 +192,11 @@ internal class ServiceNotifications(private val service: Service) {
         }
     }
 
-    private fun localizedStorageHealthNotification(snapshot: StorageHealthSnapshot): Pair<String, String> {
+    private fun localizedStorageHealthNotification(snapshot: StorageHealthSnapshot, databaseFileOnly: Boolean): Pair<String, String> {
+        if (databaseFileOnly) {
+            return service.nativeString(R.string.storage_database_file_title) to
+                service.nativeString(R.string.storage_database_file_body)
+        }
         if (snapshot.severity == StorageHealthSeverity.CRITICAL) {
             val capacity = if (snapshot.totalBytes > 0L) {
                 service.nativeString(
@@ -199,20 +204,20 @@ internal class ServiceNotifications(private val service: Service) {
                     snapshot.usableBytes.coerceAtLeast(0L) / (1024L * 1024L),
                 )
             } else ""
-            return service.nativeString(R.string.storage_pressure_title) to
-                service.nativeString(R.string.storage_pressure_body, capacity)
+            return service.nativeString(R.string.storage_almost_full_title) to
+                service.nativeString(R.string.storage_almost_full_body, capacity)
         }
-        val during = snapshot.databaseFailureOperationLabel
-            ?.let { service.nativeString(R.string.database_during_suffix, it) }
+        val detail = snapshot.databaseFailureOperationLabel
+            ?.let { service.nativeString(R.string.database_detail_suffix, it) }
             .orEmpty()
         val body = when (snapshot.databaseFailureKind) {
-            StorageDatabaseFailureKind.STORAGE_FULL -> R.string.database_full_body
-            StorageDatabaseFailureKind.IO -> R.string.database_io_body
-            StorageDatabaseFailureKind.CORRUPTION -> R.string.database_corruption_body
-            StorageDatabaseFailureKind.BUSY -> R.string.database_busy_body
-            StorageDatabaseFailureKind.UNKNOWN, null -> R.string.database_failure_body
+            StorageDatabaseFailureKind.STORAGE_FULL -> R.string.database_storage_full_body
+            StorageDatabaseFailureKind.IO -> R.string.database_read_write_body
+            StorageDatabaseFailureKind.CORRUPTION -> R.string.database_damaged_body
+            StorageDatabaseFailureKind.BUSY -> R.string.database_in_use_body
+            StorageDatabaseFailureKind.UNKNOWN, null -> R.string.database_error_body
         }
-        return service.nativeString(R.string.database_attention_title) to service.nativeString(body, during)
+        return service.nativeString(R.string.database_attention_title) to service.nativeString(body, detail)
     }
 
     companion object {

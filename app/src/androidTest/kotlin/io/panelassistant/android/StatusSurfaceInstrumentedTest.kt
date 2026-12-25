@@ -141,7 +141,7 @@ class StatusSurfaceInstrumentedTest {
                         "probe" + activity.getString(R.string.guard_db_outcome, "ok"),
                         "probe" + activity.getString(R.string.guard_db_forward_deadline, 42),
                         "storage" + context.nativeString(R.string.storage_capacity_suffix, 42),
-                        "database" + context.nativeString(R.string.database_during_suffix, "startup"),
+                        "database" + context.nativeString(R.string.database_detail_suffix, "startup"),
                     ),
                 )
             }
@@ -495,24 +495,24 @@ class StatusSurfaceInstrumentedTest {
                 val phases = listOf(
                     listOf(
                         n.hero("9999"),
-                        n.line(activity.getText(R.string.notice_line_entities_need_decision)),
+                        n.line(activity.getText(R.string.notice_line_checks_need_decision)),
                         n.actions(
                             n.action(activity.getText(R.string.ignore_flagged_entities), primary = true) {},
                             n.action(activity.getText(R.string.disable_entity_filter)) {},
                             n.action(activity.getText(R.string.open_entity_settings)) {},
                         ),
-                        n.footer(activity.getString(R.string.notice_attention_explanation)),
+                        n.footer(activity.getString(R.string.notice_checks_explanation)),
                     ),
                     listOf(
                         n.hero("0:14"),
                         n.line(activity.getText(R.string.cannot_reach_ha)),
                         n.actions(n.action(activity.getText(R.string.retry), primary = true) {}, n.action(activity.getText(R.string.configure)) {}),
-                        n.footer(activity.getString(R.string.cannot_reach_ha_detail,
-                            activity.getString(R.string.ha_transport_dns), "UnknownHostException: homeassistant.example.invalid")),
+                        n.footer(activity.getString(R.string.cannot_check_ha_detail,
+                            activity.getString(R.string.ha_transport_name_not_found), "UnknownHostException: homeassistant.example.invalid")),
                     ),
                     listOf(
                         n.line(activity.getText(R.string.proximity_wizard_review)),
-                        n.footer(activity.getText(R.string.proximity_wizard_review_neither)),
+                        n.footer(activity.getText(R.string.proximity_wizard_review_nothing_to_save)),
                         n.footer(activity.getText(R.string.proximity_wizard_review_hint)),
                         n.actions(
                             n.action(activity.getText(R.string.proximity_wizard_save), primary = true) {},
@@ -618,7 +618,7 @@ class StatusSurfaceInstrumentedTest {
             Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_dashboard, "0:23"),
             Case("past usual", HaLifecycleState.STARTING, 999_000L, 380_000L, R.string.ha_past_usual, "+10:19"),
             Case("reloading", HaLifecycleState.BACK_ONLINE, 118_000L, 113_000L, R.string.ha_reloading_detail),
-            Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_offline),
+            Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_connection_trouble),
             Case("stopping unmeasured", HaLifecycleState.SHUTTING_DOWN, null, null, R.string.ha_not_measured),
             Case("starting unmeasured", HaLifecycleState.STARTING, null, null, R.string.ha_not_measured),
             Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 0)),
@@ -748,7 +748,7 @@ class StatusSurfaceInstrumentedTest {
                         Triple("intro", "", R.string.proximity_wizard_intro),
                         Triple("waves", "WAVE", R.string.proximity_wizard_wave_twice),
                         Triple("review", "", R.string.proximity_wizard_review),
-                        Triple("failed", "", R.string.proximity_wizard_failed),
+                        Triple("failed", "", R.string.proximity_wizard_not_finished),
                     )
                     fun publish(stage: String, cue: String) {
                         snapshot.set(JSONObject().put("sessionId", "locale-layout-test")

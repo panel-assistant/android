@@ -76,7 +76,7 @@ class ConfigPostBodyTest {
         val withoutCapability = normalizeConfigPostParameters(posted)
         assertTrue(withoutCapability is ConfigPostParameters.Bad)
         assertEquals(
-            "navbar_mode: Native is not available on this panel",
+            "navbar_mode: Native is not available on this panel. Reload this page to see the choices it has",
             (withoutCapability as ConfigPostParameters.Bad).reason,
         )
 

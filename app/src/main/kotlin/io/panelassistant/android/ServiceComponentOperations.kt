@@ -59,7 +59,7 @@ internal class ServiceComponentOperations(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "$logLabel failed", e)
-                InstallOperationResult("error: ${e.message}")
+                InstallOperationResult("error: the operation stopped unexpectedly. Reload this page to see the current state, then try again. (${e.message})")
             }
             result = completed.message
             resultPresentation = completed.presentation
@@ -128,6 +128,13 @@ internal class ServiceComponentOperations(
     fun detachSoftwareUpdateObservers() {
         if (InstallProgress.observer === softwareProgressObserver) InstallProgress.observer = null
         if (UpdateChecker.onChecked === softwareCatalogObserver) UpdateChecker.onChecked = null
+    }
+
+    /** A Companion installed, updated or removed by anything: report it now rather than at the next audit. */
+    fun packageChanged(packageName: String?) {
+        if (packageName == null || packageName in CompanionInstaller.SUPPORTED_PACKAGES) {
+            runCatching { core().publishSoftwareUpdates() }
+        }
     }
 
     /** One coherent read of everything the update channels report. */

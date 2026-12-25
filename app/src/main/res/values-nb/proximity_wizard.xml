@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Sensoren kan ikke avgjøre sikkert om du står her, så tilstedeværelsesregistrering forblir av. Hold hendene nede.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Sensoren kunne ikke avgjøre sikkert om du står der du vanligvis bruker panelet, så tilstedeværelsesregistrering forblir av. Bli stående der du er, og hold hendene nede. Nå tester jeg i stedet en håndbevegelse.</string>
     <string name="proximity_wizard_review_wave_only">Tilstedeværelsesregistrering er ikke tilgjengelig.\nHåndbevegelsen er bekreftet.</string>
-    <string name="proximity_wizard_review_neither">Kunne ikke bekrefte tilstedeværelsesregistrering eller håndbevegelse. De forrige innstillingene dine beholdes.</string>
     <string name="proximity_wizard_saved_wave_only">Innstillinger for håndbevegelsen er lagret.\nTilstedeværelsesregistrering er ikke tilgjengelig.</string>
     <string name="proximity_wizard_prepare">Gjør deg klar</string>
     <string name="proximity_wizard_prepare_hint">Neste trinn starter automatisk.</string>
@@ -50,12 +49,9 @@
     <string name="proximity_wizard_saving">Lagrer kalibreringen …</string>
     <string name="proximity_wizard_saving_hint">Vent mens innstillingene lagres.</string>
     <string name="proximity_wizard_saved_hint">Vekking med håndbevegelse bruker disse innstillingene når funksjonen er slått på. Du kan fortsatt vekke skjermen ved å berøre den.</string>
-    <string name="proximity_wizard_cancelled">Oppsettet ble avbrutt</string>
     <string name="proximity_wizard_unchanged">De forrige nærhetsinnstillingene dine er beholdt.</string>
     <string name="proximity_wizard_timed_out">Tidsfristen for oppsettet utløp</string>
-    <string name="proximity_wizard_failed">Kunne ikke bekrefte at sensoren fungerer</string>
     <string name="proximity_wizard_unavailable">Oppsettet er ikke lenger aktivt</string>
-    <string name="proximity_wizard_unavailable_hint">Your previous settings have been kept. You can start setup again from the configuration page.</string>
     <string name="proximity_wizard_binary">Sensoren registrerer bare om noe er nær eller om området er fritt. Registreringsavstanden kan ikke justeres.</string>
     <string name="proximity_wizard_progress">Beståtte kontroller: %1$d av %2$d</string>
     <string name="proximity_wizard_time">%1$d sekunder igjen</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Lagre</string>
     <string name="proximity_wizard_cancel">Avbryt</string>
     <string name="proximity_wizard_done">Ferdig</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
     <string name="proximity_wizard_speech_waiting">Før en hånd mot panelet og trekk den unna igjen. Jeg sjekker at sensoren svarer.</string>
     <string name="proximity_wizard_speech_intro">Jeg skal lære hvor du vanligvis står, og så teste om en rask håndbevegelse mot skjermen kan vekke den. Følg med på den store råverdien på skjermen for å finne området der sensoren virker. Trykk på Start når du er klar.</string>
     <string name="proximity_wizard_speech_intro_binary">Denne sensoren melder bare om noe er nær eller om området er fritt, så registreringsavstanden kan ikke justeres. Jeg skal sjekke retningen på utslaget og hvor pålitelig den registrerer tilstedeværelse og vekkebevegelser. Trykk på Start når du er klar.</string>
@@ -79,13 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Tilstedeværelsesregistrering og vekkebevegelsen er bekreftet. Velg Lagre for å bruke disse målingene, eller Avbryt for å beholde de forrige innstillingene.</string>
     <string name="proximity_wizard_speech_review_presence">Tilstedeværelsesregistrering er bekreftet, men en egen vekkebevegelse kunne ikke bekreftes. Velg Lagre for å bruke tilstedeværelsesregistrering, eller Avbryt for å beholde de forrige innstillingene.</string>
     <string name="proximity_wizard_speech_review_wave">Vekkebevegelsen er bekreftet, men vanlig tilstedeværelse kunne ikke bekreftes. Velg Lagre for å bruke vekking med håndbevegelse, eller Avbryt for å beholde de forrige innstillingene.</string>
-    <string name="proximity_wizard_speech_review_neither">Jeg klarte ikke å bekrefte pålitelig registrering av tilstedeværelse eller vekkebevegelse. De forrige innstillingene dine beholdes.</string>
     <string name="proximity_wizard_speech_saved_both">Nærhetsinnstillingene dine er lagret. Tilstedeværelsesregistrering og vekking med håndbevegelse kan nå bruke disse målingene. Du kan fortsatt vekke skjermen ved å berøre den.</string>
     <string name="proximity_wizard_speech_saved_presence">Innstillingene for tilstedeværelsesregistrering er lagret. En egen vekkebevegelse var ikke tilgjengelig. Du kan fortsatt vekke skjermen ved å berøre den.</string>
     <string name="proximity_wizard_speech_saved_wave">Innstillingene for vekkebevegelsen er lagret. Registrering av vanlig tilstedeværelse var ikke tilgjengelig. Du kan fortsatt vekke skjermen ved å berøre den.</string>
-    <string name="proximity_wizard_speech_cancelled">Oppsettet ble avbrutt. De forrige nærhetsinnstillingene dine er uendret.</string>
-    <string name="proximity_wizard_speech_timed_out">Tidsfristen for oppsettet utløp før sensoren kunne bekreftes. De forrige nærhetsinnstillingene dine er uendret.</string>
-    <string name="proximity_wizard_speech_failed">Jeg kunne ikke bekrefte at sensoren fungerer pålitelig. De forrige nærhetsinnstillingene dine er uendret.</string>
     <string name="proximity_wizard_raw_label">Råverdi i sanntid</string>
     <string name="proximity_wizard_raw_waiting">venter på måling</string>
 </resources>

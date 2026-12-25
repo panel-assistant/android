@@ -103,6 +103,7 @@ internal fun Route.displayRoutes(
             call.respondText(
                 "{" +
                     "\"ok\":$ok,\"status\":\"${if (ok) "applied" else "apply-failed"}\"," +
+                    (if (ok) "" else "\"reason\":${Json.str(message)},") +
                     "\"message\":${Json.str(message)},\"return_to\":${Json.str(returnTo)}}",
                 ContentType.Application.Json,
                 responseStatus,

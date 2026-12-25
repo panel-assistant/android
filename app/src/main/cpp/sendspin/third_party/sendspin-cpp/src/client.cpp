@@ -671,6 +671,14 @@ void SendspinClient::loop() {
     this->drain_inbox();
 }
 
+void SendspinClient::wait_for_work(uint32_t timeout_ms) {
+    this->event_state_->inbox.wait(timeout_ms);
+}
+
+void SendspinClient::wake() {
+    this->event_state_->inbox.wake();
+}
+
 void SendspinClient::request_persist() {
     this->event_state_->persist_slot.merge(merge_persist_request, PersistRequest{});
 }

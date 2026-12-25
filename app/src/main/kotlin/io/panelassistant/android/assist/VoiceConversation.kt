@@ -37,6 +37,9 @@ internal class VoiceConversation(
     ) {
         val failed: Boolean get() = phase == Phase.MISSED || phase == Phase.FAILED
 
+        /** A command was heard and nothing came back for it: no reply to read, and none to play. */
+        val unanswered: Boolean get() = phase == Phase.FAILED && done < 2 && reply.isNullOrBlank()
+
         /** The step under way, or null once the exchange is over or failed. */
         val current: Int? get() = if (live && !failed && done < STEPS) done else null
     }
@@ -118,7 +121,8 @@ internal class VoiceConversation(
     @Synchronized
     fun close() = publish(null)
 
-    private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() + leaveAfterMs(card.reply)))
+    private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() +
+        if (card.unanswered) FAILED_HINT_MS else leaveAfterMs(card.reply)))
 
     private fun publish(card: Card?) {
         shown = card
@@ -139,6 +143,9 @@ internal class VoiceConversation(
          * minute is about 20), because the card is read from across the room.
          */
         const val READ_MS_PER_CHAR = 60L
+
+        /** An unanswered exchange shows a two-sentence hint in its place: time to read that. */
+        const val FAILED_HINT_MS = 10_000L
 
         /** A long answer leaves after this; it was spoken in full, and the card must not linger. */
         const val LEAVE_MAX_MS = 15_000L

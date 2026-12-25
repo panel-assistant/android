@@ -1,6 +1,8 @@
 package io.panelassistant.android
 
 import android.content.ContextWrapper
+import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,13 +14,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The service's software operations, driven through the install entry point the Install tab and the
  * blocked-dashboard repair call. Every operation shares the one process-wide [InstallProgress] lane,
  * so what an owner sees is whether its request was admitted and what the lane says when it ends.
  */
-class ServiceComponentOperationsTest {
+internal class ServiceComponentOperationsTest : PanelRuntimeRig() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val context = ContextWrapper(null)
 
@@ -51,7 +54,7 @@ class ServiceComponentOperationsTest {
 
         assertTrue(admitted)
         awaitLaneReleased()
-        assertEquals("error: no profile", InstallProgress.message)
+        assertTrue(InstallProgress.message, InstallProgress.message.startsWith("error: ") && InstallProgress.message.contains("(no profile)"))
     }
 
     @Test fun anInstallAdmittedAsTheServiceStopsDoesNotStrandTheLane() {
@@ -64,8 +67,28 @@ class ServiceComponentOperationsTest {
         assertEquals("cancelled", InstallProgress.message)
     }
 
-    private fun operations(profile: () -> io.panelassistant.android.device.DeviceProfile = { error("unused") }) =
-        ServiceComponentOperations(context, scope, { error("no config") }, { error("no core") }, profile)
+    @Test fun onlyACompanionPackageChangeReportsItsUpdateChannelAtOnce() {
+        val rig = rig()
+        val reports = AtomicInteger()
+        rig.core.addStateSink { channel, _ -> if (channel == "update_companion") reports.incrementAndGet() }
+        try {
+            val operations = operations(core = { rig.core })
+            operations.packageChanged("com.example.other")
+            drainStatePump()
+            assertEquals(0, reports.get())
+
+            operations.packageChanged(CompanionInstaller.MINIMAL_PKG)
+            drainStatePump()
+            assertEquals(1, reports.get())
+        } finally {
+            rig.close()
+        }
+    }
+
+    private fun operations(
+        core: () -> PanelStateCore = { error("no core") },
+        profile: () -> io.panelassistant.android.device.DeviceProfile = { error("unused") },
+    ) = ServiceComponentOperations(context, scope, { error("no config") }, core, profile)
 
     private fun awaitLaneReleased() {
         val deadline = System.nanoTime() + 5_000_000_000L

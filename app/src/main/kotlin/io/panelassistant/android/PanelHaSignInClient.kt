@@ -2,6 +2,8 @@ package io.panelassistant.android
 
 import android.net.Uri
 import android.util.Log
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -116,6 +118,16 @@ internal class PanelHaSignInClient(
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse?) {
         if (view !is DashboardSurface || !host.isCurrent(view) || !request.isForMainFrame) return
         refused = errorResponse?.statusCode == 403
+    }
+
+    /** Android ends the whole app, the panel's HTTP server with it, unless this answers for the dead page. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w(DashboardActivity.TAG, "panel sign-in page's renderer gone (crash=${detail.didCrash()})")
+        val current = view is DashboardSurface && host.isCurrent(view)
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+        if (current) host.showUnreachable()
+        return true
     }
 
     // --- A bundled engine's surface ---------------------------------------------------------------------

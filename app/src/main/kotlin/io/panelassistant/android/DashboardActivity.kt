@@ -104,6 +104,8 @@ class DashboardActivity private constructor(
     /** The page this activity holds. A factory, so a JVM test builds exactly this wiring. */
     private fun createPage() = DashboardPage(::onPhase)
     private val page = createPage()
+    /** Whether the web viewer can carry the dashboard; JVM tests choose. */
+    private val viewerAdmission: () -> AdmissionOutcome? = { secureBridgeAdmission(DashboardEngine.features) }
 
     /** The surface as the system WebView, for WebView-only settings; null when a bundled engine draws it. */
     private val DashboardSurface.asWebView: WebView? get() = this as? WebView
@@ -267,7 +269,7 @@ class DashboardActivity private constructor(
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
-        override fun onNavigateChosen(path: String) = home.linkFollowed()
+        override fun onNavigateChosen(path: String) = home.linkFollowed(path)
     }, observerFactory = createObserverFactory())
 
     private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
@@ -391,9 +393,13 @@ class DashboardActivity private constructor(
         override fun onAdmissionRetryDue() {
             if (!page.held || page.authLatched) return
             Log.i(TAG, "renderer admission auto-retry firing")
-            // A provisional cached dashboard is already rendering: retry the live resolution behind it
-            // without invalidating what the user is watching. Everything else keeps the original
-            // clear-and-rebuild retry.
+            // A page on screen stays: only a home Home Assistant has yet to confirm is asked about again, behind it.
+            // One changed in the settings since is not held for them, and is asked about when the change is taken up.
+            if (page.surface != null) {
+                if (home.held(activityConfig)?.confirmed == false) home.resolve(activityConfig)
+                return
+            }
+            // No page yet: a remembered home is built from at once; everything else is cleared and built again.
             if (home.provisional) {
                 buildAndLoad(activityConfig)
             } else {
@@ -1133,10 +1139,12 @@ class DashboardActivity private constructor(
     }
 
     /** This dashboard's own gesture primitives, run on the main thread whichever thread asks. */
-    private val gesturePage = object : PanelGestureDispatcher.Page {
+    private val gesturePage = createGesturePage()
+    private fun createGesturePage(): PanelGestureDispatcher.Page = object : PanelGestureDispatcher.Page {
         override fun back() { main.post { if (!page.destroyed) goBackInHistory() } }
         override fun defaultDashboard() { main.post { gestureNavigate(home.path(activityConfig)) } }
-        override fun reload() { main.post { if (!page.destroyed) pacer.reload("gesture") } }
+        // A wave can ask while the on-panel sign-in is up: a reload would clear a half-typed password.
+        override fun reload() { main.post { if (!page.destroyed && !page.signInShown) pacer.reload("gesture") } }
         override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
         override fun settings() {
             main.post {
@@ -1383,20 +1391,22 @@ class DashboardActivity private constructor(
             entityGate.showWaitingForEntityFilterAnswer()
             return
         }
-        if (entityGate.holdsRenderer(config)) {
-            entityGate.showWaitingForEntityBootstrap()
-            return
-        }
-        val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
-        if (secureBridgeAdmission(DashboardEngine.features) == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
+        // Ahead of the entity hold: a web viewer too old for the dashboard cannot filter either, and no button on
+        // the hold screen could help.
+        if (viewerAdmission() == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
             statusScreens.showBlockedAdmissionScreen(
                 getString(R.string.web_viewer_too_old_title),
-                getString(R.string.web_viewer_too_old_detail),
+                getString(R.string.web_viewer_update_detail),
                 AdmissionOutcome.BRIDGE_UNAVAILABLE,
                 heroWord = getString(R.string.notice_hero_ancient_webview),
             )
             return
         }
+        if (entityGate.holdsRenderer(config)) {
+            entityGate.showWaitingForEntityBootstrap()
+            return
+        }
+        val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
         if (compatibilityReadyUrl == url) {
             home.resolve(config)
             return
@@ -1461,7 +1471,7 @@ class DashboardActivity private constructor(
                     // the ceiling cadence rather than never.
                     is DashboardV2ProbeResult.Unverifiable -> statusScreens.showBlockedAdmissionScreen(
                         getString(R.string.ha_version_unverifiable),
-                        getString(R.string.ha_version_unverifiable_detail, blocked.version?.let { " (“$it”)" }.orEmpty()),
+                        getString(R.string.ha_version_not_recognised_detail, blocked.version?.let { " (“$it”)" }.orEmpty()),
                         AdmissionOutcome.VERSION_UNVERIFIABLE,
                     )
                     // Two different situations, kept as separate outcomes so a diagnostic surface can
@@ -1648,7 +1658,7 @@ class DashboardActivity private constructor(
             // A newer live HOME resolution disagrees with the set still bound by the last hello.
             // The changed launch path wakes transport. Re-admit on the normal bounded retry.
             showDashboardBlocked(getString(R.string.dashboard_list_unavailable),
-                getString(R.string.dashboard_list_unavailable_detail), AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
+                getString(R.string.dashboard_list_not_read_detail), AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
             return
         }
         if (entityGate.holdsRenderer(config)) {
@@ -1725,7 +1735,7 @@ class DashboardActivity private constructor(
             if (e is ExternalV2BridgeUnavailable) {
                 showDashboardBlocked(
                     getString(R.string.home_assistant_could_not_open),
-                    getString(R.string.home_assistant_could_not_open_detail),
+                    getString(R.string.home_assistant_viewer_could_not_open_detail),
                     AdmissionOutcome.BRIDGE_ATTACH_FAILED,
                 )
                 return
@@ -1776,7 +1786,6 @@ class DashboardActivity private constructor(
         covers.carryTo(container)
         setContentView(container)
         statusScreens.clearRerender()
-        home.pageChosen()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come
         // up looking calm.

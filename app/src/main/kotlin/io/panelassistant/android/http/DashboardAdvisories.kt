@@ -44,7 +44,7 @@ internal class DashboardAdvisories(
         } else ""
         val proximityState = JSONObject(sensors.proximityJson())
         val proximityLearning = ProximityStatusBanner.titleKey(
-            enabled = config.wakeOnWave,
+            enabled = config.wakeOnWave && sensors.hasProximity(),
             present = proximityState.optBoolean("present", false),
             phase = proximityState.optString("phase"),
             health = proximityState.optString("health"),
@@ -73,7 +73,7 @@ internal class DashboardAdvisories(
                 config, catalogueLoader(), s.privilege.directSuReady,
                 s.privilege.rootControlReady || appSizingReady(),
                 radioStatus, dashboardRecoveryState,
-                managementObservations.companionServersForRender(), inlineRepair = false, strings = strings,
+                managementObservations.companionServersForRender(config.dashboardPackage), inlineRepair = false, strings = strings,
             ) +
             findings.joinToString("") { bannerFor(it, strings, profileId, webViewPolicy) } + termuxBridge + proximityLearning + haSetup
     }

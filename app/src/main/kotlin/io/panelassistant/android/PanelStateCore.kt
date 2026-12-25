@@ -148,6 +148,10 @@ internal class PanelStateCore(
     @Volatile private var lastTemperature: Float? = null
     @Volatile private var lastHumidity: Float? = null
 
+    // Whether a Companion is installed, as its update channel last observed it; null until that is settled.
+    // The transport reads the channel shape on every wake, so the shape uses this instead of asking Android.
+    @Volatile private var observedCompanionInstalled: Boolean? = null
+
     private val converger = createStateConverger()
 
     /** The process-wide convergence pump is only a scheduler; this core's lifecycle gate remains the
@@ -179,9 +183,11 @@ internal class PanelStateCore(
         // Companion is installed) is unavailable rather than leaving a stale version behind.
         if (softwareUpdateSources != null) for (component in SoftwareComponent.entries) {
             channel(SoftwareUpdates.stateChannelKey(component)) {
-                softwareUpdateInputs(component)?.let { inputs ->
-                    if (SoftwareUpdates.withheld(inputs)) Observation.Unavailable
-                    else known(SoftwareUpdates.stateJson(inputs))
+                val inputs = softwareUpdateInputs(component)
+                if (component == SoftwareComponent.COMPANION) observedCompanionInstalled = companionInstalled(inputs)
+                inputs?.let {
+                    if (SoftwareUpdates.withheld(it)) Observation.Unavailable
+                    else known(SoftwareUpdates.stateJson(it))
                 } ?: unknown
             }
         }
@@ -389,11 +395,13 @@ internal class PanelStateCore(
         in BatteryTelemetry.channels -> battery?.present
         "led" -> if (led.confirmedAbsent) false else null
         SoftwareUpdates.stateChannelKey(SoftwareComponent.COMPANION) ->
-            softwareUpdateInputs(SoftwareComponent.COMPANION)
-                ?.takeUnless { it.presenceUnknown }
-                ?.let { !SoftwareUpdates.companionAbsent(it) }
+            observedCompanionInstalled ?: companionInstalled(softwareUpdateInputs(SoftwareComponent.COMPANION))
         else -> null
     }
+
+    /** Null when the lookup failed, so presence is not settled. */
+    private fun companionInstalled(inputs: SoftwareUpdateInputs?): Boolean? =
+        inputs?.takeUnless { it.presenceUnknown }?.let { !SoftwareUpdates.companionAbsent(it) }
 
     /**
      * Add newly confirmed hardware channels without replacing the runtime. The possible shape never
@@ -758,7 +766,8 @@ internal class PanelStateCore(
         dispatchStateWork(::reconcileSoftwareUpdatesNow)
     }
 
-    /** [publishSoftwareUpdates] on the caller's thread, for a command that must report its own outcome. */
+    /** [publishSoftwareUpdates] on the caller's thread, which must be the convergence thread: a second writer
+     *  could replace [observedCompanionInstalled] with an older answer. */
     fun reconcileSoftwareUpdatesNow() = SoftwareComponent.entries.forEach {
         reconcile(SoftwareUpdates.stateChannelKey(it))
     }
