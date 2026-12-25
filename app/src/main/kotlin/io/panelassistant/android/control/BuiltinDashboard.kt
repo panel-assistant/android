@@ -118,10 +118,11 @@ object BuiltinDashboard {
         shownRoute = null
     }
 
-    @Volatile private var shownRouteListener: (() -> Unit)? = null
+    @Volatile private var shownListener: (() -> Unit)? = null
 
-    /** The state core re-reports the page on screen when this fires; it must not block. */
-    fun setShownRouteListener(l: (() -> Unit)?) { shownRouteListener = l }
+    /** The state core re-reports what is on screen when this fires, on another page or on coming to or leaving the
+     *  front; it must not block. */
+    fun setShownListener(l: (() -> Unit)?) { shownListener = l }
 
     /** The path of the Home Assistant page the dashboard shows ([io.panelassistant.android.util.DashboardPath.shareable]);
      *  null when no dashboard runs, or what it shows is not one that may be reported. */
@@ -129,7 +130,7 @@ object BuiltinDashboard {
         private set(value) {
             val changed = field != value
             field = value
-            if (changed) shownRouteListener?.invoke()
+            if (changed) shownListener?.invoke()
         }
 
     @Synchronized fun setShownRoute(owner: Long, route: String?) {
@@ -195,6 +196,7 @@ object BuiltinDashboard {
             val changed = field != value
             field = value
             if (changed) foregroundListener?.invoke(value)
+            if (changed) shownListener?.invoke()
             if (changed && value) foregroundGainedListener?.invoke()
         }
 

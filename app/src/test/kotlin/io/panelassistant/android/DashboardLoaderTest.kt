@@ -124,7 +124,7 @@ class DashboardLoaderTest {
 
     @Test fun thePageReportedToHomeAssistantIsThePathOnScreenAndNothingElse() {
         val reports = mutableListOf<String?>()
-        BuiltinDashboard.setShownRouteListener { reports += BuiltinDashboard.shownRoute }
+        BuiltinDashboard.setShownListener { reports += BuiltinDashboard.shownRoute }
         try {
             engine.pageStarted(page, "$HA/other")
             assertNull("a load that has only started", BuiltinDashboard.shownRoute)
@@ -141,10 +141,14 @@ class DashboardLoaderTest {
             assertNull("another site", BuiltinDashboard.shownRoute)
 
             engine.pageShown(page, "$HA/other")
+            rig.page.gone()
+            assertNull("a page whose surface was lost", BuiltinDashboard.shownRoute)
+
+            BuiltinDashboard.setShownRoute(rig.owner, "/other")
             rig.close()
             assertNull("a dashboard that is gone shows nothing", BuiltinDashboard.shownRoute)
         } finally {
-            BuiltinDashboard.setShownRouteListener(null)
+            BuiltinDashboard.setShownListener(null)
         }
     }
 

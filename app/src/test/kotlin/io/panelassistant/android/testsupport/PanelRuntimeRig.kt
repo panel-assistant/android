@@ -478,7 +478,7 @@ internal abstract class PanelRuntimeRig {
             ),
             hasCamera = cameraAvailability,
             canBack = navigation::canBack,
-            canView = navigation::canView,
+            canCapture = navigation::canCapture,
             softwareUpdateSources = { updateSourceReads.incrementAndGet(); updateSources.get() },
             storageHealth = { storageReads.incrementAndGet(); storage.get() },
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,
