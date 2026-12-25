@@ -58,6 +58,20 @@ class AssistPipelineClientTest {
         assertEquals(1, runSocket.closes)
     }
 
+    @Test fun `speech stopped just as its connection opens closes that connection`() = runTest {
+        val socket = FakeAssistSocket()
+        lateinit var run: Deferred<AssistOutcome>
+        val client = AssistPipelineClient(
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token") },
+            catalog = { AssistPipelineCatalog(listOf(AssistPipeline("english", "English", "en-GB")), "english") },
+            transport = AssistTransport { _, _ -> socket.also { run.cancel() } },
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        run = async { client.speakText("Please step back", "en-GB") { } }
+        run.join()
+        assertEquals(1, socket.closes)
+    }
+
     @Test fun `blank preferred pipeline speech fails before connecting`() = runTest {
         val socket = FakeAssistSocket()
         val harness = harness(socket)
