@@ -86,6 +86,29 @@ class DashboardLoaderTest {
         assertEquals(3, starts)
     }
 
+    @Test fun aLinkToAFileGivesThePageItsConnectionBackAtOnce() {
+        load()
+        engine.pageShown(page, url)
+        assertTrue(engine.loadAllowed(page, "$HA/local/manual.zip", mainFrame = true))
+        engine.fileArrived(page)
+        assertEquals(listOf("reload"), loads)
+
+        engine.fileArrived(page)
+        assertEquals("answered once", listOf("reload"), loads)
+    }
+
+    @Test fun aFileThatReplacedNoPageReloadsNothing() {
+        load()
+        engine.pageShown(page, url)
+        engine.fileArrived(page)
+        assertEquals("a download that asked for no load", emptyList<String>(), loads)
+
+        assertTrue(engine.loadAllowed(page, "$HA/other", mainFrame = true))
+        engine.pageShown(page, "$HA/other")
+        engine.fileArrived(page)
+        assertEquals("a link that did open a page", emptyList<String>(), loads)
+    }
+
     @Test fun aDocumentThatIsNotHomeAssistantsGetsNoBus() {
         val session = rig.bridge.beginDocument(page, rig.config, rig.generation)
         engine.pageStarted(page, "data:text/html,")

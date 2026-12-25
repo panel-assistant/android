@@ -1871,6 +1871,7 @@ class DashboardActivity private constructor(
                     if (request.isForMainFrame) loader.httpError(view as DashboardSurface, generation, errorResponse.statusCode)
                 }
             }
+            setDownloadListener { _, _, _, _, _ -> loader.fileArrived(this, generation) }
         }
     }
 
@@ -1899,6 +1900,7 @@ class DashboardActivity private constructor(
         override fun historyChanged(surface: DashboardSurface, url: String) = loader.historyChanged(surface, generation, url)
         override fun pageFinished(surface: DashboardSurface) = loader.pageFinished(surface, generation)
         override fun loadFailed(surface: DashboardSurface, description: String) = loader.loadFailed(surface, generation, description)
+        override fun fileArrived(surface: DashboardSurface) = loader.fileArrived(surface, generation)
         override fun alert(surface: DashboardSurface, message: String, done: () -> Unit) =
             surfaceAlert(surface, generation, message, done)
         override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) =
