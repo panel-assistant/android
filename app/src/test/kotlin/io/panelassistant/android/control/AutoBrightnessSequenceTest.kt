@@ -227,6 +227,47 @@ class AutoBrightnessSequenceTest {
         }
     }
 
+    /** The first level set after a restart on a dark panel with no light reading yet counts as chosen and replaces any older choice. */
+    @Test fun firstLevelSetAfterRestartOnDarkPanelReplacesOlderChoice() {
+        val first = mutableListOf<BrightnessSeen>()
+        val firstFailure = AutoBrightnessSequenceRun(
+            BrightnessCase(
+                BrightnessTraits(offIsLevelZero = true),
+                listOf(
+                    BrightnessStep.ChooseSensor(homeAssistant = true),
+                    BrightnessStep.Restart,
+                    BrightnessStep.ScreenOff,
+                    BrightnessStep.HomeAssistantSets(255),
+                ),
+            ),
+            watch = { first += it },
+        ).run()
+        assertNull("$firstFailure", firstFailure)
+        assertTrue("first level on dark panel after restart must count as chosen: ${first.last()}", first.last().handChosen)
+
+        val replaced = mutableListOf<BrightnessSeen>()
+        val replacedFailure = AutoBrightnessSequenceRun(
+            BrightnessCase(
+                BrightnessTraits(offIsLevelZero = true),
+                listOf(
+                    BrightnessStep.ChooseSensor(homeAssistant = true),
+                    BrightnessStep.Slider(200),
+                    BrightnessStep.Wait(20),
+                    BrightnessStep.Restart,
+                    BrightnessStep.ScreenOff,
+                    BrightnessStep.HomeAssistantSets(70),
+                    BrightnessStep.Wait(5),
+                    BrightnessStep.HomeAssistantSensor(live = true),
+                    BrightnessStep.Wait(5),
+                ),
+            ),
+            watch = { replaced += it },
+        ).run()
+        assertNull("$replacedFailure", replacedFailure)
+        assertTrue("newer choice of 70 must stay hand-chosen: ${replaced.last()}", replaced.last().handChosen)
+        assertTrue("screen must stay near 70 instead of returning to older 200: ${replaced.last()}", abs(replaced.last().level - 70) <= 30)
+    }
+
     private fun seenAfter(vararg steps: BrightnessStep): List<BrightnessSeen> {
         val seen = mutableListOf<BrightnessSeen>()
         val failure = AutoBrightnessSequenceRun(BrightnessCase(BrightnessTraits(), steps.toList()), watch = { seen += it }).run()
