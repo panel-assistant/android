@@ -489,21 +489,22 @@ class DamagedDatabaseTest {
         assertStartsAgainWith(SETTINGS)
     }
 
-    /** The settings are read once per process, so on a quiet panel these two are the first to meet the damage. */
-    @Test fun aBackupAndTheHealthCheckReportADamagedSettingsPage() {
-        for (check in listOf<(EntityCatalogStore) -> Unit>(
-            { readLiveCatalog(context, EntityCatalogStorePreOpen::readAppStateRows) },
-            { it.storageHealthObservation() },
-        )) {
-            val pages = configuredPanel()
-            EntityCatalogStore(context).use { store ->
-                damagePage(pages, pages.middleLeafOf("app_state"))
-                assertFalse(restartWanted())
-                runCatching { check(store) }
-                assertTrue(restartWanted())
-            }
-            assertStartsAgainWithMostSettings()
+    @Test fun aBackupReportsADamagedSettingsPage() =
+        assertFirstToMeetADamagedSettingsPage { readLiveCatalog(context, EntityCatalogStorePreOpen::readAppStateRows) }
+
+    @Test fun theHealthCheckReportsADamagedSettingsPage() =
+        assertFirstToMeetADamagedSettingsPage { it.storageHealthObservation() }
+
+    /** The settings are read once per process, so on a quiet panel a backup or the health check is the first to meet the damage. */
+    private fun assertFirstToMeetADamagedSettingsPage(check: (EntityCatalogStore) -> Unit) {
+        val pages = configuredPanel()
+        EntityCatalogStore(context).use { store ->
+            damagePage(pages, pages.middleLeafOf("app_state"))
+            assertFalse(restartWanted())
+            runCatching { check(store) }
+            assertTrue(restartWanted())
         }
+        assertStartsAgainWithMostSettings()
     }
 
     /** While Guard may be working on the file, the next start would not put it aside, so a restart would only repeat. */
@@ -602,6 +603,77 @@ class DamagedDatabaseTest {
         assertTrue("precondition: the check passes the file", passesTheCheck())
         assertEquals("precondition", SETTINGS.size - 1, settingsTheIndexShows())
         assertEquals(Start(OPENED, SETTINGS), startApp())
+    }
+
+    /** The entry is whole, so no check finds that it names the row of another setting. */
+    @Test fun aSaveThroughAnIndexThatNamesAnotherRowTakesNoOtherSetting() {
+        configuredPanel()
+        pointNameAt(MIDDLE_SETTING, rowOf("setting_151"))
+        EntityCatalogStore(context).use { store ->
+            assertTrue(SqliteStatePreferences(store, "config").edit().putString(MIDDLE_SETTING, "changed").commit())
+        }
+        assertFalse(restartWanted())
+        assertEquals(Start(OPENED, SETTINGS + (MIDDLE_SETTING to "changed")), startApp())
+    }
+
+    @Test fun removingThroughAnIndexThatNamesAnotherRowTakesNoOtherSetting() {
+        configuredPanel()
+        pointNameAt(MIDDLE_SETTING, rowOf("setting_151"))
+        EntityCatalogStore(context).use { store ->
+            assertTrue(SqliteStatePreferences(store, "config").edit().remove(MIDDLE_SETTING).commit())
+        }
+        assertFalse(restartWanted())
+        assertEquals(Start(OPENED, SETTINGS - MIDDLE_SETTING), startApp())
+    }
+
+    /** Whether SQLite reports the wrong entry depends on its version, but the other group must be left alone. */
+    @Test fun clearingAGroupThroughAnIndexThatNamesAnotherRowLeavesTheOtherGroups() {
+        configuredPanel { store -> assertTrue(SqliteStatePreferences(store, OTHER_GROUP).edit().putString("key", "kept").commit()) }
+        pointTimeAt(MIDDLE_SETTING, rowOf("key", OTHER_GROUP))
+        EntityCatalogStore(context).use { SqliteStatePreferences(it, "config").edit().clear().putString(URL, "new").commit() }
+        assertEquals(mapOf("key" to "kept"), settingsInTheTable(OTHER_GROUP))
+    }
+
+    /** The file would refuse this name at every save, and only the memory has the setting. */
+    @Test fun aSaveUnderANameThatOnlyTheIndexHoldsCostsOneRestartAndNoSetting() {
+        configuredPanel()
+        val name = "setting_15/"
+        replaceEntry("config$MIDDLE_SETTING" + twoBytes(rowOf(MIDDLE_SETTING)), "config$name" + twoBytes(rowOf(MIDDLE_SETTING)))
+        context = ownProcess()
+        assertFalse(AppState.preferences(context, "config").edit().putString(name, "new").commit())
+        assertTrue(restartWanted())
+        endProcess()
+        assertStartsAgainWith(SETTINGS + (name to "new"))
+    }
+
+    /** SQLite deletes by row number, so it would delete the setting whose number the damaged row has. */
+    @Test fun aRowWithTheNumberOfAnotherSettingCostsOneRestartAndNoSetting() {
+        configuredPanel()
+        val (row, other) = rowOf(MIDDLE_SETTING) to rowOf("setting_130")
+        context = ownProcess()
+        val preferences = AppState.preferences(context, "config")
+        val cell = cellOf(MIDDLE_SETTING)
+        val number = database.readBytes().copyOfRange(cell, cell + 2)
+        assertEquals("precondition: the number of the row", row, (number[0].toInt() and 0x7F shl 7) or number[1].toInt())
+        damage(database, cell + 1, 1, other and 0x7F)
+        assertFalse(preferences.edit().remove(MIDDLE_SETTING).commit())
+        assertTrue(restartWanted())
+        endProcess()
+        assertStartsAgainWith(SETTINGS - MIDDLE_SETTING)
+    }
+
+    /** A restore stores every group under one revision, and saves in one group must not delete it from under another. */
+    @Test fun aRestoredDatabaseGoesOnSaving() {
+        val pages = configuredPanel { store -> assertTrue(SqliteStatePreferences(store, OTHER_GROUP).edit().putString("key", "kept").commit()) }
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_TIMES))
+        assertStartsAgainWith(SETTINGS)
+        EntityCatalogStore(context).use { store ->
+            val config = SqliteStatePreferences(store, "config")
+            assertTrue(config.edit().clear().putString(URL, "new").commit())
+            repeat(300) { assertTrue("save $it", config.edit().putString(URL, "save $it").commit()) }
+        }
+        assertFalse(restartWanted())
+        assertEquals(mapOf("key" to "kept"), settingsInTheTable(OTHER_GROUP))
     }
 
     /** An app update ends the process without an orderly stop, after it waited for the saves. */
@@ -761,6 +833,57 @@ class DamagedDatabaseTest {
         }.also { SQLiteDatabase.deleteDatabase(copy) }
     }
 
+    private fun <T> readFile(read: (SQLiteDatabase) -> T): T =
+        SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use(read)
+
+    private fun settingsInTheTable(group: String): Map<String, String> = readFile { db ->
+        db.rawQuery("SELECT state_key,value_text FROM app_state NOT INDEXED WHERE namespace=?", arrayOf(group))
+            .use { rows -> buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getString(1)) } }
+    }
+
+    private fun rowOf(setting: String, group: String = "config"): Int = readFile { db ->
+        db.rawQuery("SELECT rowid FROM app_state NOT INDEXED WHERE namespace=? AND state_key=?", arrayOf(group, setting))
+            .use { assertTrue(it.moveToFirst()); it.getInt(0) }
+    }
+
+    /** Lets the index of names say that [setting] is in [row]. Row numbers of two bytes keep the page valid. */
+    private fun pointNameAt(setting: String, row: Int) =
+        replaceEntry("config$setting" + twoBytes(rowOf(setting)), "config$setting" + twoBytes(row))
+
+    /** The same in the index of times, whose entries hold the group, the time in six bytes and the row. */
+    private fun pointTimeAt(setting: String, row: Int) {
+        val time = readFile { db ->
+            db.rawQuery("SELECT updated_at FROM app_state NOT INDEXED WHERE state_key=?", arrayOf(setting)).use { it.moveToFirst(); it.getLong(0) }
+        }
+        val group = "config" + (5 downTo 0).joinToString("") { (time shr (8 * it) and 0xFF).toInt().toChar().toString() }
+        replaceEntry(group + twoBytes(rowOf(setting)), group + twoBytes(row))
+    }
+
+    private fun replaceEntry(entry: String, with: String) {
+        val bytes = String(database.readBytes(), Charsets.ISO_8859_1)
+        val at = bytes.indexOf(entry)
+        assertTrue("precondition: one entry", at >= 0 && at == bytes.lastIndexOf(entry) && entry.length == with.length)
+        RandomAccessFile(database, "rw").use {
+            it.seek(at.toLong())
+            it.write(with.toByteArray(Charsets.ISO_8859_1))
+        }
+        assertTrue("precondition: the check passes the file", passesTheCheck())
+    }
+
+    /** Where the two bytes of a setting's row number start: before the eight that describe its columns. */
+    private fun cellOf(setting: String): Int {
+        val bytes = String(database.readBytes(), Charsets.ISO_8859_1)
+        val at = bytes.indexOf("config${setting}string")
+        assertTrue("precondition: one row", at >= 0 && at == bytes.lastIndexOf("config${setting}string"))
+        assertEquals("precondition: the length of the description", 8, bytes[at - 8].code)
+        return at - 10
+    }
+
+    private fun twoBytes(row: Int): String {
+        assertTrue("precondition: $row takes two bytes", row in 128..32_767)
+        return "${(row shr 8).toChar()}${(row and 0xFF).toChar()}"
+    }
+
     /** The app's context as a separate process would hold it, so no state cached by another test is reused. */
     private fun ownProcess(): Context {
         val panel = context
@@ -851,6 +974,7 @@ class DamagedDatabaseTest {
         const val URL = "ha_url"
         const val MIDDLE_SETTING = "setting_150"
         const val JOURNAL = "live-setting-journal"
+        const val OTHER_GROUP = "wifi-stability"
 
         /** SQLite's own index for the key of the settings table. */
         const val INDEX_OF_NAMES = "sqlite_autoindex_app_state_1"

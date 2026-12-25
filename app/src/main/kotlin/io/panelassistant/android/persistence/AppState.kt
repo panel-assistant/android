@@ -3,7 +3,9 @@ package io.panelassistant.android.persistence
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.SQLException
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.util.Log
 import io.panelassistant.android.PreDatabaseSettings
 import io.panelassistant.android.dashboard.EntityCatalogEvidence
@@ -940,21 +942,18 @@ private class SqliteNamespacePersistence(
 
     override fun persist(mutation: StateMutation): Boolean = writeTransaction {
         val revision = insertRevision(this, "app")
-        if (mutation.clear) delete("app_state", "namespace=?", arrayOf(namespace))
+        if (mutation.clear) removeRows(this)
         mutation.changes.forEach { (key, value) ->
-            if (value == null) {
-                delete("app_state", "namespace=? AND state_key=?", arrayOf(namespace, key))
-            } else {
-                putValue(this, key, value, revision)
-            }
+            removeRows(this, key)
+            if (value != null) insertValue(this, key, value, revision)
         }
         pruneRevisions(this)
     }
 
     override fun replace(snapshot: Map<String, Any>): Boolean = writeTransaction {
         val revision = insertRevision(this, "app-reconcile")
-        delete("app_state", "namespace=?", arrayOf(namespace))
-        snapshot.forEach { (key, value) -> putValue(this, key, value, revision) }
+        removeRows(this)
+        snapshot.forEach { (key, value) -> insertValue(this, key, value, revision) }
         pruneRevisions(this)
     }
 
@@ -978,6 +977,8 @@ private class SqliteNamespacePersistence(
                 return true
             } catch (failure: Throwable) {
                 if (failure is SQLException && retry.admitRetry(failure, helper::isBusyRetryAbandoned)) continue
+                // The old row is gone before its replacement goes in, so only a damaged index can still hold the name.
+                if (failure is SQLiteConstraintException || failure is SQLiteDatabaseCorruptException) EntityCatalogStorePreOpen.keepDamageForNextStart(helper.appContext)
                 StorageHealthRuntime.recordDatabaseFailure("app_state:$namespace", failure)
                 return false
             }
@@ -995,25 +996,39 @@ private class SqliteNamespacePersistence(
         }
     }
 
-    private fun putValue(db: SQLiteDatabase, key: String, value: Any, revision: Long) {
+    /**
+     * Removes the row of [key], or the whole group. A damaged index can name another setting's row, so the rows are found
+     * by a scan: in SQLite up to at least 3.32 `NOT INDEXED` does not stop a lookup by the whole key, but the `+` does. SQLite
+     * then deletes by row number, and a damaged number can be another setting's too. The right row is still there then.
+     */
+    private fun removeRows(db: SQLiteDatabase, key: String? = null) {
+        val where = if (key == null) "+namespace=?" else "+namespace=? AND +state_key=?"
+        val names = listOfNotNull(namespace, key).toTypedArray()
+        db.delete("app_state NOT INDEXED", where, names)
+        val left = db.rawQuery("SELECT 1 FROM app_state NOT INDEXED WHERE $where LIMIT 1", names).use { it.moveToFirst() }
+        if (left) throw SQLiteDatabaseCorruptException("a setting has the row number of another")
+    }
+
+    private fun insertValue(db: SQLiteDatabase, key: String, value: Any, revision: Long) {
         val (type, text) = encodeStateValue(value)
         db.execSQL(
-            """INSERT OR REPLACE INTO app_state(
+            """INSERT INTO app_state(
                 namespace,state_key,value_type,value_text,updated_at,revision
             ) VALUES(?,?,?,?,?,?)""",
             arrayOf<Any?>(namespace, key, type, text, clock(), revision),
         )
     }
 
+    /** Groups restored together share a revision, so another group's rows can still need one of this group. */
     private fun pruneRevisions(db: SQLiteDatabase) {
         db.execSQL(
             """DELETE FROM app_state_revision
                WHERE namespace=? AND revision NOT IN (
-                   SELECT revision FROM app_state WHERE namespace=?
+                   SELECT revision FROM app_state NOT INDEXED
                ) AND revision < (
                    SELECT coalesce(max(revision),0)-? FROM app_state_revision WHERE namespace=?
                )""",
-            arrayOf<Any?>(namespace, namespace, REVISION_RETENTION, namespace),
+            arrayOf<Any?>(namespace, REVISION_RETENTION, namespace),
         )
     }
 
