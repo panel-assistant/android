@@ -763,6 +763,26 @@ static void test_pa_records(void) {
           pa_field_is(out, "record.screensaver_components", "com.meta/.Dream"),
           "Meta setup reports convergence and the record (got '%s')\n", out);
 
+    // Every Portal codename gets Meta's setup, not only the two above.
+    const char *const portals[] = { "omni\n", "aloha\n", "cipher\n", "terry\n" };
+    for (size_t i = 0; i < sizeof portals / sizeof portals[0]; i++) {
+        pa_reset_records();
+        pa_write_fixture(PA_META_RECORD, meta, 0644);
+        sysexec_stub_reset();
+        pa_stub_identity("29\n");
+        sysexec_stub_add_popen("getprop ro.product.device", portals[i], 0);
+        sysexec_stub_add_popen("settings get secure screensaver_components", "\n", 0);
+        sysexec_stub_add_popen("settings get secure screensaver_default_component", "\n", 0);
+        sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "package:/system/app/cc.apk\n", 0);
+        sysexec_stub_add_popen("appops get com.facebook.alohaapps.controlcenter SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: deny\n", 0);
+        sysexec_stub_add_popen_times("settings get global package_verifier_enable", "1\n", 0, 2);
+        sysexec_stub_add_popen("settings get global package_verifier_enable", "0\n", 0);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+        CHECK(pa_field_is(out, "device", "meta") && pa_field_is(out, "converged", "1") &&
+              ran_argv("/system/bin/settings", verifier_off) == 1,
+              "Portal codename %zu gets Meta's setup (got '%s')\n", i, out);
+    }
+
     // A pre-existing fixed .part from another writer is left untouched while the fresh record publishes.
     pa_reset_records();
     pa_write_fixture(PA_SHELLY_RECORD ".part", "stargate_overlay=deny\n", 0644);

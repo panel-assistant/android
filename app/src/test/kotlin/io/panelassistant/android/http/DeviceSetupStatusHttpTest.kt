@@ -45,7 +45,7 @@ class DeviceSetupStatusHttpTest {
                 assertSetupStatus(fixture, adminActive = true, adminRequired = false, vendorRequired = true)
             }
             fixture.platformPackages = packages(stargateInstalled = false)
-            for (device in listOf("omni", "aloha")) {
+            for (device in listOf("omni", "aloha", "cipher", "terry")) {
                 withDevice(device) {
                     assertSetupStatus(fixture, adminActive = true, adminRequired = false, vendorRequired = true)
                 }

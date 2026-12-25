@@ -16,6 +16,7 @@ import android.os.Build
 import io.panelassistant.android.platform.observeDeviceAdminActive
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.HardwareSerial
+import io.panelassistant.android.control.MetaPortalSupport
 import io.panelassistant.android.control.NetworkMacs
 import io.panelassistant.android.control.PowerSafetyAdvisory
 import io.panelassistant.android.control.SystemController
@@ -39,7 +40,7 @@ internal fun deviceSetupStatus(context: Context, adminRequired: () -> Boolean): 
     val required = runCatching(adminRequired).getOrNull() ?: return null
     val device = Build.DEVICE
     // Match the Meta Portal and Shelly recipes in PA_VENDOR and Panel Assistant's ADB fallback.
-    val vendorRequired = if (device == "omni" || device == "aloha") true else try {
+    val vendorRequired = if (device in MetaPortalSupport.PORTAL_FAMILY_DEVICES) true else try {
         context.packageManager.getPackageInfo("cloud.shelly.stargate", 0)
         true
     } catch (_: PackageManager.NameNotFoundException) {
