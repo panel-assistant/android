@@ -88,7 +88,7 @@ internal fun DashboardSurface.installDashboardDocument(
     val themeSignature = config.dashboardThemeEffective
     val forcedThemeDark = DashboardTheme.forcedDark(themeSignature)
     val documentStartOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
-    view.setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
+    view.setBackgroundColor(dashboardBackground(forcedThemeDark))
     runCatching {
         if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             addDocumentStartScript(
@@ -215,6 +215,10 @@ internal fun DashboardSurface.installDashboardDocument(
     // WebSocket and the outermost theme wrapper above untouched, even after frontend discovery.
     bridge.installLearningScripts(this, config)
 }
+
+/** What shows behind a page that has not painted yet. */
+internal fun dashboardBackground(forcedDark: Boolean?): Int =
+    if (forcedDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK
 
 /**
  * Give this surface's pages the panel's own words for a notification card: the page it shows now and every

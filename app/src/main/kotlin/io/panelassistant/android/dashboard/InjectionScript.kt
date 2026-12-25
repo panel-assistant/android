@@ -126,8 +126,8 @@ internal object InjectionScript {
     /** Coerce a corrupt, absent or non-object stored theme to `{}` so the write below cannot throw. */
     const val RECOVER_THEME_STORE = "if(!o||typeof o!=='object'||o instanceof Array)o={};"
 
-    /** Commit ONLY `dark` back to [key]; every other field in `o` rides along untouched. */
-    fun writeThemeDarkJs(key: String, dark: Boolean): String =
+    /** Commit ONLY `dark`, a JavaScript boolean expression, back to [key]; every other field in `o` rides along untouched. */
+    fun writeThemeDarkJs(key: String, dark: String): String =
         "o.dark=$dark;localStorage.setItem($key,JSON.stringify(o));"
 
     /** JS-literal identifiers for the single HA entity WebSocket a document-start wrapper is allowed
