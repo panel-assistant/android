@@ -151,7 +151,7 @@ class AppStateRowDecoderTest {
             package io.panelassistant.android.dashboard;
             public class EntityCatalogStore {
                 private final android.database.sqlite.SQLiteDatabase db = new android.database.sqlite.SQLiteDatabase();
-                public EntityCatalogStore(android.content.Context context) {}
+                public EntityCatalogStore(android.content.Context context, boolean savesSettings) {}
                 public android.database.sqlite.SQLiteDatabase getReadableDatabase() { return db; }
                 public android.database.sqlite.SQLiteDatabase getWritableDatabase() { return db; }
                 public void close() {}

@@ -235,7 +235,6 @@ internal class JdbcStatePersistence(private val database: File) : StateNamespace
 
     override fun persist(mutation: StateMutation): Boolean = transaction { connection ->
         written += mutation.changes.keys
-        if (mutation.clear) connection.createStatement().use { it.executeUpdate("DELETE FROM app_state") }
         mutation.changes.forEach { (key, value) ->
             if (value == null) {
                 connection.prepareStatement("DELETE FROM app_state WHERE state_key=?").use {

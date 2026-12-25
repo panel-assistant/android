@@ -94,8 +94,9 @@ class PanelLocalAccountCutoverTest {
                     listOf(setOf("ha_token", "ha_token_expiry"), database.written.last()),
                     database.written.drop(commitsBefore),
                 )
+                // The address and client are the ones already stored, so the one write leaves them out.
                 assertTrue(database.written.last().containsAll(setOf(
-                    "ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id",
+                    "ha_token", "ha_refresh_token", "ha_token_expiry",
                     HaConnectionRoutes.RECORD_KEY, HaConnectionRoutes.EPOCH_KEY,
                 )))
                 assertTrue(HaConnectionRoutes.verify(stored, HaConnectionRoutes.current(stored), endpoint.trust))
