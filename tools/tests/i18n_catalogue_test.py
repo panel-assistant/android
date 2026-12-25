@@ -420,26 +420,6 @@ class CatalogueTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(i18n.CatalogueError):
                 i18n.validate_target_text_hygiene(candidate_key, text)
 
-    def test_profile_delete_detail_requires_one_line_then_one_paragraph_break(self):
-        key = "profiles.modal.delete_detail"
-        i18n.validate_target_text_hygiene(
-            key,
-            "{profile}\nsha256:{sha256}\n\nThis cannot be undone.",
-        )
-
-        invalid = {
-            "wrong key": ("profiles.modal.other", "Profile\nsha256:value\n\nWarning."),
-            "only paragraph break": (key, "Profile\n\nsha256:value\n\nWarning."),
-            "only line breaks": (key, "Profile\nsha256:value\nWarning."),
-            "reversed runs": (key, "Profile\n\nsha256:value\nWarning."),
-            "extra line": (key, "Profile\nsha256:value\nextra\n\nWarning."),
-            "leading line break": (key, "\nProfile\nsha256:value\n\nWarning."),
-            "trailing line break": (key, "Profile\nsha256:value\n\nWarning.\n"),
-        }
-        for name, (candidate_key, text) in invalid.items():
-            with self.subTest(name=name), self.assertRaises(i18n.CatalogueError):
-                i18n.validate_target_text_hygiene(candidate_key, text)
-
     def test_web_surface_is_admitted_but_unknown_surface_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             source_path = Path(directory) / "en.json"
@@ -1035,7 +1015,6 @@ class CatalogueTest(unittest.TestCase):
             ("fr", "entities.issue.source"): "Source",
             ("fr", "entities.row.option.auto"): "Auto",
             ("fr", "install.shared.version"): "Version",
-            ("fr", "profiles.editor.codemirror.diagnostics"): "Diagnostics",
             ("fr", "shell.runtime.duration_minutes"): "{count} min",
             ("fr", "shell.runtime.duration_seconds"): "{count} s",
             ("it", "entities.dynamic.default_dashboard"): "Dashboard",
@@ -1191,10 +1170,6 @@ class CatalogueTest(unittest.TestCase):
             "dashboard.responsiveness.tap_percentiles": "~p50 {p50} ms · ~p95 {p95} ms",
             "dashboard.sensors.volume": "Volume",
             "dashboard.live.volume": "Volume",
-            "profiles.catalog.option.local": "{name} · Local · {revision}",
-            "profiles.maturity.experimental": "experimental",
-            "profiles.origin.local": "Local",
-            "profiles.report.hardware": "Hardware",
             "settings.dashboard_zoom.label": "Zoom (%)",
             "shell.menu.label": "Menu",
             "shell.nav.logs": "Logs",

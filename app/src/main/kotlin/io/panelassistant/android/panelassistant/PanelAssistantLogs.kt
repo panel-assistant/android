@@ -342,10 +342,14 @@ internal class PanelAssistantLogs(
         durableCapture = reliable || spool.grant.isNotEmpty()
     }
 
-    /** Reliable selection stays queued until an exact acknowledgement; legacy selection transfers ownership. */
+    /**
+     * Reliable selection stays queued until an exact acknowledgement; legacy selection transfers ownership.
+     * A late answer never ends the session: the ping decides whether the connection is dead.
+     */
     @Synchronized fun next(id: Long, now: Long, session: String): JSONObject? {
         lastNow = now
-        if (!connected || generation == null || pending != null) return null
+        val waiting = pending
+        if (!connected || generation == null || (waiting != null && now < waiting.deadline)) return null
         if (reliable) {
             // The spool writer wakes this loop when it is done.
             if (!spoolLock.tryLock()) return null
@@ -361,9 +365,12 @@ internal class PanelAssistantLogs(
             }
             val frame = selected ?: return null
             frame.put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG).put("session", session)
-            pending = Pending(id, frame.getJSONArray("records").length(), now + ACK_TIMEOUT_MS)
+            // An unanswered batch is selected again as it was, and Panel Assistant stores a sequence only once.
+            pending = Pending(id, frame.getJSONArray("records").length(), now + ANSWER_WAIT_MS)
             return frame
         }
+        // Without a sequence a repeat would be stored twice, so an unanswered batch is given up and counted.
+        waiting?.let { drop(it.records); pending = null }
         if (queue.isEmpty() && dropped == 0) return null
         val records = JSONArray()
         var batchBytes = 2
@@ -378,7 +385,7 @@ internal class PanelAssistantLogs(
         val frame = JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG)
             .put("session", session).put("records", records).put("dropped", dropped)
         dropped = 0
-        pending = Pending(id, records.length(), now + ACK_TIMEOUT_MS)
+        pending = Pending(id, records.length(), now + ANSWER_WAIT_MS)
         return frame
     }
 
@@ -396,13 +403,15 @@ internal class PanelAssistantLogs(
         return true
     }
 
-    @Synchronized fun deadline(): Long? = pending?.deadline ?: if (connected && reliable) {
+    @Synchronized fun deadline(): Long? {
+        // Already due but not sent: whatever held [next] up wakes this loop.
+        pending?.let { batch -> return batch.deadline.takeIf { it > lastNow } }
+        if (!connected || !reliable) return null
+        if (retryAt > lastNow) return retryAt
         // A busy spool wakes this loop when its writer is done.
-        if (retryAt > lastNow) retryAt else if (spoolLock.tryLock()) {
-            try { spool.nextDeadline(lastNow) } finally { spoolLock.unlock() }
-        } else null
-    } else null
-    @Synchronized fun expire(now: Long): Boolean = pending?.let { now >= it.deadline } ?: false
+        if (!spoolLock.tryLock()) return null
+        return try { spool.nextDeadline(lastNow) } finally { spoolLock.unlock() }
+    }
 
     private fun acknowledge(ack: Acknowledgement) {
         acknowledgement = null
@@ -428,7 +437,8 @@ internal class PanelAssistantLogs(
         private val TAG_CONTROL = Regex("[\\x00-\\x1f\\x7f]")
         fun sendableTag(tag: String): String = tag.replace(TAG_CONTROL, " ")
         private const val QUEUE_BYTES = 1_048_576
-        private const val ACK_TIMEOUT_MS = 15_000L
+        /** Longer than the ping takes to end a dead session (45 s) plus a delivery (10 s), so no answer is still due. */
+        private const val ANSWER_WAIT_MS = 60_000L
         /** One turn of the spool lock: about a select's batch. */
         private const val GROUP_RECORDS = 200
         private const val GROUP_BYTES = 262_144

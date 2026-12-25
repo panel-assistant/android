@@ -113,11 +113,7 @@ MAX_REPLACEMENT_FILE_BYTES = MAX_TARGET_TEXT_BYTES + 2
 TARGET_PARAGRAPH_COUNTS = {
     "configure.zigbee.join_confirm": 3,
 }
-TARGET_NEWLINE_RUNS = {
-    "profiles.modal.delete_detail": (1, 2),
-}
 UNCHANGED_TARGET_EXCEPTIONS = {
-    ("nb", "profiles.severity.info"): "info",
     ("nb", "configure.enum.presence_mode.hybrid"): "Hybrid",
     ("nb", "configure.enum.voice_sensitivity.normal"): "Normal",
     ("nb", "configure.gestures.action.assist"): "Start Assist",
@@ -165,15 +161,10 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("sv", "dashboard.fact.ha_companion"): "Home Assistant Companion",
     ("sv", "dashboard.runtime.database.schema"): "schema {version}",
     ("sv", "install.shared.version"): "Version",
-    ("sv", "profiles.severity.info"): "info",
     ("sv", "setup.progress.server"): "Server",
     ("ro", "configure.gestures.group.media"): "Media",
     ("fi", "dashboard.camera.frame_rate.of_requested"): "{delivered} / {requested} fps",
     ("fi", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
-    ("pt-PT", "profiles.catalog.option.local"): "{name} · Local · {revision}",
-    ("pt-PT", "profiles.maturity.experimental"): "experimental",
-    ("pt-PT", "profiles.origin.local"): "Local",
-    ("pt-PT", "profiles.report.hardware"): "Hardware",
     ("pt-PT", "configure.duration.hours_minutes"): "{hours} h {minutes} min",
     ("pt-PT", "configure.duration.minutes"): "{count} min",
     ("nb", "configure.duration.minutes"): "{count} min",
@@ -215,9 +206,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("da", "configure.enum.presence_mode.hybrid"): "Hybrid",
     ("da", "configure.enum.voice_sensitivity.normal"): "Normal",
     ("da", "configure.group.system"): "System",
-    ("da", "profiles.reference.default"): "Reference",
-    ("da", "profiles.report.hardware"): "Hardware",
-    ("da", "profiles.severity.info"): "info",
     ("sv", "dashboard.top_processes.process"): "Process",
     ("sv", "dashboard.value.auto_detail"): "auto ({value})",
     ("fi", "configure.duration.hours_minutes"): "{hours} h {minutes} min",
@@ -256,10 +244,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("pt-BR", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
     ("pt-BR", "dashboard.fact.ha_companion"): "Home Assistant Companion",
     ("pt-BR", "dashboard.live.volume"): "Volume",
-    ("pt-BR", "profiles.catalog.option.local"): "{name} · Local · {revision}",
-    ("pt-BR", "profiles.maturity.experimental"): "experimental",
-    ("pt-BR", "profiles.origin.local"): "Local",
-    ("pt-BR", "profiles.report.hardware"): "Hardware",
     ("pt-BR", "settings.dashboard_zoom.label"): "Zoom (%)",
     ("pt-BR", "setup.progress.dashboard"): "Dashboard",
     ("pt-BR", "shell.menu.label"): "Menu",
@@ -288,10 +272,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ('cs', 'dashboard.value.auto_detail'): 'auto ({value})',
     ('cs', 'entities.row.option.auto'): 'Auto',
     ('cs', 'install.backup.dynamic.preview_panel'): 'Panel',
-    ('cs', 'profiles.action.import'): 'Import',
-    ('cs', 'profiles.editor.codemirror.regexp'): 'regexp',
-    ('cs', 'profiles.report.hardware'): 'Hardware',
-    ('cs', 'profiles.severity.info'): 'info',
     ('cs', 'settings.model.label'): 'Model',
     ('cs', 'settings.zigbee_router.label'): 'Zigbee router',
     ('cs', 'setup.progress.server'): 'Server',
@@ -312,7 +292,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("de", "dashboard.runtime.database.schema"): "Schema {version}",
     ("de", "entities.dynamic.default_dashboard"): "Dashboard",
     ("de", "entities.issue.default_dashboard"): "Dashboard",
-    ("de", "profiles.action.rollback"): "Rollback",
     ("de", "setup.progress.name"): "Name",
     ("de", "setup.progress.dashboard"): "Dashboard",
     ("de", "setup.progress.server"): "Server",
@@ -327,8 +306,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("fr", "entities.row.option.auto"): "Auto",
     ("fr", "install.shared.version"): "Version",
     ("fr", "setup.dashboard.panel.maintenance"): "Maintenance",
-    ("fr", "profiles.editor.codemirror.diagnostics"): "Diagnostics",
-    ("fr", "profiles.section.validation"): "Validation",
     ("fr", "shell.runtime.duration_minutes"): "{count} min",
     ("fr", "shell.runtime.duration_seconds"): "{count} s",
     ("fr", "configure.descriptions"): "Descriptions",
@@ -345,7 +322,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("it", "dashboard.controls.dashboard"): "Dashboard",
     ("it", "dashboard.controls.launcher"): "Launcher",
     ("it", "dashboard.fact.firmware"): "Firmware",
-    ("it", "profiles.report.hardware"): "Hardware",
     ("it", "dashboard.live.volume"): "Volume",
     ("it", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
     ("it", "dashboard.runtime.database.schema"): "schema {version}",
@@ -401,10 +377,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "install.presentation.version_upgrade"): "Upgrade",
     ("nl", "install.radio.efr32"): "EFR32 radio",
     ("nl", "install.tame.tag.overlay"): "overlay",
-    ("nl", "profiles.action.fork"): "Fork",
-    ("nl", "profiles.editor.codemirror.regexp"): "regexp",
-    ("nl", "profiles.report.hardware"): "Hardware",
-    ("nl", "profiles.severity.info"): "info",
     ("nl", "settings.camera_enabled.label"): "Camera",
     ("nl", "settings.dashboard_zoom.label"): "Zoom (%)",
     ("nl", "settings.model.label"): "Model",
@@ -429,8 +401,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("pl", "dashboard.value.auto_detail"): "auto ({value})",
     ("pl", "entities.row.option.auto"): "Auto",
     ("pl", "install.backup.dynamic.preview_panel"): "Panel",
-    ("pl", "profiles.editor.codemirror.regexp"): "regexp",
-    ("pl", "profiles.severity.info"): "info",
     ("pl", "settings.model.label"): "Model",
     ("pl", "shell.menu.label"): "Menu",
     ("pl", "shell.runtime.duration_minutes"): "{count} min",
@@ -541,7 +511,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.progress.start_failed"): ("root", "daemon"),
     ("uk", "install.status.companion_url_missing.one"): ("Companion", "Host"),
     ("uk", "install.status.companion_url_missing.other"): ("Companion", "Host"),
-    ("uk", "profiles.issue.expected-boolean"): ("boolean",),
     ("uk", "runtime.mdns.not_running"): ("mDNS",),
     ("uk", "runtime.mdns.recovering"): ("mDNS",),
     ("uk", "runtime.mdns.stale_address"): ("mDNS",),
@@ -551,10 +520,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "runtime.power_safety.action.repair_degraded"): ("root",),
     ("uk", "runtime.power_safety.action.repair_limited"): ("stay-awake",),
     ("uk", "runtime.power_safety.action.review"): ("stay-awake",),
-    ("uk", "settings.ha_client_id.help"): ("config",),
-    ("uk", "settings.ha_refresh_token.help"): ("config",),
-    ("uk", "settings.ha_token_expiry.help"): ("access-token", "access", "refresh"),
-    ("uk", "settings.ha_token_expiry.label"): ("access-token",),
     ("uk", "settings.home_dashboard.help"): ("Custom",),
     ("uk", "settings.launcher_package.help"): ("Blank", "Panel launcher"),
     ("uk", "settings.room_temp_offset.help"): ("°C",),
@@ -759,18 +724,11 @@ def validate_target_text_hygiene(key: str, text: str, source_text: str | None = 
         len(paragraphs) == TARGET_PARAGRAPH_COUNTS.get(key)
         and all(paragraph and "\n" not in paragraph for paragraph in paragraphs)
     )
-    expected_runs = TARGET_NEWLINE_RUNS.get(key)
-    newline_parts = re.split(r"\n+", text)
-    allows_structured_breaks = (
-        expected_runs is not None
-        and tuple(len(run) for run in re.findall(r"\n+", text)) == expected_runs
-        and all(newline_parts)
-    )
     unsafe = sorted({
         f"U+{ord(character):04X}"
         for character in text
         if unicodedata.category(character) in {"Cc", "Cf"}
-        and not (character == "\n" and (allows_paragraph_breaks or allows_structured_breaks or allows_markup_breaks))
+        and not (character == "\n" and (allows_paragraph_breaks or allows_markup_breaks))
     })
     if unsafe:
         raise CatalogueError(f"{key}: target contains unsafe control or format characters: {', '.join(unsafe)}")

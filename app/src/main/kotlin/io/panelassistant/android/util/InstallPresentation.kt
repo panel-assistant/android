@@ -117,7 +117,6 @@ class InstallPresentation(
             "backup-import-selection-stage-failed",
             "backup-selection-profile-unusable",
             "backup-restore-rejected-before-mutation",
-            "destructive-operation-in-progress",
             "profile-restart-unavailable",
             "profile-activation-abort-persist-failed",
             "companion-unsupported-package",

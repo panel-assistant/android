@@ -35,9 +35,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
     } else {
-        (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            // The REST API setting has explicit English fallback records pending its translation pass.
-            key in REST_API_PENDING_TRANSLATION ||
+        // The REST API setting has explicit English fallback records pending its translation pass.
+        key in REST_API_PENDING_TRANSLATION ||
             // The Configure Gestures card has explicit English fallback records pending its translation pass.
             gesturesPendingTranslation(key) ||
             WAKE_CLIPS_PENDING_TRANSLATION.any(key::startsWith) ||
@@ -69,17 +68,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "install.tame.hand_back.description" to "e27d15826d370f6cfd6bc1466f8e32e4d3ad4cba7c9cb667272e159113943990",
     "install.tame.hand_back.scope" to "b9cb065b203403ed171a476f9f380cbd0a71dfc58adf14536b66ca4c3cd75d7d",
     "install.uninstall.dynamic.confirm" to "7a0a791ef3c4ca2a78a7daadfbc80fb864e90f34ddd590d076f7100f6f122e77",
-    "profiles.issue.activation-incompatible-selection-restored" to "fd0e4b32d184f43c16eaa6ea15b71220d22ef08b981fbc7fa1ea6a91649ad176",
-    "profiles.issue.activation-unhealthy-rollback-persist-failed" to "1c2aabbdfab8feac68aa16d4b4b9fbf5ba991dd914d224a6a1ebf2ebc1454c5f",
-    "profiles.issue.activation-unresolved-rollback-persist-failed" to "303a062ea735aa8195a477d0f494c33265e1fc2178264ab832415caf4c69d9b8",
-    "profiles.issue.activation-unresolved-selection-restored" to "932b768d27abb75b12fbb230d7c7ee8e4898b52789fcbe24c14867fa23ba7580",
-    "profiles.issue.catalog-fallback-invalid-emergency-used" to "7956b121f11112bebb98fee152debc5f1ad804cb336313b30034782411bd1a37",
-    "profiles.issue.duplicate-evdev-mapping" to "95499e918aee9a0de72a1197a435e816a17fca968293c6f192d13cb9006144ce",
-    "profiles.issue.linux-input-code-range" to "4ae0390463ddc4d4b97295ad5c9e8d31194bb86972c6e07ea9827cb724b713fd",
-    "profiles.issue.pinned-revision-retired" to "f82d5f3d830fb2872cc2374f3f79f5d320d75c91176eeaee4484f9c833f1a62a",
-    "profiles.result.activation-rolled-back-incompatible" to "f693f5afa79729e2869e2eba6e2bc2ef5745b7602b47d89becba4dd10a7257cc",
-    "profiles.result.activation-rolled-back-unresolved" to "8b837640804bd7c728bc2b49109329b4df4b4aba221a92fbfe05b9c5713925bf",
-    "profiles.result.destructive-operation-in-progress" to "358ffb5e6d4003b76ec8953d1f30de939ef8a81ccea330528e7e20265b5fe53b",
     "settings.wake_on_wave.help" to "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
     "shell.new_version.installed" to "ba41dd76206c00c1648a9704b306fe5c3904d846b8bed0954010aa897f185f47",
 )

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import io.panelassistant.android.metrics.ProcessResources
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.probe.AndroidPassiveProfileProbe
 import io.panelassistant.android.device.profile.ProfileDraftFactory
@@ -908,6 +909,14 @@ class PaneldService internal constructor(
             ) {
                 withContext(Dispatchers.IO) { selfCompile.check() }
             }
+            scope.periodic(
+                intervalMs = APP_RESOURCES_MS,
+                initialDelayMs = ProcessResources.SETTLED_MS,
+                tag = TAG,
+                name = "app-resources",
+            ) {
+                Log.i(TAG, withContext(Dispatchers.IO) { ProcessResources.shared.sample(ProcessResources.processAgeMs()) })
+            }
             // Never-blank-screen watchdog. A screen-off kills the backlight but leaves the device
             // interactive, and nothing re-lights it — so a stray or stale screen-off command
             // or a firmware idle-dim can leave the panel dark and apparently bricked. If the screen
@@ -1642,6 +1651,7 @@ class PaneldService internal constructor(
         // cadence) it sat a minute before snapping back.
         private const val VENDOR_HOLD_MS = 5_000L
         private const val INSTALL_RECONCILE_MS = 60_000L
+        private const val APP_RESOURCES_MS = 3_600_000L
         internal const val WAKE_WORKER_JOIN_MS = 500L
         private const val SERVICE_DESTROY_BUDGET_MS = 1_000L
         private const val ASYNC_TEARDOWN_WAIT_MS = 10_000L
