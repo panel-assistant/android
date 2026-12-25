@@ -120,9 +120,9 @@ internal fun Route.installationRoutes(
         try {
             val (out, path) = withContext(Dispatchers.IO) {
                 runRoot("pm uninstall $pkg")?.trim() to
-                    runRoot("pm path $pkg 2>/dev/null")?.trim()
+                    // `pm path` exits 1 without a word for an app that is gone; any words, or another exit, prove nothing.
+                    runRoot("pm path $pkg 2>&1 || [ \$? -eq 1 ]")?.trim()
             }
-            // Empty stdout can be a real persistent-shell success, but null means the probe failed.
             val ok = uninstallSucceeded(out, path)
             progressResult = if (ok) "uninstalled $pkg" else "uninstall failed: $pkg"
             progressPresentation = InstallPresentation(
@@ -130,7 +130,7 @@ internal fun Route.installationRoutes(
                 mapOf("package" to pkg),
             )
             if (ok) Log.i("ha-paneld/http", "uninstalled $pkg")
-            val result = out?.ifEmpty { if (ok) "removed" else "uninstall failed" } ?: "uninstall failed"
+            val result = out.orEmpty().ifEmpty { if (ok) "removed" else "uninstall failed" }
             call.respondText("""{"ok":$ok,"result":${Json.str(result)}}""", ContentType.Application.Json)
         } finally {
             InstallProgress.finish(

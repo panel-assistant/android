@@ -186,6 +186,52 @@ class InstallationRoutesTest {
         assertEquals(0, probes[0])
     }
 
+    /** The route's own commands in a real shell, against a package manager that answers as Android's does. */
+    @Test fun `an app that is gone is reported removed when the uninstall's own answer was lost`() {
+        val offered = "com.example.notes"
+        val directory = java.nio.file.Files.createTempDirectory("uninstall-shell").toFile()
+        try {
+            fun packageManager(uninstall: String, path: String) = File(directory, "pm").run {
+                writeText("#!/bin/sh\ncase \"$1\" in uninstall) $uninstall;; path) $path;; esac\n")
+                setExecutable(true)
+            }
+            PaneldServerHttpFixture().use { fixture ->
+                testApplication {
+                    application { routing {
+                        installationRoutes(fixture.context, fixture.config,
+                            io.panelassistant.android.control.fakeProfile(), fixture.pending,
+                            packageInventory = { PackageInventory(null, listOf(InstalledApp(offered, offered, user))) },
+                            rootAvailable = { true },
+                            // As the root shell answers: standard output, or null after any non-zero exit.
+                            runRoot = { command ->
+                                val process = ProcessBuilder("sh", "-c", command)
+                                    .apply { environment()["PATH"] = "${directory.path}:${System.getenv("PATH")}" }
+                                    .redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+                                val output = process.inputStream.bufferedReader().readText()
+                                output.takeIf { process.waitFor() == 0 }
+                            })
+                    } }
+                    suspend fun outcome(uninstall: String, path: String): Pair<Boolean, String> {
+                        packageManager(uninstall, path)
+                        val response = client.post("/uninstall") {
+                            header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
+                            setBody("pkg=$offered")
+                        }
+                        return JSONObject(response.bodyAsText()).let { it.getBoolean("ok") to it.getString("result") }
+                    }
+                    val alreadyGone = "echo 'Failure [not installed for 0]'; exit 1"
+                    val removed = true to "removed"
+                    val failed = false to "uninstall failed"
+                    assertEquals("asked twice, gone", removed, outcome(alreadyGone, "exit 1"))
+                    assertEquals("no words, gone", removed, outcome("exit 0", "exit 1"))
+                    assertEquals("still installed", failed, outcome(alreadyGone, "echo package:/data/app/base.apk"))
+                    assertEquals("the check itself failed", failed, outcome(alreadyGone, "echo 'Error: service' >&2; exit 1"))
+                    assertEquals("the check was killed", failed, outcome(alreadyGone, "exit 137"))
+                }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun uninstallChecksCurrentOfferAndUsesThePackageManagerResult() {
         val offered = "com.example.notes"
         val commands = mutableListOf<String>()
