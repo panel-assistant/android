@@ -111,9 +111,10 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
 	run-pa-allowlist run-shared-cc run-verb-coverage
 
-# These two assert wall-clock deadlines of a few tens of milliseconds, so they run one at a time after the
+# The first two assert wall-clock deadlines of a few tens of milliseconds, so they run one at a time after the
 # parallel pool: beside fifteen other test processes on a small runner their margins are gone.
-TIMING_RUNS := run-actuator-exec run-bounded-exec
+# The churn test runs there too, so that its thousands of connections and children do not compete with the pool.
+TIMING_RUNS := run-actuator-exec run-bounded-exec run-churn
 
 .PHONY: replacement-shard-check test-timing $(TIMING_RUNS) $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
 test:
@@ -423,3 +424,20 @@ $(BUILD)/socket-framing: $(CORE_SRCS) $(STUB) test/socket_framing.c $(SRC_DIR)/c
 lifecycle-reap-test: run-lifecycle-reap
 $(BUILD)/lifecycle-reap: test/lifecycle_reap.c $(SRC_DIR)/sysexec.c $(SRC_DIR)/sysexec.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) test/lifecycle_reap.c $(SRC_DIR)/sysexec.c $(LDLIBS) -o $@
+
+# Thousands of client cycles against the real daemon and production sysexec; levels must stay flat.
+# HELPER_CHURN_FACTOR=20 runs longer; churn-asan runs fewer rounds under the address and leak sanitizers.
+CHURN_WRAPS := clock_gettime nanosleep poll setsockopt open ioctl execve accept
+CHURN_BUILD = $(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST -DHAPANELD_TEST_TMP='"$(UNITS_TMP)/$(UNIT_NAME)"' -DSOCK_NAME='"hapaneld-$(UNIT_NAME)-$(notdir $(UNITS_TMP))-test"' \
+	-DAPP_DATA='"$(UNITS_TMP)/$(UNIT_NAME)/app"' -DAPP_USER_DATA='"$(UNITS_TMP)/$(UNIT_NAME)/app"' -DZIGBEE_TEST_ROOT='"$(UNITS_TMP)/$(UNIT_NAME)/zigbee"' -include test/zigbee_paths.h \
+	$(foreach r,CLASS:class BLOCK:block EXT4:ext4 DEV_BLOCK:devblock,-DSYSFS_READ_$(word 1,$(subst :, ,$(r)))_ROOT='"$(UNITS_TMP)/$(UNIT_NAME)/$(word 2,$(subst :, ,$(r)))"') -DSYSFS_READ_PROC_MOUNTS='"$(UNITS_TMP)/$(UNIT_NAME)/mounts"' -DCDP_PROC_ROOT='"$(UNITS_TMP)/$(UNIT_NAME)/proc"' \
+	-DHAPANELD_FRAMEWORK_TIMEOUT_MS=3000U -DHAPANELD_INSTALL_TIMEOUT_MS=60000U -DHAPANELD_STREAM_TIMEOUT_MS=4000U -DPA_IDENTITY_TIMEOUT_MS=8000U \
+	-I$(SRC_DIR) -Itest $(1) $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/churn.c $(LDLIBS) $(addprefix -Wl$(comma)--wrap=,$(CHURN_WRAPS)) -o $@
+$(BUILD)/churn: $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c test/churn.c $(VERIFIER_JAR) | $(BUILD)
+	$(call CHURN_BUILD,)
+$(BUILD)/churn-asan: $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c test/churn.c $(VERIFIER_JAR) | $(BUILD)
+	$(call CHURN_BUILD,-fsanitize=address$(comma)undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+.PHONY: run-churn-asan
+run-churn-asan: $(BUILD)/churn-asan
+	@$(call fresh_root,churn-asan)
+	$(BUILD)/churn-asan
