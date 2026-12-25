@@ -256,6 +256,21 @@ for (const engine of Object.keys(engines)) {
     });
   }
 
+  const REST = ' the delivery driver about the garden gate and the front door. Please leave the parcel out';
+  for (const [size, shape] of [['480x480', '960x1280'], ['480x480', '960x960'], ['480x480', '1280x720'], ['800x480', '960x1280'], ['1280x800', '960x1280']]) {
+    const [width, height] = size.split('x').map(Number), [w, h] = shape.split('x').map(Number);
+    check(`the longest labels leave a ${shape} picture and every button on a ${size} panel`, { width, height, setup: `window.stream = {width: ${w}, height: ${h}, fps: 24}; window.still = {width: ${w}, height: ${h}}` }, async (p) => {
+      for (const [id, titles] of [['words', ['Unlock', 'Notify', 'Remind'].map((verb) => (verb + REST).slice(0, 96))], ['wide', ['\u9580', '\u9235', '\u7bb1'].map((sign) => sign.repeat(96))]]) {
+        await ring(p, id, { actions: titles.map((title, k) => ({ action: `A${k}`, title })), prominence: id === 'wide' ? 'critical' : 'active' });
+        const s = await until(p, (now) => isLive(now) && now.buttons.length === 4, id);
+        assert.ok(s.box.bottom <= height - 15 && s.box.right <= width - 15, `${id}: the card ends at ${s.box.bottom} of ${height}`);
+        for (const b of s.buttons) assert.ok(b.height >= 48 && b.left >= s.box.left && b.right <= s.box.right && b.bottom <= s.box.bottom, `${id}: every button is whole`);
+        assert.ok(s.camera.height >= height * 0.3, `${id}: room for the picture: ${s.camera.height} of ${height}`);
+        assert.deepEqual(await p.evaluate(() => [...document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelectorAll('.notification-action')].map((b) => b.textContent)), titles, 'a label is shortened on the screen only');
+      }
+    });
+  }
+
   for (const [size, shape, layout] of [
     ['480x480', '1280x720', 'below'], ['480x480', '960x960', 'over'], ['480x480', '960x1280', 'over'],
     ['1280x800', '1280x720', 'below'], ['1280x800', '960x960', 'over'], ['1280x800', '960x1280', 'over'],

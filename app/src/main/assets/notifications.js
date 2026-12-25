@@ -242,17 +242,20 @@
       var across = Math.max(w, h * ratio), down = across / ratio;
       view.style.cssText = 'width:' + across + 'px;height:' + down + 'px;left:' + (w - across) / 2 + 'px;top:' + (h - down) * 0.2 + 'px';
     }
+    // The words take the room they need at this width, and the picture gives up as much of its lowest part.
+    function below(w) {
+      set('below', w, w / ratio);
+      if (words.offsetHeight + w / ratio > height + 1) set('below', w, Math.max(0, height - words.offsetHeight));
+    }
     var full = Math.min(width, height * ratio);
     set('below', full, full / ratio);
-    var text = words.offsetHeight, under = Math.min(width, (height - text) * ratio);
-    if (under >= full * 0.85) {
-      set('below', under, under / ratio);
-      // Narrower words can take another line; the picture gives up that much of its lowest part.
-      if (words.offsetHeight > text) set('below', under, height - words.offsetHeight);
-    } else {
+    var under = Math.min(width, (height - words.offsetHeight) * ratio);
+    if (under >= full * 0.85) below(under);
+    else {
       // A picture too narrow for the buttons is widened, losing its lowest part.
-      if (full < 400 * s) set('over', Math.min(width, height), height); else set('over', full, full / ratio);
-      if (words.offsetHeight - 56 * s > box.offsetHeight * 0.6) set('below', full, Math.max(0, height - text));
+      var wide = full < 400 * s ? Math.min(width, height) : full;
+      set('over', wide, wide === full ? full / ratio : height);
+      if (words.offsetHeight - 56 * s > box.offsetHeight * 0.6) below(wide);
     }
     if (card.getAttribute('data-layout') === 'over' && window.innerWidth >= window.innerHeight)
       card.style.top = Math.max(16 * s, (window.innerHeight - card.offsetHeight) / 2) + 'px';
@@ -281,7 +284,7 @@
     hold.actions.forEach(function (action) {
       var button = document.createElement('button');
       button.type = 'button'; button.className = row.children.length ? 'notification-action' : 'notification-action primary';
-      button.textContent = action.title;
+      button.appendChild(document.createElement('span')).textContent = action.title;
       button.addEventListener('click', function () { tap(hold, action); });
       row.appendChild(button);
     });
@@ -795,6 +798,8 @@
       '[data-layout] .words{display:block}[data-layout] .content{gap:' + S(4) + ';padding:' + S(14) + ' ' + S(22) + ' 0;overflow:visible}' +
       '[data-layout] .actions{padding:' + S(14) + ' ' + S(22) + ' ' + S(18) + '}[data-layout] .actions.stacked{padding-inline:' + S(16) + '}' +
       '[data-layout] h2{font-size:' + S(26) + ';-webkit-line-clamp:2}[data-layout] p,[data-layout][data-prominence="critical"] p{font-size:' + S(18) + ';-webkit-line-clamp:1}' +
+      // Labels end in an ellipsis like the words above them, so the longest still leave room for the picture.
+      '[data-layout] .stacked #notification-buttons span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
       '[data-layout="over"] .words{position:absolute;left:0;right:0;bottom:0;padding-top:' + S(56) + ';background:linear-gradient(transparent,rgba(0,0,0,.74) ' + S(56) + ')}' +
       '[data-layout="over"] h2,[data-layout="over"] p,[data-layout="over"] .count{color:var(--n-over-text)}' +
       '[data-layout="over"] button{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.35);color:var(--n-over-text)}[data-layout="over"] button.primary{background:var(--n-over-accent);color:var(--n-over)}' +
