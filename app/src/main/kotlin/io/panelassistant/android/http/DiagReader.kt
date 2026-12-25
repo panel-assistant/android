@@ -15,6 +15,10 @@ import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.device.probe.readPassiveDeviceFacts
+import io.panelassistant.android.device.profile.DeviceFacts
+import io.panelassistant.android.device.profile.ProfileFact
+import io.panelassistant.android.device.profile.of
 import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
@@ -345,6 +349,7 @@ object DiagReader {
                 "hardware=${vendorMetadata.vendorText(Build.HARDWARE) ?: "?"} " +
                 "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
         )
+        appendLine(matchFactsLine(readPassiveDeviceFacts(context = ctx), vendorMetadata))
         appendLine(PanelInfo.webViewSigningLine(ctx))
         appendLine("webview-command-line=${webViewCommandLine()}")
         appendLine(PanelInfo.tlsTrustLine())
@@ -446,6 +451,12 @@ object DiagReader {
         profile: DeviceProfile,
         metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
     ): String = "[profile] id=${metadata.vendorText(profile.id) ?: "?"} revision=${metadata.vendorText(profile.revision)?.take(12) ?: "?"}"
+
+    /** Every value a profile can match on, under its profile field name; a field this panel leaves empty is dropped. */
+    internal fun matchFactsLine(facts: DeviceFacts, metadata: PublicVendorMetadata): String =
+        "[match] " + ProfileFact.entries.mapNotNull { fact ->
+            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${metadata.vendorText(it) ?: "?"}" }
+        }.joinToString(" | ")
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */
