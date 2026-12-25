@@ -407,6 +407,7 @@ object AppInstaller {
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
         observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+        inspectCandidate: (File) -> ApkInfo? = { inspect(context, it.absolutePath) },
         hasSu: () -> Boolean = Su::available,
         hasDaemon: () -> Boolean = HelperClient::available,
         canConfirm: (otherPackage: Boolean) -> Boolean = { otherPackage ->
@@ -431,7 +432,7 @@ object AppInstaller {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
-        val info = inspect(context, apk.absolutePath)
+        val info = inspectCandidate(apk)
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_GATE
         val refusal = localInstallCandidateRefusal(
             info = info,
