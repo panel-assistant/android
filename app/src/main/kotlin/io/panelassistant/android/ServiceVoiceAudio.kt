@@ -342,6 +342,12 @@ internal class ServiceVoiceAudio(
                 }
             },
         )
+        io.panelassistant.android.assist.VoiceAttention.conversation.waitingChanged = io.panelassistant.android.assist.ThinkingSound(
+            wanted = { config().voiceThinkingSound && !volume().isMuted() },
+            play = io.panelassistant.android.assist.VoiceAttention::playThinking,
+            stop = io.panelassistant.android.assist.VoiceAttention::stopThinking,
+            onSounding = { playbackActivity.set("thinking", it) },
+        )::waiting
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()
             io.panelassistant.android.assist.VoiceAttention.phase(state)
@@ -426,6 +432,9 @@ internal class ServiceVoiceAudio(
             io.panelassistant.android.audio.SpeechGain.current = { 1f }
             if (::roomNoise.isInitialized) roomNoise.release()
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
+            // A turn that did not end in time must not leave its sound repeating.
+            io.panelassistant.android.assist.VoiceAttention.conversation.waitingChanged = null
+            io.panelassistant.android.assist.VoiceAttention.stopThinking()
         }
     }
 
@@ -496,7 +505,8 @@ internal fun serviceConfigurationListener(
         if (key == "voice_wake_clips_until") wakeClipsChanged()
         // The owner's mute closes capture at once; it is not a voice setting and never restarts the listener.
         if (key == "microphone_mute") microphoneMuteChanged()
-        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
+        // The thinking sound is read as each wait starts, so it never restarts the listener either.
+        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until" && key != "voice_thinking_sound") voiceSettingsChanged()
         // Panel Assistant's central voice record replaces three of them.
         if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()
     }

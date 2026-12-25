@@ -71,6 +71,15 @@ class VoiceChurnTest {
         churn(panel, panel.dropped)
     }
 
+    @Test fun `the thinking sound fills only the wait between a command and its answer`() {
+        val panel = Panel(temporary.root)
+        for ((name, heard, day) in panel.waits) {
+            panel.thinkingLog.clear()
+            panel.cycle(name, day)
+            assertEquals(name, heard, panel.thinkingLog.toList())
+        }
+    }
+
     private fun churn(panel: Panel, days: List<Pair<String, () -> Unit>>) {
         // Every gauge is read after the same kind of cycle, so a level that only differs by kind stays flat.
         check(40 % days.size == 0)
@@ -220,13 +229,25 @@ class VoiceChurnTest {
             configuredOwner = { "home" }, nanoTime = { nowNs },
         ).apply { consentChanged() }
 
+        // --- The thinking sound: what it did, whether it sounds, and whether the panel wants and can play it.
+        val thinkingLog = mutableListOf<String>()
+        private var thinking = false
+        private var thinkingWanted = true
+        private var thinkingPlays = true
+
+        private val conversation = VoiceConversation { nowNs / 1_000_000L }
         private val state = VoiceStateAuthority()
         private val claims = MicrophoneForegroundClaims { active ->
             (foregroundAllowed || !active).also { if (it) foregroundHeld = active }
         }
 
         init {
-            val conversation = VoiceConversation { nowNs / 1_000_000L }
+            conversation.waitingChanged = ThinkingSound(
+                wanted = { thinkingWanted },
+                play = { thinkingPlays.also { if (it) thinkingLog += "on" } },
+                stop = { thinkingLog += "off" },
+                onSounding = { playing.set("thinking", it); thinking = it },
+            )::waiting
             state.setChangeListener { conversation.state(state.current()) }
             val runner = SatelliteTurnRunner(voice, nanoTime = { clock.currentTime * 1_000_000L }, onEvent = conversation::event)
             coordinator = VoiceAssistantCoordinator(
@@ -435,6 +456,64 @@ class VoiceChurnTest {
             },
         )
 
+        /** Each way through a turn, what the thinking sound does in it, and the turn itself. */
+        val waits: List<Triple<String, List<String>, () -> Unit>> = listOf(
+            Triple("an answered command", listOf("on", "off")) {
+                wake()
+                check(!thinking) { "silent while listening" }
+                say(runId, "listen_end")
+                check(thinking) { "sounds once the command ended" }
+                say(runId, "transcript", "text" to "turn on the light")
+                say(runId, "reply", "text" to "Done", "final" to true)
+                check(thinking) { "sounds until the reply is played" }
+                say(runId, "play", "url" to "/hold")
+                check(!thinking) { "silent under the reply" }
+                audio.stopAnnouncements(); settle(); end()
+            },
+            Triple("a command with nothing to say back", listOf("on", "off")) { wake(); say(runId, "listen_end"); end() },
+            Triple("a command that fails", listOf("on", "off")) { wake(); say(runId, "listen_end"); nothingHeard() },
+            Triple("a command the panel stopped listening to before Home Assistant said it ended", listOf("on", "off")) {
+                wake(); advance(15_100)
+                check(state.current() == VoiceState.PROCESSING) { "the panel gave up listening" }
+                check(!thinking) { "silent until Home Assistant says the command ended" }
+                say(runId, "listen_end")
+                check(thinking) { "sounds while Home Assistant works out what was said" }
+                say(runId, "transcript", "text" to "turn on the light"); end()
+            },
+            Triple("a failure whose turn ends late", listOf("on", "off")) {
+                wake(); say(runId, "listen_end"); say(runId, "error", "code" to "intent-failed")
+                check(!thinking) { "silent once the turn failed" }
+                advance(30_000); end("error")
+            },
+            Triple("a turn that never ends", listOf("on", "off")) { wake(); say(runId, "listen_end"); advance(121_000) },
+            Triple("the session dropped", listOf("on", "off")) { wake(); say(runId, "listen_end"); drop(); connect() },
+            Triple("the stop word", listOf("on", "off")) {
+                wake(); say(runId, "listen_end")
+                hear(1); nowNs += 2_000_000_000L; hear(6, "stop"); settle()
+            },
+            Triple("a tap on the card", listOf("on", "off")) {
+                wake(); say(runId, "listen_end"); check(conversation.close()); coordinator.endTurn()(); settle()
+            },
+            Triple("voice turned off", listOf("on", "off")) {
+                wake(); say(runId, "listen_end"); enabled = false; coordinator.start(); settle()
+                enabled = true; coordinator.start()
+            },
+            Triple("no speech", emptyList()) { wake(); nothingHeard() },
+            Triple("a turn Home Assistant refuses", emptyList()) { starts = false; wake() },
+            Triple("a turn Home Assistant never starts", emptyList()) { starts = null; wake(); advance(5_000) },
+            Triple("a wake Home Assistant turns down", emptyList()) {
+                say(HELLO, "voice_verification", "wake_words" to JSONObject().put(word, word))
+                wake(); end("wake_word_rejected")
+                say(HELLO, "voice_verification", "wake_words" to JSONObject())
+            },
+            Triple("turned off, or the panel muted", emptyList()) {
+                thinkingWanted = false; wake(); reply("/reply"); end(); thinkingWanted = true
+            },
+            Triple("a panel that cannot play it", emptyList()) {
+                thinkingPlays = false; wake(); reply("/reply"); end(); thinkingPlays = true
+            },
+        )
+
         val dropped: List<Pair<String, () -> Unit>> = listOf(
             "listening" to { wake(); drop(); connect() },
             "before the turn started" to { starts = null; wake(); drop(); connect() },
@@ -451,6 +530,7 @@ class VoiceChurnTest {
             handOverClips()
             check(!coordinator.running && coordinator.listening) { "after $name: running ${coordinator.running}, ${state.current()}" }
             failure?.let { throw AssertionError("after $name", it) }
+            check(!thinking) { "the thinking sound outlasted $name" }
             // The scripted microphone remembers every lease; the panel must have closed all but the wake word's.
             check(mic.leases.count { !it.closed } == 1) { "leases after $name" }
             mic.leases.removeIf { it.closed }
