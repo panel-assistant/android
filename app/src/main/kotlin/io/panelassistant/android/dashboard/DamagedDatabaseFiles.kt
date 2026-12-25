@@ -65,6 +65,7 @@ internal class DamagedDatabaseFiles(
             // The check below can pass a file that the running app could not read, so it is not asked.
             if (marked() && exists(target)) setAside()
         }
+        attempt(::deleteUnfinishedMark)
         var found = observe()
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
         if (settled && corrupt && attempt(::setAside)) found = observe()
@@ -98,6 +99,12 @@ internal class DamagedDatabaseFiles(
         if (!marked()) return
         remove(mark)
         files.syncDirectory(directory)
+    }
+
+    /** A write of the mark that was cut off leaves this, and it holds every setting. */
+    private fun deleteUnfinishedMark() {
+        val unfinished = File(directory, ".${mark.name}.tmp")
+        if (exists(unfinished)) remove(unfinished)
     }
 
     /** Whether a new database must be filled from the copy that [saveSettings] made. */

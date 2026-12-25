@@ -926,8 +926,9 @@ private class SqliteNamespacePersistence(
     override fun initialize(): Map<String, Any> {
         require(namespace.isNotBlank()) { "state namespace must not be blank" }
         val values = linkedMapOf<String, Any>()
+        // Through a damaged index, settings can be missing without an error, and the app would store defaults over them.
         helper.readableDatabase.rawQuery(
-            "SELECT state_key,value_type,value_text FROM app_state WHERE namespace=?",
+            "SELECT state_key,value_type,value_text FROM app_state NOT INDEXED WHERE namespace=?",
             arrayOf(namespace),
         ).use { cursor ->
             while (cursor.moveToNext()) {

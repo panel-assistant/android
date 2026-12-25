@@ -169,7 +169,7 @@ class AppStateRowDecoderTest {
                 private boolean successful;
                 public Cursor rawQuery(String sql, String[] args) {
                     if (!sql.equals("SELECT last_insert_rowid()") &&
-                        !sql.equals("SELECT state_key,value_type,value_text FROM app_state WHERE namespace=?"))
+                        !sql.equals("SELECT state_key,value_type,value_text FROM app_state NOT INDEXED WHERE namespace=?"))
                         throw new UnsupportedOperationException(sql);
                     List<String[]> selected = sql.contains("last_insert_rowid")
                         ? Collections.singletonList(new String[]{"1"}) : rows.getOrDefault(args[0], Collections.emptyList());

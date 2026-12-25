@@ -574,7 +574,9 @@ internal object EntityCatalogStorePreOpen {
         val lasting = lasting(usable + older)
         fun connected(settings: List<ConfigVault.StateRow>) =
             settings.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
-        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty().filter { it.name !in removed }))) return false
+        // An address the owner cleared is an empty setting that memory holds, not one that is missing.
+        val known = removed + held.map { it.name }
+        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty().filter { it.name !in known }))) return false
         // The same storage may refuse to read a profile. The files stay where they are, so the last copy will do.
         val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
             .getOrElse { newest?.profiles.orEmpty() }

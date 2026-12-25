@@ -245,6 +245,12 @@ class DamagedDatabaseFilesTest {
         }
     }
 
+    @Test fun `what a cut off write of the mark leaves is deleted`() {
+        lay(NEW + (".$MARK.tmp" to "every setting"))
+        assertEquals(PrimaryDatabaseObservation.Readable(14), start(directory).primary)
+        assertEquals(NEW, contents(directory))
+    }
+
     @Test fun `a file that cannot be checked at all is left where it is`() {
         lay(mapOf(NAME to "unreadable", "$NAME-wal" to "its log"))
         assertTrue(start(directory).primary is PrimaryDatabaseObservation.Unreadable)

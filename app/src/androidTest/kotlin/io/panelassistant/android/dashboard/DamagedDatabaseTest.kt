@@ -113,7 +113,7 @@ class DamagedDatabaseTest {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("app_state"))
         // The last question is about the first row, and with both indexes damaged about the second index.
-        for (index in listOf(INDEX_OF_NAMES, "ix_app_state_updated")) {
+        for (index in listOf(INDEX_OF_NAMES, INDEX_OF_TIMES)) {
             damagePage(pages, pages.middleLeafOf(index))
             for (first in 0..2) {
                 var asked = 0
@@ -322,29 +322,19 @@ class DamagedDatabaseTest {
 
     @Test fun aGarbledSettingsIndexCostsNoSetting() {
         val pages = configuredPanel()
-        damagePage(pages, pages.middleLeafOf(settingsIndex()))
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_TIMES))
         // Loses: the history.
         assertStartsAgainWith(SETTINGS)
     }
 
     /** One changed letter in the index: still a valid page, so the check before opening passes it. */
-    @Test fun aWellFormedIndexThatDisagreesWithTheSettingsOpensWithSettingsMissing() {
+    @Test fun aWellFormedIndexThatDisagreesWithTheSettingsCostsNothing() {
         val pages = configuredPanel()
-        val entry = pages.middleEntryOf(pages.middleLeafOf(settingsIndex()))
+        val entry = pages.middleEntryOf(pages.middleLeafOf(INDEX_OF_TIMES))
         val group = String(database.readBytes(), Charsets.ISO_8859_1).indexOf("config", entry)
         assertTrue("precondition: the entry names its group", group in entry until entry + 16)
         damage(database, group + 5, 1)
-        val before = database.readBytes()
-
-        val start = startApp()
-
-        // Loses: many settings read as their defaults (74 of 301 when this was written), and nothing reports it.
-        assertEquals(OPENED, start.decision)
-        val read = checkNotNull(start.settings)
-        assertTrue("${read.size} of ${SETTINGS.size} settings", read.size in 1 until SETTINGS.size)
-        assertTrue(SETTINGS.entries.containsAll(read.entries))
-        assertEquals("the table still holds them all", SETTINGS, settingsInTheFile())
-        assertArrayEquals("the file is unchanged", before, database.readBytes())
+        assertEquals(Start(OPENED, SETTINGS), startApp())
     }
 
     @Test fun aFileMissingItsLastThirdIsRefusedAtEveryStartAndTheRestIsKept() {
@@ -470,10 +460,10 @@ class DamagedDatabaseTest {
 
     @Test fun aSettingsIndexDamagedWhileRunningCostsOneRestartAndNoSetting() {
         val pages = configuredPanel()
-        val index = settingsIndex()
-        runningApp { _, history, _ ->
-            damagePage(pages, pages.middleLeafOf(index))
-            assertMeetsDamage { SqliteStatePreferences(history, "config") }
+        runningApp { _, _, preferences ->
+            damagePage(pages, pages.middleLeafOf(INDEX_OF_TIMES))
+            assertFalse(preferences.edit().putString(MIDDLE_SETTING, "never saved").commit())
+            assertTrue(restartWanted())
         }
         assertStartsAgainWith(SETTINGS)
     }
@@ -585,7 +575,7 @@ class DamagedDatabaseTest {
     /** The row of the setting can still be read, but a damaged index makes its save fail. */
     @Test fun aSaveThatADamagedIndexRefusesComesBackFromTheMemoryOfTheApp() {
         val pages = configuredPanel()
-        val index = pages.middleLeafOf("ix_app_state_updated")
+        val index = pages.middleLeafOf(INDEX_OF_TIMES)
         context = ownProcess()
         val preferences = AppState.preferences(context, "config")
         damagePage(pages, index)
@@ -597,8 +587,8 @@ class DamagedDatabaseTest {
         assertStartsAgainWith(SETTINGS - "setting_010" + mapOf(MIDDLE_SETTING to "changed", URL to "changed before the restart"))
     }
 
-    /** The settings are read through that index, and the check before opening does not compare it with its table. */
-    @Test fun aSettingThatADamagedIndexHidFromTheAppStaysInTheSettings() {
+    /** The check before opening does not compare an index with its table. The app would store a default over the setting. */
+    @Test fun aSettingThatADamagedIndexHidesIsStillRead() {
         configuredPanel()
         SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             val definition = db.rawQuery("SELECT sql FROM sqlite_master WHERE name='ix_app_state_updated'", null).use { it.moveToFirst(); it.getString(0) }
@@ -609,12 +599,7 @@ class DamagedDatabaseTest {
             db.execSQL("UPDATE sqlite_master SET sql=? WHERE name='ix_app_state_updated'", arrayOf(definition))
         }
         assertTrue("precondition: the check passes the file", passesTheCheck())
-        context = ownProcess()
-        val preferences = AppState.preferences(context, "config")
-        assertFalse("precondition: the app does not see it", preferences.contains(MIDDLE_SETTING))
-        EntityCatalogStorePreOpen.keepDamageForNextStart(context)
-        endProcess()
-        assertStartsAgainWith(SETTINGS)
+        assertEquals(Start(OPENED, SETTINGS), startApp())
     }
 
     /** An app update ends the process without an orderly stop, after it waited for the saves. */
@@ -767,33 +752,6 @@ class DamagedDatabaseTest {
         )
     }
 
-    /** The settings read from the table itself, using no index, from a copy so the original keeps its bytes. */
-    private fun settingsInTheFile(): Map<String, String> {
-        val copy = database.copyTo(File(context.cacheDir, "read.db"), overwrite = true)
-        return try {
-            SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-                db.rawQuery("SELECT state_key,value_text FROM app_state NOT INDEXED WHERE namespace='config'", null).use { rows ->
-                    buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getString(1)) }
-                }
-            }
-        } finally {
-            SQLiteDatabase.deleteDatabase(copy)
-        }
-    }
-
-    /** The index SQLite really uses to load a group of settings. */
-    private fun settingsIndex(): String {
-        val copy = database.copyTo(File(context.cacheDir, "plan.db"), overwrite = true)
-        return SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-            db.rawQuery(
-                "EXPLAIN QUERY PLAN SELECT state_key,value_type,value_text FROM app_state WHERE namespace=?", arrayOf("config"),
-            ).use { plan ->
-                assertTrue(plan.moveToFirst())
-                checkNotNull(Regex("USING INDEX (\\S+)").find(plan.getString(3))).groupValues[1]
-            }
-        }.also { SQLiteDatabase.deleteDatabase(copy) }
-    }
-
     /** The app's context as a separate process would hold it, so no state cached by another test is reused. */
     private fun ownProcess(): Context {
         val panel = context
@@ -887,6 +845,7 @@ class DamagedDatabaseTest {
 
         /** SQLite's own index for the key of the settings table. */
         const val INDEX_OF_NAMES = "sqlite_autoindex_app_state_1"
+        const val INDEX_OF_TIMES = "ix_app_state_updated"
         val FRESH_AND_EMPTY = Start("fresh", emptyMap<String, String>())
         val NOW = System.currentTimeMillis()
         val SETTINGS = mapOf(URL to "https://ha.example.test") +

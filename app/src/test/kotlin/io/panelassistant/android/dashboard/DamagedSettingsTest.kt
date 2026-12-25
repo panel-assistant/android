@@ -131,6 +131,14 @@ class DamagedSettingsTest {
         assertEquals(setOf(url, volume, notLoaded), vaulted()?.toSet())
     }
 
+    /** The app stores a cleared address as an empty setting. */
+    @Test fun `an owner who cleared the address of Home Assistant keeps the current settings`() {
+        val current = listOf(row("config", "ha_url", ""), row("config", "volume", "5", "int"))
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(listOf(older, row("config", "volume", "9", "int")), emptyMap()), 1_000))
+        assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, current, 2_000, memory = SettingsInMemory(current)))
+        assertEquals(current.toSet(), vaulted()?.toSet())
+    }
+
     @Test fun `an owner who removed the address of Home Assistant does not get the older one back`() {
         val name = row("config", "panel_id", "new")
         vault(older)
