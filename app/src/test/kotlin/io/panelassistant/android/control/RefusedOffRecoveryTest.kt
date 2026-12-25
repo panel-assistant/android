@@ -233,14 +233,50 @@ class RefusedOffRecoveryTest {
         assertEquals("must not step Android brightness behind an active vendor overlay", 0, vendorNode)
         assertTrue(scControl.isIntendedOff())
 
-        // Repeat OFF without wake window after an applied vendor OFF degrades to floor, yet the
-        // earlier vendor overlay was never dismissed: wake must still abort while vendor refuses.
+        // Repeat OFF without wake window after an applied vendor OFF degrades to floor and writes
+        // 10 (lighting the panel via Android while Stargate's overlay is still up): both explicit
+        // and physical wakes must still go through vendor dismissal and abort while vendor refuses,
+        // including across further repeat OFFs, and succeed only once the vendor dismisses it.
         wakeTap.canArm = false
         assertEquals(SleepOutcome.REFUSED, scControl.sleep())
-        vendorNode = 0
-        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
-        assertEquals("repeat floor refusal must not bypass an undismissed vendor overlay", 0, vendorNode)
+        assertEquals("floor dim lit the node via Android while vendor overlay remains", 10, vendorNode)
+        assertEquals("lit floor dim must not bypass vendor ON while overlay may remain", WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
         assertTrue(scControl.isIntendedOff())
+        assertFalse("physical wake must not clear ownership while vendor refuses dismissal", scControl.reconcilePhysicalWake())
+        assertTrue(scControl.isIntendedOff())
+
+        // A third repeat OFF (both without wake tap and with wake tap while vendor still refuses)
+        // must keep the possible overlay rather than forgetting it and treating itself as fresh.
+        assertEquals(SleepOutcome.REFUSED, scControl.sleep())
+        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertFalse(scControl.reconcilePhysicalWake())
+        assertTrue(scControl.isIntendedOff())
+
+        wakeTap.canArm = true
+        assertEquals(SleepOutcome.REFUSED, scControl.sleep())
+        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertFalse(scControl.reconcilePhysicalWake())
+        assertTrue(scControl.isIntendedOff())
+
+        // Once the vendor accepts dismissal again, explicit wake dismisses and restores 150.
+        vendorRefuses = false
+        assertEquals(WakeOutcome.WOKEN, scControl.ensureOn())
+        assertEquals(150, vendorBl.setting)
+        assertEquals(150, vendorNode)
+        assertFalse(scControl.isIntendedOff())
+
+        // Same sequence verified through physical wake once the vendor accepts dismissal.
+        assertEquals(SleepOutcome.APPLIED, scControl.sleep())
+        vendorRefuses = true
+        wakeTap.canArm = false
+        assertEquals(SleepOutcome.REFUSED, scControl.sleep())
+        assertEquals(10, vendorNode)
+        assertFalse(scControl.reconcilePhysicalWake())
+        vendorRefuses = false
+        assertTrue(scControl.reconcilePhysicalWake())
+        assertEquals(150, vendorBl.setting)
+        assertEquals(150, vendorNode)
+        assertFalse(scControl.isIntendedOff())
     }
 
     @Test fun blPowerWakeAfterFloorDimAndOutsideChangeRespectsLatestOwnerLevel() {
