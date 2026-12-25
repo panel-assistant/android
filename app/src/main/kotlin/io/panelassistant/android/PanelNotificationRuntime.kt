@@ -41,12 +41,13 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     }
 
     /**
-     * Nobody watches a wall panel, so a card lights a dark screen first. Waking, the dashboard reconnects to Home
-     * Assistant and may reload, and its renderer refuses until it is back, so a refusal is tried again on the
-     * next renderer or after [RETRY_MS]. The caller's deadline bounds the wait.
+     * A dark panel is usually in an empty room, so only an urgent card lights it; any other shows if the screen
+     * comes on in time. Waking, the dashboard reconnects to Home Assistant and may reload, and its renderer refuses
+     * until it is back, so a refusal is tried again on the next renderer or after [RETRY_MS]. The caller's deadline
+     * bounds the wait.
      */
     override suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String? {
-        wake()
+        if (notification.prominence in LIGHTS_SCREEN) wake()
         while (true) {
             val target = attachment.first { it != null }!!
             if (target.credential != credential) return "hardware_unavailable"
@@ -61,4 +62,5 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     }
 
     private const val RETRY_MS = 250L
+    private val LIGHTS_SCREEN = setOf("time-sensitive", "critical")
 }
