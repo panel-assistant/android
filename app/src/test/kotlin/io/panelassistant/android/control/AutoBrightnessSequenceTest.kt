@@ -166,6 +166,67 @@ class AutoBrightnessSequenceTest {
         assertNull(check(BrightnessStep.Wait(10_800), level = 200, handChosen = false, seconds = 10_800))
     }
 
+    /** An outside brightness write during a brightness-zero off is darkened immediately on a fresh backlight reading. */
+    @Test fun anotherAppWritingDuringOffIsDarkenedAtOnce() {
+        for (delay in listOf(0, 3)) {
+            val steps = buildList {
+                add(BrightnessStep.ScreenOff)
+                if (delay > 0) add(BrightnessStep.Wait(delay))
+                add(BrightnessStep.OtherApp(150))
+                add(BrightnessStep.Wait(20))
+            }
+            val seen = mutableListOf<BrightnessSeen>()
+            val failure = AutoBrightnessSequenceRun(
+                BrightnessCase(BrightnessTraits(offIsLevelZero = true), steps),
+                watch = { seen += it },
+            ).run()
+            assertNull("$failure", failure)
+            assertFalse("panel must be dark immediately after OtherApp(150) at delay=$delay s: $seen", seen[seen.size - 2].lit)
+            assertFalse("panel must stay dark after Wait(20) at delay=$delay s: $seen", seen.last().lit)
+        }
+        // Even if another app writes the same level the app itself wrote right before ScreenOff (seed 9372),
+        // the live non-zero setting during an active off must still re-darken immediately.
+        val sameLevel = mutableListOf<BrightnessSeen>()
+        val sameFailure = AutoBrightnessSequenceRun(
+            BrightnessCase(
+                BrightnessTraits(offIsLevelZero = true),
+                listOf(
+                    BrightnessStep.Slider(110),
+                    BrightnessStep.Wait(20),
+                    BrightnessStep.Restart,
+                    BrightnessStep.ScreenOff,
+                    BrightnessStep.OtherApp(110),
+                    BrightnessStep.Wait(20),
+                ),
+            ),
+            watch = { sameLevel += it },
+        ).run()
+        assertNull("$sameFailure", sameFailure)
+        assertFalse("panel must stay dark when another app writes a recently-owned level during off: $sameLevel", sameLevel.last().lit)
+
+        // When the panel's backlight ramps (rampMs = 400), the setting observer runs before the first ramp step
+        // moves the backlight above 0. Handling the positive setting cancels the ramp so the panel stays dark —
+        // including when Android's own floor is 1, where writing setting 0 starts a ramp to 1 after the first node write.
+        for ((lowest, ramp) in listOf(0 to 400L, 1 to 400L, 1 to 2_000L)) {
+            val steps = listOf(
+                BrightnessStep.ScreenOff,
+                BrightnessStep.Wait(62),
+                BrightnessStep.OtherApp(150),
+                BrightnessStep.Wait(20),
+            )
+            val ramped = mutableListOf<BrightnessSeen>()
+            val rampedFailure = AutoBrightnessSequenceRun(
+                BrightnessCase(BrightnessTraits(offIsLevelZero = true), steps),
+                watch = { ramped += it },
+                rampMs = ramp,
+                androidLowest = lowest,
+            ).run()
+            assertNull("lowest=$lowest rampMs=$ramp: $rampedFailure", rampedFailure)
+            assertFalse("ramped panel must be dark after OtherApp(150) (lowest=$lowest rampMs=$ramp): $ramped", ramped[ramped.size - 2].lit)
+            assertFalse("ramped panel must stay dark after Wait(20) (lowest=$lowest rampMs=$ramp): $ramped", ramped.last().lit)
+        }
+    }
+
     private fun seenAfter(vararg steps: BrightnessStep): List<BrightnessSeen> {
         val seen = mutableListOf<BrightnessSeen>()
         val failure = AutoBrightnessSequenceRun(BrightnessCase(BrightnessTraits(), steps.toList()), watch = { seen += it }).run()

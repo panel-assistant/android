@@ -1344,20 +1344,47 @@ class ScreenController(
     }
 
     /** An outside setting write belongs to the OFF epoch seen at delivery, never a newer one. */
-    @Synchronized
     fun noteBrightnessWhileOff(expectedGeneration: Long, level: Int) {
-        if (!intendedOff || expectedGeneration != intendedOffGeneration || !brightnessZeroOff) return
-        noteLevel(level)
-        // Already dark, so a failed write cannot refuse anything; the next maintain writes it again.
-        recordOnLevel()
-        maintainBrightnessZeroOff()
+        val watchRamp = synchronized(this) {
+            if (!intendedOff || expectedGeneration != intendedOffGeneration || !brightnessZeroOff) return
+            val commanded = backlight.getCommanded()
+            noteLevel(commanded.takeIf { it > 0 } ?: level)
+            // Durable before re-blanking; re-blank positive settings even before a backlight ramp moves.
+            if (!recordOnLevel() || observedDarkGeneration != intendedOffGeneration) return
+            if (commanded <= 0 && level <= 0 && backlight.getFreshBrightness() <= 0) return
+            backlight.setBrightnessRaw(0)
+            commanded > 0 || level > 0
+        }
+        if (!watchRamp) return
+        // Writing setting 0 over a positive setting can start a framework ramp to Android's own floor
+        // (1 or 10) after our immediate node write; re-blank once the ramp settles.
+        var waited = 0L
+        var deadline = BRIGHTNESS_ZERO_SETTLE_MS
+        while (waited < deadline && !admissionClosed.get()) {
+            nap(BRIGHTNESS_ZERO_SETTLE_POLL_MS)
+            waited += BRIGHTNESS_ZERO_SETTLE_POLL_MS
+            synchronized(this) {
+                if (admissionClosed.get() || !intendedOff || expectedGeneration != intendedOffGeneration ||
+                    !brightnessZeroOff || observedDarkGeneration != intendedOffGeneration
+                ) return
+                val commanded = backlight.getCommanded()
+                if (commanded > 0 || backlight.getFreshBrightness() > 0) {
+                    commanded.takeIf { it > 0 }?.let(::noteLevel)
+                    if (!recordOnLevel()) return
+                    backlight.setBrightnessRaw(0)
+                    if (commanded > 0 && backlight.getCommanded() <= 0) {
+                        deadline = minOf(waited + BRIGHTNESS_ZERO_SETTLE_MS, MAX_BRIGHTNESS_ZERO_SETTLE_MS)
+                    }
+                }
+            }
+        }
     }
 
     /** Firmware brightness changes cannot wake an owned raw-zero off. Keep their useful level for ON. */
     @Synchronized
     fun maintainBrightnessZeroOff() {
         if (!intendedOff || !brightnessZeroOff || observedDarkGeneration != intendedOffGeneration) return
-        val level = backlight.getBrightness()
+        val level = backlight.getFreshBrightness()
         if (level > 0) {
             // The hardware node and Android's setting may use different scales.
             backlight.getCommanded().takeIf { it > 0 }?.let(::noteLevel)
@@ -1622,6 +1649,10 @@ class ScreenController(
         /** The 2.8.2 overwrite landed within 2 s of the wake; hold a margin beyond it. */
         private const val VENDOR_SETTLE_MS = 3_000L
         private const val VENDOR_SETTLE_POLL_MS = 250L
+        /** Bounded hold after re-blanking a positive outside setting so a ramp to Android's floor is cleared. */
+        private const val BRIGHTNESS_ZERO_SETTLE_MS = 2_000L
+        private const val MAX_BRIGHTNESS_ZERO_SETTLE_MS = 10_000L
+        private const val BRIGHTNESS_ZERO_SETTLE_POLL_MS = 250L
         /** Max 0..255 <-> 1..100% Stargate Ui.SetConfig rounding delta (floor, round or ceil). */
         private const val VENDOR_LEVEL_TOLERANCE = 2
     }
