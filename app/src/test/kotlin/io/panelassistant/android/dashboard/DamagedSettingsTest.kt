@@ -10,6 +10,7 @@ import android.database.sqlite.SQLiteOutOfMemoryException
 import android.database.sqlite.SQLiteTableLockedException
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen.DamagedSettings
 import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.persistence.SettingsInMemory
 import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
@@ -102,21 +103,52 @@ class DamagedSettingsTest {
     }
 
     /** Damage makes saves fail, so the file still holds what the owner has changed or removed since. */
-    @Test fun `settings held in memory win over the file, except over what was saved after they were copied`() {
-        fun at(time: Long, key: String, value: String, group: String = "config") = row(group, key, value).copy(updatedAt = time)
-        val held = listOf(at(500, "ha_url", "https://new.example.test"), at(500, "name", "held"))
-        val notLoaded = at(90, "outages", "vault", "wifi-stability")
-        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(held + notLoaded, emptyMap()), 500))
-        val file = listOf(
-            at(100, "ha_url", "https://old.example.test"), at(100, "token", "signed out since"), at(501, "name", "saved later"),
-            at(100, "outages", "file", "wifi-stability"),
-        )
-        val expected = setOf(held[0], file[2], file[3])
+    @Test fun `settings held in memory win over the file and what the app removed stays removed`() {
+        val changed = row("config", "ha_url", "https://new.example.test")
+        val memory = SettingsInMemory(listOf(changed), removed = setOf("config" to "token", "emptied" to "only"))
+        // The app never saw the name, because a damaged index hid it. Nobody removed it.
+        val name = row("config", "name", "only in the file")
+        val notLoaded = row("wifi-stability", "outages", "file")
+        val file = listOf(older, row("config", "token", "signed out"), row("emptied", "only", "old"), name, notLoaded)
+        vault(row("config", "token", "signed out"))
         // The second time is a start that repeats a copy whose end was cut off.
         repeat(2) {
-            assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, file, 2_000L + it, lost = emptySet(), heldAt = 500))
-            assertEquals(expected, vaulted()?.toSet())
+            assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, file, 2_000L + it, lost = setOf("config" to "token"), memory = memory))
+            assertEquals(setOf(changed, name, notLoaded), vaulted()?.toSet())
         }
+    }
+
+    @Test fun `memory stands in for a file that gives nothing`() {
+        val volume = row("config", "volume", "5", "int")
+        val removedLongAgo = row("config", "token", "signed out last week")
+        val notLoaded = row("wifi-stability", "outages", "older copy")
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(listOf(older, removedLongAgo, notLoaded), emptyMap()), 1_000))
+        assertTrue(
+            EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, Long.MAX_VALUE, SettingsInMemory(listOf(url, volume))) { _, _ ->
+                throw SQLiteDatabaseCorruptException()
+            },
+        )
+        assertEquals(setOf(url, volume, notLoaded), vaulted()?.toSet())
+    }
+
+    @Test fun `an owner who removed the address of Home Assistant does not get the older one back`() {
+        val name = row("config", "panel_id", "new")
+        vault(older)
+        val memory = SettingsInMemory(listOf(name), removed = setOf("config" to "ha_url"))
+        assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(older), 2_000, memory = memory))
+        assertEquals(listOf(name), vaulted())
+    }
+
+    /** That app read the damaged database, which may lack what the earlier one could not save. */
+    @Test fun `a later process adds only what it changed to an earlier copy of the memory`() {
+        val earlier = SettingsInMemory(listOf(url, row("config", "volume", "5")), removed = setOf("config" to "token", "config" to "name"))
+        val read = listOf(older, row("config", "volume", "7"), row("config", "token", "old"), row("config", "name", "set again"), row("config", "seen", "now"))
+        val changed = setOf("config" to "volume", "config" to "name", "config" to "gone")
+        val now = SettingsInMemory(read, removed = setOf("config" to "gone")).over(earlier, changed)
+        assertEquals(setOf(url, row("config", "volume", "7"), row("config", "name", "set again"), row("config", "seen", "now")), now.values.toSet())
+        assertEquals(setOf("config" to "token", "config" to "gone"), now.removed)
+        assertEquals(now.copy(values = now.values.sortedBy { it.key }), SettingsInMemory.decode(now.encode()))
+        assertEquals(null, SettingsInMemory.decode(now.encode().dropLast(1)))
     }
 
     /** The file is deleted once a new database works, so a reason that may pass must stop the start instead. */

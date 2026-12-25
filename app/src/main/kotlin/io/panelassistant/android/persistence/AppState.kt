@@ -8,6 +8,7 @@ import android.util.Log
 import io.panelassistant.android.PreDatabaseSettings
 import io.panelassistant.android.dashboard.EntityCatalogEvidence
 import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
 import org.json.JSONArray
@@ -53,6 +54,7 @@ object AppState {
                     } else sqlite,
                     process.executor,
                     process.admission,
+                    afterChange = { EntityCatalogStorePreOpen.keepLastSettings(appContext) },
                 )
             }
         }
@@ -118,14 +120,21 @@ object AppState {
     ): Boolean = processes[context.applicationContext.packageName]?.helper
         ?.provesLegacyAutoIdentity(legacy, stable, path, record, ids) == true
 
-    /** Every setting the running app holds, by namespace. Reads no database: the caller has just found it damaged. */
-    internal fun rowsInMemory(context: Context, now: Long): Map<String, List<ConfigVault.StateRow>> =
-        processes[context.packageName]?.stores?.snapshot().orEmpty().mapValues { (namespace, store) ->
-            store.all.map { (key, value) ->
-                val (type, text) = encodeStateValue(checkNotNull(value))
+    /** The settings the running app holds, over an [older] copy. Reads no database: the caller has just found it damaged. */
+    internal fun inMemory(context: Context, older: SettingsInMemory?): SettingsInMemory {
+        val now = System.currentTimeMillis()
+        val changed = mutableSetOf<Pair<String, String>>()
+        val values = processes[context.packageName]?.stores?.snapshot().orEmpty().flatMap { (namespace, store) ->
+            val (held, changedKeys) = store.valuesAndChanges()
+            changedKeys.mapTo(changed) { namespace to it }
+            held.map { (key, value) ->
+                val (type, text) = encodeStateValue(value)
                 ConfigVault.StateRow(namespace, key, type, text, now)
             }
         }
+        return SettingsInMemory(values, changed - values.map { it.name }.toSet())
+            .over(older ?: SettingsInMemory(emptyList()), changed)
+    }
 
     fun quiesceForSelfReplace(context: Context, timeoutMs: Long): StateQuiescence? =
         process(context.applicationContext).quiesce(timeoutMs)
@@ -272,8 +281,10 @@ internal fun SharedPreferences.commitWithDurableVisibility(
 
 internal class SqliteStatePreferences(
     private val persistence: StateNamespacePersistence,
-    executor: ExecutorService,
+    private val executor: ExecutorService,
     private val admission: StateMutationAdmission = StateMutationAdmission(),
+    /** Runs on [executor], after the write of a change and once the change is in memory. */
+    private val afterChange: (() -> Unit)? = null,
 ) : DurableVisibilityPreferences {
     constructor(
         helper: EntityCatalogStore,
@@ -290,7 +301,12 @@ internal class SqliteStatePreferences(
     private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
     private val stateLock = Any()
     private val values: MutableMap<String, Any> = persistence.initialize().toMutableMap()
+    private val changedKeys = mutableSetOf<String>()
     private val writeQueue = OrderedStateWriteQueue(executor, persistence, values.toMap())
+
+    /** What is held, and every key that was set or removed since it was read. */
+    internal fun valuesAndChanges(): Pair<Map<String, Any>, Set<String>> =
+        synchronized(stateLock) { values.toMap() to changedKeys.toSet() }
 
     override fun getAll(): Map<String, *> = synchronized(stateLock) { values.toMap() }
 
@@ -393,6 +409,7 @@ internal class SqliteStatePreferences(
                 if (!deferPublication) {
                     values.clear()
                     values.putAll(candidate)
+                    changedKeys += changed
                 }
                 PendingStateWrite(
                     changedKeys = changed,
@@ -407,8 +424,10 @@ internal class SqliteStatePreferences(
                 synchronized(stateLock) {
                     values.clear()
                     values.putAll(pending.candidate)
+                    changedKeys += pending.changedKeys
                 }
             }
+            afterChange?.let { runCatching { executor.execute(it) } }
             pending.changedKeys.forEach { key ->
                 listeners.forEach { it.onSharedPreferenceChanged(this@SqliteStatePreferences, key) }
             }

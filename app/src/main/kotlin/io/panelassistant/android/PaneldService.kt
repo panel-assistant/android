@@ -671,6 +671,8 @@ class PaneldService internal constructor(
             manageTable = manageTable,
         )
         storageHealth.subscribe(::onStorageHealthSnapshot, ::restartForDamagedDatabase)
+        // For a mark whose failure is no longer reported: one from an earlier process or an earlier service in this one.
+        restartForDamagedDatabase()
         diagnostics.watchSensorAvailability()
     }
 

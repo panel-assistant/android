@@ -261,9 +261,9 @@ class DamagedDatabaseFilesTest {
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
-        val saveSettings = { damaged: File, heldAt: Long? ->
+        val saveSettings = { damaged: File, memory: String? ->
             val content = damaged.readText()
-            if ("unusable" !in content) files.replace(File(root, VAULT), ("settings of $content" + heldAt?.let { " and memory of $it" }.orEmpty()).toByteArray())
+            if ("unusable" !in content) files.replace(File(root, VAULT), ("settings of $content" + memory?.let { " and memory of $it" }.orEmpty()).toByteArray())
             "unusable" !in content
         }
         return DamagedDatabaseFiles(target, saveSettings, copyReadable, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {

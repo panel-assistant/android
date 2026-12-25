@@ -592,9 +592,43 @@ class DamagedDatabaseTest {
         assertFalse(preferences.edit().putString(MIDDLE_SETTING, "changed").remove("setting_010").commit())
         assertTrue(restartWanted())
         preferences.edit().putString(URL, "changed before the restart").commit()
-        EntityCatalogStorePreOpen.keepLastSettings(context)
+        AppState.flush(context, 10_000)
         endProcess()
         assertStartsAgainWith(SETTINGS - "setting_010" + mapOf(MIDDLE_SETTING to "changed", URL to "changed before the restart"))
+    }
+
+    /** The settings are read through that index, and the check before opening does not compare it with its table. */
+    @Test fun aSettingThatADamagedIndexHidFromTheAppStaysInTheSettings() {
+        configuredPanel()
+        SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            val definition = db.rawQuery("SELECT sql FROM sqlite_master WHERE name='ix_app_state_updated'", null).use { it.moveToFirst(); it.getString(0) }
+            // An index over fewer rows, under the definition of the whole one.
+            db.execSQL("DROP INDEX ix_app_state_updated")
+            db.execSQL("$definition WHERE state_key<>'$MIDDLE_SETTING'")
+            db.execSQL("PRAGMA writable_schema=ON")
+            db.execSQL("UPDATE sqlite_master SET sql=? WHERE name='ix_app_state_updated'", arrayOf(definition))
+        }
+        assertTrue("precondition: the check passes the file", passesTheCheck())
+        context = ownProcess()
+        val preferences = AppState.preferences(context, "config")
+        assertFalse("precondition: the app does not see it", preferences.contains(MIDDLE_SETTING))
+        EntityCatalogStorePreOpen.keepDamageForNextStart(context)
+        endProcess()
+        assertStartsAgainWith(SETTINGS)
+    }
+
+    /** An app update ends the process without an orderly stop, after it waited for the saves. */
+    @Test fun aSettingRemovedAfterTheDamageWasMetStaysRemoved() {
+        val pages = configuredPanel()
+        context = ownProcess()
+        val preferences = AppState.preferences(context, "config")
+        assertTrue(preferences.edit().putString(MIDDLE_SETTING, "changed").commit())
+        damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
+        EntityCatalogStorePreOpen.keepDamageForNextStart(context)
+        assertTrue(preferences.edit().remove(MIDDLE_SETTING).putString(URL, "changed too").commit())
+        assertTrue(AppState.flush(context, 10_000))
+        endProcess()
+        assertStartsAgainWith(SETTINGS - MIDDLE_SETTING + (URL to "changed too"))
     }
 
     // ---- The panel, and starting it ----

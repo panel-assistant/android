@@ -1,6 +1,7 @@
 package io.panelassistant.android.dashboard
 
 import android.util.Log
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.replace
@@ -30,10 +31,10 @@ internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
 internal class DamagedDatabaseFiles(
     private val target: File,
     /**
-     * False when the file does not give its settings. Throws when the storage refuses the copy. The number is what
+     * False when the file does not give its settings. Throws when the storage refuses the copy. The text is what
      * [mark] was given.
      */
-    private val saveSettings: (File, Long?) -> Boolean,
+    private val saveSettings: (File, String?) -> Boolean,
     /** Whether the copy that [saveSettings] made last can be read back. */
     private val copyReadable: () -> Boolean,
     /** Puts the whole of the new database on storage. */
@@ -81,10 +82,14 @@ internal class DamagedDatabaseFiles(
     fun present(): Boolean = newestSet() != null
 
     /**
-     * Makes the next start put the database aside, whatever its own check says of it. [heldAt] is the time that every
-     * setting in the last copy of the app's memory carries, if there is such a copy.
+     * Makes the next start put the database aside, whatever its own check says of it, and use [settings], which the
+     * file may lack. One write for both, so that neither is there without the other.
      */
-    fun mark(heldAt: Long?) = files.replace(mark, heldAt?.toString().orEmpty().toByteArray())
+    fun mark(settings: String) = files.replace(mark, settings.toByteArray())
+
+    /** What the database was last marked with. Throws when a later start may read what this one could not. */
+    fun markedSettings(): String? = if (!marked()) null else runCatching { mark.readText() }
+        .getOrElse { if (ConfigVault.mayPass(it)) throw it else null }
 
     fun marked(): Boolean = exists(mark)
 
@@ -134,7 +139,7 @@ internal class DamagedDatabaseFiles(
             files.syncDirectory(directory)
             throw IOException("the settings copied out of ${set.file.name} cannot be read")
         }
-        if (!saveSettings(set.file, runCatching { mark.readText().toLong() }.getOrNull())) return
+        if (!saveSettings(set.file, markedSettings())) return
         rename(set.file, File(set.file.path + SAVED))
         files.syncDirectory(directory)
         Log.w(TAG, "copied the settings out of ${set.file.name}")
