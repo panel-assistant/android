@@ -504,6 +504,7 @@ internal class PanelStateCore(
             if (buttonSubscription == null) {
                 buttonSubscription = ButtonBus.subscribe { event -> publishButton(event) }
             }
+            BuiltinDashboard.setShownListener(::publishShown)
         }
     }
 
@@ -997,6 +998,7 @@ internal class PanelStateCore(
 
     /** Close admission, then drain every observer within [deadline]. */
     fun stop(deadline: MonotonicDeadline): Boolean {
+        BuiltinDashboard.setShownListener(null)
         lifecycle.closeAdmission()
         converger.close()
         val lifecycleDrained = lifecycle.awaitDrained(deadline)

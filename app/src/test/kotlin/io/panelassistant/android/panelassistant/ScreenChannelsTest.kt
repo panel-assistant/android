@@ -28,7 +28,7 @@ internal class ScreenChannelsTest : PanelRuntimeRig() {
         val dashboard = BuiltinDashboard.acquireActivityOwner()
         val seen = ConcurrentHashMap<String, Observation>()
         rig.core.addStateSink { key, value -> seen[key] = value }
-        BuiltinDashboard.setShownListener { rig.core.publishShown() }
+        rig.core.start()
         val unknown = Observation.NoReading(NoReadingReason.NOT_READABLE)
         try {
             BuiltinDashboard.setSnapshotCapture(dashboard) { ByteArray(1) }
@@ -52,7 +52,6 @@ internal class ScreenChannelsTest : PanelRuntimeRig() {
             assertEquals("no dashboard runs", unknown, seen["current_route"])
             assertEquals(Observation.Unavailable, seen["screenshot"])
         } finally {
-            BuiltinDashboard.setShownListener(null)
             BuiltinDashboard.releaseActivityOwner(dashboard)
             rig.close()
         }

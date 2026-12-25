@@ -323,9 +323,6 @@ internal class ServiceDisplay(
         BuiltinDashboard.setForegroundGainedListener {
             scope.launch(Dispatchers.Default) { reconcileAmbientTheme() }
         }
-        BuiltinDashboard.setShownListener {
-            scope.launch(Dispatchers.Default) { core.publishShown() }
-        }
         brightness.applyPreventIdleDimAtStart(config())
     }
 
@@ -387,7 +384,6 @@ internal class ServiceDisplay(
 
     fun closeAdaptive(closeOwnerResult: (String, () -> Boolean) -> Unit, deadline: MonotonicDeadline) {
         BuiltinDashboard.setForegroundGainedListener(null)
-        BuiltinDashboard.setShownListener(null)
         if (::autoBright.isInitialized) {
             closeOwnerResult("adaptive brightness") {
                 autoBright.closeAndJoin(deadline.remainingMs())
