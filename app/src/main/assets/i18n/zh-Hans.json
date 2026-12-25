@@ -11028,6 +11028,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "勾选的唤醒词只有在面板同时听到有人说话时才会唤醒面板。\n\n如果面板在安静的房间里自行唤醒，请**勾选一个**。这无法阻止电视或交谈引起的唤醒，面板偶尔也可能忽略您。\n\n此处仅列出适合此项检查的唤醒词。"
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "需有人说话才唤醒"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "忽略无人说话时听到的唤醒词。"
+    },
     "settings.voice_sensitivity.help": {
       "text": "唤醒词检测器阈值，以偏移量形式应用于模型的截止分数。\n\n- **低**灵敏度需要更明确的匹配：误唤醒更少，但更容易漏掉轻声或远处呼唤。\n- **正常**不应用偏移。\n- **高**灵敏度更容易匹配：唤醒更快，但误触发更多。",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

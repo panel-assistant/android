@@ -116,6 +116,7 @@ uint32_t last_id = 0;
 std::mutex queue_mutex;
 std::condition_variable queue_ready;
 std::deque<Outbound> queue;
+bool woken = false;  // a wake() no take() has answered yet
 constexpr size_t MAX_QUEUED = 4096;
 
 bool enqueue(Outbound&& item, bool required) {
@@ -161,10 +162,11 @@ void forget(sendspin::SendspinClientConnection* connection) {
 
 bool take(Outbound& out, int timeout_ms) {
     std::unique_lock<std::mutex> lock(queue_mutex);
+    queue_ready.wait_for(lock, std::chrono::milliseconds(timeout_ms), [] { return !queue.empty() || woken; });
     if (queue.empty()) {
-        queue_ready.wait_for(lock, std::chrono::milliseconds(timeout_ms), [] { return !queue.empty(); });
+        woken = false;
+        return false;
     }
-    if (queue.empty()) return false;
     out = std::move(queue.front());
     queue.pop_front();
     return true;
@@ -182,11 +184,17 @@ void deliver(uint32_t transport_id, uint8_t type, const uint8_t* data, size_t le
     }
 }
 
-void reset() {
+void wake() {
     {
         std::lock_guard<std::mutex> lock(queue_mutex);
-        queue.clear();
+        woken = true;
     }
     queue_ready.notify_all();
+}
+
+void reset() {
+    std::lock_guard<std::mutex> lock(queue_mutex);
+    queue.clear();
+    woken = false;
 }
 }  // namespace sendspin_bridge

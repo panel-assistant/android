@@ -11993,6 +11993,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Et avkrysset aktiveringsord vekker panelet bare hvis panelet samtidig hører at noen snakker.\n\n**Kryss av for et ord** hvis panelet våkner av seg selv i et stille rom. Dette hindrer ikke at en TV eller en samtale vekker panelet, og panelet kan av og til overse deg.\n\nBare aktiveringsordene som denne kontrollen fungerer godt med, vises."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Krev tale for å vekke"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignorer et aktiveringsord som høres mens ingen snakker."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Terskel for detektoren for aktiveringsord, angitt som en justering av modellens egen terskel.\n\n- **Lav** krever tydeligere treff. Færre feilaktiveringer, men lettere å gå glipp av svak tale eller en stemme langt unna.\n- **Normal** endrer ikke terskelen.\n- **Høy** godtar treff lettere. Raskere oppvåkning, med flere feilaktiveringer.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

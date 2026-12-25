@@ -11028,6 +11028,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Ein ausgewähltes Aktivierungswort weckt das Panel nur, wenn das Panel in diesem Moment auch jemanden sprechen hört.\n\n**Wähle eines aus**, wenn das Panel in einem ruhigen Raum von selbst aufwacht. Fernseher oder Gespräche können das Panel weiterhin wecken, und gelegentlich ignoriert es dich vielleicht.\n\nAufgeführt sind nur Aktivierungswörter, mit denen diese Prüfung gut funktioniert."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Aufwachen nur bei Sprache"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignoriert ein Aktivierungswort, wenn niemand spricht."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Schwellenwert der Aktivierungswort-Erkennung, der als Versatz auf den Grenzwert des Modells angewendet wird.\n\n- **Niedrig** erfordert eine eindeutigere Übereinstimmung: weniger Fehlauslösungen, leise oder entfernte Rufe werden eher verpasst.\n- **Normal** verwendet keinen Versatz.\n- **Hoch** reagiert leichter: schnelleres Aktivieren, mehr Fehlauslösungen.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

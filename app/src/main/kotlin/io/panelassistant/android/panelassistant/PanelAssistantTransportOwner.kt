@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -315,6 +316,10 @@ internal class PanelAssistantTransportOwner(
     private var demand: PanelAssistantTransportDemand? = null
     private var job: Job? = null
     private var stopped = false
+    /** Runs with or without a session, whose retries may be further apart than what a power cut may lose. */
+    private val logSaver = logs?.let {
+        scope.launch(workerDispatcher) { while (true) { delay(PanelAssistantLogs.SAVE_MS); it.save() } }
+    }
     // Route retries may keep the lease, but a different sign-in must earn its own accepted grant.
     @Volatile private var certificateLeaseOwner: HaAuthOwner? = null
 
@@ -444,6 +449,7 @@ internal class PanelAssistantTransportOwner(
             job?.cancel()
             job = null
             demand = null
+            logSaver?.cancel()
             logs?.close()
             closeFilterGrant()
         }

@@ -107,13 +107,15 @@ export async function loadCatalogues() {
  * Each locale's expected length scale: the median ratio of translated to English string length across
  * the whole catalogue, computed at run time so there is nothing to maintain. A card is expected to grow
  * with its language; only growth well beyond that scale is a layout corner case.
+ * Text still waiting for its translation is English, so it says nothing about the language's length.
  */
 export function localeScales(catalogues) {
   const english = catalogues.get('en').strings;
   const scales = {};
   for (const [locale, catalogue] of catalogues) {
     const ratios = Object.entries(english)
-      .filter(([key, record]) => typeof record?.text === 'string' && record.text.length && typeof catalogue.strings[key]?.text === 'string')
+      .filter(([key, record]) => typeof record?.text === 'string' && record.text.length && typeof catalogue.strings[key]?.text === 'string'
+        && catalogue.strings[key].state !== 'english-fallback')
       .map(([key, record]) => catalogue.strings[key].text.length / record.text.length)
       .sort((a, b) => a - b);
     const middle = Math.floor(ratios.length / 2);

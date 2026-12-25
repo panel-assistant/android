@@ -1,5 +1,6 @@
 package io.panelassistant.android.config
 
+import io.panelassistant.android.assist.wakeword.SpeechGate
 import io.panelassistant.android.assist.wakeword.WakeWordCatalog
 import io.panelassistant.android.audio.MicrophoneGain
 import io.panelassistant.android.i18n.AppLocale
@@ -236,6 +237,24 @@ object SettingsRegistry {
                 return Validation.Bad("voice_wake_words: \"$entry\" is not a wake-word id")
             }
             if (entry in ids) return Validation.Bad("voice_wake_words: duplicate wake word \"$entry\"")
+            ids += entry
+        }
+        return Validation.Ok(JSONArray(ids).toString())
+    }
+
+    /** `voice_require_speech`: a JSON array of the wake words the speech check may hold, stored sorted. */
+    private fun validateVoiceRequireSpeech(raw: String): Validation {
+        val array = try {
+            JSONArray(raw)
+        } catch (e: JSONException) {
+            return Validation.Bad("voice_require_speech: expected a JSON array of wake-word model ids")
+        }
+        val ids = sortedSetOf<String>()
+        for (index in 0 until array.length()) {
+            val entry = array.opt(index) as? String
+            if (entry == null || entry !in SpeechGate.HOLDABLE) {
+                return Validation.Bad("voice_require_speech: \"$entry\" is not one of ${SpeechGate.HOLDABLE.joinToString()}")
+            }
             ids += entry
         }
         return Validation.Ok(JSONArray(ids).toString())
@@ -1092,6 +1111,18 @@ object SettingsRegistry {
             scope = Scope.DEVICE,
             help = "Wake-word detector threshold, applied as an offset to the model's cutoff score.\n\n- **Low** requires a clearer match: fewer false wakes, more likely to miss a quiet or distant call.\n- **Normal** applies no offset.\n- **High** matches more readily: faster to wake, more false triggers.",
             availableWhen = { it.microphone.offered },
+        ),
+        SettingSpec(
+            key = "voice_require_speech", type = SettingType.STRING, group = "Voice", picker = "voice_require_speech",
+            tier = Tier.ADVANCED, summary = "Ignore a wake word heard while nobody speaks.",
+            label = "Require speech to wake", default = "[]", scope = Scope.DEVICE,
+            maxChars = 512,
+            help = "A ticked wake word wakes the panel only if the panel also hears someone speaking at that moment.\n\n" +
+                "**Tick one** if the panel wakes by itself in a quiet room. This does not stop wakes set off by a " +
+                "television or a conversation, and the panel may occasionally ignore you.\n\n" +
+                "Only the wake words this check works well with are listed.",
+            availableWhen = { it.microphone.offered },
+            validate = ::validateVoiceRequireSpeech,
         ),
         SettingSpec(
             key = "voice_mic_gain_db", type = SettingType.INT, group = "Voice",

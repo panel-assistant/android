@@ -31,6 +31,7 @@ const SCHEMA = [
   { key: 'voice_capture_channels', label: 'Capture channels', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['auto', '1', '2'], available: true },
   { key: 'voice_capture_downmix', label: 'Channel mix', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['auto', 'average'], available: true },
   { key: 'voice_sensitivity', label: 'Wake sensitivity', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['low', 'normal', 'high'], available: true },
+  { key: 'voice_require_speech', label: 'Require speech to wake', group: 'Voice', type: 'STRING', tier: 'ADVANCED', picker: 'voice_require_speech', available: true },
   { key: 'voice_mic_gain_db', label: 'Microphone gain (dB)', group: 'Voice', type: 'INT', tier: 'ADVANCED', min: -24, max: 24, available: true },
   { key: 'voice_stop_word', label: 'Stop word', group: 'Voice', type: 'BOOL', tier: 'ADVANCED', available: true },
 ];
@@ -46,7 +47,7 @@ function routes(central, hold) {
   return async (path) => {
     if (path === '/api/v1/config/schema') return json(SCHEMA);
     if (path === '/api/v1/config') {
-      return json({ settings: { voice_enabled: 'true', voice_wake_words: '["alexa"]', voice_pipelines: '{}', voice_stop_word: 'false', voice_sensitivity: 'normal', voice_mic_gain_db: '0', voice_audio_source: 'voice_recognition', voice_capture_rate: 'auto', voice_capture_channels: 'auto', voice_capture_downmix: 'auto' }, ha_expose: {}, ha_auth: {} });
+      return json({ settings: { voice_enabled: 'true', voice_wake_words: '["alexa"]', voice_pipelines: '{}', voice_stop_word: 'false', voice_sensitivity: 'normal', voice_require_speech: '[]', voice_mic_gain_db: '0', voice_audio_source: 'voice_recognition', voice_capture_rate: 'auto', voice_capture_channels: 'auto', voice_capture_downmix: 'auto' }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/voice/wake-words') {
       const snapshot = typeof central === 'function' ? central() : central;
@@ -54,7 +55,7 @@ function routes(central, hold) {
       return json({
         wake_words: [
           { id: 'okay_nabu', wake_word: 'Okay Nabu', imported: false },
-          { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false },
+          { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false, speech_check: true },
           { id: 'alexa', wake_word: 'Alexa', imported: false },
         ],
         downloads: [{ id: 'nocturna', wake_word: 'Nocturna', author: 'MorningstarOwl', license: 'Apache-2.0', license_url: 'https://example.test/LICENSE', source: 'x', bytes: 1, installed: false }],
@@ -97,8 +98,8 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await card(page).locator('.voice-central-pipeline, .voice-central-stop-word, #voice-diagnostics').count(), 0);
     assert.equal(await card(page).locator('.voice-tuning-row .flabel > span').textContent(), 'Microphone');
     assert.equal(await card(page).locator('.voice-tuning-row .fctl button').textContent(), 'Tune the microphone');
-    // The six microphone settings wait behind the reveal; the pipelines and the stop word are not settings here.
-    assert.equal(await card(page).locator('.cfg-more, [data-advanced-reveal]').first().textContent(), 'Show 6 advanced settings');
+    // The seven microphone settings wait behind the reveal; the pipelines and the stop word are not settings here.
+    assert.equal(await card(page).locator('.cfg-more, [data-advanced-reveal]').first().textContent(), 'Show 7 advanced settings');
     // Each row keeps its label and its control on one line, inside the card.
     for (const row of ['.voice-tuning-row']) {
       const [label, control] = await Promise.all([card(page).locator(`${row} .flabel > span`).boundingBox(), card(page).locator(`${row} .fctl`).boundingBox()]);
@@ -133,7 +134,9 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     // Panel Assistant installs the words; the panel's own import and download are not offered, nor its own settings.
     assert.equal(await card(page).locator('.voice-wake-word-import, .voice-wake-word-download, .voice-pipelines-picker').count(), 0);
     assert.equal(await card(page).locator('[data-key="voice_stop_word"], #cfg-voice_stop_word').count(), 0);
-    for (const label of ['Wake sensitivity', 'Microphone gain (dB)', 'Audio source', 'Capture rate', 'Capture channels', 'Channel mix']) {
+    // The panel's own choice still applies to the central words, so its row stays.
+    assert.deepEqual(await card(page).locator('#cfg-voice_require_speech .voice-wake-word-row').allTextContents(), ['Hey Jarvis']);
+    for (const label of ['Require speech to wake', 'Wake sensitivity', 'Microphone gain (dB)', 'Audio source', 'Capture rate', 'Capture channels', 'Channel mix']) {
       assert.equal((await card(page).locator('.frow .flabel > span:first-child').allTextContents()).filter((text) => text.trim().startsWith(label)).length, 1, label);
     }
     assert.equal(await card(page).evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);

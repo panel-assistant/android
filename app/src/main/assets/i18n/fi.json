@@ -11993,6 +11993,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Valittu herätesana herättää paneelin vain, jos paneeli kuulee samalla hetkellä myös jonkun puhuvan.\n\n**Valitse sana**, jos paneeli herää itsestään hiljaisessa huoneessa. Tämä ei estä television tai keskustelun aiheuttamia herätyksiä, ja paneeli voi joskus jättää sinut huomiotta.\n\nLuettelossa ovat vain herätesanat, joiden kanssa tarkistus toimii hyvin."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Vaadi puhetta heräämiseen"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ohita herätesana, joka kuullaan, kun kukaan ei puhu."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Herätesanan tunnistuskynnys, joka muuttaa mallin hyväksymisrajaa.\n\n- **Matala** vaatii selvemmän osuman. Virheherätyksiä tulee vähemmän, mutta hiljainen tai kaukaa lausuttu herätesana voi jäädä havaitsematta.\n- **Normaali** ei muuta mallin kynnystä.\n- **Korkea** hyväksyy osuman herkemmin. Paneeli herää nopeammin, mutta virheherätyksiä tulee enemmän.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

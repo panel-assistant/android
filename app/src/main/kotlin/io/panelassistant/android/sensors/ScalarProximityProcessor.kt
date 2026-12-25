@@ -591,8 +591,10 @@ internal class ScalarProximityProcessor(
         }
         currentBucketSamples.add(strength)
 
-        val currentP15 = computeQuantile(currentBucketSamples, 0.15f)
-        val currentSigma = computeMadSigma(currentBucketSamples, currentP15)
+        // Runs for every reading, day and night: one primitive sort serves both figures.
+        val sorted = sortedCopy(currentBucketSamples)
+        val currentP15 = quantile(sorted, 0.15f)
+        val currentSigma = madSigma(sorted, currentP15)
 
         if (hourlyBuckets.isEmpty()) {
             rollingBaseline = currentP15
@@ -728,9 +730,10 @@ internal class ScalarProximityProcessor(
         private const val MAX_BUCKET_SAMPLES = 512
         private const val SEVEN_DAY_BLEND_ALPHA = 1f / 7f
 
-        internal fun computeQuantile(values: Collection<Float>, q: Float): Float {
-            if (values.isEmpty()) return 0f
-            val sorted = values.sorted()
+        private fun sortedCopy(values: Collection<Float>): FloatArray = values.toFloatArray().apply { sort() }
+
+        private fun quantile(sorted: FloatArray, q: Float): Float {
+            if (sorted.isEmpty()) return 0f
             val idx = ((sorted.size - 1) * q).coerceIn(0f, (sorted.size - 1).toFloat())
             val lo = idx.toInt()
             val hi = minOf(lo + 1, sorted.size - 1)
@@ -738,16 +741,18 @@ internal class ScalarProximityProcessor(
             return sorted[lo] + (sorted[hi] - sorted[lo]) * frac
         }
 
+        private fun madSigma(sorted: FloatArray, baseline: Float): Float {
+            if (sorted.size < 2) return 0f
+            val deviations = FloatArray(maxOf(2, (sorted.size + 1) / 2)) { abs(sorted[it] - baseline) }
+            deviations.sort()
+            return 1.4826f * quantile(deviations, 0.5f)
+        }
+
+        internal fun computeQuantile(values: Collection<Float>, q: Float): Float = quantile(sortedCopy(values), q)
+
         internal fun computeMedian(values: Collection<Float>): Float = computeQuantile(values, 0.5f)
 
         /** Robust MAD-based empty-room noise spread around [baseline] over the lower quiet half. */
-        internal fun computeMadSigma(values: Collection<Float>, baseline: Float = computeQuantile(values, 0.15f)): Float {
-            if (values.size < 2) return 0f
-            val sorted = values.sorted()
-            val quietEnd = maxOf(2, (sorted.size + 1) / 2)
-            val quietSlice = sorted.subList(0, quietEnd)
-            val absDevs = quietSlice.map { abs(it - baseline) }
-            return 1.4826f * computeMedian(absDevs)
-        }
+        internal fun computeMadSigma(values: Collection<Float>, baseline: Float): Float = madSigma(sortedCopy(values), baseline)
     }
 }

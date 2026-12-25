@@ -1,5 +1,6 @@
 package io.panelassistant.android.dashboard
 
+import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import java.io.File
 import java.io.IOException
@@ -13,6 +14,7 @@ import io.panelassistant.android.device.profile.ProfileRevisionPersistence
 import io.panelassistant.android.device.profile.createDirectoriesDurably
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
@@ -219,6 +221,29 @@ private fun writePreMigrationBackup(
         runCatching { File(preMigrationBackupFile(target, version).path + ".tmp").delete() }
         false
     }
+}
+
+/**
+ * Reads the live database for a backup without the pre-open checks, which scan the whole file twice and have already
+ * passed in this process. Every call opens the file again, so it sees the last commit.
+ *
+ * Android's default error handler deletes a corrupt database; this read must not, so its handler does nothing.
+ * Corruption is recorded here instead, because Android does not call the handler for every corrupt read.
+ */
+internal fun <T> readLiveCatalog(context: Context, read: (SQLiteDatabase) -> T): T = try {
+    readThenClose(
+        SQLiteDatabase.openDatabase(
+            context.getDatabasePath(EntityCatalogStore.DATABASE_NAME).path,
+            null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+            DatabaseErrorHandler { },
+        ),
+        { it.close() },
+        read,
+    )
+} catch (failure: SQLiteDatabaseCorruptException) {
+    StorageHealthRuntime.recordDatabaseFailure("backup-read", failure)
+    throw failure
 }
 
 /** Everything that runs before [EntityCatalogStore] opens the database, and the vault that survives it. */

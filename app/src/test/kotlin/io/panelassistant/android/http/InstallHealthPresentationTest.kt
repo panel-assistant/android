@@ -140,6 +140,15 @@ class InstallHealthPresentationTest {
         }
     }
 
+    @Test fun aCorruptBackupReadWarnsOfDamageAndIsNamedInTheStatus() {
+        val audit = HealthAudit.storage(
+            storage(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.CORRUPTION, "backup-read"),
+        )
+
+        assertEquals("status-storage-failure-corruption", audit.warningPresentation?.code)
+        assertEquals("backup-read", org.json.JSONObject(audit.statusJson()).getString("failure_operation"))
+    }
+
     @Test fun powerWarningsMapEveryWarningLevelAndNothingElse() {
         val expected = mapOf(
             PowerRiskLevel.AT_RISK to "status-power-at-risk",
@@ -295,6 +304,7 @@ class InstallHealthPresentationTest {
     private fun storage(
         severity: StorageHealthSeverity,
         failureKind: StorageDatabaseFailureKind? = null,
+        failureOperation: String? = null,
     ) = StorageHealthSnapshot(
         severity = severity,
         pressureSeverity = if (severity == StorageHealthSeverity.DATABASE_FAILURE) {
@@ -315,6 +325,7 @@ class InstallHealthPresentationTest {
         schemaVersion = 11,
         quickCheck = StorageQuickCheck.OK,
         databaseFailureKind = failureKind,
+        databaseFailureOperation = failureOperation,
     )
 
     private companion object {

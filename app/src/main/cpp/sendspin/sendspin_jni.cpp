@@ -1,13 +1,13 @@
 // JNI bridge for media/SendspinNative.kt: one sendspin-cpp player client per handle.
 //
-// Threads: nCreate, nClientId, nConnect, nLoop, nNextEvent, nLastEventReceivedUs, nServerId and
+// Threads: nCreate, nClientId, nConnect, nLoop, nAwaitWork, nNextEvent, nLastEventReceivedUs, nServerId and
 // nDestroy run on one dedicated Kotlin thread (the library's main-loop thread). nRead, nPlayed
-// and nNowUs run on the audio writer thread. nWriteRecord runs while no instance is alive for
-// its directory.
+// and nNowUs run on the audio writer thread. nWake runs on any thread. nWriteRecord runs while no
+// instance is alive for its directory.
 //
 // Lifetime: nDestroy frees the instance, so nothing may use the handle during or after it. The shim
 // does not enforce that itself; the Kotlin side does. Every call from a thread other than the loop
-// thread (nRead, nPlayed, nTakeOutbound, nDeliver) goes through SendspinHandle.call, and nDestroy is
+// thread (nRead, nPlayed, nTakeOutbound, nDeliver, nWake) goes through SendspinHandle.call, and nDestroy is
 // reached only through SendspinHandle.destroy, which waits for such a call in flight to return and
 // refuses any later one (VoiceStreamPlayer.kt).
 
@@ -303,6 +303,19 @@ extern "C" JNIEXPORT void JNICALL JNI_FN(nLoop)(JNIEnv*, jclass, jlong handle) {
     from(handle)->client.loop();
 }
 
+// Returns once nLoop has work or nWake was called, or after timeoutMs.
+extern "C" JNIEXPORT void JNICALL JNI_FN(nAwaitWork)(JNIEnv*, jclass, jlong handle, jint timeoutMs) {
+    if (handle == 0) return;
+    from(handle)->client.wait_for_work(static_cast<uint32_t>(std::max(timeoutMs, 0)));
+}
+
+// Ends the waits in nAwaitWork and nTakeOutbound, current or next.
+extern "C" JNIEXPORT void JNICALL JNI_FN(nWake)(JNIEnv*, jclass, jlong handle) {
+    if (handle == 0) return;
+    from(handle)->client.wake();
+    sendspin_bridge::wake();
+}
+
 extern "C" JNIEXPORT jint JNICALL JNI_FN(nNextEvent)(JNIEnv*, jclass, jlong handle) {
     if (handle == 0) return 0;
     Instance* inst = from(handle);
@@ -362,7 +375,7 @@ extern "C" JNIEXPORT void JNICALL JNI_FN(nDestroy)(JNIEnv*, jclass, jlong handle
 }
 
 // The socket bridge (transport/client_connection.h): the Panel Assistant session carries the connection.
-// nTakeOutbound returns [type, transport id (4 bytes, big-endian), payload] or null on timeout; nDeliver
+// nTakeOutbound returns [type, transport id (4 bytes, big-endian), payload], or null on timeout or nWake; nDeliver
 // hands back the open, each message and the close. Both run on the app's bridge threads, and stop before
 // nDestroy.
 extern "C" JNIEXPORT jbyteArray JNICALL JNI_FN(nTakeOutbound)(JNIEnv* env, jclass, jlong handle, jint timeoutMs) {

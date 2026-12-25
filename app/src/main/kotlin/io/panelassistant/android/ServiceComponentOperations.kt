@@ -130,6 +130,13 @@ internal class ServiceComponentOperations(
         if (UpdateChecker.onChecked === softwareCatalogObserver) UpdateChecker.onChecked = null
     }
 
+    /** A Companion installed, updated or removed by anything: report it now rather than at the next audit. */
+    fun packageChanged(packageName: String?) {
+        if (packageName == null || packageName in CompanionInstaller.SUPPORTED_PACKAGES) {
+            runCatching { core().publishSoftwareUpdates() }
+        }
+    }
+
     /** One coherent read of everything the update channels report. */
     fun softwareUpdateSources(): SoftwareUpdateSources {
         val paneldChannel = "stable"

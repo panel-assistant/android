@@ -103,6 +103,16 @@ class HomeDashboardLaunchCacheTest {
         assert(HomeDashboardLaunchCache.sameDashboardRoute("/alpha/", "/alpha"))
         assert(!HomeDashboardLaunchCache.sameDashboardRoute("/alpha/view-2", "/alpha"))
         assert(!HomeDashboardLaunchCache.sameDashboardRoute("/beta", "/alpha"))
+        assert(HomeDashboardLaunchCache.sameDashboardRoute("/alpha", "alpha?kiosk")) // as an idle return names it
+    }
+
+    @Test fun `a dashboard root opens on one of its own views and nothing else`() {
+        assert(HomeDashboardLaunchCache.isViewOf("/alpha/0", "/alpha"))
+        assert(HomeDashboardLaunchCache.isViewOf("/alpha/dash", "alpha/?kiosk"))
+        assert(!HomeDashboardLaunchCache.isViewOf("/alpha/1", "/alpha/0"))
+        assert(!HomeDashboardLaunchCache.isViewOf("/alpha/0/more", "/alpha"))
+        assert(!HomeDashboardLaunchCache.isViewOf("/beta/0", "/alpha"))
+        assert(!HomeDashboardLaunchCache.isViewOf("/beta", "/alpha"))
     }
 
     @Test fun `correction convergence is judged by dashboard root and never proven by silence`() {

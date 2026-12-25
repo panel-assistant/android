@@ -1179,7 +1179,7 @@ class VoiceAssistantCoordinatorTest {
         }
         val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(load = { id ->
             if (id == model.id) LoadedWakeWordModel(model, scorer) else null
-        }))
+        }, speechHolds = { emptySet() }))
         val frameNs = 10_000_000L
         fun sayPhrase(atNs: Long) {
             mic.pushFrame(phrase, timestampNs = atNs)
@@ -1210,6 +1210,51 @@ class VoiceAssistantCoordinatorTest {
         val second = awaitRunner(1)
         assertEquals(VoiceTurnRequest(model.id, heardAtNs = secondPhraseNs + frameNs), second.requests.single())
         second.release.complete(AssistOutcome())
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a wake word set to require speech starts no turn on noise, starts one when spoken, and follows the setting`() {
+        class Scripted(var next: Int = 0) : WakeWordScorer {
+            override fun score(samples: ShortArray, count: Int) = next
+            override fun reset() = Unit
+            override fun close() = Unit
+        }
+        val wake = Scripted()
+        val speech = Scripted()
+        var requireSpeech = setOf("hey_jarvis")
+        val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(
+            load = { id -> LoadedWakeWordModel(model(id, id, window = 2), wake) },
+            speechModel = { LoadedWakeWordModel(model("vad", "vad", window = 2).copy(probabilityCutoff = 0.5f), speech) },
+            speechHolds = { requireSpeech },
+        ))
+        settings = settings.copy(wakeWords = listOf("hey_jarvis"))
+        var frame = 0L
+        fun hear(frames: Int, wakeScore: Int, speechScore: Int) {
+            wake.next = wakeScore
+            speech.next = speechScore
+            repeat(frames) { mic.pushFrame(timestampNs = frame++ * 10_000_000L) }
+        }
+
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 20, wakeScore = 255, speechScore = 0)
+        assertFalse("noise nobody speaks starts no turn", c.running)
+        hear(frames = 20, wakeScore = 0, speechScore = 0)
+
+        hear(frames = 5, wakeScore = 0, speechScore = 255)
+        hear(frames = 2, wakeScore = 255, speechScore = 255)
+        assertEquals("hey_jarvis", awaitRunner(0).requests.single().wakeWordId)
+        runners[0].release.complete(AssistOutcome())
+        awaitRunFinished(c)
+
+        // The owner clears the setting: the service starts the listener afresh, and noise wakes it again.
+        requireSpeech = emptySet()
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 2, wakeScore = 255, speechScore = 0)
+        assertEquals("hey_jarvis", awaitRunner(1).requests.single().wakeWordId)
+        runners[1].release.complete(AssistOutcome())
         awaitRunFinished(c)
     }
 
@@ -2258,7 +2303,7 @@ class VoiceAssistantCoordinatorTest {
             settings = { settings },
             microphone = { MicrophonePresence.PROVEN },
             source = { fanout },
-            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }),
+            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }, speechHolds = { emptySet() }),
             runnerFactory = { ScriptedRunner().also(runners::add) },
             playback = playback,
             foregroundMicrophone = { true },

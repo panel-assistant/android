@@ -11058,6 +11058,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Zaškrtnuté aktivační slovo probudí panel jen tehdy, když panel v tu chvíli zároveň slyší někoho mluvit.\n\n**Zaškrtněte některé**, pokud se panel v tiché místnosti probouzí sám. Nezabrání to probuzení televizí nebo rozhovorem a panel vás může občas ignorovat.\n\nUvedena jsou jen aktivační slova, se kterými tato kontrola funguje dobře."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Vyžadovat k probuzení řeč"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignoruje aktivační slovo zachycené, když nikdo nemluví."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Prahová hodnota detektoru aktivačního slova, aplikovaná jako posun k mezní hodnotě modelu.\n\n- **Nízká** vyžaduje jasnější shodu: méně falešných aktivací, vyšší pravděpodobnost, že se přehlédne tiché nebo vzdálené volání.\n- **Normální** neaplikuje žádný posun.\n- **Vysoká** shodu rozpozná snadněji: rychlejší aktivace, více falešných spuštění.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

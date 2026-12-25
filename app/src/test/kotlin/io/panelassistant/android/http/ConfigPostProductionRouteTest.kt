@@ -70,6 +70,7 @@ import java.sql.DriverManager
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
@@ -118,6 +119,40 @@ class ConfigPostProductionRouteTest {
                     assertTrue(refused.bodyAsText().startsWith("ui_language: must be one of "))
                     assertEquals(language, config.uiLanguage, "a refusal must preserve the saved language")
                 }
+            }
+        }
+
+    @Test fun `choosing the Companion as the dashboard reads its address again at once`() =
+        withFullReadServer { _, fixture ->
+            // The shared fixture's observations are stopped, so they never refresh; this server needs running ones.
+            val stopped = PaneldServer::class.java.getDeclaredField("managementObservations")
+                .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+            val observations = ManagementObservations(
+                fixture.context, io.panelassistant.android.control.DensityController(canSu = false),
+                { error("Unexpected management probe") }, { _, _ -> error("Unexpected diagnostics") },
+                scope, { false },
+                root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+            )
+            observations.snapCache.set(checkNotNull(stopped.snapCache.peek()))
+            setField(fixture.server, "managementObservations", observations)
+            val companion = observations.companionServerCache
+            val lastRead = io.panelassistant.android.control.CompanionDb.ServerObservation.UNKNOWN
+            companion.set(lastRead)
+            companion.invalidate()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        append("dashboard_package", "io.homeassistant.companion.android.minimal")
+                    }) { accept(ContentType.Application.Json) }
+                    assertEquals(HttpStatusCode.OK, saved.status)
+                    val deadline = System.nanoTime() + 20_000_000_000L
+                    while (companion.peek() == lastRead && System.nanoTime() < deadline) Thread.sleep(5)
+                    assertEquals(io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY, companion.peek())
+                }
+            } finally {
+                scope.cancel()
             }
         }
 
@@ -1467,6 +1502,7 @@ class ConfigPostProductionRouteTest {
                 "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
+                "voice_require_speech" to "[\"hey_jarvis\"]",
                 "voice_mic_gain_db" to "6",
                 "camera_enabled" to "true",
                 "camera_resolution" to "1080p",

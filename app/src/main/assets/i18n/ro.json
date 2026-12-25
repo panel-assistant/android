@@ -11993,6 +11993,21 @@
       "sourceHash": "e37ef99d1d4df2fb268353f7f179ee12d4802df0a4993748331b6d83a91dcde4",
       "state": "machine-cross-checked"
     },
+    "settings.voice_require_speech.help": {
+      "sourceHash": "352be1f6cff2488ad04a52b6f1b40dcdf47182dec066949a7851d2aca3d31ad8",
+      "state": "machine-cross-checked",
+      "text": "Un cuvânt de activare bifat activează panoul numai dacă panoul aude și pe cineva vorbind în acel moment.\n\n**Bifează unul** dacă panoul se activează singur într-o cameră liniștită. Un televizor sau o conversație poate activa în continuare panoul, iar uneori panoul te poate ignora.\n\nSunt afișate numai cuvintele de activare cu care această verificare funcționează bine."
+    },
+    "settings.voice_require_speech.label": {
+      "sourceHash": "f1c57f26a3746591c274d75939801b46a61a8d573b1e4f8a05eb6fe0c63030ea",
+      "state": "machine-cross-checked",
+      "text": "Activare doar când se vorbește"
+    },
+    "settings.voice_require_speech.summary": {
+      "sourceHash": "0b7900680d5b6d5c8374ad5d748401f3fbafea602ae7b8c38200d0b39291801c",
+      "state": "machine-cross-checked",
+      "text": "Ignoră un cuvânt de activare auzit când nu vorbește nimeni."
+    },
     "settings.voice_sensitivity.help": {
       "text": "Schimbă pragul folosit de detectorul cuvântului de activare, aplicând o ajustare la scorul-limită al modelului.\n\n- **Scăzută** cere o potrivire mai clară: mai puține declanșări false, dar poate rata mai des un apel slab sau îndepărtat.\n- **Normală** nu ajustează pragul.\n- **Ridicată** acceptă mai ușor o potrivire: reacționează mai repede, cu mai multe declanșări false.",
       "sourceHash": "af00b05309556a3c5631dfe2830065406d0db55c255a8fd1819e6657623235c9",

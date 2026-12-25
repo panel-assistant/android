@@ -681,7 +681,7 @@ class PaneldServer internal constructor(
     ): String {
         val management = managementObservations.snapStaleOk()
         val powerAdvisory = pageHealth.powerSafetyAdvisory(management.privilege, { profile.appCanSu }, powerSafety)
-        val companion = managementObservations.companionServersStaleOk()
+        val companion = managementObservations.companionServersStaleOk(config.dashboardPackage)
         val radio = radioStatus()
         val storage = HealthAudit.storage(storageSnapshot)
         val h = pageHealth.healthInputs()
@@ -755,6 +755,7 @@ class PaneldServer internal constructor(
                             ?: io.panelassistant.android.audio.MicrophoneStatus(liveCapabilities(management.caps).microphone),
                         effective.wakeWords, effective.pipelines, config.voiceAudioSource,
                         config.voiceSensitivity, config.voiceMicGainDb, effective.stopWord,
+                        config.voiceRequireSpeech.sorted().joinToString(","),
                     )
                 },
                 emmcWear = storageUsage.snapshot()?.emmc,
@@ -825,7 +826,11 @@ class PaneldServer internal constructor(
         },
     )
 
-    private fun snapInvalidate() = managementObservations.snapInvalidate()
+    private fun snapInvalidate() {
+        managementObservations.snapInvalidate()
+        // The Companion's address is read on a schedule only while it is the dashboard, so choosing it starts a read now.
+        managementObservations.companionServersForRender(config.dashboardPackage)
+    }
 
     internal fun invalidateCapabilitySnapshot() = managementObservations.invalidateCapabilitySnapshot()
 

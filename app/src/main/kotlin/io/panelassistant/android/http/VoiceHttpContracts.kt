@@ -118,12 +118,13 @@ internal fun voiceDiagnosticLine(
     sensitivity: String,
     micGainDb: Int,
     stopWord: Boolean,
+    requireSpeech: String,
 ): String =
     "[voice] enabled=$enabled microphone=${microphone.presence.wireValue} check=${microphone.check.wireValue} " +
         "muted=${microphone.muted} detail=${microphone.detail?.let(Json::str) ?: "-"} " +
         "wake_words=${wakeWords.ifBlank { "-" }} pipelines=${pipelines.ifBlank { "-" }} " +
         "source=${audioSource.ifBlank { "-" }} sensitivity=${sensitivity.ifBlank { "-" }} " +
-        "gain_db=$micGainDb stop_word=$stopWord ${routeWords(microphone)}"
+        "gain_db=$micGainDb stop_word=$stopWord require_speech=${requireSpeech.ifBlank { "-" }} ${routeWords(microphone)}"
 
 /** Refuses `POST /api/v1/voice/test` before the trigger is ever called — returns the 409 reason, or
  *  null to proceed. Checked ahead of [io.panelassistant.android.assist.VoiceTestTrigger] so a disabled
