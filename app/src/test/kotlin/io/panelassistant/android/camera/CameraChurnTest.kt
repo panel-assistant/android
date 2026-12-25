@@ -484,10 +484,16 @@ class CameraChurnTest {
     /** The camera thread of [owner] until the overdue open lets go: what is posted to it waits, and then runs in order. */
     private class StuckThread(owner: CameraSessionOwner) : Handler() {
         private val waiting = ArrayDeque<Runnable>()
+        private var quit = false
         init {
+            val thread = object : HandlerThread("stuck camera open") {
+                override fun quitSafely() = true.also { quit = true }
+            }
+            owner.javaClass.getDeclaredField("thread").apply { isAccessible = true }.set(owner, thread)
             owner.javaClass.getDeclaredField("handler").apply { isAccessible = true }.set(owner, this)
         }
-        override fun post(runnable: Runnable) = waiting.add(runnable)
+        /** As on Android, a thread told to quit finishes what it was given and takes nothing more. */
+        override fun post(runnable: Runnable) = !quit && waiting.add(runnable)
         fun letGo() { while (waiting.isNotEmpty()) waiting.removeFirst().run() }
     }
 
@@ -539,6 +545,34 @@ class CameraChurnTest {
             assertTrue("$index: and the stop is done", stopped?.isDone != false)
             if (stopped == null) owner.stop()
         } }
+    }
+
+    @Test fun aSessionThatEndedEarlierLeavesTheNextOneItsThread() = onVirtualTime {
+        val owner = newOwner(overlayHeld = { true })
+        lateinit var stuck: StuckThread
+        waitingCaller(owner) {
+            stuck = StuckThread(owner)
+            enabled = false
+            owner.onEnabledChanged() // its finish is still to run when the next session is admitted
+        }
+        enabled = true
+        var stopped: CompletableFuture<Unit>? = null
+        var closed = false
+        waitingCaller(owner) {
+            promote = {
+                stopped = owner.stop()
+                stuck.post {
+                    assertEquals("the room is told until the late camera is closed", CameraIndication.OVERLAY, owner.light)
+                    assertTrue("and the stop is not done", stopped?.isDone == false)
+                    closed = true
+                }
+                true
+            }
+            stuck.letGo()
+        }
+        assertTrue("the late open was answered", closed)
+        assertEquals(CameraIndication.NONE, owner.light)
+        assertTrue(checkNotNull(stopped).isDone)
     }
 
     @Test fun aSessionConfiguredPastItsDeadlineNeverStartsCapturing() {

@@ -1332,8 +1332,9 @@ class CameraSessionOwner(
         // is the one thing the indicator exists to prevent.
         if (ownsGlobals) {
             if (stopping) hideLight(indicator::forceHide) else hideLight()
+            // The same goes for the thread: a newer session's own finish may still have work to post to it.
+            quitThread()
         }
-        quitThread()
         endStream(if (stopping) CameraRefusal.STOPPING else lastRefusal(), endedGeneration)
     }
 
