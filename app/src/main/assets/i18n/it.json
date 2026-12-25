@@ -429,9 +429,9 @@
       "text": "Forzatura manuale: {state}"
     },
     "configure.auto_sleep.no_area_touch_delay": {
-      "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+      "text": "Senza un’Area Home Assistant, la sospensione automatica del pannello usa il ritardo per inattività del tocco.",
       "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.no_credible_sources": {
       "sourceHash": "1fafdf61adcae38c76552e518a2883c4dc158891ef5ac59ef17f4d51af719158",

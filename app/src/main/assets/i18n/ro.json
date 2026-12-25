@@ -439,9 +439,9 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.no_area_touch_delay": {
-      "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+      "text": "Repausul automat folosește intervalul fără atingere până când panoul are un spațiu în Home Assistant.",
       "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.no_credible_sources": {
       "text": "În acest spațiu nu există nicio sursă fiabilă de activitate bazată pe un dispozitiv.",

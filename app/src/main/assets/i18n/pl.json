@@ -429,9 +429,9 @@
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.no_area_touch_delay": {
-   "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+   "text": "Automatyczne uśpienie korzysta z czasu bez dotyku, dopóki panel nie ma przypisanego obszaru Home Assistant.",
    "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.auto_sleep.no_credible_sources": {
    "text": "W tym obszarze nie ma żadnego wiarygodnego źródła aktywności opartego na urządzeniu.",
