@@ -1440,6 +1440,7 @@ class PanelAssistantLogsTest {
             this,
             first,
             spoolDirectory = directory,
+            groupWrites = true,
             jitter = { bound -> bound / 2 },
             log = { msg ->
                 if (!captureLogs) return@Fixture
@@ -1512,7 +1513,7 @@ class PanelAssistantLogsTest {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-90m-storm").toFile()
         val first = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
         val second = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
-        val fixture = Fixture(this, first, spoolDirectory = directory, jitter = { bound -> bound / 2 })
+        val fixture = Fixture(this, first, spoolDirectory = directory, groupWrites = true, jitter = { bound -> bound / 2 })
         try {
             fixture.start()
             fixture.emit(line("W", "protected pending before outage"))
@@ -1606,9 +1607,13 @@ class PanelAssistantLogsTest {
         spoolSync: (java.io.FileOutputStream) -> Unit = { it.fd.sync() },
         /** Direct by default: the capture thread writes, so a test sees a record in the spool once emit returns. Null: production's writer thread. */
         spoolWriter: java.util.concurrent.Executor? = java.util.concurrent.Executor { it.run() },
+        /** Queue what one emit captured in groups, as production's writer does with a burst; the direct writer queues each record alone. */
+        groupWrites: Boolean = false,
         jitter: (Long) -> Long = { 0 },
         log: (String) -> Unit = {},
     ) : AutoCloseable {
+        private val grouped = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        private val testThread = Thread.currentThread()
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
         private val systemInput = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
@@ -1627,7 +1632,8 @@ class PanelAssistantLogsTest {
         private val viewer = capture.subscribe(raw::add)
         val sender = if (config != null) PanelAssistantLogs(config, capture, systemCapture)
             else if (spoolWriter == null) PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory, spoolSync)
-            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory, spoolSync, spoolWriter)
+            else PanelAssistantLogs(mapOf("app" to capture, "system" to systemCapture), { null }, capacity, spoolDirectory, spoolSync,
+                if (groupWrites) java.util.concurrent.Executor { if (Thread.currentThread() === testThread) it.run() else grouped.add(it) } else spoolWriter)
         private val pending = ArrayDeque(connections.toList())
         private var accepted = false
         private val owner = PanelAssistantTransportOwner(
@@ -1669,6 +1675,7 @@ class PanelAssistantLogsTest {
             check(input.trySend(lines.toList() to done).isSuccess)
             // Keep virtual acknowledgement deadlines still while the real capture IO thread emits.
             assertTrue("capture IO did not emit input", captured.await(timeoutSeconds, TimeUnit.SECONDS))
+            while (true) (grouped.poll() ?: break).run()
             if (settle) scope.runCurrent()
         }
 
