@@ -86,6 +86,86 @@ class AutoBrightnessSequenceTest {
         }
     }
 
+    /** A slider drag remembers the level it ended on, whether fast, ordinary or slow, and does not brighten in a darker room. */
+    @Test fun aSliderDragRemembersWhereItEnded() {
+        val ordinary = seenAfter(
+            BrightnessStep.Slider(40, landsOn = 77), BrightnessStep.Wait(60), BrightnessStep.Light(60), BrightnessStep.Wait(120),
+        )
+        assertTrue("ordinary drag must stay hand-chosen: $ordinary", ordinary.all { it.handChosen })
+        assertTrue("darker room must not brighten past 40: ${ordinary.last()}", ordinary.last().level <= 42)
+
+        val slow = seenAfter(
+            BrightnessStep.Slider(30, landsOn = 240), BrightnessStep.Wait(700), BrightnessStep.Wait(700),
+        )
+        assertTrue("slow drag must stay hand-chosen: $slow", slow.all { it.handChosen })
+        assertTrue("slow drag must stay near 30, not return to 240: ${slow.last()}", abs(slow.last().level - 30) <= 10)
+
+        // Realistic 60 Hz drags from the challenge table (2 s from 200 to 30; 1.2 s from 128 to 60).
+        val drag2s = seenAfter(
+            BrightnessStep.Slider(30, landsOn = 200, durationMs = 2_000L),
+            BrightnessStep.Wait(60), BrightnessStep.Light(60), BrightnessStep.Wait(120),
+        )
+        assertTrue("2 s drag must stay hand-chosen: $drag2s", drag2s.all { it.handChosen })
+        assertTrue("2 s drag must remember 30, not brighten: ${drag2s.last()}", drag2s.last().level <= 32)
+
+        val drag1200ms = seenAfter(
+            BrightnessStep.Slider(60, landsOn = 128, durationMs = 1_200L),
+            BrightnessStep.Wait(60), BrightnessStep.Light(60), BrightnessStep.Wait(120),
+        )
+        assertTrue("1.2 s drag must stay hand-chosen: $drag1200ms", drag1200ms.all { it.handChosen })
+        assertTrue("1.2 s drag must remember 60, not brighten: ${drag1200ms.last()}", drag1200ms.last().level <= 62)
+    }
+
+    /** A prior refused slider write does not mask a later real jump to the same level by another app. */
+    @Test fun anotherAppJumpCountsAfterAnEarlierRefusedSliderWrite() {
+        val seen = seenAfter(
+            BrightnessStep.Permission(false),
+            BrightnessStep.Slider(150),
+            BrightnessStep.Wait(15_000),
+            BrightnessStep.OtherApp(150),
+        )
+        assertTrue("OtherApp(150) over a screen still at 77 must count as chosen by hand: ${seen.last()}", seen.last().handChosen)
+    }
+
+    /** Small steps still add up from the level a fade ended on after the refine window closes. */
+    @Test fun smallStepsAddUpFromTheLevelAFadeEndedOn() {
+        val seen = seenAfter(
+            BrightnessStep.OtherAppFades(30),
+            BrightnessStep.Wait(60),
+            BrightnessStep.HomeIs(0),
+            BrightnessStep.OtherApp(33),
+            BrightnessStep.OtherApp(35),
+        )
+        assertTrue("30 -> 33 -> 35 (+5 levels from where the fade ended) must count as chosen by hand: ${seen.last()}", seen.last().handChosen)
+    }
+
+    /** Small steps by another app accumulate into a hand-chosen level, and a level below 10 returns to limits after 4 hours. */
+    @Test fun smallStepsByAnotherAppAddUpAndLowLevelExpiresIntoLimits() {
+        val fade = seenAfter(BrightnessStep.OtherAppFades(110), BrightnessStep.Wait(60))
+        assertTrue("fade must count as chosen by hand: $fade", fade.all { it.handChosen })
+        assertTrue("fade must stay near 110: ${fade.last()}", abs(fade.last().level - 110) <= 4)
+
+        val low = seenAfter(BrightnessStep.Light(0), BrightnessStep.OtherApp(5), BrightnessStep.Wait(15_000))
+        assertFalse("low choice must expire after 4 hours: ${low.last()}", low.last().handChosen)
+        assertTrue("level must return to visible limits: ${low.last()}", low.last().level >= AutoBrightnessModel.LOWEST_VISIBLE)
+    }
+
+    /** When an older choice could still govern after a rejected write, the model treats its age as unknown instead of restarting it. */
+    @Test fun modelTreatsChoiceAgeAsUnknownAfterRejectedWriteOverOlderChoice() {
+        val start = BrightnessSeen(lit = true, level = 128, automaticOn = true, minimum = 4, maximum = 100, handChosen = false)
+        val model = AutoBrightnessModel(BrightnessTraits(), start)
+        fun check(step: BrightnessStep, level: Int, handChosen: Boolean, seconds: Long = 0) = model.check(
+            step,
+            BrightnessResult(start.copy(level = level, handChosen = handChosen), seconds = seconds),
+        )
+        assertNull(check(BrightnessStep.Slider(200), level = 200, handChosen = true))
+        assertNull(check(BrightnessStep.Wait(3_600), level = 200, handChosen = true, seconds = 3_600))
+        assertNull(check(BrightnessStep.WritesAccepted(false), level = 200, handChosen = true))
+        assertNull(check(BrightnessStep.Slider(60), level = 200, handChosen = true))
+        // The older choice from t=0 expires after 4 hours (at t=14400), even though the rejected write was at t=3600.
+        assertNull(check(BrightnessStep.Wait(10_800), level = 200, handChosen = false, seconds = 10_800))
+    }
+
     private fun seenAfter(vararg steps: BrightnessStep): List<BrightnessSeen> {
         val seen = mutableListOf<BrightnessSeen>()
         val failure = AutoBrightnessSequenceRun(BrightnessCase(BrightnessTraits(), steps.toList()), watch = { seen += it }).run()

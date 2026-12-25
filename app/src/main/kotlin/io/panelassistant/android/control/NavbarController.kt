@@ -693,9 +693,12 @@ class NavbarController(
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    moveTo(1f - e.y / height)
+                    if (height > 0) moveTo(1f - e.y / height)
                 }
-                MotionEvent.ACTION_UP -> resetSliderTimeout()
+                MotionEvent.ACTION_UP -> {
+                    val end = if (height > 0) (1f - e.y / height).coerceIn(0f, 1f) else level
+                    if (end != level) moveTo(end) else resetSliderTimeout()
+                }
             }
             return true
         }

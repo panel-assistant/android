@@ -26,10 +26,11 @@ internal sealed interface BrightnessStep {
     /** Home Assistant tells the panel where the home is. A panel does not know it after a restart. */
     data class HomeIs(val place: Int) : BrightnessStep
     /**
-     * The owner moves the app's slider on the panel. The finger comes down at [landsOn] and drags slowly to [level];
-     * null for a single tap. Nothing happens on a dark screen.
+     * The owner moves the app's slider on the panel. The finger comes down at [landsOn] and drags to [level]
+     * (at 60 Hz over [durationMs] when positive, or in 2-level steps at once); null for a single tap. Nothing happens
+     * on a dark screen.
      */
-    data class Slider(val level: Int, val landsOn: Int? = null) : BrightnessStep
+    data class Slider(val level: Int, val landsOn: Int? = null, val durationMs: Long = 0L) : BrightnessStep
     /** Home Assistant sets a level, which also turns a dark screen on. */
     data class HomeAssistantSets(val level: Int) : BrightnessStep
     /** Another app, or Android's own slider, writes the brightness setting. */
@@ -103,14 +104,10 @@ internal data class BrokenBrightness(val rule: String, val detail: String)
 
 /** A fault of the app that the rules make room for, each with a test of its own that stops passing once it is gone. */
 internal enum class KnownBrightnessFault {
-    /** A level reached in steps too small to notice one at a time is not taken as chosen by hand, or only its start is. */
-    SMALL_STEPS_NOT_COUNTED,
     /** A level Android refused is recorded as if it had been stored, so it is not tried again. */
     REFUSED_LEVEL_FORGOTTEN,
     /** On a panel turned off by level, another app's write seconds after the app last looked stays lit until the next regular pass. */
     OFF_SCREEN_STAYS_LIT,
-    /** A level another app set below the lowest the app would use is taken to be that lowest level. */
-    TOO_LOW_LEVEL_MISREAD,
     /**
      * After a start, while the app has set no level yet, a level asked for on a screen at 0 or below the lowest the app
      * would use is not taken as chosen by hand.
@@ -145,10 +142,8 @@ internal class AutoBrightnessModel(
     private var storesLevels = true
     private var permission = true
     private val writesAccepted get() = storesLevels && permission
-    /** The level the app last wrote by itself or was last asked for: what a change is measured against. */
-    private var settledOn = start.level
-    /** The last change from outside may have escaped the app, by [KnownBrightnessFault.SMALL_STEPS_NOT_COUNTED]. */
-    private var unnoticed = false
+    /** Levels the app may have settled on: a range when an ambiguous step may have refined an active choice. */
+    private var settledOn: IntRange = start.level..start.level
     /** The app has set or taken a level since it started. */
     private var hasSetLevel = true
 
@@ -202,7 +197,7 @@ internal class AutoBrightnessModel(
             ?: screen(step, was, seen, result, wasOn)
             ?: byHand(step, was, seen, result)
         if (broken != null) return broken
-        sensors(step)
+        sensors(step, seen)
         if (step !is BrightnessStep.Wait) calmSince = now
 
         return ownLevels(step, was, seen, result, wasChosen, wasSilentSince, hadReadingBefore, wasCalmSince, started)
@@ -281,8 +276,12 @@ internal class AutoBrightnessModel(
             is BrightnessStep.OtherApp -> {
                 if (mayBeOwn(step.level)) writtenWhileOff += beforeOff
                 writtenWhileOff += step.level
+                if (!hasSetLevel) settledOn = seen.level..seen.level
             }
-            is BrightnessStep.OtherAppFades -> writtenWhileOff += step.level
+            is BrightnessStep.OtherAppFades -> {
+                writtenWhileOff += step.level
+                if (!hasSetLevel) settledOn = seen.level..seen.level
+            }
             is BrightnessStep.Slider -> if (was.lit) writtenWhileOff += maxOf(step.level, LOWEST_VISIBLE)
             else -> Unit
         }
@@ -337,13 +336,12 @@ internal class AutoBrightnessModel(
         val held = chosen
         val age = held?.let { now - it.at } ?: 0
         // Open: a change too small to notice may be left alone. Small changes add up to one that must not be.
-        val ambiguous = setting != null && (abs(seen.level - settledOn) < NOTICEABLE || step.fromOtherApp() && mayBeOwn(seen.level))
-        val inSmallSteps = setting != null && KnownBrightnessFault.SMALL_STEPS_NOT_COUNTED in known &&
-            (step is BrightnessStep.OtherAppFades || step is BrightnessStep.Slider && step.landsOn != null || abs(seen.level - was.level) < NOTICEABLE)
+        val dragMoved = step is BrightnessStep.Slider && step.landsOn != null &&
+            settledOn.all { abs(step.landsOn - it) >= NOTICEABLE }
+        val ambiguous = setting != null &&
+            ((!dragMoved && settledOn.any { abs(seen.level - it) < NOTICEABLE }) || step.fromOtherApp() && mayBeOwn(seen.level))
         val firstFromDark = !step.fromOtherApp() && was.level < LOWEST_VISIBLE && !hasSetLevel &&
             KnownBrightnessFault.FIRST_LEVEL_FROM_DARK_NOT_COUNTED in known
-        val tooLow = (step.fromOtherApp() && seen.level < LOWEST_VISIBLE || was.level in 1 until LOWEST_VISIBLE || settledOn in 1 until LOWEST_VISIBLE) &&
-            KnownBrightnessFault.TOO_LOW_LEVEL_MISREAD in known
         /** true: must count; false: must not; null: either will do. */
         val expected: Boolean? = when {
             step is BrightnessStep.ResumeFullAutomatic -> false
@@ -352,7 +350,7 @@ internal class AutoBrightnessModel(
             !seen.automaticOn || !was.automaticOn -> null
             // A change too small to notice, or one that a known fault misses, still leaves the choice before it.
             setting != null && held != null && !held.ageUnknown && age < HAND_SECONDS - FADED_SECONDS -> true
-            setting != null && (ambiguous || inSmallSteps || firstFromDark || tooLow || offRefused || !on) -> null
+            setting != null && (ambiguous || firstFromDark || offRefused || !on) -> null
             // Open: whether another app's write behind a dark screen counts.
             step.fromOtherApp() && !was.lit -> null
             // Open: whether a level that Android refused counts.
@@ -389,8 +387,7 @@ internal class AutoBrightnessModel(
         if (step is BrightnessStep.Restart) place = null
         chosen = when {
             !seen.handChosen -> null
-            inSmallSteps || setting != null && (tooLow || firstFromDark) -> Chosen(null, now, place)
-            setting != null && (!stored || offRefused) -> Chosen(null, now, place)
+            setting != null && (firstFromDark || !stored || offRefused) -> Chosen(null, now, place, ageUnknown = held != null)
             setting != null && !ambiguous || held == null -> Chosen(seen.level, now, place)
             // Open: which of the two the app took, and so when it ends.
             setting != null && step.fromOtherApp() && mayBeOwn(setting) -> held.copy(level = null, ageUnknown = true)
@@ -400,24 +397,28 @@ internal class AutoBrightnessModel(
             step is BrightnessStep.HomeIs -> held.copy(place = step.place)
             else -> held
         }
-        if (setting != null && !ambiguous) settledOn = seen.level
+        if (setting != null && !ambiguous) {
+            settledOn = seen.level..seen.level
+        } else if (setting != null && seen.handChosen) {
+            settledOn = minOf(settledOn.first, seen.level)..maxOf(settledOn.last, seen.level)
+        }
         when (step) {
             is BrightnessStep.ScreenOn, is BrightnessStep.HomeAssistantSets -> ownLately += now to seen.level..seen.level
             is BrightnessStep.Slider -> (step.landsOn ?: step.level).let { ownLately += now to minOf(it, step.level)..maxOf(it, step.level) }
             else -> Unit
         }
         ownLately = ownLately.filter { now - it.first <= OWN_WRITE_SECONDS }
-        if (setting != null) { unnoticed = inSmallSteps; if (seen.handChosen) hasSetLevel = true }
+        if (setting != null && seen.handChosen) hasSetLevel = true
         return null
     }
 
-    private fun sensors(step: BrightnessStep) {
+    private fun sensors(step: BrightnessStep, seen: BrightnessSeen) {
         val wasLive = sensorLive
         when (step) {
             is BrightnessStep.PanelSensor -> panelReports = step.reports
             is BrightnessStep.ChooseSensor -> fromHomeAssistant = step.homeAssistant
             is BrightnessStep.HomeAssistantSensor -> homeAssistantLive = step.live
-            is BrightnessStep.Restart -> { hadPanelReading = false; hadHomeAssistantReading = false; hasSetLevel = false }
+            is BrightnessStep.Restart -> { hadPanelReading = false; hadHomeAssistantReading = false; hasSetLevel = false; settledOn = seen.level..seen.level }
             is BrightnessStep.WritesAccepted -> storesLevels = step.yes
             is BrightnessStep.Permission -> permission = step.held
             else -> Unit
@@ -466,7 +467,7 @@ internal class AutoBrightnessModel(
             previous = own
             ownLately += at to own.level..own.level
             refused = own.takeIf { !it.accepted }
-            if (own.accepted) { settledOn = own.level; unnoticed = false; hasSetLevel = true }
+            if (own.accepted) { settledOn = own.level..own.level; hasSetLevel = true }
         }
         if (was.lit && on && step.leavesControlAlone() && seen.level != was.level && result.ownLevels.none { it.accepted }) {
             return BrokenBrightness("the level moves only for a reason", "it went from ${was.level} to ${seen.level} at $step")
@@ -539,8 +540,6 @@ internal class AutoBrightnessModel(
         }
         val lowest = level(seen.minimum) - NOTICEABLE
         val highest = level(seen.maximum) + NOTICEABLE
-        if (unnoticed) return null
-        if (seen.level < LOWEST_VISIBLE && KnownBrightnessFault.TOO_LOW_LEVEL_MISREAD in known) return null
         if (chosen == null && seen.level !in lowest..highest) {
             return BrokenBrightness("automatic control brings the level within the limits", "${seen.level} is outside $lowest to $highest")
         }

@@ -134,4 +134,57 @@ class ManualBrightnessAuthorityTest {
         assertFalse(subject.evaluate(100, "ctx", "src").active)
         assertNull(store.value)
     }
+
+    @Test fun smoothDragAtAnySpeedRemembersExactFinalLevelWithoutExtendingExpiry() {
+        val store = Store()
+        val subject = authority(store)
+        // Simulate a 2 s smooth drag from 200 to 30 in 1-2 level frames (60 Hz), starting from 128.
+        var anchor = 128
+        val frames = (0..120).map { i -> 200 - (170 * i) / 120 }
+        for (level in frames) {
+            elapsed += 17L
+            val outcome = subject.captureOutcome(level, 128, anchor, BrightnessPreferenceOrigin.PANEL_CONTROLS, "ctx", "src")
+            if (outcome != ManualBrightnessCaptureOutcome.IGNORED) anchor = level
+        }
+        assertEquals(30, subject.evaluate(128, "ctx", "src").finalTarget)
+
+        // A small refinement inside the window does not reset expiry; a nudge after the window is ignored.
+        val capturedAt = elapsed
+        elapsed += 500L
+        assertEquals(
+            ManualBrightnessCaptureOutcome.REFINED,
+            subject.captureOutcome(29, 128, anchor, BrightnessPreferenceOrigin.PANEL_CONTROLS, "ctx", "src"),
+        )
+        assertEquals(29, subject.evaluate(128, "ctx", "src").finalTarget)
+        elapsed = capturedAt + ManualBrightnessAuthority.REFINE_WINDOW_MS + 1_000L
+        assertEquals(
+            ManualBrightnessCaptureOutcome.IGNORED,
+            subject.captureOutcome(31, 128, 29, BrightnessPreferenceOrigin.PANEL_CONTROLS, "ctx", "src"),
+        )
+        assertEquals(29, subject.evaluate(128, "ctx", "src").finalTarget)
+    }
+
+    @Test fun refinementNeverRunsAfterAutomaticBrightnessMovedTheScreenAway() {
+        val subject = authority()
+        assertEquals(
+            ManualBrightnessCaptureOutcome.CAPTURED,
+            subject.captureOutcome(150, 100, 100, BrightnessPreferenceOrigin.PANEL_CONTROLS, "ctx", "src"),
+        )
+        // Automatic control moved screen to 180 on brighter room; a 1-level nudge at 181 must not
+        // overwrite requestedLevel with 181 against the old autoTargetAtStart=100.
+        assertEquals(
+            ManualBrightnessCaptureOutcome.IGNORED,
+            subject.captureOutcome(181, 250, 180, BrightnessPreferenceOrigin.PANEL_CONTROLS, "ctx", "src"),
+        )
+        assertEquals(180, subject.evaluate(250, "ctx", "src").finalTarget)
+    }
+
+    @Test fun androidLevelBelowVisibleFloorUsesActualDeltaForDeadband() {
+        val subject = authority()
+        assertEquals(
+            ManualBrightnessCaptureOutcome.CAPTURED,
+            subject.captureOutcome(5, 12, 12, BrightnessPreferenceOrigin.ANDROID_SYSTEM, "ctx", "src"),
+        )
+        assertTrue(subject.evaluate(12, "ctx", "src").active)
+    }
 }
