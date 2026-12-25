@@ -1,5 +1,7 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.DashboardRendererRig
+import io.panelassistant.android.ServiceDisplay
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.sensors.HaPresenceActivityMarker
 import io.panelassistant.android.sensors.HaPresenceAggregate
@@ -797,6 +799,30 @@ class AutoSleepControllerTest {
             marker = HaPresenceActivityMarker(1L, SOURCE, h.now.get())))
 
         h.await { h.status().getString("reason") == "source_active" }
+    }
+
+    /** A card playing a camera says so every two seconds: no sleep comes due meanwhile, and its last word starts the delay. */
+    @Test fun aWatchedCardRenewsTheSleepDelayAndLightsNothing() = runTest {
+        val h = virtualHarness()
+        val display = DashboardRendererRig.allocate(ServiceDisplay::class.java)
+        for ((name, owner) in listOf("screen" to h.screen, "autoSleep" to h.controller))
+            ServiceDisplay::class.java.getDeclaredField(name).apply { isAccessible = true }.set(display, owner)
+        fun at(minute: Long) { h.now.set(minute * MINUTE); h.controller.advanceToForTest(h.now.get()); h.settle() }
+        h.offer(aggregate(h.start(), 0L, HaPresenceValue.OFF))
+        h.await { h.status().getString("phase") == "live" }
+
+        h.now.set(14 * MINUTE)
+        display.noteWatched()
+        h.settle()
+        at(15)
+        assertFalse("the delay started again at 14 minutes", h.screen.isIntendedOff())
+        at(30)
+        assertTrue("and ran out by itself", h.screen.isIntendedOff())
+
+        display.noteWatched()
+        at(31)
+        assertTrue("a dark screen stays dark", h.screen.isIntendedOff())
+        h.closeWithVirtualTime(::runCurrent)
     }
 
     @Test fun rawTouchBeforeTapCallbackTrainsExactlyOnce() = Harness().use { h ->

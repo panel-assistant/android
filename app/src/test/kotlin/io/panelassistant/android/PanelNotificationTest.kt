@@ -116,6 +116,11 @@ class PanelNotificationTest {
             { getJSONObject("notification").put("image", "/") },
             { getJSONObject("notification").put("image", "/" + "a".repeat(2048)) },
             { getJSONObject("notification").put("image", org.json.JSONArray().put("/a.png")) },
+            { getJSONObject("notification").put("camera", "light.porch") },
+            { getJSONObject("notification").put("camera", "camera.") },
+            { getJSONObject("notification").put("camera", "camera.a/../../config") },
+            { getJSONObject("notification").put("camera", "camera." + "a".repeat(249)) },
+            { getJSONObject("notification").put("camera", org.json.JSONArray().put("camera.porch")) },
             { getJSONObject("notification").put("message", "é".repeat(2049)) },
             { getJSONObject("notification").put("title", "é".repeat(129)) },
             { put("data", JSONObject().put("priority", "high")) },
@@ -152,6 +157,16 @@ class PanelNotificationTest {
         assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.image)
         assertEquals("/api/camera_proxy/camera.porch?token=x", seen!!.json().getString("image"))
+        processor.close()
+    }
+
+    @Test fun `a camera reaches the renderer script unchanged`() = runTest {
+        var seen: PanelNotification? = null
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationSink { text, _, _ -> seen = text; null }, session, owner) { testScheduler.currentTime }
+        processor.onNotification(event { getJSONObject("notification").put("camera", "camera.porch_2") })
+        runCurrent()
+        assertEquals("applied", JSONObject(processor.next(2)!!).getString("outcome"))
+        assertEquals("camera.porch_2", seen!!.json().getString("camera"))
         processor.close()
     }
 

@@ -257,6 +257,11 @@ class DashboardActivity private constructor(
                 (position[1] + (bounds.first * view.height).toInt())..(position[1] + (bounds.second * view.height).toInt()) else null
             CompactNotice.clearBottomActions(window.decorView, band)
         }
+        override fun onNotificationLive(live: Boolean) {
+            notificationLive = live
+            applyRendererScreenPolicy()
+        }
+        override fun screenAwake() = pacer.screenAwake
         override fun openConfigScreen() {
             startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
         }
@@ -340,7 +345,8 @@ class DashboardActivity private constructor(
     // Stored so onDestroy can clear it by identity — an old instance destroyed after a new one's onCreate
     // must not wipe the new instance's registration (see BuiltinDashboard.clearScreenListener).
     private val screenListener: (Boolean) -> Unit = { awake -> runOnUiThread { pacer.onScreenChanged(awake) } }
-    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim }) { Log.i(TAG, it) }
+    private var notificationLive = false
+    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || notificationLive }) { Log.i(TAG, it) }
     private var themeObservationEpoch = 0L
 
     /**
@@ -1029,6 +1035,7 @@ class DashboardActivity private constructor(
         entityGate.onScreenChanged(awake)
         covers.screenChanged(awake)
         statusScreens.screenChanged(awake)
+        bridge.tellScreen()
     }) { loader }
 
     /** Remember HA's own per-device theme so the native pre-WebView launch screen matches it on the

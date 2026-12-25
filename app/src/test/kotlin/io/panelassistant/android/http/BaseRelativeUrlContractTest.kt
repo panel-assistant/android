@@ -25,8 +25,9 @@ class BaseRelativeUrlContractTest {
         "setup.js" to setOf("/", "/dashboard-name/tab-name"),
         "configure-state.js" to setOf("/"),
         "configure-controls.js" to setOf("/dashboard-name/tab-name"),
-        // Slash comparisons validate Home Assistant image paths inside its dashboard document.
-        "notifications.js" to setOf("/"),
+        // Inside Home Assistant's dashboard document: a slash comparison validates its image paths, and its own
+        // fetchWithAuth puts its address before the camera still's.
+        "notifications.js" to setOf("/", "/api/camera_proxy/"),
         // RTSP stream path appended to the page host, not a panel HTTP URL.
         "configure-help.js" to setOf("/live"),
         // Panel Assistant's All panels route in Home Assistant, opened in the top window, not a panel URL.

@@ -29,13 +29,13 @@
   }
   function forget(id) { keep(stored().filter(function (entry) { return entry && entry.id !== id; })); }
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
-  var stopped = false, ready = false, snapshotReceived = false, generation = 0;
+  var stopped = false, ready = false, lit = false, snapshotReceived = false, generation = 0;
   // The panel hands its translated labels over once they are loaded, which can be after this page started.
   function label(key, fallback) { var strings = window.__panelNotificationStrings || {}; return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
   function attached() { return !stopped && main && main.isConnected && root && root.isConnected && surface && surface.isConnected && main.parentNode === root.shadowRoot; }
   function report(value) {
     if (ready === value) return;
-    ready = value;
+    ready = value; lit = false; // the app answers a ready page with the screen's state
     if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') {
       window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationRendererReady', payload: {ready: value, version: 2}}));
     }
@@ -75,6 +75,7 @@
     countTimer = null;
     stopTheme();
     dropImage(presentation);
+    closeLive();
     presentation = null;
     reportActions();
     if (shadow) {
@@ -103,6 +104,8 @@
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
     pendingTimer = null;
   }
+  // New text under an old id, on screen or behind another card: the picture and camera sent before are not its own.
+  function revise(hold, record) { hold.record = record; hold.image = hold.camera = undefined; }
   function render() {
     if (!attached() || !presentation) return;
     var record = records[presentation.id];
@@ -111,7 +114,8 @@
     // card shows the new text.
     if (record !== presentation.record) {
       if (presentation.hold.actions.length) { release(presentation.id); return; }
-      dropImage(presentation); presentation.record = presentation.hold.record = record;
+      dropImage(presentation); closeLive();
+      presentation.record = record; revise(presentation.hold, record);
     }
     var card = shadow.getElementById('notification-arrival');
     paint(card, record);
@@ -170,6 +174,12 @@
       card.style.setProperty('--n-quiet', rgba(surface.text, 0x3D));
       card.style.setProperty('--n-pressed', rgba(surface.text, 0x1F));
       card.style.setProperty('--n-off', rgba(surface.text, 0x14));
+      // Over a picture the words are light on a dark shade in either theme.
+      card.style.setProperty('--n-over', NOTICE.dark.surface);
+      card.style.setProperty('--n-over-text', NOTICE.dark.text);
+      card.style.setProperty('--n-over-accent', NOTICE.dark.accent);
+      card.style.setProperty('--n-live', NOTICE_CRITICAL);
+      card.style.setProperty('--n-still', NOTICE_WARN.dark);
       card.style.setProperty('--s', String(scale()));
     }
     card.setAttribute('data-card', host);
@@ -179,9 +189,9 @@
     shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
     shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
     // The sender describes no picture, so its name only says that there is one.
-    shadow.getElementById('notification-image').alt = label('image', 'Picture');
+    shadow.getElementById('notification-image').alt = shadow.getElementById('notification-still').alt = label('image', 'Picture');
     // These words are in the panel's language, which can differ from the dashboard's.
-    ['#notification-pill', '#notification-image', '#notification-close', '#notification-dismiss .lbl'].forEach(function (part) {
+    ['#notification-pill', '#notification-image', '#notification-still', '#notification-close', '#notification-dismiss .lbl'].forEach(function (part) {
       shadow.querySelector(part).lang = label('lang', 'en');
     });
   }
@@ -205,11 +215,44 @@
     var card = shadow.getElementById('notification-arrival'), row = shadow.getElementById('notification-actions');
     var content = card.querySelector('.content'), message = shadow.getElementById('notification-message');
     row.classList.remove('stacked'); message.style.removeProperty('-webkit-line-clamp');
+    card.removeAttribute('data-layout'); card.style.removeProperty('width'); card.style.removeProperty('top'); message.style.display = '';
+    if (live && live.ratio) { arrangeLive(card, row, message); return; }
     if (row.scrollWidth > row.clientWidth + 1) row.classList.add('stacked');
     var over = content.scrollHeight - content.clientHeight;
     if (over <= 1) return;
     var line = parseFloat(window.getComputedStyle(message).lineHeight) || 1;
     message.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor((message.clientHeight - over) / line))));
+  }
+  // A camera shapes its card: the picture runs edge to edge with the text and buttons under it, or, where that would
+  // shrink the picture by more than a seventh, over its lower part.
+  function arrangeLive(card, row, message) {
+    var s = scale(), box = shadow.getElementById('notification-live'), view = shadow.getElementById('notification-view');
+    var words = card.querySelector('.words'), badge = shadow.getElementById('notification-badge'), ratio = live.ratio;
+    card.setAttribute('data-live', String(live.playing));
+    badge.textContent = live.playing ? label('live', 'Live') : label('not_live', 'Not live');
+    badge.lang = label('lang', 'en');
+    var width = window.innerWidth - 32 * s - 2 * card.clientLeft, height = window.innerHeight - 32 * s - 2 * card.clientTop;
+    function set(layout, w, h) {
+      card.setAttribute('data-layout', layout); card.style.width = w + 'px'; box.style.height = h + 'px';
+      row.classList.remove('stacked');
+      message.style.display = '';
+      // Two rows of buttons over a picture leave the message no room.
+      if (row.scrollWidth > row.clientWidth + 1) { row.classList.add('stacked'); if (layout === 'over') message.style.display = 'none'; }
+      // The picture covers its box; what does not fit goes from the bottom, where a doorbell shows the ground.
+      var across = Math.max(w, h * ratio), down = across / ratio;
+      view.style.cssText = 'width:' + across + 'px;height:' + down + 'px;left:' + (w - across) / 2 + 'px;top:' + (h - down) * 0.2 + 'px';
+    }
+    var full = Math.min(width, height * ratio);
+    set('below', full, full / ratio);
+    var text = words.offsetHeight, under = Math.min(width, (height - text) * ratio);
+    if (under >= full * 0.85) set('below', under, under / ratio);
+    else {
+      // A picture too narrow for the buttons is widened, losing its lowest part.
+      if (full < 400 * s) set('over', Math.min(width, height), height); else set('over', full, full / ratio);
+      if (words.offsetHeight - 56 * s > box.offsetHeight * 0.6) set('below', full, Math.max(0, height - text));
+    }
+    if (card.getAttribute('data-layout') === 'over' && window.innerWidth >= window.innerHeight)
+      card.style.top = Math.max(16 * s, (window.innerHeight - card.offsetHeight) / 2) + 'px';
   }
   // A held card can stay up for hours: it follows a theme switch or a resized window. Home Assistant
   // switches its own theme (a profile setting, or a dark/light schedule) without any event a page script
@@ -257,7 +300,8 @@
     presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next};
     paintActions(next);
     render();
-    if (next.image) loadImage(presentation, next.image);
+    if (next.camera) openLive();
+    else if (next.image) loadImage(presentation, next.image);
   }
   // A card that leaves before it was ever on screen (its timeout ran out behind a more prominent one,
   // or later cards pushed it out) tells the app, so the miss is in the panel log.
@@ -275,14 +319,14 @@
     if (held.has(intent.id)) return;
     while (held.size >= MAX_HELD) expire(held.get(held.keys().next().value));
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
-    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown,
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown,
       deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
     if (!intent.restored) {
       keep(stored().filter(function (entry) { return entry && entry.id !== owned.id; }).concat([{id: owned.id, prominence: owned.prominence,
-        actions: owned.actions, image: owned.image, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
+        actions: owned.actions, image: owned.image, camera: owned.camera, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
         message: owned.record.message, title: owned.record.title}]));
     }
     if (owned.deadline !== null) {
@@ -353,17 +397,12 @@
     }
     return null;
   }
-  // One fetch through the HA document's own authenticated owner. Any failure leaves the text alone.
-  function loadImage(owner, path) {
+  // One fetch through the HA document's own authenticated owner, checked before anything decodes it.
+  function fetchPicture(path, signal, maxSide, current) {
     var hass = root && root.hass, origin = haOrigin();
-    if (!sameHaPath(path) || !hass || typeof hass.fetchWithAuth !== 'function' || !origin) return;
-    var image = {controller: new AbortController(), timer: null, url: null};
-    owner.image = image;
-    var ownedGeneration = generation;
-    function current() { return !stopped && generation === ownedGeneration && presentation === owner && owner.image === image && attached(); }
-    image.timer = window.setTimeout(function () { image.timer = null; dropImage(owner); }, IMAGE_DEADLINE_MS);
-    Promise.resolve().then(function () {
-      return hass.fetchWithAuth(path, {signal: image.controller.signal, credentials: 'same-origin', cache: 'no-store'});
+    if (!sameHaPath(path) || !hass || typeof hass.fetchWithAuth !== 'function' || !origin) return Promise.reject(new Error('image refused'));
+    return Promise.resolve().then(function () {
+      return hass.fetchWithAuth(path, {signal: signal, credentials: 'same-origin', cache: 'no-store'});
     }).then(function (response) {
       var finalOrigin = null;
       try { finalOrigin = new URL(response.url).origin; } catch (_) {}
@@ -386,10 +425,22 @@
       var bytes = new Uint8Array(chunks.reduce(function (sum, c) { return sum + c.length; }, 0)), at = 0;
       chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
       var size = imageSize(bytes);
-      if (!size || !size.width || !size.height || size.width > IMAGE_MAX_SIDE || size.height > IMAGE_MAX_SIDE) throw new Error('image header refused');
-      image.url = URL.createObjectURL(new Blob([bytes], {type: size.type}));
+      if (!size || !size.width || !size.height || size.width > maxSide || size.height > maxSide) throw new Error('image header refused');
+      return {url: URL.createObjectURL(new Blob([bytes], {type: size.type})), width: size.width, height: size.height};
+    });
+  }
+  // Any failure leaves the text alone.
+  function loadImage(owner, path) {
+    var image = {controller: new AbortController(), timer: null, url: null};
+    owner.image = image;
+    var ownedGeneration = generation;
+    function current() { return !stopped && generation === ownedGeneration && presentation === owner && owner.image === image && attached(); }
+    image.timer = window.setTimeout(function () { image.timer = null; dropImage(owner); }, IMAGE_DEADLINE_MS);
+    fetchPicture(path, image.controller.signal, IMAGE_MAX_SIDE, current).then(function (picture) {
+      if (!picture) return;
+      image.url = picture.url;
       var img = shadow.getElementById('notification-image');
-      img.width = size.width; img.height = size.height;
+      img.width = picture.width; img.height = picture.height;
       img.src = image.url;
       return img.decode().then(function () {
         if (!current()) return;
@@ -404,6 +455,133 @@
       // A completion that lost its owner keeps nothing alive.
       if (owner.image !== image && image.url) { URL.revokeObjectURL(image.url); image.url = null; }
     });
+  }
+  // A card whose sender named a camera plays it in Home Assistant's own player: one stream at a time, only on a
+  // visible page of a lit panel, ended with the card and after LIVE_MS at the latest. A still, refreshed, is shown
+  // while the player connects, and again when it never starts or cannot keep up with the camera.
+  var live = null, LIVE_MS = 120000, LIVE_START_MS = 20000, LIVE_CHECK_MS = 5000, LIVE_MIN_FRAMES = 10, STILL_MS = 3000, STILL_MAX_SIDE = 2560;
+  function validCamera(id) { return typeof id === 'string' && /^camera\.[a-z0-9_]{1,248}$/.test(id); }
+  function tellLive(l, value) {
+    if (l.told === value || !window.haPaneldV2 || typeof window.haPaneldV2.postMessage !== 'function') return;
+    l.told = value;
+    window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationLive', payload: {live: value}}));
+  }
+  // A page loaded in the dark is not hidden until it has settled, so the app says whether the screen is lit.
+  function screen(on) { lit = on === true; visibility(); }
+  function visibility() {
+    if (lit && !document.hidden) openLive();
+    else if (live) { closeLive(); arrange(); }
+  }
+  function openLive() {
+    if (live || !attached() || !presentation || !presentation.hold.camera || !lit || document.hidden) return;
+    var l = live = {owner: presentation, camera: presentation.hold.camera, ratio: 0, url: null, player: null, playing: false, over: false, ended: false, told: false};
+    dropImage(l.owner); // the sender's picture stood in for a camera that gave none
+    shadow.getElementById('notification-live').hidden = false;
+    tellLive(l, true);
+    l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);
+    l.start = window.setTimeout(function () { if (!l.playing) settle(l); }, LIVE_START_MS);
+    still(l);
+    play(l);
+  }
+  function closeLive() {
+    var l = live;
+    if (!l) return;
+    live = null;
+    [l.end, l.start, l.next, l.deadline].forEach(function (timer) { window.clearTimeout(timer); });
+    dropPlayer(l);
+    if (l.controller) l.controller.abort();
+    if (l.url) URL.revokeObjectURL(l.url);
+    if (shadow) {
+      shadow.getElementById('notification-live').hidden = true;
+      shadow.getElementById('notification-still').removeAttribute('src');
+    }
+    tellLive(l, false);
+  }
+  function dropPlayer(l) {
+    window.clearInterval(l.watch);
+    if (l.player) l.player.remove();
+    l.player = null; l.playing = false;
+  }
+  // The player has had its time or is no use: the still that replaces it removes it.
+  function settle(l) {
+    if (live !== l) return;
+    window.clearTimeout(l.start); window.clearInterval(l.watch);
+    if (!l.over || l.ended) { l.over = true; still(l); }
+  }
+  function still(l) {
+    window.clearTimeout(l.next); window.clearTimeout(l.deadline);
+    if (l.controller) l.controller.abort();
+    var controller = l.controller = new AbortController(), density = window.devicePixelRatio || 1;
+    function current() { return live === l && l.controller === controller && attached(); }
+    l.deadline = window.setTimeout(function () { controller.abort(); done(null); }, IMAGE_DEADLINE_MS);
+    function done(picture) {
+      if (!current()) { if (picture) URL.revokeObjectURL(picture.url); return; }
+      window.clearTimeout(l.deadline); l.controller = null;
+      if (picture) {
+        shadow.getElementById('notification-still').src = picture.url;
+        if (l.url) URL.revokeObjectURL(l.url);
+        l.url = picture.url;
+      }
+      if (l.over) dropPlayer(l);
+      if (l.url || !l.over) {
+        if (picture && !l.playing) l.ratio = picture.width / picture.height;
+        arrange(); reportActions();
+        if (!l.ended) l.next = window.setTimeout(function () { if (!l.playing) still(l); }, STILL_MS);
+        return;
+      }
+      // Nothing of the camera can be shown: the sender's own picture, or the text alone.
+      closeLive(); arrange(); reportActions();
+      if (l.owner.path) loadImage(l.owner, l.owner.path);
+    }
+    fetchPicture('/api/camera_proxy/' + l.camera + '?width=' + Math.round(window.innerWidth * density) + '&height=' + Math.round(window.innerHeight * density),
+      controller.signal, STILL_MAX_SIDE, current).then(function (picture) {
+      if (!picture) return;
+      // Decoded before it replaces the one on screen, so a refresh never blinks.
+      var ready = new Image();
+      ready.src = picture.url;
+      return ready.decode().then(function () { done(picture); }, function () { URL.revokeObjectURL(picture.url); done(null); });
+    }).catch(function () { done(null); });
+  }
+  function play(l) {
+    // Asked for once rather than read from hass.states: the dashboard's entity filter can leave this camera out, and
+    // reading it there would have the panel subscribe to it.
+    Promise.resolve().then(function () { return root.hass.callApi('GET', 'states/' + l.camera); }).then(function (state) {
+      if (live !== l || l.over) return;
+      if (!state || state.state === 'unavailable' || !window.customElements.get('ha-camera-stream')) { settle(l); return; }
+      l.player = document.createElement('ha-camera-stream');
+      l.player.muted = true; l.player.fitMode = 'cover'; l.player.hass = root.hass; l.player.stateObj = state;
+      shadow.getElementById('notification-view').appendChild(l.player);
+      l.watch = window.setInterval(function () { watch(l); }, 200);
+    }).catch(function () { settle(l); });
+  }
+  // The player's visible video, or the image it plays a camera without a stream in.
+  function shownMedia(node) {
+    var all = node.shadowRoot ? node.shadowRoot.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length; i++) {
+      if ((all[i].videoWidth || (all[i].localName === 'img' && all[i].naturalWidth)) && all[i].getClientRects().length) return all[i];
+      var inner = all[i].shadowRoot && shownMedia(all[i]);
+      if (inner) return inner;
+    }
+    return null;
+  }
+  function paintedFrames(media) {
+    if (media.localName !== 'video') return Infinity;
+    if (typeof media.mozPaintedFrames === 'number') return media.mozPaintedFrames;
+    var quality = media.getVideoPlaybackQuality();
+    return quality.totalVideoFrames - quality.droppedVideoFrames;
+  }
+  // A camera larger than the panel can decode often connects and then shows one frame a second, or none.
+  function watch(l) {
+    var media = l.player && shownMedia(l.player), now = performance.now(), painted = media ? paintedFrames(media) : 0;
+    if (!l.playing) {
+      if (!painted) return;
+      l.playing = true; l.checked = now; l.painted = painted;
+      l.ratio = (media.videoWidth || media.naturalWidth) / (media.videoHeight || media.naturalHeight);
+      arrange(); reportActions();
+    } else if (now - l.checked >= LIVE_CHECK_MS) {
+      if (painted !== Infinity && painted - l.painted < LIVE_MIN_FRAMES) { settle(l); return; }
+      l.checked = now; l.painted = painted;
+    }
   }
   function flushPending() {
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
@@ -447,7 +625,7 @@
         }
         if (held.has(entry.id) || !Object.prototype.hasOwnProperty.call(levels, entry.prominence)) return;
         remember(entry.id);
-        hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image,
+        hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image, camera: validCamera(entry.camera) ? entry.camera : undefined,
           deadlineWall: entry.deadlineWall || null, shown: entry.shown === true, restored: true, receivedAt: performance.now()});
       });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
@@ -465,7 +643,7 @@
           var owned = held.get(id);
           if (event.type !== 'current' && owned && owned.record !== record) {
             if (owned.actions.length) release(id);
-            else if (!presentation || presentation.hold !== owned) owned.record = record;
+            else if (!presentation || presentation.hold !== owned) revise(owned, record);
           }
         }
       }
@@ -486,11 +664,12 @@
     if (seen.has(value.id)) return Promise.resolve(true);
     var now = performance.now();
     if (value.image !== undefined && !sameHaPath(value.image)) return Promise.resolve(false);
+    if (value.camera !== undefined && !validCamera(value.camera)) return Promise.resolve(false);
     var actions = value.actions === undefined ? null : validActions(value.actions);
     if (actions === false) return Promise.resolve(false);
     var timeout = value.timeout;
     if (timeout !== undefined && (typeof timeout !== 'number' || Math.floor(timeout) !== timeout || timeout < 1 || timeout > 86400)) return Promise.resolve(false);
-    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image,
+    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image, camera: value.camera,
       actions: actions, timeout: timeout};
     if (records[value.id]) {
       remember(value.id);
@@ -601,11 +780,27 @@
       'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}button.primary:focus-visible{box-shadow:0 0 0 2px var(--n-surface),0 0 0 4px var(--n-text)}' +
       'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
       '.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
-      '</style><section id="notification-arrival" hidden><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
-      '<div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
+      // The camera waits unseen behind the text card, laid out so that it may start, until there is a picture to show.
+      '.words{display:contents}#notification-live{position:absolute;inset:0;z-index:-1;opacity:0;overflow:hidden;pointer-events:none}' +
+      '#notification-view{position:absolute}#notification-still,ha-camera-stream{position:absolute;inset:0;width:100%;height:100%;--video-max-height:none}' +
+      '[data-live="true"] #notification-still{visibility:hidden}' +
+      '#notification-arrival[data-layout]{box-sizing:content-box;max-width:none;max-height:none;padding:0;gap:0;overflow:hidden}' +
+      '[data-layout] #notification-live{position:relative;inset:auto;z-index:auto;opacity:1;flex:none;background:#000}' +
+      '[data-layout] .pill,#notification-badge{position:absolute;z-index:1;top:' + S(12) + ';left:' + S(12) + ';max-width:55%;padding:' + S(6) + ' ' + S(12) + ';background:rgba(0,0,0,.62);color:#fff}' +
+      '#notification-badge{left:auto;right:' + S(12) + ';display:inline-flex;align-items:center;gap:' + S(8) + ';border-radius:999px;font-weight:500;font-size:' + S(16) + ';line-height:1.25}' +
+      '#notification-badge::before{content:"";width:' + S(9) + ';height:' + S(9) + ';border-radius:50%;background:var(--n-still)}[data-live="true"] #notification-badge::before{background:var(--n-live)}' +
+      '[data-layout] .words{display:block}[data-layout] .content{gap:' + S(4) + ';padding:' + S(14) + ' ' + S(22) + ' 0;overflow:visible}' +
+      '[data-layout] .actions{padding:' + S(14) + ' ' + S(22) + ' ' + S(18) + '}[data-layout] .actions.stacked{padding-inline:' + S(16) + '}' +
+      '[data-layout] h2{font-size:' + S(26) + ';-webkit-line-clamp:2}[data-layout] p,[data-layout][data-prominence="critical"] p{font-size:' + S(18) + ';-webkit-line-clamp:1}' +
+      '[data-layout="over"] .words{position:absolute;left:0;right:0;bottom:0;padding-top:' + S(56) + ';background:linear-gradient(transparent,rgba(0,0,0,.74) ' + S(56) + ')}' +
+      '[data-layout="over"] h2,[data-layout="over"] p,[data-layout="over"] .count{color:var(--n-over-text)}' +
+      '[data-layout="over"] button{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.35);color:var(--n-over-text)}[data-layout="over"] button.primary{background:var(--n-over-accent);color:var(--n-over)}' +
+      '[data-layout="over"] button:disabled{opacity:.5}' +
+      '</style><section id="notification-arrival" hidden><div id="notification-live" hidden><div id="notification-view"><img id="notification-still" alt=""></div><span id="notification-badge"></span></div><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
+      '<div class="words"><div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
       '<div class="actions" id="notification-actions"><span id="notification-buttons"></span>' +
       '<button type="button" id="notification-close"><span class="lbl"></span></button>' +
-      '<button type="button" id="notification-dismiss" aria-describedby="notification-time-left"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div><span id="notification-time-left" hidden></span></section>';
+      '<button type="button" id="notification-dismiss" aria-describedby="notification-time-left"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></div><span id="notification-time-left" hidden></span></section>';
     shadow.getElementById('notification-close').addEventListener('click', close);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });
@@ -649,14 +844,16 @@
     stopTheme();
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
+    document.removeEventListener('visibilitychange', visibility);
   }
-  window.__panelNotifications = {show: show, clear: clear, teardown: teardown};
+  window.__panelNotifications = {show: show, clear: clear, screen: screen, teardown: teardown};
   function start() {
     if (stopped) return;
     window.addEventListener('resize', relayout);
     bodyObserver = new MutationObserver(function () { if (!attached() && !stopped) waitForMount(); });
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);
+    document.addEventListener('visibilitychange', visibility);
     waitForMount();
   }
   if (document.documentElement && document.body) start();

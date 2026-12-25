@@ -20,6 +20,9 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     /** Lights a dark screen the way a touch does; the service sets it while it runs. */
     @Volatile var wake: () -> Unit = {}
 
+    /** Starts Auto sleep's delay again, said repeatedly while a card plays a camera; the service sets it while it runs. */
+    @Volatile var watched: () -> Unit = {}
+
     override fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit {
         val owned = Route(credential, send)
         synchronized(this) { route = owned }

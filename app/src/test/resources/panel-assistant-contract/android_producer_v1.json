@@ -142,7 +142,8 @@
         "http_port": 8888,
         "features": [
           "ha_facts_panels_v1",
-          "ha_trusted_certificates_v1"
+          "ha_trusted_certificates_v1",
+          "notification_camera_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {
@@ -178,7 +179,7 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "8ec1b79ae6aafb8c8e9a9b3acc4122122a6774b99f3382940b3218e7a838838d",
+        "contract_digest": "39f1590b08ea4602467f40d50066dce9fc26faa4d7d84dca48dbc488b363a940",
         "managed_profiles": {"version": 1},
         "id": 1,
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
@@ -249,7 +250,7 @@
       }
     }
   ],
-  "sourceRevision": "9d1e1549cbe9e1fe9518694d911a57f6b060efee",
+  "sourceRevision": "38886a9514e3a9f9a1b141afd26890845dcb906d",
   "channelDescriptors": [
     {
       "entity_category": "config",

@@ -255,6 +255,11 @@ internal class ServiceDisplay(
         }
     }
 
+    /** Somebody is watching the screen: the sleep delay starts again, as after a wake. It never lights a dark screen. */
+    fun noteWatched() {
+        if (!screen.isIntendedOff() && ::autoSleep.isInitialized) autoSleep.noteScreenWoken()
+    }
+
     /** Power locks, the power-safety controller and auto-sleep. */
     fun buildPowerAndSleep() {
         power = PowerController(service)
