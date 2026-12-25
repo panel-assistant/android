@@ -412,8 +412,11 @@ internal object EntityCatalogStorePreOpen {
         return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
     }
 
-    /** What a damaged database still gives. [lost] names the settings that only its index still knows. */
-    internal class DamagedSettings(val rows: List<ConfigVault.StateRow>, val lost: Set<Pair<String, String>> = emptySet())
+    /**
+     * What a damaged database still gives. [lost] names the settings that only its index still knows. It is null when
+     * rows are missing and the index cannot say which.
+     */
+    internal class DamagedSettings(val rows: List<ConfigVault.StateRow>, val lost: Set<Pair<String, String>>? = emptySet())
 
     /** False when the file does not give its settings. Throws when that is not certain, or the storage refuses the copy. */
     internal fun saveSettingsOf(
@@ -452,14 +455,16 @@ internal object EntityCatalogStorePreOpen {
                 db.rawQuery("SELECT rowid,namespace,state_key FROM app_state ORDER BY namespace,state_key", emptyArray()).use { index ->
                     buildList { while (index.moveToNext()) add(index.getLong(0) to (index.getString(1) to index.getString(2))) }
                 }
-            }.getOrDefault(emptyList())
-            val places = names.map { (place, _) -> place }.ifEmpty {
-                db.rawQuery("SELECT rowid FROM app_state INDEXED BY ix_app_state_updated", emptyArray())
+            }.getOrNull()
+            // The index in this order had another name before schema 14, so the order selects it.
+            val byTime = unlessPassing {
+                db.rawQuery("SELECT rowid FROM app_state ORDER BY namespace,updated_at", emptyArray())
                     .use { index -> buildList { while (index.moveToNext()) add(index.getLong(0)) } }
-            }
+            }.getOrDefault(emptyList())
+            val places = names.orEmpty().map { (place, _) -> place }.union(byTime)
             val rows = places.mapNotNull { place -> unlessPassing { readRow(db, place) }.getOrNull() }
                 .distinctBy { it.namespace to it.key }
-            DamagedSettings(rows, names.map { (_, name) -> name }.toSet() - rows.map { it.namespace to it.key }.toSet())
+            DamagedSettings(rows, names?.let { all -> all.map { (_, name) -> name }.toSet() - rows.map { it.namespace to it.key }.toSet() })
         }
     }
 
@@ -469,21 +474,22 @@ internal object EntityCatalogStorePreOpen {
     /**
      * Makes the rows of a damaged database the newest vault generation, which fills the new database. A value that does
      * not parse would stop the panel from reading its whole group, so it counts as lost, and a lost setting takes its
-     * value from the last generation. False when nothing is left, or when only the last generation names a Home
-     * Assistant. Throws when the storage refuses the copy, because a database created now would be
-     * filled with older settings.
+     * value from the last generation. When [lost] is null, every setting of that generation that [rows] lacks does.
+     * False when nothing is left, or when only the last generation names a Home Assistant. Throws when the storage
+     * refuses the copy, because a database created now would be filled with older settings.
      */
     internal fun saveDamagedSettings(
         filesDir: File,
         rows: List<ConfigVault.StateRow>,
         now: Long,
         files: DurableFiles = DeviceFiles,
-        lost: Set<Pair<String, String>> = emptySet(),
+        lost: Set<Pair<String, String>>? = emptySet(),
     ): Boolean {
         val (usable, garbled) = rows.partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
         val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
         val newest = ConfigVault.newestValid(vaultDir)
-        val missing = lost + garbled.map { it.namespace to it.key }
+        val inOlder = newest?.rows.orEmpty().map { it.namespace to it.key }
+        val missing = (lost ?: inOlder) + garbled.map { it.namespace to it.key } - usable.map { it.namespace to it.key }.toSet()
         val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
         val lasting = (usable + older)
             .filter { StateBackupPolicy.disposition(it.namespace) != StateBackupPolicy.Disposition.TRANSIENT }

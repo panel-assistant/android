@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteDatabaseLockedException
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
+import android.database.sqlite.SQLiteOutOfMemoryException
+import android.database.sqlite.SQLiteTableLockedException
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen.DamagedSettings
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.PowerCut
@@ -56,6 +58,14 @@ class DamagedSettingsTest {
         assertFalse("nothing but older values", EntityCatalogStorePreOpen.saveDamagedSettings(directory, emptyList(), 3_000, lost = lost + ("config" to "ha_url")))
     }
 
+    /** The index that names the lost settings can be damaged too. */
+    @Test fun `every setting that was not read takes its older value when nobody knows which are lost`() {
+        val volume = row("config", "volume", "5", "int")
+        checkNotNull(ConfigVault.write(File(directory, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(listOf(older, volume), emptyMap()), 1_000))
+        assertTrue(EntityCatalogStorePreOpen.saveDamagedSettings(directory, listOf(url), 2_000, lost = null))
+        assertEquals(setOf(url, volume), vaulted()?.toSet())
+    }
+
     /** The file is deleted once a new database works, so a reason that may pass must stop the start instead. */
     @Test fun `only damage counts as a file that does not give its settings`() {
         val full = 0L
@@ -64,10 +74,10 @@ class DamagedSettingsTest {
             EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, space) { _, _ -> throw failure }
         for (failure in listOf(
             SQLiteFullException(), SQLiteCantOpenDatabaseException(), SQLiteDatabaseLockedException(), OutOfMemoryError(),
-            CursorWindowAllocationException("no buffer"),
+            CursorWindowAllocationException("no buffer"), SQLiteOutOfMemoryException(), SQLiteTableLockedException(),
         )) assertThrows(failure.javaClass) { ask(roomy, failure) }
         assertThrows(SQLiteDiskIOException::class.java) { ask(full, SQLiteDiskIOException()) }
-        assertFalse("a bad place in the flash", ask(roomy, SQLiteDiskIOException()))
+        assertEquals("a bad place in the flash", false, runCatching { ask(roomy, SQLiteDiskIOException()) }.getOrNull())
         assertFalse(ask(full, SQLiteDatabaseCorruptException()))
         assertTrue(EntityCatalogStorePreOpen.saveSettingsOf(File(directory, "damaged"), directory, roomy) { _, _ -> DamagedSettings(listOf(url)) })
         assertEquals(listOf(url), vaulted())

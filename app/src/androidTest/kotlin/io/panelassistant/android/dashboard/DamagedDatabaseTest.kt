@@ -110,12 +110,16 @@ class DamagedDatabaseTest {
     @Test fun aFailureThatMayPassIsNeverTakenForDamage() {
         val pages = configuredPanel()
         damagePage(pages, pages.middleLeafOf("app_state"))
-        for (first in 0..1) {
-            var asked = 0
-            assertThrows(SQLiteDatabaseCorruptException::class.java) {
-                EntityCatalogStorePreOpen.readDamagedSettings(database) { asked++ == first }
+        // The last question is about the first row, and with both indexes damaged about the second index.
+        for (index in listOf(INDEX_OF_NAMES, "ix_app_state_updated")) {
+            damagePage(pages, pages.middleLeafOf(index))
+            for (first in 0..2) {
+                var asked = 0
+                assertThrows(SQLiteDatabaseCorruptException::class.java) {
+                    EntityCatalogStorePreOpen.readDamagedSettings(database) { asked++ == first }
+                }
+                assertEquals(first + 1, asked)
             }
-            assertEquals(first + 1, asked)
         }
         assertTrue(database.exists())
     }
@@ -213,6 +217,17 @@ class DamagedDatabaseTest {
         snapshotFromTheLastUpgrade()
         damagePage(pages, pages.middleLeafOf("app_state"))
         // Loses: the history, and what was saved since the upgrade on the damaged page alone.
+        assertStartsAgainWith(SETTINGS + (URL to "saved after the upgrade"))
+    }
+
+    /** Nothing says which settings were on the page, so each one that was not read takes its older value. */
+    @Test fun aDamagedSettingsPageAndADamagedIndexTakeTheirSettingsFromTheLastUpgradeToo() {
+        val pages = configuredPanel { store ->
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            save(store, "saved after the upgrade")
+        }
+        damagePage(pages, pages.middleLeafOf("app_state"))
+        damagePage(pages, pages.middleLeafOf(INDEX_OF_NAMES))
         assertStartsAgainWith(SETTINGS + (URL to "saved after the upgrade"))
     }
 
