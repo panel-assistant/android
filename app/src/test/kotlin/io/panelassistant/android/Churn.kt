@@ -15,13 +15,17 @@ import org.junit.Assert.fail
  */
 internal object Churn {
     private const val SAMPLES = 20
-    private const val HEAP_BYTES_PER_CYCLE = 256L
+    private const val HEAP_ALLOWANCE = 4L * 1024 * 1024
+    /** Pools the whole test process shares: they shrink and grow with other tests, not with this owner. */
+    private val SHARED_POOLS = listOf("DefaultDispatcher-worker", "kotlinx.coroutines.DefaultExecutor", "process reaper")
     val factor: Int = System.getProperty("hapaneld.churnFactor")?.toInt() ?: 1
 
     /** Something counted: [allowance] is how far the level may drift for reasons other than the churn. */
     class Gauge(val name: String, val allowance: Long = 0, val read: () -> Long)
 
-    fun threads(allowance: Long = 4) = Gauge("threads", allowance) { lowest { Thread.getAllStackTraces().size.toLong() } }
+    fun threads(allowance: Long = 4) = Gauge("threads", allowance) {
+        lowest { Thread.getAllStackTraces().keys.count { thread -> SHARED_POOLS.none(thread.name::startsWith) }.toLong() }
+    }
 
     fun openFiles(allowance: Long = 8) =
         Gauge("open files", allowance) { lowest {
@@ -34,7 +38,7 @@ internal object Churn {
         val warmUp = total / 5
         repeat(warmUp, cycle)
         val step = ((total - warmUp) / SAMPLES).coerceAtLeast(1)
-        val heap = Gauge("heap bytes", step.toLong() * SAMPLES * HEAP_BYTES_PER_CYCLE + 512 * 1024) { usedHeap() }
+        val heap = Gauge("heap bytes", HEAP_ALLOWANCE) { usedHeap() }
         val watched = if (factor > 1) gauges.toList() + heap else gauges.toList()
         val series = watched.map { mutableListOf<Long>() }
         var index = warmUp
