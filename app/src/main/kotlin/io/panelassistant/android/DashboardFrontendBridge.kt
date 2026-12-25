@@ -112,6 +112,9 @@ internal class DashboardFrontendBridge(
         /** The screen is lit, as the renderer last saw it. */
         fun screenAwake(): Boolean = true
         fun openConfigScreen()
+        /** Whether this panel has voice settings to open. */
+        fun hasVoiceSettings(): Boolean = false
+        fun openVoiceSettings() {}
         /** Whether the page being answered was built to hand its Assist button to the panel. */
         fun nativeAssist(): Boolean = false
         /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
@@ -840,11 +843,13 @@ internal class DashboardFrontendBridge(
                         appVersion(),
                         hasAssist = hasAssist,
                         hasSplashscreen = host.hasSplashscreen,
+                        hasAssistSettings = host.hasVoiceSettings(),
                     ),
                     null,
                 )
             }
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
+            ExternalBusProtocol.Incoming.AssistSettings -> runCatching { host.openVoiceSettings() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
             ExternalBusProtocol.Incoming.FrontendLoaded -> {

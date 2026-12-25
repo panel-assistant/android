@@ -22,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 internal object DashboardAssist {
     fun interface Starter {
         fun start(pipelineId: String?): VoiceTestTrigger.Result
+
+        /** End the exchange the card shows. Called on the main thread, so it must not block. */
+        fun end() {}
     }
 
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
@@ -32,11 +35,13 @@ internal object DashboardAssist {
 
     @Volatile private var available: (() -> Boolean)? = null
     @Volatile private var starter: Starter? = null
+    @Volatile private var microphone: () -> Boolean = { true }
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     /** The voice service hosts the button: [offered] answers [whenOffered], a press starts [start]. */
-    fun serveWith(whenOffered: () -> Boolean, start: Starter) {
+    fun serveWith(whenOffered: () -> Boolean, hasMicrophone: () -> Boolean = { true }, start: Starter) {
         available = whenOffered
+        microphone = hasMicrophone
         starter = start
         changed()
     }
@@ -47,6 +52,12 @@ internal object DashboardAssist {
         starter = null
         changed()
     }
+
+    /**
+     * Whether the panel has a microphone, so voice settings to show. The frontend asks once per page, so until
+     * the voice service has said, a panel is taken to have one: a wrong yes only opens the settings page.
+     */
+    fun hasMicrophone(): Boolean = runCatching { microphone() }.getOrDefault(true)
 
     /**
      * Whether the panel takes the button: its voice assistant is on, it has a microphone, and the panel's
@@ -82,6 +93,11 @@ internal object DashboardAssist {
         return runCatching {
             start.start(pipelineId?.takeIf { it.isNotEmpty() && it != LAST_USED })
         }.getOrElse { error -> VoiceTestTrigger.Result.Unavailable(error.javaClass.simpleName) }
+    }
+
+    /** A tap on the conversation card: end the exchange it shows. */
+    fun end() {
+        starter?.end()
     }
 
     /** What the panel says about a press: nothing where a turn's overlay shows, else why nothing listens. */

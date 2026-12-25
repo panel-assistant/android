@@ -262,9 +262,11 @@ class DashboardActivity private constructor(
             applyRendererScreenPolicy()
         }
         override fun screenAwake() = pacer.screenAwake
-        override fun openConfigScreen() {
-            startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
-        }
+        override fun openConfigScreen() = openConfigure("/configure")
+        override fun hasVoiceSettings() = io.panelassistant.android.assist.DashboardAssist.hasMicrophone()
+        override fun openVoiceSettings() = openConfigure("/configure#cfg-voice_enabled")
+        private fun openConfigure(path: String) =
+            startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", path))
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)

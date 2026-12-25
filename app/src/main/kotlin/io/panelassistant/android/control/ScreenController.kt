@@ -226,12 +226,16 @@ class ScreenController(
      * route measures it. While a refused off holds the floor, a fresh positive setting wins, else the node, so an
      * owner change to either survives the retry.
      */
-    private fun offStartReading(effective: Boolean): Int {
+    private fun offStartReading(effective: Boolean, fallbackToCommanded: Boolean = false): Int {
         if (heldAtFloor) {
             val commanded = backlight.getCommanded()
-            return if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getBrightness()
+            return if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getFreshBrightness()
         }
-        return if (effective) backlight.getBrightness() else backlight.getCommanded()
+        return if (effective) {
+            backlight.getFreshBrightness().takeIf { it > 0 || !fallbackToCommanded } ?: backlight.getCommanded()
+        } else {
+            backlight.getCommanded()
+        }
     }
 
     private fun noteOffStartLevel(reading: Int) {
@@ -254,6 +258,16 @@ class ScreenController(
     private fun floorRestoreLevel(commanded: Int = backlight.getCommanded()): Int =
         if (commanded > 0 && commanded != NO_WAKE_DIM) commanded.coerceAtLeast(MIN_ON)
         else savedLevel.coerceAtLeast(MIN_ON)
+
+    /** Level to restore on wake: with an off in force (in-process or an inherited dark vendor off),
+     *  restore the off's saved level (or [floorRestoreLevel] if held at the floor); with no off in
+     *  force, prefer Android's current positive setting over any stale [rememberedLevel]. */
+    private fun wakeRestoreLevel(): Int = when {
+        heldAtFloor -> floorRestoreLevel()
+        intendedOff -> savedLevel.coerceAtLeast(MIN_ON)
+        inheritedOff && (route != ScreenOff.VENDOR_RPC || vendor.lit() != true) -> savedLevel.coerceAtLeast(MIN_ON)
+        else -> (backlight.getCommanded().takeIf { it in 1..255 } ?: savedLevel).coerceAtLeast(MIN_ON)
+    }
 
     /** Undo a brightness lowering left by an earlier off (floor dim, or raw-zero on a bl_power route),
      *  keeping any newer level written since unless [forceSaved] (ending an active brightness-zero off). */
@@ -407,6 +421,7 @@ class ScreenController(
     fun actuateBrightnessIfOn(action: () -> Unit): Boolean {
         if (intendedOff || admissionClosed.get()) return false
         action()
+        if (!inheritedOff && !heldAtFloor) backlight.getCommanded().takeIf { it in 1..255 }?.let { savedLevel = it }
         return true
     }
 
@@ -731,10 +746,13 @@ class ScreenController(
                 }
             } else if (
                 poweredOffRoute != ScreenOff.VENDOR_RPC &&
-                !(repeatsVendorOff && refusal != null) &&
-                backlight.getCommanded() > 0
+                !(repeatsVendorOff && refusal != null)
             ) {
-                clearOnLevelRecord()
+                val commanded = backlight.getCommanded()
+                if (commanded > 0) {
+                    savedLevel = commanded
+                    clearOnLevelRecord()
+                }
             }
             noteObservedDark(intendedOffGeneration)
             Log.d(TAG, "screen -> off (${poweredOffRoute.name.lowercase()})")
@@ -873,7 +891,12 @@ class ScreenController(
      */
     private fun sleepByVendor(repeatsVendorOff: Boolean, unresolvedLitVendorOff: Boolean): VendorOff {
         val earlierLevel = rememberedLevel
-        noteOffStartLevel(offStartReading(effective = !unresolvedLitVendorOff))
+        noteOffStartLevel(
+            offStartReading(
+                effective = !unresolvedLitVendorOff,
+                fallbackToCommanded = !repeatsVendorOff && !inheritedOff,
+            ),
+        )
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             // A repeat off can find the vendor already holding the node dark under the earlier off, whose level
@@ -986,6 +1009,7 @@ class ScreenController(
     private fun vendorLevelDrifted(): Boolean {
         if (intendedOff || admissionClosed.get()) return false
         val level = backlight.getCommanded()
+        if (!inheritedOff && !heldAtFloor && level > 0) savedLevel = level
         val node = vendor.level() ?: return false
         return level > 0 && node != level
     }
@@ -1151,7 +1175,7 @@ class ScreenController(
         accessibility.endDream { Log.i(TAG, it) }
         val initialVendorLevel = if (!intendedOff && observationRoute() == ScreenOff.VENDOR_RPC) vendor.level() else null
         val alreadyLit = if (observationRoute() == ScreenOff.VENDOR_RPC) {
-            initialVendorLevel != null && initialVendorLevel > 0 && power.isInteractive()
+            !inheritedOff && initialVendorLevel != null && initialVendorLevel > 0 && power.isInteractive()
         } else {
             power.isInteractive() && observedLit() == true
         }
@@ -1218,8 +1242,7 @@ class ScreenController(
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})", restoreFloor = explicitLevel == null)
             }
             ScreenOff.VENDOR_RPC -> {
-                val targetLevel = explicitLevel?.coerceIn(1, 255)
-                    ?: if (heldAtFloor) floorRestoreLevel() else savedLevel.coerceAtLeast(MIN_ON)
+                val targetLevel = explicitLevel?.coerceIn(1, 255) ?: wakeRestoreLevel()
                 var lastReadable: Int? = initialVendorLevel
                 fun readNode(): Int? = vendor.level()?.also { lastReadable = it }
                 readNode()
@@ -1292,7 +1315,7 @@ class ScreenController(
             }
             ScreenOff.BRIGHTNESS_ZERO -> Unit
         }
-        val level = if (heldAtFloor) floorRestoreLevel() else savedLevel.coerceAtLeast(MIN_ON)
+        val level = wakeRestoreLevel()
         backlight.setBrightness(level)
         return completeWake("screen -> on (brightness fallback; $level)")
     }

@@ -666,6 +666,7 @@ object SettingsRegistry {
             tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
             label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
             liveApply = true,
+            availableWhen = { it.hasBluetoothLe },
             ha = haEntity("switch", "bluetooth_proxy") {
                 entityCategory("config")
             },

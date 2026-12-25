@@ -176,13 +176,12 @@ class ConfigActivity : AppCompatActivity() {
         // Pin the web UI to the panel's own light/dark (the app applies DayNight at process start, so the
         // activity's uiMode reflects the panel's dark_mode/system setting). The :8888 UI honours ?theme=.
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val sep = if (path.contains('?')) "&" else "?"
         // ConfigActivity can be entered from the launcher or dashboard during process recovery. Ensure the
         // service is requested, then wait for its actual liveness endpoint instead of racing WebView load.
         activityScope.launch {
             val port = readActivityStateOffMain { Config(applicationContext).httpPort }
             if (!isActive) return@launch
-            pageUrl = LocalAdminEndpoint.loopbackUrl(port, "$path${sep}theme=${if (dark) "dark" else "light"}")
+            pageUrl = LocalAdminEndpoint.loopbackUrl(port, LocalAdminEndpoint.withQuery(path, "theme=${if (dark) "dark" else "light"}"))
             healthUrl = LocalAdminEndpoint.loopbackUrl(port, "/health")
             PaneldService.start(this@ConfigActivity, fromVisibleActivity = true)
             waitForAdminServer()

@@ -169,7 +169,7 @@ internal class StoredSettingsPanel(rows: List<String> = emptyList()) : AutoClose
             hasCamera = true, microphone = MicrophonePresence.PROVEN, wakeClips = true, appCanSu = true,
             hasRecents = true, hasNativeNavbar = true, hasAndroidStatusBar = true, androidShowsNavbar = true,
             hardwareDeclarationsKnown = true, zigbeePresent = true, cpuGovernors = true, networkAdb = true,
-            canPersistUsbAdb = true, hasSpeaker = true, canControlBootChime = true,
+            canPersistUsbAdb = true, hasBluetoothLe = true, hasSpeaker = true, canControlBootChime = true,
         )
 
         private const val FILTER_OWNER = "16:0123456789abcdef/example-dashboard"

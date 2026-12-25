@@ -117,9 +117,13 @@ internal class VoiceConversation(
         if (event is VoiceTurnEvent.Transcript) carried = false
     }
 
-    /** Someone tapped the card. */
+    /** Someone tapped the card: it goes. True when its exchange was still under way, which the tap ends too. */
     @Synchronized
-    fun close() = publish(null)
+    fun close(): Boolean {
+        val live = shown?.live == true
+        publish(null)
+        return live
+    }
 
     private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() +
         if (card.unanswered) FAILED_HINT_MS else leaveAfterMs(card.reply)))

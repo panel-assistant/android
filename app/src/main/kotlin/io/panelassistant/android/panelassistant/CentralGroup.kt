@@ -16,7 +16,8 @@ import java.lang.ref.WeakReference
 
 /**
  * One group of settings Panel Assistant keeps centrally for every panel (a section of `shared_settings.apply`), and
- * this panel's own choices among them. Each group is one declaration: [RendererCentral] and [SystemCentral].
+ * this panel's own choices among them. Each group is one declaration: [RendererCentral], [SystemCentral] and
+ * [BluetoothCentral].
  *
  * Invariant: a panel shows its own value for a central key exactly when that key is in its group's own set;
  * otherwise its stored value converges to the All panels value. The keys stay ordinary registry settings, so every
@@ -45,6 +46,11 @@ internal open class CentralGroup(
     val reconcileThroughHandler: Set<String> = emptySet(),
     /** Whether a section naming a key outside [KEYS] is refused whole, rather than the extra key ignored. */
     private val strict: Boolean = false,
+    /**
+     * Whether a setting nobody ever stored here follows All panels from the first record on, so a new panel takes
+     * them. Otherwise the default it shows is kept as its own when All panels differs.
+     */
+    private val followUnset: Boolean = false,
 ) {
     private fun spec(key: String): SettingSpec = requireNotNull(SettingsRegistry.spec(key)) { "unknown central key $key" }
 
@@ -112,6 +118,10 @@ internal open class CentralGroup(
      * reachable at a start), and a value kept then must not later be overwritten as one the panel was following.
      */
     fun offered(config: Config, key: String): Boolean = available(config, key, ASSUMED_PRESENT)
+
+    /** Whether the first record may keep [key] as this panel's own: [offered], and chosen here if the group asks. */
+    fun ownAtFirst(config: Config, key: String): Boolean =
+        offered(config, key) && (!followUnset || config.prefs.contains(key))
 
     /** The current stored value of [key], as the registry reports it. */
     fun current(config: Config, key: String): String = config.getRaw(spec(key))
@@ -216,10 +226,10 @@ internal open class CentralGroup(
 
     companion object {
         /** Every central group, in the order the panel records, reconciles and reports them. */
-        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral)
+        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral, BluetoothCentral)
 
         /** Runtime capabilities assumed present: what [offered] and the reconcile's first look judge on. */
-        val ASSUMED_PRESENT = Capabilities(networkAdb = true)
+        val ASSUMED_PRESENT = Capabilities(networkAdb = true, hasBluetoothLe = true)
 
         /** The group [key] belongs to; null for a setting no group holds. */
         fun of(key: String): CentralGroup? = ALL.firstOrNull { key in it.KEYS }
@@ -281,4 +291,24 @@ internal object SystemCentral : CentralGroup(
     const val NOTIFICATIONS = SettingsRegistry.PANEL_NOTIFICATIONS_KEY
     const val NETWORK_WARNING = "dashboard_network_warning"
     const val ADB_KEEP_OFF = "adb_keep_off"
+}
+
+/**
+ * The central Bluetooth proxy switch (`settings.bluetooth`, `bluetooth_central`): one household choice, which every
+ * panel with a Bluetooth radio follows unless its owner chose otherwise on it. It reconciles through its live handler,
+ * so the scan starts and stops with it; that write has no Home Assistant command behind it, so it never brings up
+ * Android's permission page on a panel nobody is standing at. Not part of [SystemCentral], whose released parser
+ * refuses a section with a key it does not know.
+ */
+internal object BluetoothCentral : CentralGroup(
+    SECTION = "bluetooth",
+    KEYS = listOf("bluetooth_proxy"),
+    FLEET_PREF = "device_local_shared_settings_bluetooth",
+    OWN_PREF = "device_local_bluetooth_own",
+    CLEAR_OWN = "bluetooth_own_clear",
+    STATUS = "bluetooth_central",
+    reconcileThroughHandler = setOf("bluetooth_proxy"),
+    followUnset = true,
+) {
+    const val PROXY = "bluetooth_proxy"
 }
