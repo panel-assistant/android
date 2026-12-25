@@ -499,7 +499,7 @@ object SettingsRegistry {
             tier = Tier.BASIC, summary = "Wave a hand near the panel to wake it.",
             label = "Wake on wave", default = "false", scope = Scope.PORTABLE,
             liveApply = true,
-            help = "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel; touch-to-wake remains available.",
+            help = "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
             availableWhen = { it.hasProximity },
             ha = haEntity("switch", "wake_on_wave") {
                 entityCategory("config")

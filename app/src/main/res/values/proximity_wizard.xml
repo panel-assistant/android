@@ -49,7 +49,7 @@
     <string name="proximity_wizard_saved">Proximity settings saved</string>
     <string name="proximity_wizard_saving">Saving calibration…</string>
     <string name="proximity_wizard_saving_hint">Please wait while your settings are saved.</string>
-    <string name="proximity_wizard_saved_hint">Wake on wave uses these settings when enabled. Touch to wake is still available.</string>
+    <string name="proximity_wizard_saved_hint">Wake on wave uses these settings when enabled.</string>
     <string name="proximity_wizard_stopped">Setup stopped</string>
     <string name="proximity_wizard_unchanged">Your previous proximity settings have been kept.</string>
     <string name="proximity_wizard_timed_out">Setup timed out</string>
@@ -80,9 +80,9 @@
     <string name="proximity_wizard_speech_review_presence">Presence was verified, but a separate wake gesture was not. Select Save to use presence detection, or Cancel to keep your previous settings.</string>
     <string name="proximity_wizard_speech_review_wave">The wake gesture was verified, but normal presence was not. Select Save to use wake on wave, or Cancel to keep your previous settings.</string>
     <string name="proximity_wizard_speech_review_nothing_to_save">I could not tell when you stood here or waved, so there is nothing to save. Your previous settings stay as they are. To try again, select Cancel and start setup again.</string>
-    <string name="proximity_wizard_speech_saved_both">Your proximity settings are saved. Presence and wake on wave can now use these measurements. Touch to wake remains available.</string>
-    <string name="proximity_wizard_speech_saved_presence">Your presence settings are saved. A separate wake gesture was not available. Touch to wake remains available.</string>
-    <string name="proximity_wizard_speech_saved_wave">Your wake gesture settings are saved. Normal presence detection was not available. Touch to wake remains available.</string>
+    <string name="proximity_wizard_speech_saved_both">Your proximity settings are saved. Presence and wake on wave can now use these measurements.</string>
+    <string name="proximity_wizard_speech_saved_presence">Your presence settings are saved. A separate wake gesture was not available.</string>
+    <string name="proximity_wizard_speech_saved_wave">Your wake gesture settings are saved. Normal presence detection was not available.</string>
     <string name="proximity_wizard_speech_stopped">Setup stopped. Your previous proximity settings are unchanged.</string>
     <string name="proximity_wizard_speech_took_too_long">Setup took longer than five minutes, so it stopped. Your previous proximity settings are unchanged. Select Retry to start again.</string>
     <string name="proximity_wizard_speech_not_finished">Setup could not finish. Your previous proximity settings are unchanged. Select Retry to try again.</string>

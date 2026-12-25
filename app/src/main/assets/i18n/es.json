@@ -9319,9 +9319,9 @@
       "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
-      "sourceHash": "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
+      "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
       "state": "machine-cross-checked",
-      "text": "Activa el panel tras un gesto calibrado: espacio despejado, mano cerca y espacio despejado. Configura la proximidad en el panel; la activación por toque sigue disponible."
+      "text": "Activa el panel tras un gesto calibrado: espacio despejado, mano cerca y espacio despejado. Configura la proximidad en el panel."
     },
     "settings.wake_on_wave.label": {
       "sourceHash": "ab0b6ed59096eb00a56a3f3a769132e280d380a9bf59b13e0ed4f6567f026a1a",

@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">已儲存接近感應設定</string>
     <string name="proximity_wizard_saving">正在儲存校正結果…</string>
     <string name="proximity_wizard_saving_hint">正在儲存設定，請稍候。</string>
-    <string name="proximity_wizard_saved_hint">啟用揮手喚醒時，會使用這些設定。仍可觸碰喚醒。</string>
+    <string name="proximity_wizard_saved_hint">啟用揮手喚醒時，會使用這些設定。</string>
     <string name="proximity_wizard_unchanged">已保留你先前的接近感應設定。</string>
     <string name="proximity_wizard_timed_out">設定逾時</string>
     <string name="proximity_wizard_unavailable">設定工作階段已結束</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">在場偵測與喚醒手勢都已通過驗證。選取「儲存」可使用這些量測結果，選取「取消」則保留你先前的設定。</string>
     <string name="proximity_wizard_speech_review_presence">在場偵測已通過驗證，但獨立的喚醒手勢未通過。選取「儲存」可使用在場偵測，選取「取消」則保留你先前的設定。</string>
     <string name="proximity_wizard_speech_review_wave">喚醒手勢已通過驗證，但日常使用位置的在場偵測未通過。選取「儲存」可使用揮手喚醒，選取「取消」則保留你先前的設定。</string>
-    <string name="proximity_wizard_speech_saved_both">已儲存接近感應設定。在場偵測和揮手喚醒現在可使用這些量測結果。仍可觸碰喚醒。</string>
-    <string name="proximity_wizard_speech_saved_presence">已儲存在場偵測設定。無法使用獨立的喚醒手勢。仍可觸碰喚醒。</string>
-    <string name="proximity_wizard_speech_saved_wave">已儲存喚醒手勢設定。無法在日常使用位置偵測在場。仍可觸碰喚醒。</string>
+    <string name="proximity_wizard_speech_saved_both">已儲存接近感應設定。在場偵測和揮手喚醒現在可使用這些量測結果。</string>
+    <string name="proximity_wizard_speech_saved_presence">已儲存在場偵測設定。無法使用獨立的喚醒手勢。</string>
+    <string name="proximity_wizard_speech_saved_wave">已儲存喚醒手勢設定。無法在日常使用位置偵測在場。</string>
     <string name="proximity_wizard_raw_label">即時原始數值</string>
     <string name="proximity_wizard_raw_waiting">正在等候讀值</string>
 </resources>

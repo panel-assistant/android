@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">接近传感器设置已保存</string>
     <string name="proximity_wizard_saving">正在保存校准…</string>
     <string name="proximity_wizard_saving_hint">正在保存设置，请稍候。</string>
-    <string name="proximity_wizard_saved_hint">启用挥手唤醒后，将使用这些设置。触摸唤醒仍然可用。</string>
+    <string name="proximity_wizard_saved_hint">启用挥手唤醒后，将使用这些设置。</string>
     <string name="proximity_wizard_unchanged">已保留之前的接近传感器设置。</string>
     <string name="proximity_wizard_timed_out">设置超时</string>
     <string name="proximity_wizard_unavailable">设置流程已结束</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">在场检测和唤醒手势均已验证。请选择“保存”以使用这些测量值，或选择“取消”以保留之前的设置。</string>
     <string name="proximity_wizard_speech_review_presence">在场检测已验证，但未验证单独的唤醒手势。请选择“保存”以使用在场检测，或选择“取消”以保留之前的设置。</string>
     <string name="proximity_wizard_speech_review_wave">唤醒手势已验证，但正常在场检测未验证。请选择“保存”以使用挥手唤醒，或选择“取消”以保留之前的设置。</string>
-    <string name="proximity_wizard_speech_saved_both">接近传感器设置已保存。在场检测和挥手唤醒现在可以使用这些测量值。触摸唤醒仍然可用。</string>
-    <string name="proximity_wizard_speech_saved_presence">在场检测设置已保存。没有可用的单独唤醒手势。触摸唤醒仍然可用。</string>
-    <string name="proximity_wizard_speech_saved_wave">唤醒手势设置已保存。正常在场检测不可用。触摸唤醒仍然可用。</string>
+    <string name="proximity_wizard_speech_saved_both">接近传感器设置已保存。在场检测和挥手唤醒现在可以使用这些测量值。</string>
+    <string name="proximity_wizard_speech_saved_presence">在场检测设置已保存。没有可用的单独唤醒手势。</string>
+    <string name="proximity_wizard_speech_saved_wave">唤醒手势设置已保存。正常在场检测不可用。</string>
     <string name="proximity_wizard_raw_label">实时原始值</string>
     <string name="proximity_wizard_raw_waiting">等待读数</string>
 </resources>

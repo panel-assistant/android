@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Configurações de proximidade salvas</string>
     <string name="proximity_wizard_saving">Salvando calibração…</string>
     <string name="proximity_wizard_saving_hint">Aguarde enquanto suas configurações são salvas.</string>
-    <string name="proximity_wizard_saved_hint">A ativação por aceno usa estas configurações quando habilitada. A ativação por toque continua disponível.</string>
+    <string name="proximity_wizard_saved_hint">A ativação por aceno usa estas configurações quando habilitada.</string>
     <string name="proximity_wizard_unchanged">Suas configurações de proximidade anteriores foram mantidas.</string>
     <string name="proximity_wizard_timed_out">O tempo limite da configuração foi excedido</string>
     <string name="proximity_wizard_unavailable">A configuração não está mais ativa</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">A presença e os gestos de ativação foram verificados. Selecione Salvar para usar estas medições ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">A presença foi verificada, mas um gesto de ativação separado não foi. Selecione Salvar para usar a detecção de presença ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">O gesto de ativação foi verificado, mas a presença normal não foi. Selecione Salvar para usar a ativação por aceno ou Cancelar para manter suas configurações anteriores.</string>
-    <string name="proximity_wizard_speech_saved_both">Suas configurações de proximidade foram salvas. A presença e a ativação por aceno agora podem usar estas medições. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_speech_saved_presence">Suas configurações de presença foram salvas. Um gesto de ativação separado não estava disponível. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_speech_saved_wave">Suas configurações do gesto de ativação foram salvas. A detecção de presença normal não estava disponível. A ativação por toque continua disponível.</string>
+    <string name="proximity_wizard_speech_saved_both">Suas configurações de proximidade foram salvas. A presença e a ativação por aceno agora podem usar estas medições.</string>
+    <string name="proximity_wizard_speech_saved_presence">Suas configurações de presença foram salvas. Um gesto de ativação separado não estava disponível.</string>
+    <string name="proximity_wizard_speech_saved_wave">Suas configurações do gesto de ativação foram salvas. A detecção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">aguardando uma leitura</string>
 </resources>

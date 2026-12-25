@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Nærhetsinnstillingene er lagret</string>
     <string name="proximity_wizard_saving">Lagrer kalibreringen …</string>
     <string name="proximity_wizard_saving_hint">Vent mens innstillingene lagres.</string>
-    <string name="proximity_wizard_saved_hint">Vekking med håndbevegelse bruker disse innstillingene når funksjonen er slått på. Du kan fortsatt vekke skjermen ved å berøre den.</string>
+    <string name="proximity_wizard_saved_hint">Vekking med håndbevegelse bruker disse innstillingene når funksjonen er slått på.</string>
     <string name="proximity_wizard_unchanged">De forrige nærhetsinnstillingene dine er beholdt.</string>
     <string name="proximity_wizard_timed_out">Tidsfristen for oppsettet utløp</string>
     <string name="proximity_wizard_unavailable">Oppsettet er ikke lenger aktivt</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Tilstedeværelsesregistrering og vekkebevegelsen er bekreftet. Velg Lagre for å bruke disse målingene, eller Avbryt for å beholde de forrige innstillingene.</string>
     <string name="proximity_wizard_speech_review_presence">Tilstedeværelsesregistrering er bekreftet, men en egen vekkebevegelse kunne ikke bekreftes. Velg Lagre for å bruke tilstedeværelsesregistrering, eller Avbryt for å beholde de forrige innstillingene.</string>
     <string name="proximity_wizard_speech_review_wave">Vekkebevegelsen er bekreftet, men vanlig tilstedeværelse kunne ikke bekreftes. Velg Lagre for å bruke vekking med håndbevegelse, eller Avbryt for å beholde de forrige innstillingene.</string>
-    <string name="proximity_wizard_speech_saved_both">Nærhetsinnstillingene dine er lagret. Tilstedeværelsesregistrering og vekking med håndbevegelse kan nå bruke disse målingene. Du kan fortsatt vekke skjermen ved å berøre den.</string>
-    <string name="proximity_wizard_speech_saved_presence">Innstillingene for tilstedeværelsesregistrering er lagret. En egen vekkebevegelse var ikke tilgjengelig. Du kan fortsatt vekke skjermen ved å berøre den.</string>
-    <string name="proximity_wizard_speech_saved_wave">Innstillingene for vekkebevegelsen er lagret. Registrering av vanlig tilstedeværelse var ikke tilgjengelig. Du kan fortsatt vekke skjermen ved å berøre den.</string>
+    <string name="proximity_wizard_speech_saved_both">Nærhetsinnstillingene dine er lagret. Tilstedeværelsesregistrering og vekking med håndbevegelse kan nå bruke disse målingene.</string>
+    <string name="proximity_wizard_speech_saved_presence">Innstillingene for tilstedeværelsesregistrering er lagret. En egen vekkebevegelse var ikke tilgjengelig.</string>
+    <string name="proximity_wizard_speech_saved_wave">Innstillingene for vekkebevegelsen er lagret. Registrering av vanlig tilstedeværelse var ikke tilgjengelig.</string>
     <string name="proximity_wizard_raw_label">Råverdi i sanntid</string>
     <string name="proximity_wizard_raw_waiting">venter på måling</string>
 </resources>

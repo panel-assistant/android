@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Ustawienia czujnika zbliżeniowego zapisane</string>
     <string name="proximity_wizard_saving">Zapisywanie kalibracji…</string>
     <string name="proximity_wizard_saving_hint">Poczekaj, aż ustawienia zostaną zapisane.</string>
-    <string name="proximity_wizard_saved_hint">Wybudzanie machnięciem używa tych ustawień, gdy jest włączone. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
+    <string name="proximity_wizard_saved_hint">Wybudzanie machnięciem używa tych ustawień, gdy jest włączone.</string>
     <string name="proximity_wizard_unchanged">Twoje poprzednie ustawienia czujnika zbliżeniowego zostały zachowane.</string>
     <string name="proximity_wizard_timed_out">Przekroczono czas konfiguracji</string>
     <string name="proximity_wizard_unavailable">Konfiguracja nie jest już aktywna</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Obecność i gest wybudzania zostały zweryfikowane. Wybierz Zapisz, aby użyć tych pomiarów, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_presence">Obecność została zweryfikowana, ale osobny gest wybudzania nie. Wybierz Zapisz, aby użyć wykrywania obecności, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_wave">Gest wybudzania został zweryfikowany, ale zwykła obecność nie. Wybierz Zapisz, aby użyć wybudzania machnięciem, lub Anuluj, aby zachować poprzednie ustawienia.</string>
-    <string name="proximity_wizard_speech_saved_both">Twoje ustawienia czujnika zbliżeniowego zostały zapisane. Obecność i wybudzanie machnięciem mogą teraz korzystać z tych pomiarów. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_speech_saved_presence">Twoje ustawienia obecności zostały zapisane. Osobny gest wybudzania był niedostępny. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_speech_saved_wave">Twoje ustawienia gestu wybudzania zostały zapisane. Zwykłe wykrywanie obecności było niedostępne. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
+    <string name="proximity_wizard_speech_saved_both">Twoje ustawienia czujnika zbliżeniowego zostały zapisane. Obecność i wybudzanie machnięciem mogą teraz korzystać z tych pomiarów.</string>
+    <string name="proximity_wizard_speech_saved_presence">Twoje ustawienia obecności zostały zapisane. Osobny gest wybudzania był niedostępny.</string>
+    <string name="proximity_wizard_speech_saved_wave">Twoje ustawienia gestu wybudzania zostały zapisane. Zwykłe wykrywanie obecności było niedostępne.</string>
     <string name="proximity_wizard_raw_label">Wartość surowa na żywo</string>
     <string name="proximity_wizard_raw_waiting">oczekiwanie na odczyt</string>
 </resources>

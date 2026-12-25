@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Setările de proximitate au fost salvate</string>
     <string name="proximity_wizard_saving">Se salvează calibrarea…</string>
     <string name="proximity_wizard_saving_hint">Așteaptă până se salvează setările.</string>
-    <string name="proximity_wizard_saved_hint">Trezirea prin gest folosește aceste setări când este activată. Trezirea prin atingere rămâne disponibilă.</string>
+    <string name="proximity_wizard_saved_hint">Trezirea prin gest folosește aceste setări când este activată.</string>
     <string name="proximity_wizard_unchanged">Setările anterioare de proximitate au fost păstrate.</string>
     <string name="proximity_wizard_timed_out">Timpul alocat configurării a expirat</string>
     <string name="proximity_wizard_unavailable">Configurarea nu mai este activă</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Atât prezența, cât și gesturile de trezire au fost verificate. Alege Salvează pentru a folosi aceste măsurători sau Anulează pentru a păstra setările anterioare.</string>
     <string name="proximity_wizard_speech_review_presence">Prezența a fost verificată, dar gestul separat de trezire nu a putut fi verificat. Alege Salvează pentru a folosi detectarea prezenței sau Anulează pentru a păstra setările anterioare.</string>
     <string name="proximity_wizard_speech_review_wave">Gestul de trezire a fost verificat, dar prezența în poziția obișnuită nu a putut fi verificată. Alege Salvează pentru a folosi trezirea prin gest sau Anulează pentru a păstra setările anterioare.</string>
-    <string name="proximity_wizard_speech_saved_both">Setările de proximitate au fost salvate. Detectarea prezenței și trezirea prin gest pot folosi acum aceste măsurători. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_speech_saved_presence">Setările de detectare a prezenței au fost salvate. Un gest separat de trezire nu a fost disponibil. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_speech_saved_wave">Setările pentru gestul de trezire au fost salvate. Detectarea prezenței în poziția obișnuită nu a fost disponibilă. Trezirea prin atingere rămâne disponibilă.</string>
+    <string name="proximity_wizard_speech_saved_both">Setările de proximitate au fost salvate. Detectarea prezenței și trezirea prin gest pot folosi acum aceste măsurători.</string>
+    <string name="proximity_wizard_speech_saved_presence">Setările de detectare a prezenței au fost salvate. Un gest separat de trezire nu a fost disponibil.</string>
+    <string name="proximity_wizard_speech_saved_wave">Setările pentru gestul de trezire au fost salvate. Detectarea prezenței în poziția obișnuită nu a fost disponibilă.</string>
     <string name="proximity_wizard_raw_label">Valoare brută în timp real</string>
     <string name="proximity_wizard_raw_waiting">se așteaptă o valoare de la senzor</string>
 </resources>

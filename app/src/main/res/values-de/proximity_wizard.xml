@@ -48,7 +48,7 @@
     <string name="proximity_wizard_saved">Näherungseinstellungen gespeichert</string>
     <string name="proximity_wizard_saving">Kalibrierung wird gespeichert…</string>
     <string name="proximity_wizard_saving_hint">Bitte warte, während deine Einstellungen gespeichert werden.</string>
-    <string name="proximity_wizard_saved_hint">Das Aufwecken durch Winken verwendet diese Einstellungen, wenn es aktiviert ist. Aufwecken durch Berührung bleibt verfügbar.</string>
+    <string name="proximity_wizard_saved_hint">Das Aufwecken durch Winken verwendet diese Einstellungen, wenn es aktiviert ist.</string>
     <string name="proximity_wizard_unchanged">Deine bisherigen Näherungseinstellungen wurden beibehalten.</string>
     <string name="proximity_wizard_timed_out">Zeit für die Einrichtung abgelaufen</string>
     <string name="proximity_wizard_unavailable">Einrichtung ist nicht mehr aktiv</string>
@@ -74,9 +74,9 @@
     <string name="proximity_wizard_speech_review_both">Anwesenheit und Aufweckgeste wurden bestätigt. Wähle Speichern, um diese Messwerte zu verwenden, oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_presence">Die Anwesenheit wurde bestätigt, eine eigene Aufweckgeste jedoch nicht. Wähle Speichern für die Anwesenheitserkennung oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_wave">Die Aufweckgeste wurde bestätigt, die normale Anwesenheit jedoch nicht. Wähle Speichern für das Aufwecken durch Winken oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
-    <string name="proximity_wizard_speech_saved_both">Deine Näherungseinstellungen wurden gespeichert. Anwesenheit und Aufwecken durch Winken können jetzt diese Messwerte verwenden. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_speech_saved_presence">Deine Anwesenheitseinstellungen wurden gespeichert. Eine eigene Aufweckgeste war nicht verfügbar. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_speech_saved_wave">Deine Einstellungen für die Aufweckgeste wurden gespeichert. Die normale Anwesenheitserkennung war nicht verfügbar. Aufwecken durch Berührung bleibt verfügbar.</string>
+    <string name="proximity_wizard_speech_saved_both">Deine Näherungseinstellungen wurden gespeichert. Anwesenheit und Aufwecken durch Winken können jetzt diese Messwerte verwenden.</string>
+    <string name="proximity_wizard_speech_saved_presence">Deine Anwesenheitseinstellungen wurden gespeichert. Eine eigene Aufweckgeste war nicht verfügbar.</string>
+    <string name="proximity_wizard_speech_saved_wave">Deine Einstellungen für die Aufweckgeste wurden gespeichert. Die normale Anwesenheitserkennung war nicht verfügbar.</string>
     <string name="proximity_wizard_raw_label">Live-Rohwert</string>
     <string name="proximity_wizard_raw_waiting">Warten auf einen Messwert</string>
 </resources>
