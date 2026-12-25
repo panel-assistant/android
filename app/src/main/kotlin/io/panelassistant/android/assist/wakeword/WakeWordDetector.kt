@@ -66,7 +66,7 @@ class WakeWordDetector(
     private val speech: SpeechGate? = null,
     /**
      * Hears each approach that met the cutoff but was held for want of speech, once it is over: its highest
-     * mean and the highest speech reading while it was held. It takes the place of a near miss.
+     * mean and the highest speech readings while it was held. It takes the place of a near miss.
      */
     private val held: (WakeWordHit) -> Unit = {},
     /** The model ids whose match is held when nobody was heard saying it; for the rest [speech] only reports. */
@@ -83,10 +83,11 @@ class WakeWordDetector(
         // Capture time up to which firing stays suppressed after a hit; MIN_VALUE when no cooldown runs.
         var cooldownUntilNs = Long.MIN_VALUE
         var approachPeak = 0f
-        // The approach being held for want of speech: its highest mean, the cutoff and speech reading with it.
+        // The approach being held for want of speech: its highest mean, the cutoff and speech readings with it.
         var heldPeak = 0f
         var heldCutoff = 0f
         var heldSpeech = 0f
+        var heldSpeechPeak = 0f
         var heldSpeechAgoMs: Long? = null
 
         fun clearWindow() {
@@ -99,6 +100,7 @@ class WakeWordDetector(
             approachPeak = 0f
             heldPeak = 0f
             heldSpeech = 0f
+            heldSpeechPeak = 0f
         }
 
         fun rearm() {
@@ -149,12 +151,10 @@ class WakeWordDetector(
                 held(
                     WakeWordHit(
                         slot.model.config.id, slot.model.config.wakeWord, slot.heldPeak, frame.timestampNs, slot.heldCutoff,
-                        slot.heldSpeech, slot.heldSpeechAgoMs,
+                        slot.heldSpeech, slot.heldSpeechAgoMs, slot.heldSpeechPeak,
                     ),
                 )
-                slot.heldPeak = 0f
-                slot.heldSpeech = 0f
-                slot.approachPeak = 0f
+                slot.forgetApproach()
             } else if (mean < NEAR_MISS_FLOOR && slot.approachPeak > 0f) {
                 nearMiss(slot.model.config.id, slot.approachPeak)
                 slot.approachPeak = 0f
@@ -167,6 +167,7 @@ class WakeWordDetector(
                     slot.heldPeak = maxOf(slot.heldPeak, mean)
                     slot.heldCutoff = cutoff
                     slot.heldSpeech = maxOf(slot.heldSpeech, gate.level)
+                    slot.heldSpeechPeak = maxOf(slot.heldSpeechPeak, gate.peakWithin(frame.timestampNs, SPEECH_LOOKBACK_NS))
                     continue
                 }
                 slot.forgetApproach()
