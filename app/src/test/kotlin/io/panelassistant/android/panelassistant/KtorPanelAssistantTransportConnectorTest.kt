@@ -175,12 +175,18 @@ class KtorPanelAssistantTransportConnectorTest {
     }
 
     /** Minimal RFC 6455 responder speaking Home Assistant's auth phase and `panel_assistant/hello`. */
-    private class FakePanelAssistantServer(
+    internal class FakePanelAssistantServer(
         private val rejectToken: Boolean = false,
         private val malformedAuthReply: Boolean = false,
+        /** Take the connection and the upgrade request, then say nothing. */
+        private val stallUpgrade: Boolean = false,
+        /** Accept the upgrade, then never ask for the token. */
+        private val stallAuth: Boolean = false,
     ) {
         val hellos = CopyOnWriteArrayList<JSONObject>()
         val tokens = CopyOnWriteArrayList<String>()
+        /** Connections that have reached the point where a stalling server goes quiet. */
+        val stalled = AtomicInteger()
         /** The next this many connections are closed with a close frame immediately after auth_ok. */
         val closeAfterAuth = AtomicInteger()
         private val listener = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
@@ -222,7 +228,9 @@ class KtorPanelAssistantTransportConnectorTest {
         private fun serve(socket: Socket) {
             val input = DataInputStream(socket.getInputStream().buffered())
             val output = socket.getOutputStream()
+            if (stallUpgrade) { stalled.incrementAndGet(); while (input.read() >= 0) Unit; return }
             handshake(input, output)
+            if (stallAuth) { stalled.incrementAndGet(); while (input.read() >= 0) Unit; return }
             sockets += socket to output
             val send = { text: String -> synchronized(output) { writeFrame(output, 0x1, text.toByteArray()) } }
             send(JSONObject().put("type", "auth_required").toString())
