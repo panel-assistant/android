@@ -433,6 +433,21 @@ class CameraChurnTest {
         return attempt
     }
 
+    @Test fun aSnapshotWhoseSessionEndsBeforeItStartsToWaitIsAnsweredAtOnce() {
+        val owner = newOwner()
+        val state = owner.hidden<CameraSessionState>("state")
+        val answer = CompletableFuture<SnapshotResult>()
+        val caller = Thread { answer.complete(owner.snapshot(null)) }.apply { start() }
+        val lock = owner.hidden<Any>("lock")
+        until("the caller to be waiting") { synchronized(lock) { state.hidden<List<*>>("openWaiters").isNotEmpty() } }
+        synchronized(lock) {
+            assertTrue(state.openSucceeded(checkNotNull(state.currentAttempt)))
+            until("the caller to have its lease") { caller.state == Thread.State.BLOCKED }
+            owner.stop()
+        }
+        assertEquals(SnapshotResult.Refused(CameraRefusal.STOPPING), answer.get(2, TimeUnit.SECONDS))
+    }
+
     @Test fun anOpenThatNeverAnswersFailsSoTheNextCallerStartsAFreshOne() {
         val owner = newOwner()
         val state = owner.hidden<CameraSessionState>("state")

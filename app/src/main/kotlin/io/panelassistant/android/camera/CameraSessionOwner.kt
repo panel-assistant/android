@@ -312,7 +312,10 @@ class CameraSessionOwner(
         val lease = acquire(requested) ?: return SnapshotResult.Refused(lastRefusal())
         val waiter = CompletableFuture<ByteArray?>()
         try {
-            synchronized(lock) { state.addWaiter(waiter, nowMs()) }
+            synchronized(lock) {
+                // A session that ended since the lease has already answered its waiters; nobody would answer this one.
+                if (lease.generation == state.generation) state.addWaiter(waiter, nowMs()) else waiter.complete(null)
+            }
             val bytes = runCatching { waiter.get(SNAPSHOT_WAIT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
             if (bytes != null) return synchronized(lock) {
                 when {
