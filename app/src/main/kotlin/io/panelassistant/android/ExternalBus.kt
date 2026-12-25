@@ -25,6 +25,8 @@ internal object ExternalBusProtocol {
         data class ConnectionStatus(val event: ConnectionEvent) : Incoming
         data object FrontendLoaded : Incoming
         data object ThemeUpdate : Incoming
+        /** The entity whose more-info dialog is now on screen, or null once it closed. */
+        data class MoreInfo(val entityId: String?) : Incoming
         /** The dashboard's Assist button, handed to the app because it answered `hasAssist`. */
         data class AssistShow(val pipelineId: String?, val startListening: Boolean) : Incoming
         data class Result(
@@ -65,6 +67,8 @@ internal object ExternalBusProtocol {
             }
             "frontend/loaded" -> Incoming.FrontendLoaded
             "theme-update" -> Incoming.ThemeUpdate
+            "more_info/opened" -> Incoming.MoreInfo(message.optJSONObject("payload")?.opt("entity_id") as? String)
+            "more_info/closed" -> Incoming.MoreInfo(null)
             "assist/show" -> {
                 val payload = message.optJSONObject("payload")
                 val pipelineId = when (val value = payload?.opt("pipeline_id")) {
