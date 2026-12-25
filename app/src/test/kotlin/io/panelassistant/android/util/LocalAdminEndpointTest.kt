@@ -147,4 +147,10 @@ class LocalAdminEndpointTest {
             server.stop(0)
         }
     }
+
+    @Test fun `a query goes ahead of the fragment, so a deep link still reaches its row`() {
+        assertEquals("/configure?theme=dark#cfg-voice_enabled", LocalAdminEndpoint.withQuery("/configure#cfg-voice_enabled", "theme=dark"))
+        assertEquals("/configure?theme=dark", LocalAdminEndpoint.withQuery("/configure", "theme=dark"))
+        assertEquals("/setup?step=2&theme=light", LocalAdminEndpoint.withQuery("/setup?step=2", "theme=light"))
+    }
 }

@@ -20,6 +20,8 @@ internal object ExternalBusProtocol {
     internal sealed interface Incoming {
         data class ConfigGet(val id: Int) : Incoming
         data object ConfigScreenShow : Incoming
+        /** "Open settings" on Home Assistant's voice page, shown because the app answered `hasAssistSettings`. */
+        data object AssistSettings : Incoming
         data class ConnectionStatus(val event: ConnectionEvent) : Incoming
         data object FrontendLoaded : Incoming
         data object ThemeUpdate : Incoming
@@ -53,6 +55,7 @@ internal object ExternalBusProtocol {
             "config/get" -> strictId(message)?.let(Incoming::ConfigGet)
                 ?: Incoming.Malformed("invalid-id")
             "config_screen/show" -> Incoming.ConfigScreenShow
+            "assist/settings" -> Incoming.AssistSettings
             "connection-status" -> {
                 val event = message.optJSONObject("payload")?.opt("event") as? String
                     ?: message.opt("event") as? String
@@ -96,8 +99,15 @@ internal object ExternalBusProtocol {
         }
     }
 
-    /** [hasAssist]: the panel's voice assistant takes the dashboard's Assist button (`assist/show`). */
-    fun configResult(id: Int, appVersion: String, hasAssist: Boolean = false, hasSplashscreen: Boolean = false): String {
+    /** [hasAssist]: the panel's voice assistant takes the dashboard's Assist button (`assist/show`).
+     *  [hasAssistSettings]: Home Assistant's voice page links to the panel's own voice settings (`assist/settings`). */
+    fun configResult(
+        id: Int,
+        appVersion: String,
+        hasAssist: Boolean = false,
+        hasSplashscreen: Boolean = false,
+        hasAssistSettings: Boolean = false,
+    ): String {
         val result = JSONObject()
             .put("hasSettingsScreen", true)
             .put("canWriteTag", false)
@@ -109,7 +119,7 @@ internal object ExternalBusProtocol {
             .put("canSetupImprov", false)
             .put("downloadFileSupported", false)
             .put("hasEntityAddTo", false)
-            .put("hasAssistSettings", false)
+            .put("hasAssistSettings", hasAssistSettings)
             .put("appVersion", appVersion)
         if (hasSplashscreen) result.put("hasSplashscreen", true)
         return script(

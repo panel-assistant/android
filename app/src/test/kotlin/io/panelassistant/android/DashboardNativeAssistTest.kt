@@ -137,6 +137,7 @@ class DashboardNativeAssistTest {
     ) {
         val page = ScriptRecordingWebView()
         val pressed = mutableListOf<ExternalBusProtocol.Incoming.AssistShow>()
+        var settingsOpened = 0
         val bridge = DashboardFrontendBridge(
             DashboardRendererRig.allocate(Handler::class.java), CoroutineScope(Job() + Dispatchers.Unconfined),
             object : DashboardFrontendBridge.Host {
@@ -152,6 +153,8 @@ class DashboardNativeAssistTest {
                 override fun onAuthRejected(generation: Long) = Unit
                 override fun openConfigScreen() = Unit
                 override fun nativeAssist() = takesAssist
+                override fun hasVoiceSettings() = DashboardAssist.hasMicrophone()
+                override fun openVoiceSettings() { settingsOpened++ }
                 override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) { pressed += request }
             },
         )
@@ -194,6 +197,23 @@ class DashboardNativeAssistTest {
             assertEquals(1, b.page.scripts.size)
             assertTrue(b.page.scripts.single(), b.page.scripts.single().contains("\"hasAssist\":$takes"))
         }
+    }
+
+    @Test fun homeAssistantsVoicePageLinksToThePanelsVoiceSettingsWhereItHasAMicrophone() {
+        for (microphone in listOf(true, false)) {
+            DashboardAssist.serveWith({ false }, hasMicrophone = { microphone }) { VoiceTestTrigger.Result.Accepted }
+            val b = Bridge(takesAssist = false)
+            b.deliver("""{"id":4,"type":"config/get"}""")
+            assertTrue(b.page.scripts.single(), b.page.scripts.single().contains("\"hasAssistSettings\":$microphone"))
+        }
+    }
+
+    @Test fun theVoicePagesButtonOpensThePanelsVoiceSettings() {
+        val b = Bridge(takesAssist = false)
+        b.deliver("""{"type":"assist/settings"}""")
+        assertEquals(1, b.settingsOpened)
+        b.deliver("""{"type":"assist/settings"}""", generation = 2L)
+        assertEquals("a retired page opens nothing", 1, b.settingsOpened)
     }
 
     @Test fun onlyTheLiveDocumentCanPressTheButton() {

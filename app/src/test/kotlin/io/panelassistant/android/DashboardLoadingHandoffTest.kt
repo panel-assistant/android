@@ -37,7 +37,7 @@ class DashboardLoadingHandoffTest {
             "routeCurrent" -> routeCurrent
             "currentWeb" -> page
             "getHasSplashscreen" -> covered
-            "nativeAssist" -> false
+            "nativeAssist", "hasVoiceSettings" -> false
             "onFrontendRecovery" -> recoveries++
             "onFrontendLoaded" -> loaded.add((args[0] as Long) to (args[1] as ExternalBusController.Session))
             else -> null
