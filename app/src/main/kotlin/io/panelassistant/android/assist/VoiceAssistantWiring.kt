@@ -10,6 +10,7 @@ import io.panelassistant.android.audio.MicrophoneCaptureDeclaration
 import io.panelassistant.android.audio.MicState
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneSourceLifecycle
+import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
@@ -61,16 +62,11 @@ internal class AnnouncementLanePlayback(
     }
 
     override suspend fun playChime(url: String) {
-        await(audio.submitTrackedSpeech(url, adaptive = false))
+        await(audio.submitTrackedSpeech(url, kind = SpeechKind.CHIME))
     }
 
-    override suspend fun playStream(streamId: String): Boolean {
-        await(audio.submitTrackedSpeech("", streamId))
-        return audio.streamEnded(streamId)?.listenAfter == true
-    }
-
-    override suspend fun playStreamChime(streamId: String): Boolean {
-        await(audio.submitTrackedSpeech("", streamId, adaptive = false))
+    override suspend fun playStream(streamId: String, kind: SpeechKind): Boolean {
+        await(audio.submitTrackedSpeech("", streamId, kind))
         return audio.streamEnded(streamId)?.listenAfter == true
     }
 

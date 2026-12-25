@@ -207,7 +207,7 @@ internal abstract class PanelRuntimeRig {
         media: io.panelassistant.android.media.PanelMediaPlayer? = io.panelassistant.android.media.PanelMediaPlayer(
             streams = { _, _, _ -> error("this rig plays no media") },
             post = { it() },
-            announce = { _, _ -> false },
+            announce = { _, _, _ -> false },
             cancelAnnouncement = {},
             muted = { false },
             setMuted = {},

@@ -6,6 +6,8 @@ import io.panelassistant.android.AudioTransfer
 import io.panelassistant.android.DownloadedAudioRun
 import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.AssistPlaybackException
+import io.panelassistant.android.audio.SpeechGain
+import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.panelassistant.PanelAssistantHelloOutcome
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
@@ -406,7 +408,10 @@ class VoiceStreamPlayerTest {
         val successorOpened = CountDownLatch(1)
         val originalReleasedAtSuccessorOpen = AtomicBoolean()
         val outputCount = AtomicInteger()
+        // AudioTrackOutput fixes its channel from this as it is built, which is when the factory is called.
+        val kindsAtOpen = ConcurrentLinkedQueue<SpeechKind>()
         val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ ->
+            kindsAtOpen += SpeechGain.streamKind
             if (outputCount.getAndIncrement() == 0) original else successor.also {
                 originalReleasedAtSuccessorOpen.set(original.released.count == 0L)
                 successorOpened.countDown()
@@ -419,7 +424,7 @@ class VoiceStreamPlayerTest {
             StandardTestDispatcher(testScheduler),
         )
         try {
-            checkNotNull(lane.submitStreamForGeneration("speech"))
+            checkNotNull(lane.submitStreamForGeneration("speech", SpeechKind.BROADCAST))
             runCurrent()
             startSpeech(library, speech)
 
@@ -445,6 +450,8 @@ class VoiceStreamPlayerTest {
             library.end()
             assertTrue("the successor releases after draining", successor.released.await(2, TimeUnit.SECONDS))
             assertEquals(2, outputCount.get())
+            assertEquals("each speaker opens as its own stream's kind",
+                listOf(SpeechKind.BROADCAST, SpeechKind.SPEECH), kindsAtOpen.toList())
             successor.heardExactly(successorPcm)
         } finally {
             releaseGate.countDown()
@@ -533,7 +540,7 @@ class VoiceStreamPlayerTest {
         val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("an announcement uses the shared playback lane") },
             post = { it() },
-            announce = { url, stream ->
+            announce = { url, stream, _ ->
                 if (stream != null) {
                     speech.accept(stream) && lane.submitStreamForGeneration(stream) != null
                 } else {
@@ -701,7 +708,7 @@ class VoiceStreamPlayerTest {
                 }
             },
             post = { it() },
-            announce = { _, stream -> lane.submitStreamForGeneration(checkNotNull(stream)) != null },
+            announce = { _, stream, _ -> lane.submitStreamForGeneration(checkNotNull(stream)) != null },
             cancelAnnouncement = { lane.stopAnnouncements() },
             muted = { false },
             setMuted = {},

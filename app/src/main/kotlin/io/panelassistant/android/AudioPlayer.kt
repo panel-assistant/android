@@ -41,13 +41,11 @@ object AudioPlayer {
             // Replies and announcements follow adaptive volume; a chime plays at the panel volume.
             override fun createSpeech(url: String) = createRun(url, true, clip = AndroidAudioClip(adaptive = true))
             override fun createChime(url: String) = createRun(url, true)
-            override fun createStream(streamId: String): AudioPlaybackRun = stream(streamId, true)
-            override fun createStreamChime(streamId: String): AudioPlaybackRun = stream(streamId, false)
-            private fun stream(streamId: String, adaptive: Boolean): AudioPlaybackRun =
+            override fun createStream(streamId: String, kind: io.panelassistant.android.audio.SpeechKind): AudioPlaybackRun =
                 io.panelassistant.android.media.StreamedSpeechRun(
                     streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
                     streamId,
-                    adaptive,
+                    kind,
                 )
             override fun streamEnded(streamId: String) = streams?.ended(streamId)
             override fun retireStream(streamId: String) { streams?.retire(streamId) }

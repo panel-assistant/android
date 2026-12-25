@@ -46,6 +46,7 @@ data class ProfileHardware(
     val relayGpioControl: List<Int> = emptyList(),
     val buttonLedGpioBase: Int? = null,
     val touchClickGain: Float? = null,
+    val broadcastGain: Float? = null,
     /**
      * Whether the board is declared to carry a usable camera, as three states rather than two.
      *
@@ -128,6 +129,9 @@ data class ProfileHardware(
             value("touch_click_gain", NUMBER, ProfileHardware::touchClickGain, { copy(touchClickGain = it) },
                 "Touch-click feedback volume, 0.05 through 1.0.",
                 rule = within(0.05f..1f, "Touch-click gain must be between 0.05 and 1.0.", "touch-click-gain-range"))
+            value("broadcast_gain", NUMBER, ProfileHardware::broadcastGain, { copy(broadcastGain = it) },
+                "Live broadcast volume on the alarm channel, 0.05 through 1.0; defaults to 0.3.",
+                rule = within(0.05f..1f, "Broadcast gain must be between 0.05 and 1.0."))
             value("camera", BOOLEAN, ProfileHardware::cameraDeclared, { copy(cameraDeclared = it) }, "Board carries a usable camera.")
             value("microphone", BOOLEAN, ProfileHardware::microphoneDeclared, { copy(microphoneDeclared = it) },
                 "Board carries a usable microphone; independent of hardware.camera.")

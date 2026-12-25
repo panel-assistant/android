@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.util.Log
+import io.panelassistant.android.audio.SpeechGain
+import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.http.ServerAudioInputs
 import io.panelassistant.android.media.AudioPlaybackCoordinator
@@ -223,13 +225,18 @@ internal class ServiceVoiceAudio(
 
     /** The media player, the announcement lane and the voice-assistant coordinator. */
     fun buildPlayback() {
+        SpeechGain.broadcast = { profile().broadcastGain }
         // Home Assistant's media player. Announcements (speech, with the silent tail that keeps the last
         // syllable) go to the announcement lane below; other media streams here.
         media = io.panelassistant.android.media.PanelMediaPlayer(
             streams = { url, onPrepared, onEnded -> AndroidMediaStream(url, onPrepared, onEnded) },
             post = { block -> mainHandler().post(block) },
-            announce = { url, stream ->
-                if (stream != null && ::voice.isInitialized) voice.announceStreamedMedia(url, stream) else (if (stream != null) audio.submitStreamForGeneration(stream) else audio.submitForGeneration(url, speech = true)) != null
+            announce = { url, stream, broadcast ->
+                when {
+                    stream == null -> audio.submitForGeneration(url, speech = true) != null
+                    ::voice.isInitialized -> voice.announceStreamedMedia(url, stream, broadcast)
+                    else -> audio.submitStreamForGeneration(stream, if (broadcast) SpeechKind.BROADCAST else SpeechKind.SPEECH) != null
+                }
             },
             cancelAnnouncement = { audio.stopAnnouncements() },
             ownerStopped = { if (::voice.isInitialized) voice.ownerStopped() },
@@ -314,7 +321,7 @@ internal class ServiceVoiceAudio(
             quietPercent = { config().adaptiveVolumeQuietPercent },
             log = { Log.i(TAG, it) },
         )
-        io.panelassistant.android.audio.SpeechGain.current = roomNoise::speechGain
+        SpeechGain.current = roomNoise::speechGain
         // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
         // the wake word and room noise step aside while it does.
         io.panelassistant.android.audio.MicrophoneAdmission.yieldToPagesWith(
@@ -415,7 +422,8 @@ internal class ServiceVoiceAudio(
             io.panelassistant.android.assist.DashboardAssist.reset()
             config().unregisterChangeListener(voicePrefsListener)
             runCatching { service.unregisterReceiver(volumeChangeReceiver) }
-            io.panelassistant.android.audio.SpeechGain.current = { 1f }
+            SpeechGain.current = { 1f }
+            SpeechGain.broadcast = { SpeechGain.DEFAULT_BROADCAST_GAIN }
             if (::roomNoise.isInitialized) roomNoise.release()
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
         }

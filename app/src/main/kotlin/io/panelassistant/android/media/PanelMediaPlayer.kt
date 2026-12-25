@@ -5,8 +5,16 @@ import java.net.URI
 
 /** One `media` channel command (protocol section 18). */
 internal sealed interface PanelMediaCommand {
-    /** [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url]. */
-    data class Play(val url: String, val announce: Boolean, val stream: String? = null) : PanelMediaCommand
+    /**
+     * [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url].
+     * [broadcast]: that stream is someone speaking live, heard even while the panel is muted.
+     */
+    data class Play(
+        val url: String,
+        val announce: Boolean,
+        val stream: String? = null,
+        val broadcast: Boolean = false,
+    ) : PanelMediaCommand
     data object Pause : PanelMediaCommand
     data object Resume : PanelMediaCommand
     data object Stop : PanelMediaCommand
@@ -28,7 +36,9 @@ internal sealed interface PanelMediaCommand {
                         else -> return null
                     }
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
-                    Play(url, announce, if (announce) streamedId(json) else null)
+                    if (json.opt("broadcast").let { it != null && it !is Boolean }) return null
+                    val stream = if (announce) streamedId(json) else null
+                    Play(url, announce, stream, broadcast = stream != null && json.opt("broadcast") == true)
                 }
                 "pause" -> Pause
                 "resume" -> Resume
@@ -75,8 +85,8 @@ internal fun interface MediaStreamFactory {
 internal class PanelMediaPlayer(
     private val streams: MediaStreamFactory,
     private val post: (() -> Unit) -> Unit,
-    /** Play an announcement: the URL, or the stream id if Panel Assistant streams it instead. */
-    private val announce: (url: String, stream: String?) -> Boolean,
+    /** Play an announcement: the URL, or the stream id if Panel Assistant streams it instead, perhaps as a live broadcast. */
+    private val announce: (url: String, stream: String?, broadcast: Boolean) -> Boolean,
     private val cancelAnnouncement: () -> Unit,
     /** The owner pressed Stop: told before the sound is cancelled, so what plays reports it was stopped. */
     private val ownerStopped: () -> Unit = {},
@@ -122,7 +132,7 @@ internal class PanelMediaPlayer(
     fun command(command: PanelMediaCommand): Boolean {
         when (command) {
             is PanelMediaCommand.Play -> if (command.announce) {
-                return announce(command.url, command.stream)
+                return announce(command.url, command.stream, command.broadcast)
             } else {
                 owner { play(command.url) }
             }

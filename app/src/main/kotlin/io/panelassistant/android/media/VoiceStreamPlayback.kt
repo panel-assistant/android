@@ -1,5 +1,7 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.audio.SpeechGain
+import io.panelassistant.android.audio.SpeechKind
 import org.json.JSONObject
 
 /** How Panel Assistant ended one stream (`voice_stream_end`): `played`, `preempted` or `failed`. */
@@ -26,11 +28,11 @@ internal interface VoiceStreamPlayback {
 internal class StreamedSpeechRun(
     private val source: VoiceStreamPlayback,
     private val streamId: String,
-    /** A reply or announcement (adaptive volume) rather than a chime. */
-    private val adaptive: Boolean = true,
+    private val kind: SpeechKind = SpeechKind.SPEECH,
 ) : AudioPlaybackRun {
     override suspend fun execute() {
-        io.panelassistant.android.audio.SpeechGain.streamAdaptive = adaptive
+        // Before play(), which is what permits this stream's output to open.
+        SpeechGain.streamKind = kind
         val end = source.play(streamId)
         check(end.outcome == "played") { "Voice stream ended as ${end.outcome}" }
     }
