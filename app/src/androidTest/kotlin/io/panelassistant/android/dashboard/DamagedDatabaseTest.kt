@@ -334,6 +334,7 @@ class DamagedDatabaseTest {
         val group = String(database.readBytes(), Charsets.ISO_8859_1).indexOf("config", entry)
         assertTrue("precondition: the entry names its group", group in entry until entry + 16)
         damage(database, group + 5, 1)
+        assertTrue("precondition", settingsTheIndexShows() < SETTINGS.size)
         assertEquals(Start(OPENED, SETTINGS), startApp())
     }
 
@@ -599,6 +600,7 @@ class DamagedDatabaseTest {
             db.execSQL("UPDATE sqlite_master SET sql=? WHERE name='ix_app_state_updated'", arrayOf(definition))
         }
         assertTrue("precondition: the check passes the file", passesTheCheck())
+        assertEquals("precondition", SETTINGS.size - 1, settingsTheIndexShows())
         assertEquals(Start(OPENED, SETTINGS), startApp())
     }
 
@@ -750,6 +752,13 @@ class DamagedDatabaseTest {
             AmbientHistoryKey(room, "panel", NOW / 60_000 - minute),
             luxIntegral = 6e5, coverageMs = 60_000, minLux = 10.0, maxLux = 10.0, lastLux = 10.0, sampleCount = 6,
         )
+    }
+
+    private fun settingsTheIndexShows(): Int {
+        val copy = database.copyTo(File(context.cacheDir, "index.db"), overwrite = true)
+        return SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.rawQuery("SELECT state_key FROM app_state INDEXED BY $INDEX_OF_TIMES WHERE namespace='config'", null).use { it.count }
+        }.also { SQLiteDatabase.deleteDatabase(copy) }
     }
 
     /** The app's context as a separate process would hold it, so no state cached by another test is reused. */

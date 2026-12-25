@@ -565,7 +565,8 @@ internal object EntityCatalogStorePreOpen {
         val removed = memory?.removed.orEmpty()
         val (decoded, garbled) = rows.filter { it.name !in removed }
             .partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
-        val usable = (held + decoded).distinctBy { it.name }
+        // With a damaged index a save can add a second row for a setting. The later one is the newer.
+        val usable = (held + decoded.asReversed()).distinctBy { it.name }
         // The app read the groups it holds, so what an older copy has beside them was removed long ago.
         val heldGroups = held.map { it.namespace }.toSet()
         val inOlder = newest?.rows.orEmpty().filter { it.namespace !in heldGroups }.map { it.name }

@@ -131,6 +131,12 @@ class DamagedSettingsTest {
         assertEquals(setOf(url, volume, notLoaded), vaulted()?.toSet())
     }
 
+    /** What a save leaves when a damaged index hides the row it should replace. */
+    @Test fun `the later of two rows for one setting is used`() {
+        assertTrue(save(listOf(url, row("config", "volume", "5", "int"), row("config", "volume", "7", "int"))))
+        assertEquals(setOf(url, row("config", "volume", "7", "int")), vaulted()?.toSet())
+    }
+
     /** The app stores a cleared address as an empty setting. */
     @Test fun `an owner who cleared the address of Home Assistant keeps the current settings`() {
         val current = listOf(row("config", "ha_url", ""), row("config", "volume", "5", "int"))
