@@ -153,24 +153,27 @@ internal fun ProfileDocument.matchedRule(rawFacts: DeviceFacts): ProfileMatchedR
         .maxByOrNull { it.priority }
 }
 
+/** The value this panel gives for one match field. */
+internal fun ProfileFact.of(facts: DeviceFacts): String = when (this) {
+    ProfileFact.MODEL -> facts.model
+    ProfileFact.DEVICE -> facts.device
+    ProfileFact.PRODUCT_VERSION -> facts.productVersion
+    ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
+    ProfileFact.LINEAGE_DEVICE -> facts.lineageDevice
+    ProfileFact.SYSTEM_DEVICE -> facts.systemDevice
+    ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
+    ProfileFact.OEM_PRODUCT_BRAND -> facts.oemProductBrand
+    ProfileFact.PX30_EVB_VARIANT -> facts.px30EvbVariant
+    ProfileFact.OEM_PRODUCT_NAME -> facts.oemProductName
+    ProfileFact.BUILD_TYPE -> facts.buildType
+    ProfileFact.HARDWARE -> facts.hardware
+    ProfileFact.BOARD -> facts.board
+    ProfileFact.PRODUCT -> facts.product
+}
+
 private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule? {
     val predicates = all.map { predicate ->
-        val actual = when (predicate.field) {
-            ProfileFact.MODEL -> facts.model
-            ProfileFact.DEVICE -> facts.device
-            ProfileFact.PRODUCT_VERSION -> facts.productVersion
-            ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
-            ProfileFact.LINEAGE_DEVICE -> facts.lineageDevice
-            ProfileFact.SYSTEM_DEVICE -> facts.systemDevice
-            ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
-            ProfileFact.OEM_PRODUCT_BRAND -> facts.oemProductBrand
-            ProfileFact.PX30_EVB_VARIANT -> facts.px30EvbVariant
-            ProfileFact.OEM_PRODUCT_NAME -> facts.oemProductName
-            ProfileFact.BUILD_TYPE -> facts.buildType
-            ProfileFact.HARDWARE -> facts.hardware
-            ProfileFact.BOARD -> facts.board
-            ProfileFact.PRODUCT -> facts.product
-        }
+        val actual = predicate.field.of(facts)
         val value = when (predicate.op) {
             ProfileMatchOp.NOT_EQUALS -> {
                 if (predicate.values.any { expected -> actual == expected }) return null

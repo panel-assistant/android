@@ -1,5 +1,7 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.VendorApp
@@ -60,6 +62,23 @@ class DiagVendorSoftwareTest {
         assertTrue(lines[0], lines[0].contains("device_owner ? (32)") && lines[0].contains(current.fingerprint))
         assertTrue(lines[1], lines[1].contains("vendor_home 3.0 (30)") && lines[1].contains("profile=normal-profile"))
         assertTrue(lines[2], lines[2].contains("vendor_home ? (31) -> device_owner ? (32)") && lines[2].contains("home=ok"))
+    }
+
+    @Test fun matchLineNamesTheFieldsAProfileMatchesOnAndKeepsWatchedPackagesPrivate() {
+        val line = DiagReader.matchFactsLine(
+            DeviceFacts(
+                model = "Echo Show 5", device = "cronos", productVersion = "com.private.launcher",
+                buildDisplay = "PF130I.O1.V10.32.RC-V01.8788",
+                lineageDevice = "cronos_lineage", systemDevice = "eng.unlisted",
+                oemProductBrand = "Acme.Owner", oemProductName = "P10",
+            ),
+            PublicVendorMetadata(listOf("com.private.launcher")),
+        )
+        assertEquals(
+            "[match] model=Echo Show 5 | device=cronos | product_version=? | build_display=PF130I.O1.V10.32.RC-V01.8788 | lineage_device=cronos_lineage | " +
+                "system_device=? | oem_product_brand=? | oem_product_name=P10",
+            line,
+        )
     }
 
     @Test fun profileLineKeepsAProfileIdThatMatchesItsWatchedPackagePrivate() {
