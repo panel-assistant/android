@@ -306,7 +306,7 @@ class MdnsAdvertiser(
                     put("path", "/play")
                     // Friendly name so Panel Assistant's discovery can label this panel (falls back to the
                     // instance name = panel_id). Additive TXT key.
-                    put("name", runtimeFriendlyName.ifBlank { runtimePanelId })
+                    put("name", utf8Prefix(runtimeFriendlyName.ifBlank { runtimePanelId }, MAX_TXT_ENTRY_BYTES - "name=".length))
                     put("probe", generationProbeToken)
                     // A stable token lets Panel Assistant distinguish the mutable mDNS instance/name from
                     // a panel identity without advertising Settings.Secure.ANDROID_ID on the LAN.
@@ -991,6 +991,16 @@ internal class MdnsLivenessPolicy(
 
 internal fun saturatingAdd(left: Long, right: Long): Long =
     if (right > 0L && left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
+
+/** One key=value entry of a TXT record. JmDNS publishes an empty record when any entry is longer. */
+private const val MAX_TXT_ENTRY_BYTES = 255
+
+/** The longest start of [value] whose UTF-8 form fits [maxBytes], cut between characters. */
+private fun utf8Prefix(value: String, maxBytes: Int): String {
+    val out = java.nio.ByteBuffer.allocate(maxBytes)
+    Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(value), out, true)
+    return String(out.array(), 0, out.position(), Charsets.UTF_8)
+}
 
 internal fun monotonicMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
 
