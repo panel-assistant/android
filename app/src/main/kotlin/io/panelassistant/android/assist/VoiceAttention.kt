@@ -10,7 +10,7 @@ import java.io.File
 /**
  * How the panel shows it is listening: the Voice Preview Edition's wake sound, and a ripple, edge glow and
  * the [conversation] card over the dashboard while ha-paneld's own dashboard is on screen. A panel showing
- * another app's dashboard still sounds the chime.
+ * another app's dashboard can still sound the chime.
  */
 internal object VoiceAttention {
     private const val TAG = "ha-paneld/voice"
@@ -115,16 +115,26 @@ internal object VoiceAttention {
         }
     }
 
-    /** The panel has started listening for [wakeWordId]'s pipeline: chime, and ripple if the dashboard is showing. */
-    fun cue(wakeWordId: String?) {
+    /** Keep visual feedback even when the owner wants to speak through the cue. */
+    fun cue(wakeWordId: String?, playChime: Boolean = true) {
         color = wakeWordId?.let { colors[it] } ?: DEFAULT_COLOR
-        val sound = wakeSound
-        if (sound != 0 && pool?.play(sound, 1f, 1f, 1, 0, 1f) != 0) {
-            val start = System.nanoTime()
-            // A little past the sound itself: the room carries it a moment longer than the file.
-            chime = start..(start + wakeSoundNs + CHIME_TAIL_NS)
+        chime = wakeChimeWindow(playChime, wakeSoundNs, System::nanoTime) {
+            val sound = wakeSound
+            sound != 0 && (pool?.play(sound, 1f, 1f, 1, 0, 1f) ?: 0) != 0
         }
         ripple?.invoke()
         conversation.begin()
+    }
+
+    /** Silence only an audible cue, including a short tail for room reflections. */
+    internal inline fun wakeChimeWindow(
+        enabled: Boolean,
+        durationNs: Long,
+        now: () -> Long,
+        play: () -> Boolean,
+    ): LongRange {
+        if (!enabled || !play()) return LongRange.EMPTY
+        val start = now()
+        return start..(start + durationNs + CHIME_TAIL_NS)
     }
 }

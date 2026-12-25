@@ -12113,6 +12113,16 @@
       "sourceHash": "76a087aa8402b64f4be9f3f428c0df4ee90d531cffddf1b62a289277fef00ea8",
       "state": "machine-cross-checked"
     },
+    "settings.voice_wake_chime.label": {
+      "text": "Aktiveringsljud",
+      "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
+      "state": "machine-draft"
+    },
+    "settings.voice_wake_chime.summary": {
+      "text": "Stäng av för att prata direkt efter aktiveringsordet. Den visuella signalen visas ändå.",
+      "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
+      "state": "machine-draft"
+    },
     "settings.voice_wake_clips_until.help": {
       "text": "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most 25 clips while Home Assistant cannot take them, and saves nothing more until they are collected.",
       "sourceHash": "41f54f9c2954db6b07004fd6635fe0756fa2e57bddd1b2030b160458845e5ac1",
