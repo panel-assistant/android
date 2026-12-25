@@ -105,9 +105,13 @@ internal object BundledHelperInstaller {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return because(Result.BLOCKED_ACTIVE, "guard_db_maintenance_active")
         }
-        val adb = AdbController(context, Config(context))
+        val config = Config(context)
+        val adb = AdbController(context, config)
         adb.settleReplacement(BuildConfig.HELPER_BUILD_ID) {
             HelperClient.replacementProbe(it.successor, it.incumbent)
+        }
+        io.panelassistant.android.panelassistant.adoptPre104AdbHoldFromIncumbent(config, HelperClient) {
+            Config.adbOwnerChoiceEpoch.get() != 0L || adb.hasPendingDisable()
         }
         val companionSupported = HelperClient.supportsCompanionData()
         val bundledBuildMatches = HelperClient.matchesBundledHelper()

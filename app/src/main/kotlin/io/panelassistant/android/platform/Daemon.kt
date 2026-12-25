@@ -45,6 +45,9 @@ interface Daemon {
     fun supportsAdbRecovery(): Boolean = false
     fun adbRecoveryExchange(header: String, payload: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): ByteArray? = null
 
+    /** Read-only recovery STATUS probe that also accepts an older protocol 1.16+ helper build. */
+    fun incumbentAdbLeaseManaged(): Boolean? = null
+
     /** Fixed SELF graphics counters; unavailable never falls back to a root shell. */
     fun gfxInfo(): HelperGfxInfo? = null
 

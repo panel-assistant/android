@@ -859,6 +859,28 @@ class Config private constructor(
         }
     }
 
+    internal fun isPre104AdbHoldEligible(): Boolean = synchronized(CONFIG_LOCK) {
+        !prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false) &&
+            !prefs.getBoolean(LEGACY_HARDENED_MODE_PREF, false) &&
+            !networkAdbEnabled &&
+            !networkAdbExplicitOff &&
+            !prefs.contains("adb_keep_off")
+    }
+
+    /**
+     * One-time 1.1 carry-over for direct pre-1.0.4 -> 1.1 upgrades where the helper still holds
+     * the old automatic lease: adopt Keep ADB off instead of reopening port 5555, unless this was
+     * the removed Hardened mode or the owner has stored an ADB choice.
+     */
+    internal fun adoptPre104AdbHoldIfEligible(): LegacyAdbHoldAdoption = synchronized(CONFIG_LOCK) {
+        if (!isPre104AdbHoldEligible()) return@synchronized LegacyAdbHoldAdoption.INELIGIBLE
+        val committed = durableCommit {
+            putBoolean(ADB_LEASE_MIGRATION_PREF, true)
+            stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), "true")
+        }
+        if (committed) LegacyAdbHoldAdoption.ADOPTED else LegacyAdbHoldAdoption.PERSIST_FAILED
+    }
+
 
     // The last catalog targets (UpdateChecker.persistableTargets), kept only so a restart reports them.
     val softwareUpdateTargets: Pair<String, String> get() =
@@ -2253,6 +2275,12 @@ class Config private constructor(
         val VERSION = BuildConfig.VERSION_NAME
         const val MDNS_SERVICE_TYPE = "_ha-paneld._tcp.local."
     }
+}
+
+internal enum class LegacyAdbHoldAdoption {
+    ADOPTED,
+    INELIGIBLE,
+    PERSIST_FAILED,
 }
 
 /**
