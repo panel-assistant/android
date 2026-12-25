@@ -116,6 +116,27 @@ class HistoryRetentionTest {
         )
     }
 
+    @Test fun aRowForAnEntityNeverCataloguedGoesOnceItIsUnusedAndSilentForAMonth() {
+        fun row(id: String, lastUpdate: Long, fromConfig: Int = 0, pinned: Int = 0, excluded: Int = 0) = exec(
+            "INSERT INTO dashboard_entity(instance,path,entity_id,last_update_at,referenced_by_config,pinned,excluded) " +
+                "VALUES('ha','lovelace',?,?,?,?,?)", id, lastUpdate, fromConfig, pinned, excluded)
+        val silent = now - TOMBSTONE_RETENTION_MS - day
+        (1..5).forEach { row("sensor.brief_$it", silent) }
+        row("sensor.new", now - day)
+        row("sensor.on_dashboard", silent, fromConfig = 1)
+        row("sensor.pinned", silent, pinned = 1)
+        row("sensor.excluded", silent, excluded = 1)
+        row("sensor.quiet", silent)
+        entity("sensor.quiet", 0L)
+
+        enforce()
+
+        assertEquals(
+            setOf("sensor.new", "sensor.on_dashboard", "sensor.pinned", "sensor.excluded", "sensor.quiet"),
+            ids("dashboard_entity", "entity_id"),
+        )
+    }
+
     @Test fun performanceAmbientAndProximityHistoryKeepTheirOwnWindows() {
         (1..5).forEach { metric("old-$it", performanceCutoffMinute(nowMinute) - it) }
         metric("kept", performanceCutoffMinute(nowMinute))

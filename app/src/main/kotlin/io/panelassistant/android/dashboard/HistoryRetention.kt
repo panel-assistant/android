@@ -72,6 +72,16 @@ internal fun historyRetentionStatements(now: Long, chunkRows: Int): List<History
             "${EntityCatalogStore.DELETE_MEMBERSHIP_FOR_PURGED_ENTITIES} AND e.tombstone_at>0 AND e.tombstone_at<?)",
             tombstones,
         ),
+        // An entity that came and went between two catalogue scans never had an entity row to purge with.
+        // Its dashboard row goes once nothing refers to it and it has been silent for as long as a removed entity is kept.
+        HistoryRetentionStatement(
+            "dashboard_entity",
+            "DELETE FROM dashboard_entity WHERE rowid IN (SELECT rowid FROM dashboard_entity d " +
+                "WHERE d.pinned=0 AND d.excluded=0 AND d.referenced_by_config=0 " +
+                "AND max(d.last_access_at,d.last_update_at)<? AND NOT EXISTS(" +
+                "SELECT 1 FROM entity e WHERE e.instance=d.instance AND e.entity_id=d.entity_id) LIMIT $chunkRows)",
+            tombstones,
+        ),
         HistoryRetentionStatement(
             "entity",
             "DELETE FROM entity WHERE rowid IN (" +
