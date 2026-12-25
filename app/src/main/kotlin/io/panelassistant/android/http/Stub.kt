@@ -219,7 +219,11 @@ internal class StubBlobs(
             slot.discard()
             return null
         }
-        val file = slot.file ?: return null
+        val file = slot.file ?: run {
+            // Its body may be landing now; discarding waits for that, so the file is not left behind.
+            slot.discard()
+            return null
+        }
         if (ref.optLong("size", -1) != slot.size || !ref.optString("sha256").equals(slot.sha256, ignoreCase = true)) {
             slot.discard()
             return null
@@ -234,7 +238,11 @@ internal class StubBlobs(
     /** The download [token] names, spent by this read; null when there is none. */
     fun download(token: String): Pair<ByteArray, String>? {
         purge()
-        val slot = slots.remove(token)?.takeIf { !it.upload && it.expiresAt > nowMs() } ?: return null
+        val slot = slots.remove(token) ?: return null
+        if (slot.upload || slot.expiresAt <= nowMs()) {
+            slot.discard()
+            return null
+        }
         return (slot.bytes ?: return null) to slot.type
     }
 
