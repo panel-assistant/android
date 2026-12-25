@@ -221,7 +221,7 @@ class ConnectionMessagesTest {
         val reads = object : PanelAssistantHaReads {
             override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean) = body
         }
-        val voice = PanelAssistantVoice(scope, { null }, { heard += it }, onColors = { heard += it })
+        val voice = PanelAssistantVoice(scope, { null }, { heard += it }, onColors = { heard += it }, onTimers = { heard.add(it) })
         when (kind) {
             "reply to hello" -> {
                 val outcome = PanelAssistantTransportProtocol.helloOutcome(
@@ -334,7 +334,7 @@ class ConnectionMessagesTest {
             "session_closed" -> assertTrue(
                 name, (PanelAssistantTransportProtocol.sessionEvent(event, 1) as PanelAssistantSessionEvent.Closed).reason.isNotEmpty(),
             )
-            PanelAssistantVoice.EVENT_VOICE_ANNOUNCE, PanelAssistantVoice.EVENT_VOICE_COLORS -> {
+            PanelAssistantVoice.EVENT_VOICE_ANNOUNCE, PanelAssistantVoice.EVENT_VOICE_COLORS, PanelAssistantVoice.EVENT_VOICE_TIMERS -> {
                 heard.clear()
                 assertTrue(name, voice.onFrame(event, 1))
                 assertEquals(name, 1, heard.size)
@@ -756,7 +756,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "979730720955dd07a9f0c9b2214502a09b80955baf1dd517c48b043d91363ed9"
+        const val SHA256 = "fb32c822df385ba8b85580e66f5ac34e40e7e64e832de799147489b84c44e72f"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

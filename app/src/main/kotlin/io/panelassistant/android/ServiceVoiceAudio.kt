@@ -205,6 +205,7 @@ internal class ServiceVoiceAudio(
             },
             log = { message -> Log.i(TAG, message) },
             onColors = { colors -> io.panelassistant.android.assist.VoiceAttention.colors = colors },
+            onTimers = io.panelassistant.android.assist.VoiceAttention.timers::set,
             acceptVoiceStream = { voiceStream.accept(it) },
         )
     }

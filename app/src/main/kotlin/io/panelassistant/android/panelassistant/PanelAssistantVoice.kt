@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.assist.VoiceSettings
+import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneSource
@@ -148,6 +149,8 @@ internal class PanelAssistantVoice(
     private val log: (String) -> Unit = {},
     /** Home Assistant's colour for each wake word's pipeline, as opaque ARGB; the same on every panel. */
     private val onColors: (Map<String, Int>) -> Unit = {},
+    /** Every Assist timer now running for this panel; empty once the session that sent them ends. */
+    private val onTimers: (List<VoiceTimers.Timer>) -> Unit = {},
     private val acceptVoiceStream: (String) -> Unit = {},
 ) {
     /** Signalled whenever a request is waiting for the session loop. */
@@ -342,6 +345,10 @@ internal class PanelAssistantVoice(
                 onColors(colors(event.optJSONObject("colors")))
                 return true
             }
+            if (event?.optString("kind") == EVENT_VOICE_TIMERS) {
+                onTimers(timers(event.optJSONArray("timers")))
+                return true
+            }
             if (event?.optString("kind") != EVENT_VOICE_ANNOUNCE) return false
             val announcement = announcement(event)
             if (announcement == null) log("voice ignored a malformed announcement") else onAnnouncement(announcement)
@@ -388,6 +395,7 @@ internal class PanelAssistantVoice(
             all
         }
         ended.forEach { it.fail(CODE_SESSION_CLOSED) }
+        onTimers(emptyList())
     }
 
     private fun announcement(event: JSONObject): PanelAssistantAnnouncement? {
@@ -413,6 +421,13 @@ internal class PanelAssistantVoice(
             id to (0xFF000000.toInt() or hex.substring(1).toInt(16))
         }.toMap()
     }
+
+    private fun timers(sent: JSONArray?): List<VoiceTimers.Timer> =
+        (0 until (sent?.length() ?: 0)).mapNotNull { index ->
+            val timer = sent?.optJSONObject(index) ?: return@mapNotNull null
+            val left = timer.optLong("seconds_left").takeIf { it in 1..MAX_TIMER_SECONDS } ?: return@mapNotNull null
+            VoiceTimers.Timer((timer.opt("name") as? String)?.trim()?.take(MAX_TIMER_NAME)?.ifEmpty { null }, left)
+        }
 
     private fun resolve(url: String): String = synchronized(lock) { live?.baseUrl }
         ?.let { base -> resolveUrl(base, url) } ?: url
@@ -441,6 +456,9 @@ internal class PanelAssistantVoice(
         const val OUTCOME_STOPPED = "stopped"
         const val EVENT_VOICE_ANNOUNCE = "voice_announce"
         const val EVENT_VOICE_COLORS = "voice_colors"
+        const val EVENT_VOICE_TIMERS = "voice_timers"
+        private const val MAX_TIMER_SECONDS = 100L * 24 * 3_600
+        private const val MAX_TIMER_NAME = 40
         private val COLOR = Regex("^#[0-9A-Fa-f]{6}$")
         private val TOKEN = Regex("^[A-Za-z0-9_.-]{1,64}$")
         const val CODE_SESSION_CLOSED = "session_closed"

@@ -143,7 +143,8 @@
         "features": [
           "ha_facts_panels_v1",
           "ha_trusted_certificates_v1",
-          "notification_camera_v1"
+          "notification_camera_v1",
+          "voice_timers_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {
@@ -180,7 +181,7 @@
         }],
         "system_central": 1,
         "assist_central": 1,
-        "contract_digest": "903667dfb8eb5445c581c87c7b57b744e2072b2d7b56b47ae0675e0c00f7d6b1",
+        "contract_digest": "f92c53394f3ffcd243cfa99e6886d01871d9fad444a02b7accc8e71bd2f37645",
         "managed_profiles": {"version": 1},
         "bluetooth_central": 1,
         "id": 1,

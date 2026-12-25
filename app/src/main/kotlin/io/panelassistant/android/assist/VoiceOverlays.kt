@@ -16,7 +16,7 @@ import io.panelassistant.android.R
 
 /**
  * The voice assistant's marks over the dashboard: the listening ripple and edge glow, the conversation card,
- * the microphone mute chip and the name of whoever is broadcasting. Each is a child of the decor view, so
+ * the timer countdown, the microphone mute chip and the name of whoever is broadcasting. Each is a child of the decor view, so
  * every content swap keeps it on top; only the card takes a touch, which closes it and ends the exchange.
  * [show] attaches them once per window (the card and the name afresh, in the dashboard's current theme) and
  * connects [VoiceAttention] to them while the dashboard is resumed; [hide] disconnects them when it pauses.
@@ -46,6 +46,8 @@ internal object VoiceOverlays {
         // The chip's view carries its controller as its tag.
         val mute = (0 until decor.childCount).firstNotNullOfOrNull { decor.getChildAt(it).tag as? MicrophoneMutedChip }
             ?: MicrophoneMutedChip.attach(activity, decor)
+        val timer = (0 until decor.childCount).firstNotNullOfOrNull { decor.getChildAt(it).tag as? VoiceTimerChip }
+            ?: VoiceTimerChip.attach(activity, decor, VoiceAttention.timers)
         decor.findViewWithTag<View>(CARD_TAG)?.let(decor::removeView)
         val card = VoiceNotice(activity, decor).also { it.view.tag = CARD_TAG }
         decor.findViewWithTag<View>(BROADCAST_TAG)?.let(decor::removeView)
@@ -69,6 +71,8 @@ internal object VoiceOverlays {
         VoiceAttention.conversation.changed = { activity.runOnUiThread(card::render) }
         VoiceAttention.muteShown = { muted, announce -> activity.runOnUiThread { mute.show(muted, announce) } }
         VoiceAttention.broadcastShown = { activity.runOnUiThread { if (broadcast === speaker) renderBroadcast(activity, speaker) } }
+        VoiceAttention.timers.changed = { activity.runOnUiThread(timer::render) }
+        timer.render()
         glow.setColor(VoiceAttention.color)
         glow.setListening(VoiceAttention.attending)
         mute.show(VoiceAttention.muted, announce = false)
@@ -101,6 +105,7 @@ internal object VoiceOverlays {
         broadcast?.hide()
         broadcast = null
         VoiceAttention.conversation.changed = null
+        VoiceAttention.timers.changed = null
         VoiceAttention.ripple = null
         VoiceAttention.listening = null
         VoiceAttention.muteShown = null

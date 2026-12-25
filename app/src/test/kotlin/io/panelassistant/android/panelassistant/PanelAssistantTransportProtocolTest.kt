@@ -444,7 +444,7 @@ class PanelAssistantTransportProtocolTest {
     @Test fun `hello states every feature that needs no grant`() {
         val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
         assertEquals(
-            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1"),
+            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1", "voice_timers_v1"),
             (0 until features.length()).map(features::getString),
         )
     }
