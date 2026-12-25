@@ -281,8 +281,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val after = m.after
         val step = m.step
         return when {
-            // Android may have slept by itself; a reading from then can make a good wake look failed until the next pass.
-            m.turnsOn && m.refused && (before.androidAwake || sleepsAndroid()) ->
+            m.turnsOn && m.refused ->
                 Broken("on-not-refused", "expected $step to be accepted, saw ${brief(after)}")
             m.turnsOn && !after.lit && sinceOutside >= READING_KEPT_S -> Broken("on-lights", "expected light after $step, saw ${brief(after)}")
             step is Step.OnAt && !fits(after.level, step.level) ->

@@ -1242,8 +1242,12 @@ class ScreenController(
                 }
                 backlight.invalidateCache()
                 if (poweredOn != null) {
-                    restoreLoweredBrightness(forceSaved = brightnessZeroOff)
-                    return completeWake("screen -> on ($poweredOn)", blPowerConfirmed = true)
+                    return completeWake(
+                        "screen -> on ($poweredOn)",
+                        blPowerConfirmed = true,
+                        restoreLowered = true,
+                        forceSaved = brightnessZeroOff,
+                    )
                 }
                 if (holdsBlPowerOff()) {
                     if (observedLit() == true) {
@@ -1728,6 +1732,8 @@ class ScreenController(
         confirmVendorLevel: ((Int?) -> Boolean)? = null,
         blPowerConfirmed: Boolean = false,
         restoreFloor: Boolean = false,
+        restoreLowered: Boolean = false,
+        forceSaved: Boolean = false,
     ): Boolean {
         power.pulseWake()
         if (!awaitInteractive(true, LOCK_CONFIRM_MS)) {
@@ -1737,6 +1743,9 @@ class ScreenController(
         // A write refused while asleep can succeed once Android is interactive. Retry before
         // reporting the wake so the short sleep timeout cannot immediately undo it.
         if (displacedTimeout.displacedMs > 0) restoreDisplacedTimeout()
+        // Drop any backlight reading cached while Android was asleep before judging or restoring.
+        backlight.invalidateCache()
+        if (restoreLowered) restoreLoweredBrightness(forceSaved = forceSaved)
         if (confirmVendorLevel != null) {
             if (!confirmVendorLevel(vendor.level())) {
                 Log.w(TAG, "screen wake was not confirmed")
