@@ -14,7 +14,7 @@ import org.junit.Test
  * no longer wanted, and only the current scan records results.
  */
 class PanelBleScanLoopTest {
-    private class Rig(var switchOn: Boolean = true, var granted: Boolean = true) {
+    internal class Rig(var switchOn: Boolean = true, var granted: Boolean = true) {
         val queue = ArrayDeque<Runnable>()
         val delayed = mutableListOf<Pair<Runnable, Long>>()
         val running = mutableSetOf<PanelBleScan>()

@@ -28,7 +28,7 @@ internal class CountingSuLaunch {
     /** su processes started plus commands piped to an open root shell. */
     fun rootWork(): Int = launches.get() + shellCommands.get()
 
-    fun close() = synchronized(shells) { shells.forEach { it.destroy() } }
+    fun close() = synchronized(shells) { shells.toList() }.forEach { it.destroy() }
 
     fun launch(argv: Array<String>): Process {
         attempts.incrementAndGet()
@@ -79,6 +79,7 @@ internal class CountingSuLaunch {
         override fun isAlive(): Boolean = alive
         override fun destroy() {
             alive = false
+            synchronized(shells) { shells -= this }
             runCatching { fromShell.close() }
             runCatching { shellIn.close() }
         }
