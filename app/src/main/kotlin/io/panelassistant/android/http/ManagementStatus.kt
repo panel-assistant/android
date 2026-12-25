@@ -91,6 +91,8 @@ internal fun managementStatusJson(
     webView: (() -> JSONObject)? = null,
     includeVendorPackages: Boolean = false,
     vendorSoftware: VendorSoftwareState? = null,
+    /** An installed package's version name, read now: the recorded one can be older ([VendorSoftwareLedger.observe]). */
+    installedVersion: (String) -> String? = { null },
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
     deviceSetup: JSONObject? = null,
@@ -232,9 +234,7 @@ internal fun managementStatusJson(
         }," +
         "\"panel_assistant_hardware\":${
             PanelAssistantDevice.hardwareJson(
-                PanelInfo.firmware(config.profile?.vendorHomePackages.orEmpty()) { pkg ->
-                    vendorSoftware?.baseline?.app?.takeIf { it.packageName == pkg }?.versionName
-                },
+                PanelInfo.firmware(config.profile?.vendorHomePackages.orEmpty(), installedVersion),
                 Build.VERSION.RELEASE,
                 HardwareSerial.shared.read(management.privilege.directSuReady),
                 config.androidId,
