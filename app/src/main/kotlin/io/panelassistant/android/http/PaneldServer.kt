@@ -706,6 +706,7 @@ class PaneldServer internal constructor(
             includeVendorPackages = authenticated,
             deviceSetup = if (authenticated) deviceSetupStatus(appContext) { profile.screenOff.usesDeviceAdmin } else null,
             vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
+            installedVersion = { PanelInfo.installedVersion(appContext, it) },
             profileId = { profile.id },
             webViewPolicy = { profile.webViewPolicy },
             webView = webViewUpdate::observe,
