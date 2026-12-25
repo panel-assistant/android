@@ -70,6 +70,8 @@ internal data class PanelAssistantSession(
     val notificationAudio: Boolean = false,
     /** Panel Assistant granted `managed_profiles` at version 1, so it manages this panel's profiles centrally. */
     val managedProfiles: Boolean = false,
+    /** The `bluetooth` grant also carried `gatt`, so Panel Assistant may ask this panel to connect to devices. */
+    val bluetoothConnections: Boolean = false,
     /** Panel Assistant granted `support_report`, so it uploads this panel's support reports. */
     val supportReport: Boolean = false,
     /** Panel Assistant answered the hello's `wake_clips` offer (section 29), so `report_wake_clip` may be sent. */
@@ -403,6 +405,7 @@ internal object PanelAssistantTransportProtocol {
         COMMAND_FILTER_CONTEXT,
         COMMAND_FILTER_REPORT,
         PanelBleWire.COMMAND,
+        PanelBleWire.COMMAND_GATT,
         PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION,
         PanelAssistantVoice.COMMAND_VOICE_RUN,
         PanelAssistantVoice.COMMAND_VOICE_PLAYED,
@@ -705,6 +708,7 @@ internal object PanelAssistantTransportProtocol {
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
                 restApiFallbackKey = restApiFallbackKey,
+                bluetoothConnections = PanelBleWire.connectionsGranted(result),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
                     CAPABILITY_NOTIFICATION_RICH in capabilities,
                 managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
