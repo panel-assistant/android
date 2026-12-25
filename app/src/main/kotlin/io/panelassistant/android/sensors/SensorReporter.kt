@@ -402,6 +402,11 @@ class SensorReporter internal constructor(
                     io.panelassistant.android.gesture.PanelGestures.WAKE
             },
             halProfile = profile.proximityCalibration,
+            // The kernel file, the I2C bus and Android all read the one chip Android lists; a start uses the first that answers.
+            sensorIdentity = when (proximityAcquisition) {
+                ProximityAcquisition.STK_RAW, ProximityAcquisition.STK_I2C -> proximitySourceIdentity(ProximityAcquisition.ANDROID_HAL)
+                else -> proximitySourceIdentity()
+            },
         )
         updateLearnedEligibility()
         resolveLegacyPresence()
@@ -453,7 +458,8 @@ class SensorReporter internal constructor(
             proximityAcquisition == ProximityAcquisition.ANDROID_HAL && proximityRuntime?.observedRanged() == true
 
     /**
-     * [hasLearnedProximity] once it is settled: null before [prepare] has loaded the calibration, when the stored
+     * Whether proximity is described to Home Assistant; it outlasts [hasLearnedProximity] when a learned
+     * calibration loses confidence. Null before [prepare] has loaded the calibration, when the stored
      * calibration could not be read, and after the runtime has closed, when a false would only mean "not known".
      */
     @Synchronized
@@ -488,8 +494,9 @@ class SensorReporter internal constructor(
 
     fun proximityPresenceNear(): Boolean = proximityRuntime?.isPresenceNear() == true
 
-    /** Notify the service only when empirical signal-shape eligibility changes. Notifications carry no
-     *  truth: every active consumer re-reads this service-owned reporter before acting. */
+    /** Notify the service only when [hasLearnedProximity] changes. Notifications carry no truth: every
+     *  active consumer re-reads this service-owned reporter before acting. A reset made after confidence
+     *  was already lost sends none; the session sees the withdrawn channels on its next pass. */
     fun setLearnedProximityListener(listener: (() -> Unit)?) {
         val current = hasLearnedProximity()
         synchronized(this) {
@@ -1111,8 +1118,8 @@ class SensorReporter internal constructor(
         listener?.invoke()
     }
 
-    private fun proximitySourceIdentity(): String {
-        val acquisition = when (proximityAcquisition) {
+    private fun proximitySourceIdentity(route: ProximityAcquisition = proximityAcquisition): String {
+        val acquisition = when (route) {
             ProximityAcquisition.STK_RAW -> StkRawProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.STK_I2C -> StkI2cProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.VI530X -> "helper-vi530x"

@@ -8,6 +8,7 @@ import android.content.res.Resources
 import android.hardware.ProximitySensorManager
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import io.panelassistant.android.testsupport.scratchDirectory
@@ -25,9 +26,12 @@ internal fun proximityReporter(
     stkI2cNodePresent: () -> Boolean = { false },
     stkI2cReader: StkI2cProximityReader = StkI2cProximityReader(),
     stkReadDispatcher: ((Long, () -> Unit) -> Unit)? = null,
+    stkRawReader: StkRawProximityReader = StkRawProximityReader(),
+    /** Shared by two reporters, a restart. */
+    prefs: SharedPreferences = memoryPreferences(),
+    proximityModels: (Context) -> ProximityModelStore = { SqliteProximityModelStore(EntityCatalogStore(it)) },
 ): SensorReporter {
     val files = scratchDirectory("proximity-liveness").toFile()
-    val prefs = memoryPreferences()
     val context = object : ContextWrapper(null) {
         private val resolver = object : ContentResolver(null) {}
         override fun getApplicationContext(): Context = this
@@ -55,13 +59,15 @@ internal fun proximityReporter(
     }
     return SensorReporter(
         context, config, deviceProfile ?: profile,
+        proximityModels = proximityModels,
+        stkRawReader = stkRawReader,
         stkI2cNodePresent = stkI2cNodePresent,
         stkI2cReader = stkI2cReader,
         stkReadDispatcher = stkReadDispatcher,
     ).also { it.prepare() }
 }
 
-private fun memoryPreferences(): SharedPreferences {
+internal fun memoryPreferences(): SharedPreferences {
     val values = mutableMapOf<String, Any>()
     val editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
         arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->

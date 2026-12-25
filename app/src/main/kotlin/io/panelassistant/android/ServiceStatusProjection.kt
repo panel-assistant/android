@@ -273,7 +273,7 @@ internal class ServiceStatusProjection(
             val wifiAvailable = wifi.availability()
             Capabilities(
                 hasProximity = diagnostics().sensors.hasProximity(),
-                hasLearnedProximity = diagnostics().sensors.hasLearnedProximity(),
+                hasLearnedProximity = diagnostics().sensors.run { learnedProximityState() ?: hasLearnedProximity() },
                 hasRangedProximity = diagnostics().sensors.hasRangedProximity(),
                 hasLight = diagnostics().sensors.lightChannel() == true,
                 hasTemperature = diagnostics().sensors.hasTemperature(),

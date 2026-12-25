@@ -847,7 +847,8 @@ class PaneldServer internal constructor(
     private fun liveCapabilities(cached: Capabilities): Capabilities =
         cached.copy(
             hasProximity = sensors.hasProximity(),
-            hasLearnedProximity = sensors.hasLearnedProximity(),
+            // As described to Home Assistant, so an entity without a reading can still be unshared.
+            hasLearnedProximity = sensors.learnedProximityState() ?: sensors.hasLearnedProximity(),
             hasRangedProximity = sensors.hasRangedProximity(),
             wakeClips = wakeClips?.isGranted == true,
         )

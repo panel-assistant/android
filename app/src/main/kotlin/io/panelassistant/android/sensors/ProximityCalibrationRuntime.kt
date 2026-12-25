@@ -46,6 +46,8 @@ internal class ProximityCalibrationRuntime(
     private val waveIsScreenWake: () -> Boolean = { true },
     /** Profile baseline retained for Android HAL fallback when an STK scalar tier demotes to HAL. */
     halProfileBaseline: ProximityCalibrationEngine.Calibration? = null,
+    /** The physical sensor, the same whichever route reads it on this start. */
+    sensorIdentity: String = sourceIdentity,
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -83,6 +85,10 @@ internal class ProximityCalibrationRuntime(
     /** The key the touch-learned state was read from, and the one learning saves to. */
     private var touchStateKey = touchKey
     private val initialAcquisitionTier = acquisitionTier
+    /** Whether this panel's sensor has ever been learned from use. Saved for the sensor, not its route, so lost
+     *  confidence, a restart or a fallback to another route keeps it. */
+    private val everLearnedKey = digest("ever-learned-v1|$sensorIdentity")
+    private var everLearned = runCatching { touchStore.read(everLearnedKey) == "true" }.getOrDefault(false)
     private var scalarHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
     private var appliedMode = presenceMode()
     private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
@@ -158,6 +164,7 @@ internal class ProximityCalibrationRuntime(
         halMaximumRange: Float = 0f,
         waveIsScreenWake: () -> Boolean = { true },
         halProfile: ProfileProximityCalibration? = null,
+        sensorIdentity: String = sourceIdentity,
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -176,6 +183,7 @@ internal class ProximityCalibrationRuntime(
         halMaximumRange = halMaximumRange,
         waveIsScreenWake = waveIsScreenWake,
         halProfileBaseline = halProfile?.let(::fromProfile),
+        sensorIdentity = sensorIdentity,
     )
 
     @Synchronized
@@ -253,11 +261,12 @@ internal class ProximityCalibrationRuntime(
     fun isLearnedSignal(): Boolean = !closed && (view.calibration?.presenceSupported == true || isScalarPreTouchAuthoritative())
 
     /**
-     * [isLearnedSignal] only when it is known: null once closed, and after the stored calibration could not
-     * be read, when the profile baseline stands in and a false would say nothing about the panel's training.
+     * Whether Home Assistant is told this panel has proximity: true while a learned signal runs and, once
+     * learned from use, until an owner reset or another sensor. Null when not known: once
+     * closed, and after the stored calibration could not be read, when a false would say nothing.
      */
     @Synchronized
-    fun learnedSignalState(): Boolean? = if (closed || readFailed) null else isLearnedSignal()
+    fun learnedSignalState(): Boolean? = if (closed || readFailed) null else isLearnedSignal() || everLearned
     fun generation(): Long = view.generation
     fun gestureToken(): Long = gestureToken
 
@@ -291,6 +300,8 @@ internal class ProximityCalibrationRuntime(
             if (diag.needsPersist) persistScalarState(now)
         }
         if (!view.active && engine.observedRanged()) learner.touch(now, woke)
+        // With the model this touch saved, not at the next reading: a restart may come first.
+        rememberLearned()
     }
 
     /** Update active acquisition tier and health after a tier probe or demotion. */
@@ -473,6 +484,7 @@ internal class ProximityCalibrationRuntime(
                 store.clearProximityLearning(modelKey)
             }.isFailure) return false
         modelKey = fingerprint
+        if (everLearned) saveEverLearned(false)
         userOverride = false
         readFailed = false
         driftUnsafe = false
@@ -605,7 +617,7 @@ internal class ProximityCalibrationRuntime(
             put("raw", if (raw.isFinite()) raw else JSONObject.NULL)
             put("age_s", ageSeconds ?: JSONObject.NULL)
             put("calibrationSource", when {
-                adopted != null && adopted == state.calibration && adopted != wizard && adopted != baseline -> "touch"
+                touchModelRuns() -> "touch"
                 userOverride -> "user"
                 baseline != null -> "profile"
                 else -> "none"
@@ -656,7 +668,12 @@ internal class ProximityCalibrationRuntime(
         }
     }
 
+    /** The running calibration came from touches, not from setup or the profile. */
+    private fun touchModelRuns(): Boolean =
+        adopted != null && adopted == view.calibration && adopted != wizard && adopted != baseline
+
     private fun decision(now: Long, sparseReporting: Boolean): Decision {
+        rememberLearned()
         val state = view
         val scalar = lastScalarDiag
         val scalarActive = acquisitionTier.isScalar && sourceProven && !saving && !state.active
@@ -860,6 +877,16 @@ internal class ProximityCalibrationRuntime(
         runCatching { touchStore.read(scalarStoreKey(tier, address))?.let(::JSONObject) }
             .getOrNull()
             ?.let { proc.restore(it) }
+    }
+
+    private fun rememberLearned() {
+        if (!everLearned && isLearnedSignal() && (touchModelRuns() || isScalarPreTouchAuthoritative())) saveEverLearned(true)
+    }
+
+    private fun saveEverLearned(value: Boolean) {
+        everLearned = value
+        runCatching { touchStore.write(everLearnedKey, value.toString()) }
+            .onFailure { Log.w(TAG, "whether proximity was learned could not be saved", it) }
     }
 
     private fun persistScalarState(now: Long) {
