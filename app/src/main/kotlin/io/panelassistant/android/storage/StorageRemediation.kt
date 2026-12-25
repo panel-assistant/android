@@ -281,6 +281,8 @@ internal fun appOwnedDisposableFileRules(
                 """|database-recovery-[0-9]+\.db""" +
                 """|ha-paneld-audio-[0-9]+\.media""" +
                 """|bundle[0-9]+\.zip""" +
+                """|relay[0-9]+\.blob""" +
+                """|served-filter-[0-9]+\.json""" +
                 """|wake-word-[0-9]+\.tflite""",
         ),
     ),
