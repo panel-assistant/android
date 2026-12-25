@@ -41,6 +41,7 @@ internal fun Route.installationRoutes(
     rootAvailable: () -> Boolean = Su::availableCachedIsolated,
     // Passive: never starts a process; false until root has been observed working.
     rootObserved: () -> Boolean = Su::observedUsable,
+    runRoot: (String) -> String? = Su::runOutput,
 ) = ops {
     // Dismiss a component update from the DASHBOARD banner only (per-version; re-surfaces when
     // a newer release ships). The Install tab still lists it. See Config.ignoreUpdate.
@@ -118,8 +119,8 @@ internal fun Route.installationRoutes(
         var progressPresentation: InstallPresentation? = InstallPresentation("operation-cancelled")
         try {
             val (out, path) = withContext(Dispatchers.IO) {
-                Su.runOutput("pm uninstall $pkg")?.trim() to
-                    Su.runOutput("pm path $pkg 2>/dev/null")?.trim()
+                runRoot("pm uninstall $pkg")?.trim() to
+                    runRoot("pm path $pkg 2>/dev/null")?.trim()
             }
             // Empty stdout can be a real persistent-shell success, but null means the probe failed.
             val ok = uninstallSucceeded(out, path)

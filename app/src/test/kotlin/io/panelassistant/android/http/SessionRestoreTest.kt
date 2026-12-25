@@ -244,6 +244,19 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         assertEquals(before, config.haAuthSnapshot())
     }
 
+    @Test fun anExplicitlyEmptyArchivedSignInKeepsThePanelsCurrentOneWhole() = withFullReadServer { config, fixture ->
+        val url = "http://ha-a.example:8123"
+        config.setRaw(requireNotNull(SettingsRegistry.spec("ha_url")), url)
+        signIn(config, "current-access", "current-refresh", expiry = now() + 1_800, client = "current-client")
+        val before = config.haAuthSnapshot()
+        // Expiry 0 reads as a long-lived token, so only the blank credentials say this group cannot sign in.
+        applyRestore(fixture, archivedSignIn(expiry = 0) + mapOf(
+            "ha_token" to "", "ha_refresh_token" to "", "ha_url" to url, "friendly_name" to "After",
+        ))
+        assertEquals("the rest of the backup applies", "After", config.friendlyName)
+        assertEquals(before, config.haAuthSnapshot())
+    }
+
     @Test fun aStillValidArchivedSignInIsAppliedWhole() = withFullReadServer { config, fixture ->
         signIn(config, "current-access", "current-refresh", expiry = now() + 1_800, client = "current-client")
         val expiry = now() + 3_600
