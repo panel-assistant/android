@@ -60,7 +60,6 @@ internal data class SleepFailure(val stepIndex: Int, val broken: Broken)
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class AutoSleepSequenceRun(
     private val case: SleepCase,
-    private val passedOver: Set<SleepDefect> = SleepDefect.entries.toSet(),
     /** Receives one line for each step; for reading a failure. */
     private val trace: ((String) -> Unit)? = null,
 ) {
@@ -99,7 +98,7 @@ internal class AutoSleepSequenceRun(
         changes.clear()
         var before = seen()
         trace?.invoke("start ${brief(before)}")
-        val view = AutoSleepOwnerView(case.settings, before, passedOver)
+        val view = AutoSleepOwnerView(case.settings, before)
         case.steps.forEachIndexed { index, step ->
             val accepted = perform(step)
             noteLight()

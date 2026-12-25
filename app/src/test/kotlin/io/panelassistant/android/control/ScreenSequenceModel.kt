@@ -19,8 +19,6 @@ import kotlin.math.abs
 internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entries.toSet()) : ScreenSequenceRules {
     /** Faults found by these sequences and not yet repaired; [ScreenSequenceKnownFaultsTest] fails once one is gone. */
     internal enum class KnownFault {
-        /** An off that finds the backlight's power already off falls back to its level, so no wake restores the power. */
-        OFF_FORGETS_POWERED_OFF_BACKLIGHT,
         /** A wake that nothing confirms counts as done and takes the touch away from a panel that is still dark. */
         UNPROVEN_WAKE_DISARMS_TOUCH,
         /** A refused off leaves the panel visible, but the app goes on as if it were off: it no longer reports or holds
@@ -36,8 +34,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         /** A vendor's panel that wakes from Android's own sleep keeps the waking touch while lit: it swallows the next
          *  touch and brings an older level back. Spoils only what that touch does, so the run goes on. */
         WAKE_FROM_ANDROID_SLEEP_KEEPS_TOUCH,
-        /** A new app process that cannot take over a dark panel leaves the dashboard frozen, also once the panel is lit. */
-        FAILED_TAKEOVER_FREEZES_DASHBOARD,
     }
 
     private enum class By { OWNER, AUTO_SLEEP, UNCLEAR }
@@ -99,7 +95,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
     /** The vendor's panel woke with Android or with something broken, at one of several fair levels. */
     private var wokeAtOpenLevel = false
     private var asleepSinceStart = false
-    private var darkAtStart = false
     /** The vendor's panel woke from Android's own sleep and has kept its touch window since. */
     private var touchKept = false
     /** An off by Auto-sleep was refused and left the panel at its lowest level, and nobody has come since. */
@@ -116,7 +111,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
 
     override fun check(phase: Phase, step: Step, before: Seen, after: Seen, result: StepResult): Broken? {
         val m = Moment(step, before, after, result)
-        if (Happening.AppKilled in result.during && (!before.lit || !after.lit)) darkAtStart = true
         if (met == null) met = knownFault(m)?.takeIf { it in excused }
         if (met != null) return null
         val sure = m.calm && calmFor >= CHECK_S
@@ -129,7 +123,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         noteDimming(m)
         learn(m, sure)
         val broken = if (sure) whenAllWorks(m) else null
-        if (after.dashboardRuns) darkAtStart = false
         if (after.lit && after.touch == TouchDoes.REACHES_DASHBOARD) touchKept = false
         return broken
     }
@@ -147,22 +140,11 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val before = m.before
         val after = m.after
         val helperFails = after.conditions.helper != Helper.WORKS
-        // A first off gets there only by a lost answer or by something that lands in the middle of it.
-        val lostAnswer = after.conditions.helper == Helper.LOSES_REPLY || after.conditions.root == Root.LOSES_REPLY
-        val mayFall = !before.lit || lostAnswer || !m.clear
-        // A second off at the lowest level changes nothing when all goes well.
-        val troubled = lostAnswer || !before.lit && (helperFails || !m.clear || !after.conditions.wakeWindowAllowed || !after.conditions.settingsWritable)
-        val lowered = after.setting <= lowest() && (troubled || after.setting < before.setting)
-        val offFellToLevel = m.turnsOff && !after.lit && mayFall &&
-            (lowered || (helperFails && (Happening.Touch in m.others || !after.conditions.settingsWritable)))
         val unproven = helperFails && after.conditions.helper != Helper.REFUSES_WRITES
         return when {
-            powersBacklight() && (offFellToLevel || m.turnsOff && m.refused && !after.lit) -> KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT
             powersBacklight() && unproven && !m.turnsOff && !m.kills() && dead(after) &&
                 before.touch == TouchDoes.WAKES_THROUGH_APP -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
             powersBacklight() && unproven && m.turnsOn && !m.refused && !after.lit -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH
-            powersBacklight() && darkAtStart && m.turnsOn && !m.refused && after.lit && !after.dashboardRuns ->
-                KnownFault.FAILED_TAKEOVER_FREEZES_DASHBOARD
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
                 KnownFault.FAILED_RESTORE_IS_NOT_RETRIED

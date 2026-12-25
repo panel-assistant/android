@@ -1,7 +1,6 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.control.Happening.AndroidSleeps
-import io.panelassistant.android.control.Happening.AppKilled
 import io.panelassistant.android.control.Happening.BacklightReadable
 import io.panelassistant.android.control.Happening.BacklightWritten
 import io.panelassistant.android.control.Happening.DeviceAdmin
@@ -16,7 +15,6 @@ import io.panelassistant.android.control.Step.AutoOff
 import io.panelassistant.android.control.Step.Happens
 import io.panelassistant.android.control.Step.Off
 import io.panelassistant.android.control.Step.On
-import io.panelassistant.android.control.Step.OnAt
 import io.panelassistant.android.control.Step.Slider
 import io.panelassistant.android.control.Step.Wait
 import io.panelassistant.android.device.ScreenOff
@@ -29,16 +27,6 @@ import org.junit.Test
  * with the fault, so that [ScreenSequenceTest] holds the app to the rule from then on.
  */
 class ScreenSequenceKnownFaultsTest {
-    @Test fun aSecondOffWithoutItsTouchWindowStrandsTheBacklight() = stillBreaks(
-        KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT, "tap-lights", PanelTraits(ScreenOff.DAEMON_BLPOWER),
-        Off, Happens(WakeWindowAllowed(false)), Off,
-    )
-
-    @Test fun oneOffWhoseReplyIsLostStrandsTheBacklight() = stillBreaks(
-        KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT, "tap-lights", PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = false),
-        Happens(HelperIs(Helper.LOSES_REPLY)), Off, Happens(HelperIs(Helper.WORKS)), Happens(Touch),
-    )
-
     @Test fun aTouchWithoutTheHelperCountsAsAWake() = stillBreaks(
         KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH, "dark-keeps-touch", PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = false),
         Off, Happens(HelperIs(Helper.GONE)), Happens(Touch),
@@ -77,11 +65,6 @@ class ScreenSequenceKnownFaultsTest {
     @Test fun aVendorPanelThatAndroidPutToSleepKeepsItsTouchWindowAfterTheWake() = stillBreaks(
         KnownFault.WAKE_FROM_ANDROID_SLEEP_KEEPS_TOUCH, "on-gives-touch-back", PanelTraits(ScreenOff.VENDOR_RPC),
         Happens(AndroidSleeps), On,
-    )
-
-    @Test fun aRestartWhileTheHelperRefusesLeavesTheDashboardFrozen() = stillBreaks(
-        KnownFault.FAILED_TAKEOVER_FREEZES_DASHBOARD, "lit-dashboard-runs", PanelTraits(ScreenOff.SU_BLPOWER, poweredOffReadsZero = true),
-        Off, Happens(HelperIs(Helper.REFUSES_ALL)), Happens(AppKilled), Wait(70), Happens(HelperIs(Helper.WORKS)), OnAt(60),
     )
 
     /** A run is no longer judged once it meets a known fault, so a healthy off must not count as one. */

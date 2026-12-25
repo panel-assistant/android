@@ -690,7 +690,7 @@ internal class AutoSleepController private constructor(
             }
         }
         if (adoptionPending.getAndSet(false) && automaticEpoch == null) {
-            val adopted = screen.adoptInheritedDark(automatic = next.value.enabled)
+            val adopted = screen.adoptInheritedDark(automatic = next.value.enabled) { onScreenChanged(true) }
             if (screen.isIntendedOff()) {
                 automaticEpoch = adopted
                 inheritedEpoch = adopted

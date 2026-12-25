@@ -617,7 +617,7 @@ class ScreenControllerTest {
 
     @Test fun routeSelectionRecordsTheRefusalReasonWhenTheOverlayCannotArm() {
         wakeTap.canArm = false
-        val (sc, _) = controller(daemon = mapOf("SCREEN OFF" to "OK"))
+        val (sc, _) = controller(blPower = "0", daemon = mapOf("SCREEN OFF" to "OK"))
         sc.sleep()
         val selection = sc.routeSelection()
 
@@ -778,7 +778,7 @@ class ScreenControllerTest {
     // --- guaranteed-wake degradation: no overlay -> dim instead of a true (unwakeable) off ---
     @Test fun sleepDimsInsteadOfDarkWhenNoWakeGuarantee() {
         wakeTap.canArm = false
-        val (sc, root) = controller(daemon = mapOf("SCREEN OFF" to "OK"))
+        val (sc, root) = controller(blPower = "0", daemon = mapOf("SCREEN OFF" to "OK"))
         sc.sleep()
         assertTrue("must dim to a visible floor, got ${backlight.calls}", backlight.calls.any { it.startsWith("set:") })
         assertFalse("must NOT raw-dim to 0 (that's blank)", backlight.calls.contains("raw:0"))
@@ -791,14 +791,14 @@ class ScreenControllerTest {
 
     @Test fun sleepDimsWhenWakeWatcherCannotConfirmAttachment() {
         wakeTap.armSucceeds = false
-        val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK"))
+        val daemon = FakeDaemon(mapOf("BLPOWER" to "0", "SCREEN OFF" to "OK"))
         val root = FakeRootShell(runResult = true)
         val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
 
         sc.sleep()
 
         assertEquals(listOf("set:10"), backlight.calls)
-        assertTrue("an unacknowledged watcher must block daemon screen-off", daemon.sent.isEmpty())
+        assertFalse("an unacknowledged watcher must block daemon screen-off", "SCREEN OFF" in daemon.sent)
         assertTrue("an unacknowledged watcher must block su screen-off", root.ran.isEmpty())
         assertFalse(wakeTap.armed)
     }
@@ -1700,5 +1700,423 @@ class ScreenControllerTest {
         sc.sleep()
         assertFalse(power.interactive)
         assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("PIN"))
+    }
+
+    @Test fun blPowerSecondOffWithoutTouchWindowStillWakesByTapAndPowersOn() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            var blPower = 0
+            val localBacklight = FakeBacklight(level = 150)
+            val localPower = FakeScreenPower()
+            val localTap = FakeWakeTap()
+            val daemon = FakeDaemon(
+                replies = mapOf("SCREEN OFF" to "OK", "SCREEN ON" to "OK"),
+                onSend = { cmd ->
+                    when (cmd) {
+                        "SCREEN OFF" -> blPower = 4
+                        "SCREEN ON" -> blPower = 0
+                    }
+                },
+            )
+            val liveDaemon = object : io.panelassistant.android.platform.Daemon by daemon {
+                override fun send(cmd: String): String? =
+                    if (cmd == "BLPOWER") blPower.toString() else daemon.send(cmd)
+            }
+            val root = FakeRootShell(
+                runResult = route == ScreenOff.SU_BLPOWER,
+                onRun = { cmd ->
+                    if ("echo 4" in cmd) blPower = 4
+                    else if ("echo 0" in cmd) blPower = 0
+                },
+            )
+            val sc = ScreenController(localBacklight, localPower, root, liveDaemon, localTap, route)
+
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals("$route: first off powers backlight down", 4, blPower)
+            assertTrue(localTap.armed)
+
+            // Second off while overlay cannot attach (either canArm=false or arm() fails mid-call)
+            // must not advance the generation or strand the powered-off backlight.
+            localTap.armSucceeds = false
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            localTap.armSucceeds = true
+            localTap.canArm = false
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            localTap.canArm = true
+
+            localTap.fireTap()
+            assertEquals("$route: tap wakes bl_power back to 0", 0, blPower)
+            assertEquals("$route: tap restores visible brightness", 150, localBacklight.level)
+            assertFalse("$route: intendedOff cleared", sc.isIntendedOff())
+            assertFalse("$route: wake tap disarmed", localTap.armed)
+        }
+    }
+
+    @Test fun blPowerOffWithoutTouchWindowOnAlreadyDarkPanelLeavesWatchdogFreeToRecover() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            var blPower = 4 // inherited dark from a replaced process
+            val localBacklight = FakeBacklight(level = 150)
+            val localPower = FakeScreenPower()
+            val localTap = FakeWakeTap(canArm = false)
+            val daemon = FakeDaemon(
+                replies = mapOf("SCREEN OFF" to "OK", "SCREEN ON" to "OK"),
+                onSend = { cmd ->
+                    when (cmd) {
+                        "SCREEN OFF" -> blPower = 4
+                        "SCREEN ON" -> blPower = 0
+                    }
+                },
+            )
+            val liveDaemon = object : io.panelassistant.android.platform.Daemon by daemon {
+                override fun send(cmd: String): String? =
+                    if (cmd == "BLPOWER") blPower.toString() else daemon.send(cmd)
+            }
+            val sc = ScreenController(localBacklight, localPower, FakeRootShell(runResult = true), liveDaemon, localTap, route)
+
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertFalse("$route: must not set intendedOff on an already-dark panel without a wake tap", sc.isIntendedOff())
+            assertEquals("$route: brightness unchanged", 150, localBacklight.level)
+
+            assertTrue("$route: never-blank watchdog recovers the unowned dark panel", sc.recoverUnexpectedDark())
+            assertEquals("$route: backlight powered back on", 0, blPower)
+        }
+    }
+
+    @Test fun blPowerLostReplyOffStillPowersBacklightOnAndRestoresLevel() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            var blPower = 0
+            var loseReply = true
+            val localBacklight = FakeBacklight(level = 150)
+            val localPower = FakeScreenPower()
+            val localTap = FakeWakeTap()
+            val daemon = object : io.panelassistant.android.platform.Daemon {
+                override fun available() = route == ScreenOff.DAEMON_BLPOWER
+                override fun send(cmd: String): String? {
+                    if (route != ScreenOff.DAEMON_BLPOWER) return null
+                    if (cmd == "BLPOWER") return if (loseReply) null else blPower.toString()
+                    when (cmd) {
+                        "SCREEN OFF" -> blPower = 4
+                        "SCREEN ON" -> blPower = 0
+                    }
+                    return if (loseReply) null else "OK"
+                }
+                override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+                override fun sendBytes(cmd: String): ByteArray? = null
+            }
+            val root = object : io.panelassistant.android.platform.RootShell {
+                override fun available() = route == ScreenOff.SU_BLPOWER
+                override fun run(cmd: String): Boolean {
+                    if (route != ScreenOff.SU_BLPOWER) return false
+                    if ("echo 4" in cmd) blPower = 4
+                    else if ("echo 0" in cmd) blPower = 0
+                    return !loseReply
+                }
+                override fun runOutput(cmd: String): String? = if (route == ScreenOff.SU_BLPOWER && !loseReply) "$blPower\n" else null
+                override fun runBytes(cmd: String): ByteArray? = null
+            }
+            val sc = ScreenController(localBacklight, localPower, root, daemon, localTap, route)
+
+            sc.sleep()
+            assertEquals("$route: lost reply still powered backlight off", 4, blPower)
+            assertTrue("$route: touch wake armed", localTap.armed)
+
+            loseReply = false
+            localTap.fireTap()
+            assertEquals("$route: wake powers backlight on after brightness fallback", 0, blPower)
+            assertEquals("$route: wake restores visible brightness", 150, localBacklight.level)
+            assertFalse("$route: intendedOff cleared", sc.isIntendedOff())
+        }
+    }
+
+    @Test fun blPowerRestartAfterBrightnessZeroFallbackPowersOnAndRestoresVisibleLevel() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            var blPower = 0
+            var loseReply = true
+            val localBacklight = FakeBacklight(level = 150)
+            val localPower = FakeScreenPower()
+            val saved = InMemoryDisplacedScreenTimeout()
+            val daemon = object : io.panelassistant.android.platform.Daemon {
+                override fun available() = true
+                override fun send(cmd: String): String? {
+                    if (cmd == "BLPOWER") return if (loseReply) null else blPower.toString()
+                    when (cmd) {
+                        "SCREEN OFF" -> blPower = 4
+                        "SCREEN ON" -> blPower = 0
+                    }
+                    return if (loseReply) null else "OK"
+                }
+                override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+                override fun sendBytes(cmd: String): ByteArray? = null
+            }
+            val root = FakeRootShell(
+                runResult = false,
+                onRun = { cmd ->
+                    if ("echo 4" in cmd) blPower = 4
+                    else if ("echo 0" in cmd) blPower = 0
+                },
+            )
+            // Process 1: lost reply on off degrades to brightness-zero (setting=0, displacedOnLevel=150).
+            val sc1 = ScreenController(localBacklight, localPower, root, daemon, FakeWakeTap(), route, displacedTimeout = saved)
+            sc1.sleep()
+            assertEquals(4, blPower)
+            assertEquals(0, localBacklight.level)
+            assertEquals(150, saved.displacedOnLevel)
+
+            // Helper recovers, state pass maintains brightness-zero, then process restarts.
+            loseReply = false
+            sc1.maintainBrightnessZeroOff()
+            assertEquals(0, localBacklight.level)
+
+            // Process 2 adopts the dark bl_power=4 screen with setting still at 0.
+            val tap2 = FakeWakeTap()
+            val sc2 = ScreenController(localBacklight, localPower, root, daemon, tap2, route, displacedTimeout = saved)
+            sc2.adoptInheritedDark(automatic = false)
+            assertTrue("$route: adopted inherited dark", sc2.isIntendedOff())
+            assertEquals(4, blPower)
+            assertEquals(0, localBacklight.level)
+
+            tap2.fireTap()
+            assertEquals("$route: restart wake powers backlight on", 0, blPower)
+            assertEquals("$route: restart wake restores saved level 150", 150, localBacklight.level)
+            assertFalse("$route: intendedOff cleared after restart wake", sc2.isIntendedOff())
+        }
+    }
+
+    @Test fun blPowerRepeatOffWhenHelperGoneAndSaveFailsKeepsTouchWake() {
+        var blPower = 0
+        var helperWorking = true
+        var savesWork = true
+        val localBacklight = FakeBacklight(level = 150)
+        val localPower = FakeScreenPower()
+        val localTap = FakeWakeTap()
+        val saved = object : DisplacedScreenTimeout {
+            override var displacedMs = -1
+            override var displacedStayOnMask = -1
+            override var displacedOnLevel = -1
+            override fun recordDisplacedOnLevel(level: Int): Boolean {
+                if (!savesWork) return false
+                displacedOnLevel = level
+                return true
+            }
+        }
+        val daemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = helperWorking
+            override fun send(cmd: String): String? {
+                if (!helperWorking) return null
+                if (cmd == "BLPOWER") return blPower.toString()
+                when (cmd) {
+                    "SCREEN OFF" -> blPower = 4
+                    "SCREEN ON" -> blPower = 0
+                }
+                return "OK"
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val sc = ScreenController(
+            localBacklight, localPower, FakeRootShell(runResult = false), daemon, localTap,
+            ScreenOff.DAEMON_BLPOWER, displacedTimeout = saved,
+        )
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(4, blPower)
+        assertTrue(localTap.armed)
+
+        helperWorking = false
+        savesWork = false
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals("still powered off", 4, blPower)
+        assertTrue("touch wake must never be disarmed while bl_power is 4", localTap.armed)
+        assertEquals("brightness not dimmed to floor/0", 150, localBacklight.level)
+
+        helperWorking = true
+        savesWork = true
+        localTap.fireTap()
+        assertEquals(0, blPower)
+        assertEquals(150, localBacklight.level)
+        assertFalse(sc.isIntendedOff())
+    }
+
+    @Test fun blPowerLostReplyWithUnsavedLevelKeepsTouchWakeEvenIfHelperVanishes() {
+        val unsaved = object : DisplacedScreenTimeout {
+            override var displacedMs = -1
+            override var displacedStayOnMask = -1
+            override var displacedOnLevel = -1
+            override fun recordDisplacedOnLevel(level: Int): Boolean = false
+        }
+
+        // Applied off loses reply and the helper vanishes immediately (available() becomes false, no su):
+        // bl_power is uncertain (actually 4), so touch wake must stay armed until the helper returns.
+        var blPower = 0
+        var helperAlive = true
+        var loseReply = true
+        val lostBacklight = FakeBacklight(level = 150)
+        val lostTap = FakeWakeTap()
+        val lostDaemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = helperAlive
+            override fun send(cmd: String): String? {
+                if (!helperAlive) return null
+                if (cmd == "BLPOWER") return if (loseReply) null else blPower.toString()
+                when (cmd) {
+                    "SCREEN OFF" -> {
+                        blPower = 4
+                        if (loseReply) {
+                            helperAlive = false
+                            return null
+                        }
+                        return "OK"
+                    }
+                    "SCREEN ON" -> { blPower = 0; return "OK" }
+                    else -> return null
+                }
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val lostSc = ScreenController(
+            lostBacklight, FakeScreenPower(), FakeRootShell(runResult = false), lostDaemon, lostTap,
+            ScreenOff.DAEMON_BLPOWER, displacedTimeout = unsaved,
+        )
+        assertEquals(SleepOutcome.REFUSED, lostSc.sleep())
+        assertEquals(4, blPower)
+        assertFalse("helper vanished after applying off", helperAlive)
+        assertTrue("uncertain bl_power must keep touch wake even after helper vanishes without su", lostTap.armed)
+
+        // A repeat off while overlay is unavailable and power is still uncertain must not
+        // invalidate the armed wake tap's generation.
+        lostTap.canArm = false
+        assertEquals(SleepOutcome.REFUSED, lostSc.sleep())
+        lostTap.canArm = true
+
+        helperAlive = true
+        loseReply = false
+        lostTap.fireTap()
+        assertEquals(0, blPower)
+        assertEquals(150, lostBacklight.level)
+        assertFalse(lostSc.isIntendedOff())
+
+        // Confirmed on (BLPOWER == 0) with failed save: safe to disarm touch wake on dim-to-floor.
+        val confirmedLitTap = FakeWakeTap()
+        val confirmedLitDaemon = FakeDaemon(mapOf("SCREEN OFF" to "ERR", "BLPOWER" to "0"))
+        val confirmedLitSc = ScreenController(
+            FakeBacklight(level = 150), FakeScreenPower(), FakeRootShell(runResult = false),
+            confirmedLitDaemon, confirmedLitTap, ScreenOff.DAEMON_BLPOWER, displacedTimeout = unsaved,
+        )
+        assertEquals(SleepOutcome.REFUSED, confirmedLitSc.sleep())
+        assertFalse("confirmed bl_power=0 on a lit panel disarms the touch window on dim-to-floor", confirmedLitTap.armed)
+    }
+
+    @Test fun adoptInheritedDarkWhenHelperRefusesOffWakesAndClearsIntendedOff() {
+        var blPower = 4
+        val localTap = FakeWakeTap()
+        val daemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = true
+            override fun send(cmd: String): String? = when (cmd) {
+                "BLPOWER" -> blPower.toString()
+                "SCREEN OFF" -> "ERR"
+                "SCREEN ON" -> { blPower = 0; "OK" }
+                else -> null
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val sc = ScreenController(
+            FakeBacklight(level = 150), FakeScreenPower(), FakeRootShell(runResult = false), daemon, localTap,
+            ScreenOff.DAEMON_BLPOWER,
+        )
+        var wokenNotified = false
+        assertNull("refused takeover returns no automatic epoch", sc.adoptInheritedDark(automatic = true) { wokenNotified = true })
+        assertTrue("failed takeover notifies caller when rollback wakes the panel", wokenNotified)
+        assertEquals("failed takeover wakes the inherited dark backlight", 0, blPower)
+        assertFalse("failed takeover leaves intendedOff clear", sc.isIntendedOff())
+        assertFalse("failed takeover disarms wake tap", localTap.armed)
+    }
+
+    @Test fun blPowerRestartDarkWithHelperAbsentAndNoTouchWindowLeavesPanelUnownedForRecovery() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            var blPower = 4 // inherited dark after restart; setting still reads 150
+            var helperPresent = false
+            val localBacklight = FakeBacklight(level = 150)
+            val localTap = FakeWakeTap(canArm = false)
+            val daemon = object : io.panelassistant.android.platform.Daemon {
+                override fun available() = helperPresent
+                override fun send(cmd: String): String? {
+                    if (!helperPresent) return null
+                    return when (cmd) {
+                        "BLPOWER" -> blPower.toString()
+                        "SCREEN OFF" -> { blPower = 4; "OK" }
+                        "SCREEN ON" -> { blPower = 0; "OK" }
+                        else -> null
+                    }
+                }
+                override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+                override fun sendBytes(cmd: String): ByteArray? = null
+            }
+            val sc = ScreenController(
+                localBacklight, FakeScreenPower(), FakeRootShell(available = false, runResult = false),
+                daemon, localTap, route,
+            )
+
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertFalse("$route: uncertain bl_power off must stay unowned", sc.isIntendedOff())
+            assertEquals("$route: setting must not be dimmed to floor", 150, localBacklight.level)
+
+            // Once the helper returns, the never-blank watchdog recovers the unowned dark panel.
+            helperPresent = true
+            assertTrue("$route: watchdog recovers dark panel after helper returns", sc.recoverUnexpectedDark())
+            assertEquals("$route: backlight powered back on", 0, blPower)
+            assertEquals("$route: visible level preserved", 150, localBacklight.level)
+        }
+    }
+
+    @Test fun blPowerBrightnessZeroFallbackFollowedByRepeatOffWhenSettingsAndSavesFailKeepsTouchWake() {
+        var settingsWritable = true
+        var savesWork = true
+        val localBacklight = object : Backlight {
+            var level = 150
+            override fun getBrightness() = level
+            override fun setBrightness(level: Int) { if (settingsWritable) this.level = level.coerceIn(1, 255) }
+            override fun setBrightnessRaw(level: Int) { if (settingsWritable) this.level = level.coerceIn(0, 255) }
+            override fun getCommanded() = level
+        }
+        val saved = object : DisplacedScreenTimeout {
+            override var displacedMs = -1
+            override var displacedStayOnMask = -1
+            override var displacedOnLevel = -1
+            override fun recordDisplacedOnLevel(level: Int): Boolean {
+                if (!savesWork) return false
+                displacedOnLevel = level
+                return true
+            }
+        }
+        val localTap = FakeWakeTap()
+        val daemon = FakeDaemon(mapOf("SCREEN OFF" to "ERR", "SCREEN ON" to "ERR", "BLPOWER" to "0"))
+        val sc = ScreenController(
+            localBacklight, FakeScreenPower(), FakeRootShell(available = false, runResult = false),
+            daemon, localTap, ScreenOff.DAEMON_BLPOWER, displacedTimeout = saved,
+        )
+
+        // First off falls back to brightness 0 (dark) with bl_power still 0.
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(0, localBacklight.level)
+        assertTrue(localTap.armed)
+
+        // Second off while both settings writes and durable saves fail: dimToFloor cannot lift
+        // the dark backlight from 0, so the touch wake must stay armed rather than disarming on BLPOWER=0.
+        settingsWritable = false
+        savesWork = false
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals("backlight stayed dark because dim write failed", 0, localBacklight.level)
+        assertTrue("touch wake must stay armed until the panel is actually proven lit", localTap.armed)
+
+        // A tap while settings are still unwritable fails cleanly and keeps the tap armed.
+        localTap.fireTap()
+        assertEquals(0, localBacklight.level)
+        assertTrue(localTap.armed)
+
+        // Once settings are writable again, the next tap restores the saved level and disarms the tap.
+        settingsWritable = true
+        localTap.fireTap()
+        assertEquals(150, localBacklight.level)
+        assertFalse(sc.isIntendedOff())
+        assertFalse(localTap.armed)
     }
 }

@@ -31,9 +31,7 @@ class OverlayWakeTap internal constructor(
     @Synchronized
     override fun arm(onTap: () -> Unit): Boolean {
         if (!canArm()) return false
-        val token = generation.incrementAndGet()
-        subscription?.close()
-        subscription = null
+        val token = generation.get() + 1L
         val waking = AtomicBoolean()
         val installed = captureWakeTouches {
             if (generation.get() == token && waking.compareAndSet(false, true)) {
@@ -52,11 +50,12 @@ class OverlayWakeTap internal constructor(
                 }
             }
         }
-        if (installed == null || generation.get() != token) {
+        if (installed == null || !generation.compareAndSet(token - 1L, token)) {
             installed?.close()
             Log.w(TAG, "wake overlay was not confirmed; refusing a true screen-off")
             return false
         }
+        subscription?.close()
         subscription = installed
         return true
     }
