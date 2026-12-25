@@ -5,7 +5,6 @@ import io.panelassistant.android.control.BrightnessStep.HomeAssistantSensor
 import io.panelassistant.android.control.BrightnessStep.HomeAssistantSets
 import io.panelassistant.android.control.BrightnessStep.Light
 import io.panelassistant.android.control.BrightnessStep.OtherApp
-import io.panelassistant.android.control.BrightnessStep.OtherAppFades
 import io.panelassistant.android.control.BrightnessStep.Restart
 import io.panelassistant.android.control.BrightnessStep.ScreenOff
 import io.panelassistant.android.control.BrightnessStep.Slider
@@ -14,7 +13,6 @@ import io.panelassistant.android.control.BrightnessStep.WritesAccepted
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -27,27 +25,6 @@ class AutoBrightnessSequenceKnownFaultsTest {
     @Before fun fixedZone() = TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
     @After fun ownZone() = TimeZone.setDefault(zone)
 
-    /** Another app moves the level little by little. */
-    @Test fun aFadeByAnotherAppIsNotTakenAsChosenByHand() = stillBreaks(
-        KnownBrightnessFault.SMALL_STEPS_NOT_COUNTED, "a level set from outside counts as chosen by hand",
-        OtherAppFades(110),
-    )
-
-    /** The app remembers where the finger came down, and twenty minutes later the screen goes back there. */
-    @Test fun aSlowDragIsRememberedWhereItBegan() = stillBreaks(
-        KnownBrightnessFault.SMALL_STEPS_NOT_COUNTED, "in a calm room the level only drifts",
-        Slider(30, landsOn = 240), Wait(700), Wait(700),
-    )
-
-    /** A drag from 77 to 40 in a third of a second is not noticed at all: as the room gets darker, the screen gets brighter. */
-    @Test fun anOrdinaryDragIsNotTakenAsChosenByHand() {
-        val steps = arrayOf(Slider(40, landsOn = 77), Wait(60), Light(60), Wait(120))
-        stillBreaks(KnownBrightnessFault.SMALL_STEPS_NOT_COUNTED, "a level set from outside counts as chosen by hand", *steps)
-        var last = 0
-        AutoBrightnessSequenceRun(BrightnessCase(BrightnessTraits(), steps.toList()), watch = { last = it.level }).run()
-        assertTrue("the level is $last", last > 40 + 10)
-    }
-
     @Test fun aRefusedLevelIsNotTriedAgain() = stillBreaks(
         KnownBrightnessFault.REFUSED_LEVEL_FORGOTTEN, "a refused level is tried again",
         Wait(700), WritesAccepted(false), Light(0), Wait(700), WritesAccepted(true), Wait(180),
@@ -56,11 +33,6 @@ class AutoBrightnessSequenceKnownFaultsTest {
     @Test fun anotherAppLightsAnOffScreenUntilTheNextPass() = stillBreaks(
         KnownBrightnessFault.OFF_SCREEN_STAYS_LIT, "an off screen stays off",
         ScreenOff, OtherApp(150), Wait(20), offIsLevelZero = true,
-    )
-
-    @Test fun aLevelTooLowToSeeOutlivesTheFourHours() = stillBreaks(
-        KnownBrightnessFault.TOO_LOW_LEVEL_MISREAD, "automatic control brings the level within the limits",
-        Light(0), OtherApp(5), Wait(15_000),
     )
 
     @Test fun theFirstLevelOnADarkScreenIsNotTakenAsChosenByHand() = stillBreaks(

@@ -356,6 +356,16 @@ internal class AutoBrightnessSequenceRun(
     }
 
     private fun slide(step: BrightnessStep.Slider) {
+        if (step.landsOn != null && step.durationMs > 0L) {
+            val frames = (step.durationMs / FRAME_MS).toInt().coerceAtLeast(1)
+            for (i in 0..frames) {
+                val level = step.landsOn + ((step.level - step.landsOn) * i) / frames
+                automatic.noteExternalBrightness(level, BrightnessPreferenceOrigin.PANEL_CONTROLS)
+                brightness.setBrightness(level)
+                if (i < frames) pass(FRAME_MS)
+            }
+            return
+        }
         val levels = if (step.landsOn == null) listOf(step.level) else listOf(step.landsOn) + stairs(step.landsOn, step.level)
         for (level in levels) {
             automatic.noteExternalBrightness(level, BrightnessPreferenceOrigin.PANEL_CONTROLS)
@@ -441,6 +451,7 @@ internal class AutoBrightnessSequenceRun(
         const val OWN_WRITE_MS = 3_000L
         const val DRIFT_PARTS_PER_MINUTE = 4
         const val SMALL_STEP = 2
+        const val FRAME_MS = 16L
         private const val STORED_MINUTES = 10L
 
         val CONTEXT: Context = object : ContextWrapper(null) {
