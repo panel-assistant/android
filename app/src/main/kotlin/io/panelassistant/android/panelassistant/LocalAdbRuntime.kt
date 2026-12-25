@@ -781,7 +781,9 @@ internal class LocalAdbRuntime(
                 migrationComplete = { config.completeAdbLeaseMigration() },
                 adoptLegacyHold = { config.adoptPre104AdbHoldIfEligible() },
                 ownerOff = { config.networkAdbExplicitOff },
-                leaseCustody = AdbLeaseCustody(context.applicationContext.noBackupFilesDir),
+                leaseCustody = context.applicationContext.let { appContext ->
+                    AdbLeaseCustody(appContext.noBackupFilesDir) { io.panelassistant.android.panelBootIdentity(appContext) }
+                },
                 recoveryAsset = staging,
                 hasExecutableSu = hasExecutableSu,
                 beforePrepare = {

@@ -2,26 +2,9 @@ package io.panelassistant.android
 
 import android.content.Context
 import io.panelassistant.android.persistence.AppState
-import java.io.File
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-
-/**
- * This boot's kernel identity, the same `/proc` value the guard-DB startup sentinel keys on. It needs no
- * permission, changes on every boot and cannot be reused within one, which is exactly what separates
- * "two independent boots agreed" from "one boot retried twice".
- */
-internal fun kernelBootIdentity(): String? = kernelBootIdentity(::readKernelBootIdentity)
-
-internal fun kernelBootIdentity(readBootId: () -> String?): String? =
-    readBootId()?.takeIf(BOOT_ID::matches)
-
-internal fun readKernelBootIdentity(): String? =
-    runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
-
-private val BOOT_ID =
-    Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 /**
  * The stored form of one journal entry. This is the only thing that carries an observation across a
@@ -393,7 +376,13 @@ internal class LiveSettingAuthority(
 
                 override fun remove(key: String): Boolean = preferences.edit().remove(key).commit()
             }
-            return LiveSettingAuthority(supportedKeys, store, onLatePending = onLatePending)
+            val appContext = context.applicationContext
+            return LiveSettingAuthority(
+                supportedKeys,
+                store,
+                onLatePending = onLatePending,
+                bootIdentity = { panelBootIdentity(appContext) },
+            )
         }
     }
 }

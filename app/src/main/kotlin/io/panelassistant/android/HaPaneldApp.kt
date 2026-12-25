@@ -36,7 +36,7 @@ class HaPaneldApp : Application() {
         val startMillis = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - startElapsed)
         ProcessStartWallClock.capture(startMillis, startElapsed)
         processDiagnostics = AppProcessDiagnostics.capture(base, startMillis)
-        io.panelassistant.android.control.Su.installBootHistory(base.noBackupFilesDir)
+        io.panelassistant.android.control.Su.installBootHistory(base)
         // Install before providers and components so debug mutations publish a durable transition
         // epoch and Guard maintenance successors can verify the sealed epoch without opening the DB.
         RemoteDebugSecurityTransitionGate.install(base.noBackupFilesDir)

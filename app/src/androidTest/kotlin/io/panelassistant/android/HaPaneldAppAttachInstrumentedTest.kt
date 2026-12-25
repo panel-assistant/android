@@ -85,7 +85,7 @@ class HaPaneldAppAttachInstrumentedTest {
                         GuardDbProcessAdmission.update(sentinel)
                         GuardDbProcessAdmission.updateTerminalRetirement(guardDbTerminalRetirementStore(target).load())
                         RemoteDebugSecurityTransitionGate.install(target.noBackupFilesDir)
-                        Su.installBootHistory(target.noBackupFilesDir)
+                        Su.installBootHistory(target)
                         HaServerTrust.setSource { config.haTrustBinding() }
                         assertEquals("the process keeps its own state", before, processState())
                     }

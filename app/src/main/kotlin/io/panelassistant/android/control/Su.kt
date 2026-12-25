@@ -1,7 +1,9 @@
 package io.panelassistant.android.control
 
+import android.content.Context
 import android.util.Log
 import io.panelassistant.android.kernelBootIdentity
+import io.panelassistant.android.panelBootIdentity
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.BoundedStreams
@@ -277,7 +279,8 @@ object Su : RootShell by productionSu {
     fun availableIsolated(timeoutMs: Long = CMD_TIMEOUT_MS): Boolean = productionSu.availableIsolated(timeoutMs)
     fun availableCachedIsolated(): Boolean = productionSu.availableCachedIsolated()
     fun rootKnownUnusable(): Boolean = productionSu.rootKnownUnusable()
-    fun installBootHistory(directory: File) = productionSu.installBootHistory(directory)
+    fun installBootHistory(context: Context) =
+        productionSu.installBootHistory(context.noBackupFilesDir) { panelBootIdentity(context) }
     fun rootLostSinceBoot(): Boolean = productionSu.rootLostSinceBoot()
     fun runLong(cmd: String, timeoutMs: Long): Boolean = productionSu.runLong(cmd, timeoutMs)
     fun runWithStdinLong(cmd: String, input: File, timeoutMs: Long): String? =
