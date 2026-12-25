@@ -476,7 +476,11 @@ internal class ServiceSystemControls(
     fun startZigbeeHealth() {
         // On every panel, not only one with a router: an earlier build may have left the helper's native
         // EZSP router holding the radio, and this build never starts or controls it.
-        Thread({ runCatching { zigbee.releaseNativeRouter() } }, "zigbee-native-release")
+        // The console output an earlier build kept on flash goes at the same time.
+        Thread({
+            runCatching { zigbee.releaseNativeRouter() }
+            runCatching { zigbee.removeOldOutput() }
+        }, "zigbee-native-release")
             .apply { isDaemon = true }
             .start()
         if (profile().hasZigbeeRadio) zigbeeHealth.start()
