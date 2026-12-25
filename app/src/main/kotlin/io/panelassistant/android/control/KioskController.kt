@@ -5,6 +5,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -228,7 +229,7 @@ class KioskController(
 
     /** Count a tap in the unlock corner; [UNLOCK_TAPS] within [TAP_GAP_MS] of each other fire the unlock. */
     private fun countTap() {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (now - lastTapAt > TAP_GAP_MS) taps = 0
         lastTapAt = now
         if (++taps >= UNLOCK_TAPS) {
