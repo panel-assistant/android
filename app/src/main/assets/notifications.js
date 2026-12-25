@@ -245,8 +245,11 @@
     var full = Math.min(width, height * ratio);
     set('below', full, full / ratio);
     var text = words.offsetHeight, under = Math.min(width, (height - text) * ratio);
-    if (under >= full * 0.85) set('below', under, under / ratio);
-    else {
+    if (under >= full * 0.85) {
+      set('below', under, under / ratio);
+      // Narrower words can take another line; the picture gives up that much of its lowest part.
+      if (words.offsetHeight > text) set('below', under, height - words.offsetHeight);
+    } else {
       // A picture too narrow for the buttons is widened, losing its lowest part.
       if (full < 400 * s) set('over', Math.min(width, height), height); else set('over', full, full / ratio);
       if (words.offsetHeight - 56 * s > box.offsetHeight * 0.6) set('below', full, Math.max(0, height - text));

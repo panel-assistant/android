@@ -240,6 +240,22 @@ for (const engine of Object.keys(engines)) {
     for (const camera of ['light.door', 'camera.', 'camera.Door', 'camera.a/../b', ['camera.door'], 7]) assert.equal(await ring(p, `bad-${camera}`, { camera }), false, String(camera));
   });
 
+  // The card narrows itself to fit its height, and then its own words or buttons can take another line.
+  for (const [size, shape] of [['1280x800', '1280x720'], ['1920x1080', '1440x1080'], ['720x720', '1440x1080']]) {
+    const [width, height] = size.split('x').map(Number), [w, h] = shape.split('x').map(Number);
+    check(`words that wrap as the card narrows keep it on a ${size} panel`, { width, height, setup: `window.stream = {width: ${w}, height: ${h}, fps: 24}; window.still = {width: ${w}, height: ${h}}` }, async (p) => {
+      for (let n = 0; n < 12; n++) {
+        const label = (length) => 'Unlock the side garden gate for the parcel now please and thank you'.slice(0, length).trim();
+        await ring(p, `n${n}`, { actions: [0, 1, 2].map((k) => ({ action: `A${k}`, title: label(12 + n * 3 + k) })) });
+        const s = await until(p, (now) => isLive(now) && now.buttons.length === 4, `labels of ${12 + n * 3}`);
+        assert.ok(s.box.bottom <= height - 15, `labels of ${12 + n * 3}: the card ends at ${s.box.bottom} of ${height}`);
+        for (const b of s.buttons) assert.ok(b.height >= 48 && b.right <= s.box.right && b.bottom <= s.box.bottom, 'every button is whole');
+        assert.ok(Math.abs(s.view.width / s.view.height - w / h) < 0.02 && s.camera.height >= height * 0.3, 'the picture keeps its shape and its room');
+        await p.evaluate((id) => window.q({ type: 'removed', notifications: { [id]: null } }), `n${n}`);
+      }
+    });
+  }
+
   for (const [size, shape, layout] of [
     ['480x480', '1280x720', 'below'], ['480x480', '960x960', 'over'], ['480x480', '960x1280', 'over'],
     ['1280x800', '1280x720', 'below'], ['1280x800', '960x960', 'over'], ['1280x800', '960x1280', 'over'],
