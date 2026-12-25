@@ -7033,6 +7033,42 @@
       "softMaxChars": 56,
       "hardMaxChars": 82
     },
+    "configure.voice.tuning.last_play": {
+      "text": "Play what Assist heard",
+      "sourceHash": "9c1cd15fca416d2edebe2ba9eeb69ebbc6805b10f0ac8d1ed82e901f83e1f167",
+      "surface": "configure",
+      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. Button under the last voice command: plays the recording of that command as Home Assistant was sent it, in the browser.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 29,
+      "hardMaxChars": 43
+    },
+    "configure.voice.tuning.last_play_gone": {
+      "text": "That recording is gone. The panel keeps only the last command, until the next one starts.",
+      "sourceHash": "ae4b50c49cc0caacf9d436352836f3f1d82c549fc0b0cc1448ea59fa89f2d359",
+      "surface": "configure",
+      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. Shown when the owner asks to play the last voice command and the panel no longer holds its recording.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 118,
+      "hardMaxChars": 174
+    },
+    "configure.voice.tuning.last_play_stop": {
+      "text": "Stop playing",
+      "sourceHash": "48713a5c63fbdd299fce125c1c04a2b8aaa4f32928ec15ce0a3a5401d8515dd8",
+      "surface": "configure",
+      "context": "Configure page, Voice card, microphone tuning (shown while voice is on). Render as text, not HTML. The same button while the recording of the last voice command plays.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 16,
+      "hardMaxChars": 23
+    },
     "configure.voice.tuning.last_reply": {
       "text": "Replied: {text}",
       "sourceHash": "101a52cfaf868a2a7ea7a044444267cd9a6b0a7d8aa44d11e11210f213c8875a",

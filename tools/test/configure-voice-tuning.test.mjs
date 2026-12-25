@@ -88,6 +88,12 @@ async function panel() {
       }
       return send(reply);
     }
+    if (path === '/api/v1/voice/diagnostics/audio') {
+      if (request.headers['x-voice-ui'] !== '1') return send('{"error":"unmarked"}', 'application/json', 403);
+      const bytes = voice.audio?.[Number(url.searchParams.get('part'))];
+      if (!bytes) return send('{"error":"gone"}', 'application/json', 404);
+      return send(JSON.stringify({ at: voice.last.at, rate_hz: 16000, parts: voice.audio.length, pcm: Buffer.from(bytes).toString('base64') }));
+    }
     if (path === '/api/v1/voice/diagnostics' && request.method === 'POST') {
       if (request.headers['x-voice-ui'] !== '1') { voice.unmarked += 1; return send('{"error":"unmarked"}', 'application/json', 403); }
       const form = await body();
@@ -176,6 +182,46 @@ for (const engine of engines) {
     await p.locator('#voice-tuning').waitFor();
     return { p, h };
   }
+
+  test(`${engine.name}: the owner plays what Assist heard until the next command starts`, async (t) => {
+    const { p, h } = await open(t);
+    // The browser's sound output, recorded instead of played.
+    await p.evaluate(() => {
+      window.__sound = { played: [], ended: null, closed: 0 };
+      window.AudioContext = class {
+        createBuffer(channels, length, rate) { const data = new Float32Array(length); return { rate, channels, data, getChannelData: () => data }; }
+        createBufferSource() { return { connect() {}, start() { window.__sound.played.push([this.buffer.rate, ...this.buffer.data]); window.__sound.ended = () => this.onended(); } }; }
+        close() { window.__sound.closed += 1; }
+      };
+    });
+    const play = p.locator('#voice-last-play');
+    assert.equal(await play.isVisible(), false, 'no command yet, nothing to play');
+    const last = { at: 1, wake_word: 'okay_nabu', wake_score: 0.98, heard: 'turn on the light', reply: 'Done', outcome: 'action_done', code: null, listen_ms: 900, audio: true };
+    h.voice.last = last;
+    h.voice.audio = [[0x00, 0x40, 0x00, 0xc0], [0xff, 0x7f]];
+    await play.waitFor();
+    assert.equal(await play.textContent(), 'Play what Assist heard');
+    await play.click();
+    await eventually('both parts play as one sound', async () => (await p.evaluate(() => JSON.stringify(window.__sound.played))) === JSON.stringify([[16000, 0.5, -0.5, 32767 / 32768]]));
+    assert.equal(await play.textContent(), 'Stop playing');
+    await p.evaluate(() => window.__sound.ended());
+    assert.equal(await play.textContent(), 'Play what Assist heard');
+
+    // The panel drops the audio as the next command starts: this page stops playing it and offers it no more.
+    await play.click();
+    await eventually('it plays again', async () => (await p.evaluate(() => window.__sound.played.length)) === 2);
+    h.voice.last = { ...last, audio: false };
+    h.voice.audio = null;
+    await play.waitFor({ state: 'hidden' });
+    assert.equal(await p.evaluate(() => window.__sound.closed), 2);
+
+    // Dropped between the page's last look and the press.
+    h.voice.last = { ...last, at: 2 };
+    await play.waitFor();
+    await play.click();
+    await eventually('the page says it is gone', async () => (await text(p, 'voice-tuning-status')) === 'That recording is gone. The panel keeps only the last command, until the next one starts.' || await text(p, 'voice-tuning-status'));
+    assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
+  });
 
   test(`${engine.name}: the Voice card shows the last command, the live level and the wake word's score`, async (t) => {
     const { p, h } = await open(t);

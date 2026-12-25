@@ -101,10 +101,24 @@ internal fun voiceDiagnosticsJson(
         "{\"at\":${it.at},\"wake_word\":${it.wakeWord?.let(Json::str) ?: "null"}," +
             "\"wake_score\":${decimal(it.wakeScore, 2)},\"heard\":${it.heard?.let(Json::str) ?: "null"}," +
             "\"reply\":${it.reply?.let(Json::str) ?: "null"},\"outcome\":${Json.str(it.outcome)}," +
-            "\"code\":${it.code?.let(Json::str) ?: "null"},\"listen_ms\":${it.listenMs ?: "null"}}"
+            "\"code\":${it.code?.let(Json::str) ?: "null"},\"listen_ms\":${it.listenMs ?: "null"}," +
+            "\"audio\":${snapshot.lastCommandAudio}}"
     } ?: "null"
     return "{\"session\":${snapshot.session?.let(Json::str) ?: "null"},\"level\":$level,\"wake_test\":$test," +
         (if (withLastCommand) "\"last_command\":$last," else "") + "\"route\":${voiceRouteJson(microphone)}}"
+}
+
+/** The raw audio in one part: its answer stays small enough to reach the sidebar in one message, held nowhere on the way. */
+private const val COMMAND_AUDIO_PART_BYTES = 128 * 1024
+
+/** `GET /api/v1/voice/diagnostics/audio`: part [part] of [audio], or null past its end. */
+internal fun commandAudioJson(audio: io.panelassistant.android.assist.CommandAudio, part: Int): String? {
+    val parts = (audio.pcm.size + COMMAND_AUDIO_PART_BYTES - 1) / COMMAND_AUDIO_PART_BYTES
+    if (part !in 0 until parts) return null
+    val from = part * COMMAND_AUDIO_PART_BYTES
+    val bytes = audio.pcm.copyOfRange(from, minOf(from + COMMAND_AUDIO_PART_BYTES, audio.pcm.size))
+    return "{\"at\":${audio.at},\"rate_hz\":${io.panelassistant.android.audio.MicrophoneSource.SAMPLE_RATE_HZ}," +
+        "\"parts\":$parts,\"pcm\":${Json.str(java.util.Base64.getEncoder().encodeToString(bytes))}}"
 }
 
 /** The `/diag` voice line: what a report needs to say why a panel does not hear or answer. Settings and

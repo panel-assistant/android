@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.assist.AssistPipelineDirectory
+import io.panelassistant.android.assist.CommandAudio
 import io.panelassistant.android.assist.LastCommand
 import io.panelassistant.android.assist.VoiceDiagnosticsControl
 import io.panelassistant.android.assist.VoiceDiagnosticsSnapshot
@@ -42,6 +43,7 @@ class VoiceRoutesTest {
     private var enabled = true
     private var refusal: String? = null
     private val actions = CopyOnWriteArrayList<String>()
+    private var audio: CommandAudio? = null
     private var triggered = 0
     private var snapshot = VoiceDiagnosticsSnapshot(
         session = "tab-1",
@@ -51,6 +53,7 @@ class VoiceRoutesTest {
     )
     private val control = object : VoiceDiagnosticsControl {
         override fun diagnostics() = snapshot
+        override fun commandAudio() = audio
         override fun diagnosticsAction(action: String, sessionId: String): String? {
             actions += "$action/$sessionId"
             return refusal
@@ -88,7 +91,7 @@ class VoiceRoutesTest {
             """{"session":"tab-1","level":{"rms_dbfs":-41.3,"peak_dbfs":-20.0,"floor_dbfs":-62.5,"clipped":3},""" +
                 """"wake_test":{"state":"running","model":"okay_nabu","peak":0.8123,"cutoff":0.97,"fired":1,"remaining_ms":12000},""" +
                 """"last_command":{"at":1700000000000,"wake_word":"okay_nabu","wake_score":0.98,"heard":"turn on the light",""" +
-                """"reply":"Turned on the light","outcome":"action_done","code":null,"listen_ms":2340},"route":null}""",
+                """"reply":"Turned on the light","outcome":"action_done","code":null,"listen_ms":2340,"audio":false},"route":null}""",
             response.bodyAsText(),
         )
         snapshot = VoiceDiagnosticsSnapshot.EMPTY
@@ -147,6 +150,35 @@ class VoiceRoutesTest {
         assertEquals(listOf("level/tab-1", "wake_test/tab-1", "heartbeat/tab-1", "level/tab-2", "stop/tab-1"), actions.toList())
     }
 
+    @Test fun `the last command's audio is read in parts by the panel's own page only`() = testApplication {
+        mount()
+        suspend fun part(part: Int, marked: Boolean = true) = client.get("/api/v1/voice/diagnostics/audio?part=$part") {
+            header(HttpHeaders.Host, "localhost")
+            header(HttpHeaders.Referrer, "http://localhost/configure")
+            if (marked) header("X-Voice-UI", "1")
+        }
+        assertEquals("nothing held", HttpStatusCode.NotFound, part(0).status)
+
+        val pcm = ByteArray(300_000) { (it * 7).toByte() }
+        audio = CommandAudio(1_700_000_000_000L, pcm)
+        assertEquals(HttpStatusCode.Forbidden, part(0, marked = false).status)
+        var played = ByteArray(0)
+        for (index in 0..2) {
+            val response = part(index)
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+            val body = response.bodyAsText()
+            assertTrue("each part fits one relayed message", body.length < 256 * 1024)
+            val reply = JSONObject(body)
+            assertEquals(1_700_000_000_000L, reply.getLong("at"))
+            assertEquals(16_000, reply.getInt("rate_hz"))
+            assertEquals(3, reply.getInt("parts"))
+            played += java.util.Base64.getDecoder().decode(reply.getString("pcm"))
+        }
+        assertTrue(pcm.contentEquals(played))
+        assertEquals(HttpStatusCode.NotFound, part(3).status)
+        assertEquals(HttpStatusCode.NotFound, part(-1).status)
+    }
+
     @Test fun `the sidebar relay's page may run tap-to-talk and the microphone tuning`() = testApplication {
         val table = ManageTable()
         mount(table)
@@ -163,6 +195,8 @@ class VoiceRoutesTest {
         assertEquals("applied", manage("voice.diagnostics.set", JSONObject().put("action", "level").put("sessionId", "tab-9")).outcome)
         assertEquals(listOf("level/tab-9"), actions.toList())
         assertEquals("applied", manage("voice.diagnostics").outcome)
+        audio = CommandAudio(1L, byteArrayOf(1, 2))
+        assertEquals("applied", manage("voice.diagnostics.audio", JSONObject().put("part", 0)).outcome)
     }
 
     @Test fun `voice_wake_words and voice_pipelines round-trip through config POST admission`() {

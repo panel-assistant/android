@@ -2653,6 +2653,21 @@
       "sourceHash": "0a2be9fb4aca5487ad24403d4e8f897eef26c3fd3f7e19fd058f9745aac65e45",
       "state": "machine-cross-checked"
     },
+    "configure.voice.tuning.last_play": {
+      "text": "Play what Assist heard",
+      "sourceHash": "9c1cd15fca416d2edebe2ba9eeb69ebbc6805b10f0ac8d1ed82e901f83e1f167",
+      "state": "english-fallback"
+    },
+    "configure.voice.tuning.last_play_gone": {
+      "text": "That recording is gone. The panel keeps only the last command, until the next one starts.",
+      "sourceHash": "ae4b50c49cc0caacf9d436352836f3f1d82c549fc0b0cc1448ea59fa89f2d359",
+      "state": "english-fallback"
+    },
+    "configure.voice.tuning.last_play_stop": {
+      "text": "Stop playing",
+      "sourceHash": "48713a5c63fbdd299fce125c1c04a2b8aaa4f32928ec15ce0a3a5401d8515dd8",
+      "state": "english-fallback"
+    },
     "configure.voice.tuning.last_reply": {
       "text": "Válasz: {text}",
       "sourceHash": "101a52cfaf868a2a7ea7a044444267cd9a6b0a7d8aa44d11e11210f213c8875a",

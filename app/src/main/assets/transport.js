@@ -125,6 +125,7 @@
     "voice.wake_words": "GET voice/wake-words", "voice.wake_words.set": ["POST voice/wake-words", { b: "json" }],
     "voice.test": "POST voice/test",
     "voice.diagnostics": "GET voice/diagnostics",
+    "voice.diagnostics.audio": ["GET voice/diagnostics/audio", { H: { "X-Voice-UI": "1" } }],
     "voice.diagnostics.set": ["POST voice/diagnostics", { H: { "X-Voice-UI": "1" } }],
   };
   // Channel commands the HTTP implementation can carry: action channels post to /action; every other

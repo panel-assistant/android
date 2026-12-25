@@ -363,7 +363,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "auto_sleep.presence_sources", "auto_sleep.presence_sources.choose",
             "auto_sleep.light_sources", "auto_sleep.light_sources.choose", "auto_sleep.light_sources.include",
             "voice.pipelines", "voice.microphone", "voice.wake_words", "voice.wake_words.set", "voice.test",
-            "voice.diagnostics", "voice.diagnostics.set", "restore", "support_report",
+            "voice.diagnostics", "voice.diagnostics.audio", "voice.diagnostics.set", "restore", "support_report",
         )
         const val FLOOR_MS = 300L
         const val RELAY_PATH = "/sys/class/strelay"

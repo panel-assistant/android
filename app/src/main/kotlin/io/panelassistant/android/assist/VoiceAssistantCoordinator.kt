@@ -389,6 +389,7 @@ class VoiceAssistantCoordinator internal constructor(
     private var lastWakeTest = WakeTestReading.IDLE
     // In memory only, for the owner: never in /diag, a log or a backup, and gone when voice is turned off.
     private var lastCommand: LastCommand? = null
+    private var lastAudio: CommandAudio? = null
 
     // True from the moment a run is admitted until its capture attachment has been closed. The
     // microphone foreground-service type must outlive that attachment: dropping it while the run is
@@ -515,6 +516,7 @@ class VoiceAssistantCoordinator internal constructor(
             endDiagnosticsLocked()
             lastWakeTest = WakeTestReading.IDLE
             lastCommand = null
+            lastAudio = null
             disarmLocked()
         }
         job?.cancel()
@@ -1015,6 +1017,7 @@ class VoiceAssistantCoordinator internal constructor(
             synchronized(lock) {
                 // Again with the phase, which a mute arriving now reads to cancel a listening turn.
                 if (ownerMuted()) return true
+                lastAudio = null
                 state.set(VoiceState.LISTENING)
             }
             val outcome = runnerFactory().run(
@@ -1037,7 +1040,7 @@ class VoiceAssistantCoordinator internal constructor(
             )
             outcome.turn?.let {
                 if (turns == 0) onFirstTurn(it)
-                record(request, activation, it)
+                record(request, activation, it, outcome.audio)
             }
             val error = outcome.error
             if (error != null) return error.silent
@@ -1050,12 +1053,14 @@ class VoiceAssistantCoordinator internal constructor(
     private fun obtainSource(): MicrophoneSource? = source()
 
     /** Keep [turn] as the last command, while voice is still on; the wake score belongs to the turn it woke. */
-    private fun record(request: VoiceTurnRequest, activation: WakeWordActivation?, turn: VoiceTurnRecord) {
+    private fun record(request: VoiceTurnRequest, activation: WakeWordActivation?, turn: VoiceTurnRecord, audio: ByteArray?) {
         val woke = activation?.takeIf { !request.continued }
         synchronized(lock) {
             if (!armed) return
+            val at = clock()
+            lastAudio = audio?.takeIf { it.isNotEmpty() }?.let { CommandAudio(at, it) }
             lastCommand = LastCommand(
-                at = clock(),
+                at = at,
                 wakeWord = request.wakeWordId,
                 wakeScore = woke?.probability,
                 heard = turn.heard,
@@ -1104,8 +1109,11 @@ class VoiceAssistantCoordinator internal constructor(
             },
             wakeTest = wakeTest?.reading("running", System.nanoTime()) ?: lastWakeTest,
             lastCommand = lastCommand,
+            lastCommandAudio = lastAudio != null,
         )
     }
+
+    override fun commandAudio(): CommandAudio? = synchronized(lock) { lastAudio }
 
     override fun diagnosticsAction(action: String, sessionId: String): String? {
         if (closed.get()) return "voice assistant is shut down"

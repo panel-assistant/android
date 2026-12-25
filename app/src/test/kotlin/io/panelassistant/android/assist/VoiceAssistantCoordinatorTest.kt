@@ -33,6 +33,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportConnectio
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1391,8 +1392,12 @@ class VoiceAssistantCoordinatorTest {
             override suspend fun send(text: String) = Unit
             override suspend fun receive(timeoutMs: Long): String? = null
             override suspend fun close() = Unit
-            override suspend fun sendBinary(bytes: ByteArray) = Unit
+            override suspend fun sendBinary(bytes: ByteArray) {
+                heard += bytes
+            }
         }
+        /** Every audio frame Home Assistant received, each behind its one-byte handler. */
+        val heard = java.util.concurrent.CopyOnWriteArrayList<ByteArray>()
 
         init {
             voice.open(connection, "session", "https://ha.example")
@@ -1463,6 +1468,43 @@ class VoiceAssistantCoordinatorTest {
         settings = settings.copy(enabled = false)
         c.start()
         assertNull("voice off forgets what was heard", c.diagnostics().lastCommand)
+    }
+
+    @Test
+    fun `the last command plays back exactly as Home Assistant got it, until the next command starts or voice goes off`() {
+        val side = PanelAssistantSide()
+        settings = settings.copy(micGainDb = 6)
+        val c = shownCoordinator(side)
+        fun command(level: Short): ByteArray {
+            engines.last().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu", probability = 0.99f))
+            val id = side.turn()
+            settleUntil { state.current() == VoiceState.LISTENING }
+            assertNull("the command before it is gone as this one starts", c.commandAudio())
+            assertEquals(false, c.diagnostics().lastCommandAudio)
+            side.heard.clear()
+            repeat(3) { mic.pushFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { level }) }
+            settleUntil { side.heard.size == 3 }
+            side.event(id, "listen_end")
+            // An empty payload ends the audio; nothing said after it is part of the command.
+            settleUntil { side.heard.any { it.size == 1 } }
+            mic.pushFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 77 })
+            side.event(id, "end", "outcome" to "action_done")
+            awaitRunFinished(c)
+            return requireNotNull(c.commandAudio()).pcm
+        }
+
+        val first = command(100)
+        val sent = side.heard.filter { it.size > 1 }.map { it.drop(1) }.flatten().toByteArray()
+        assertEquals(3 * MicrophoneSource.SAMPLES_PER_FRAME * 2, first.size)
+        assertArrayEquals("what is kept is what was sent, the gain included", sent, first)
+        assertTrue(first[0].toInt() and 0xff > 100)
+        assertEquals(c.diagnostics().lastCommand?.at, c.commandAudio()?.at)
+        assertEquals(true, c.diagnostics().lastCommandAudio)
+
+        assertFalse("the next command replaces it", command(50).contentEquals(first))
+        settings = settings.copy(enabled = false)
+        c.start()
+        assertNull("voice off forgets it", c.commandAudio())
     }
 
     @Test
