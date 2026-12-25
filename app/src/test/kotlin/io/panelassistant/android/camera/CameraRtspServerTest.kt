@@ -25,10 +25,10 @@ class CameraRtspServerTest {
 
     private val sps = byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0xDA.toByte(), 0x01, 0x40)
     private val pps = byteArrayOf(0x68, 0xCE.toByte(), 0x06, 0xE2.toByte())
-    private val sets = ParameterSets(sps, pps)
+    internal val sets = ParameterSets(sps, pps)
     private val idr = byteArrayOf(0x65) + ByteArray(40) { it.toByte() }
 
-    private inner class FakeSource(private var refusal: CameraRefusal? = null) : CameraStreamSource {
+    internal inner class FakeSource(@Volatile var refusal: CameraRefusal? = null) : CameraStreamSource {
         val acquired = AtomicInteger()
         val released = AtomicInteger()
         val keyFrames = AtomicInteger()
@@ -95,7 +95,7 @@ class CameraRtspServerTest {
         servers.forEach { it.stop() }
     }
 
-    private class Client(port: Int) : AutoCloseable {
+    internal class Client(port: Int) : AutoCloseable {
         val socket = Socket("127.0.0.1", port).apply { soTimeout = 5_000 }
         val input: InputStream = BufferedInputStream(socket.getInputStream())
         private var cseq = 0
@@ -210,7 +210,7 @@ class CameraRtspServerTest {
         }
     }
 
-    private data class Response(val status: Int, val headers: Map<String, String>, val body: String)
+    internal data class Response(val status: Int, val headers: Map<String, String>, val body: String)
 
     private fun await(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -463,7 +463,7 @@ class CameraRtspServerTest {
         }
     }
 
-    private fun Client.playBoth(url: String): String {
+    internal fun Client.playBoth(url: String): String {
         val describe = request("DESCRIBE", url)
         assertEquals(200, describe.status)
         assertTrue(describe.body.contains("m=audio 0 RTP/AVP 97"))
@@ -695,6 +695,28 @@ class CameraRtspServerTest {
                 assertEquals("camera-busy", describe.headers["X-Camera"])
             }
             assertEquals("only the first is attached", 1, source.acquired.get())
+        }
+    }
+
+    @Test fun aViewerJustAdmittedTakesOnePlaceNotTwo() {
+        val adopted = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val admissions = AtomicInteger()
+        val server = server(FakeSource(), maxClients = 2, afterAdoption = {
+            if (admissions.getAndIncrement() == 0) {
+                adopted.countDown()
+                check(resume.await(5, TimeUnit.SECONDS)) { "the test never resumed the DESCRIBE" }
+            }
+        })
+        val url = "rtsp://127.0.0.1:${server.boundPort}/live"
+        Client(server.boundPort!!).use { first ->
+            Client(server.boundPort!!).use { second ->
+                first.send("DESCRIBE", url)
+                assertTrue("the first grant has been adopted", adopted.await(5, TimeUnit.SECONDS))
+                assertEquals("there is room for the second", 200, second.request("DESCRIBE", url).status)
+                resume.countDown()
+                assertEquals(200, first.readResponse().status)
+            }
         }
     }
 

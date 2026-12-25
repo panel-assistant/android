@@ -313,9 +313,13 @@ class CameraRtspServer(
             return grantedIn.let { it == null || it <= through }
         }
 
-        /** Under [lock]: the camera has answered; stop recording ends and hand back the latest one recorded. */
+        /**
+         * Under [lock]: the camera has answered; stop recording ends and hand back the latest one recorded.
+         * From here the client counts by its lease alone, so one just admitted never takes two places.
+         */
         private fun answeredLocked(): Long? {
             describing = false
+            attaching--
             return endedWhileDescribing.also { endedWhileDescribing = null }
         }
 
@@ -371,11 +375,8 @@ class CameraRtspServer(
                     }
                 }
             } finally {
-                synchronized(lock) {
-                    attaching--
-                    describing = false
-                    endedWhileDescribing = null
-                }
+                // Still describing only when the camera threw instead of answering.
+                synchronized(lock) { if (describing) answeredLocked() }
             }
         }
 
