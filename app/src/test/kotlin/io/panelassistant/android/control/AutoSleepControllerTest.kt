@@ -639,6 +639,112 @@ class AutoSleepControllerTest {
             h.await { h.backlightPowered() }
         }
 
+    @Test fun `an inherited dark screen stays dark when presence starts unavailable and when it clears to nobody`() = runTest {
+        val h = virtualHarness(inheritedDark = true)
+        try {
+            val request = h.start()
+            assertTrue(h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            assertTrue(h.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE)))
+            h.settle()
+            assertTrue("unknown presence after restart must leave inherited dark screen dark", h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            assertTrue(h.offer(aggregate(request, 2L, HaPresenceValue.OFF)))
+            h.settle()
+            assertTrue("first clear reading after unknown presence must stay dark", h.screen.isIntendedOff())
+            assertFalse(h.backlightPowered())
+
+            assertTrue(h.offer(aggregate(request, 3L, HaPresenceValue.ON)))
+            h.settle()
+            assertFalse("arrival still wakes the screen", h.screen.isIntendedOff())
+            assertTrue(h.backlightPowered())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `an inherited dark screen with unavailable presence wakes on arrival or disabling Auto-sleep`() = runTest {
+        val arrival = virtualHarness(inheritedDark = true)
+        try {
+            val request = arrival.start()
+            assertTrue(arrival.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE)))
+            arrival.settle()
+            assertTrue(arrival.screen.isIntendedOff())
+
+            assertTrue(arrival.offer(aggregate(request, 2L, HaPresenceValue.ON)))
+            arrival.settle()
+            assertFalse(arrival.screen.isIntendedOff())
+            assertTrue(arrival.backlightPowered())
+        } finally { arrival.closeWithVirtualTime(::runCurrent) }
+
+        val disabled = virtualHarness(inheritedDark = true)
+        try {
+            val request = disabled.start()
+            assertTrue(disabled.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE)))
+            disabled.settle()
+            assertTrue(disabled.screen.isIntendedOff())
+
+            disabled.setEnabled(false)
+            disabled.settle()
+            assertFalse(disabled.screen.isIntendedOff())
+            assertTrue(disabled.backlightPowered())
+        } finally { disabled.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `coalesced ON then OFF after inherited dark and unavailable presence wakes from the marker time`() = runTest {
+        val h = virtualHarness(inheritedDark = true)
+        try {
+            val request = h.start()
+            assertTrue(h.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE)))
+            h.settle()
+            assertTrue(h.screen.isIntendedOff())
+
+            // ON at 1_000 ms then OFF at 2_000 ms coalesce before the actor drains; the fresh activity marker wakes.
+            h.now.set(1_000L)
+            val marker = HaPresenceActivityMarker(1L, SOURCE, 1_000L)
+            assertTrue(h.offer(aggregate(request, 2L, HaPresenceValue.ON, marker = marker)))
+            h.now.set(2_000L)
+            assertTrue(h.offer(aggregate(request, 3L, HaPresenceValue.OFF, marker = marker)))
+            h.settle()
+
+            assertFalse("fresh arrival marker in coalesced ON->OFF must wake", h.screen.isIntendedOff())
+            assertTrue(h.backlightPowered())
+            h.at(2_000L + MIN_AUTO_SLEEP_LEASE_MS - 1L)
+            assertFalse("stays on for the lease after waking", h.screen.isIntendedOff())
+            h.at(2_000L + MIN_AUTO_SLEEP_LEASE_MS)
+            assertTrue("sleeps once the lease expires", h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `coalesced ON then UNAVAILABLE then OFF after inherited dark honors the fresh activity marker`() = runTest {
+        val h = virtualHarness(inheritedDark = true)
+        try {
+            val request = h.start()
+            assertTrue(h.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE)))
+            h.settle()
+            assertTrue(h.screen.isIntendedOff())
+
+            // ON at 1_000 ms then UNAVAILABLE at 2_000 ms coalesce with the fresh marker, then OFF arrives at 3_000 ms.
+            h.now.set(1_000L)
+            val marker = HaPresenceActivityMarker(1L, SOURCE, 1_000L)
+            assertTrue(h.offer(aggregate(request, 2L, HaPresenceValue.ON, marker = marker)))
+            h.now.set(2_000L)
+            assertTrue(h.offer(aggregate(request, 3L, HaPresenceValue.UNAVAILABLE, marker = marker)))
+            h.settle()
+            assertFalse("fresh arrival marker coalesced with UNAVAILABLE must wake", h.screen.isIntendedOff())
+            assertTrue(h.backlightPowered())
+
+            h.now.set(3_000L)
+            assertTrue(h.offer(aggregate(request, 4L, HaPresenceValue.OFF, marker = marker)))
+            h.settle()
+            assertFalse("stays lit after OFF arrives with the same marker", h.screen.isIntendedOff())
+            h.at(3_000L + MIN_AUTO_SLEEP_LEASE_MS - 1L)
+            assertFalse(h.screen.isIntendedOff())
+            h.at(3_000L + MIN_AUTO_SLEEP_LEASE_MS)
+            assertTrue(h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
     @Test fun `a refresh landing after the start is dequeued still adopts the inherited dark`() = runTest {
         val h = virtualHarness(inheritedDark = true)
         try {

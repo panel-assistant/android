@@ -77,8 +77,6 @@ internal data class SleepSettings(
 internal enum class SleepDefect {
     /** The first countdown after a screen the owner turned off comes on again runs out and the screen stays on. */
     NO_SLEEP_AFTER_OWNERS_OFF,
-    /** A new process lights the screen it finds dark when Home Assistant's presence device gives no reading. */
-    RESTART_LIGHTS_WITHOUT_A_READING,
     /**
      * Where touch alone counts, a restart or a new delay starts a countdown behind the dark screen. Until it has run
      * out, a room light that is on, or that goes off, lights the screen.
@@ -193,7 +191,8 @@ internal class AutoSleepOwnerView(
         val wasDark = dark != null
         val wake = apply(step, before, after).let {
             val unclaimed = dark == Dark.LEFT_BEHIND && step != SleepStep.OwnerOn && !settled(after.atMs)
-            if ((stranded || unclaimed) && it == Wake.MUST || it == Wake.NO && lightMayWake(step, after.atMs)) Wake.MAY else it
+            val lightWake = lightMayWake(step, after.atMs)
+            if ((stranded || unclaimed) && it == Wake.MUST || it == Wake.NO && lightWake) Wake.MAY else it
         }
         for (change in result.changes) {
             (if (change.lit) cameOn(change.atMs, step, wake) else wentOff(change.atMs, step))?.let { return it }
@@ -354,7 +353,7 @@ internal class AutoSleepOwnerView(
                     return Wake.MAY
                 }
                 if (settings.on && presence() == Presence.SOMEONE) return Wake.MAY
-                return if (unreadable()) Wake.MAY else Wake.NO
+                return Wake.NO
             }
         }
     }
@@ -365,7 +364,6 @@ internal class AutoSleepOwnerView(
         homeAssistantHeard = homeAssistant
         val automatic = dark == Dark.BY_AUTO_SLEEP || dark == Dark.TAKEN_OVER
         val otherwise = if (dark == Dark.OPEN || dark == Dark.LEFT_BEHIND) Wake.MAY else Wake.NO
-        if (unreadable()) return Wake.MAY
         if (!settings.on || settings.watching != Watching.HOME_ASSISTANT || was == homeAssistant) return otherwise
         mayRestart(after)
         return when (homeAssistant) {
@@ -376,13 +374,9 @@ internal class AutoSleepOwnerView(
         }
     }
 
-    /** See [SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING]. */
-    private fun unreadable() = dark == Dark.TAKEN_OVER && !usesTouchDelay && settings.watching == Watching.HOME_ASSISTANT &&
-        feed == Feed.LIVE && homeAssistant == Presence.UNKNOWN && SleepDefect.RESTART_LIGHTS_WITHOUT_A_READING in passedOver
-
     /** See [SleepDefect.COUNTDOWN_BEHIND_A_DARK_SCREEN]. */
     private fun lightMayWake(step: SleepStep, now: Long): Boolean {
-        if (usesTouchDelay && (step is SleepStep.AppKilled || step is SleepStep.TouchDelay)) {
+        if (usesTouchDelay && (step is SleepStep.AppKilled || step is SleepStep.TouchDelay || step is SleepStep.NoDevice)) {
             countdownInDarkUntil = now + settings.touchDelaySeconds * 1_000L
         }
         return dark != Dark.BY_OWNER && lightsMatter && takesInLight(step) && now <= countdownInDarkUntil &&
