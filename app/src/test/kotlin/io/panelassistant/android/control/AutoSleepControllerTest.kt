@@ -1767,6 +1767,163 @@ class AutoSleepControllerTest {
         }
     }
 
+    @Test fun `a returning Home Assistant feed waits for room lights before sleeping`() = runTest {
+        val litOnReturn = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = litOnReturn.start()
+            litOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            litOnReturn.await { litOnReturn.status().getString("phase") == "live" }
+            litOnReturn.dark(edges = 0)
+
+            litOnReturn.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            litOnReturn.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = false)
+            litOnReturn.settle()
+
+            litOnReturn.now.set(2 * HOUR)
+            litOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            litOnReturn.settle()
+            assertFalse("must not sleep on returning presence before returning lights arrive", litOnReturn.screen.isIntendedOff())
+
+            litOnReturn.lit(edges = 0)
+            assertFalse("light that came on during outage holds the screen on", litOnReturn.screen.isIntendedOff())
+
+            litOnReturn.dark(edges = 0)
+            assertTrue("sleeps once the light turns off", litOnReturn.screen.isIntendedOff())
+        } finally { litOnReturn.closeWithVirtualTime(::runCurrent) }
+
+        val darkOnReturn = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = darkOnReturn.start()
+            darkOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            darkOnReturn.await { darkOnReturn.status().getString("phase") == "live" }
+            darkOnReturn.dark(edges = 0)
+
+            darkOnReturn.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            darkOnReturn.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = false)
+            darkOnReturn.settle()
+
+            darkOnReturn.now.set(2 * HOUR)
+            darkOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            darkOnReturn.settle()
+            assertFalse("waits until returning lights confirm off", darkOnReturn.screen.isIntendedOff())
+
+            darkOnReturn.dark(edges = 0)
+            assertTrue("sleeps at once once returning lights confirm off", darkOnReturn.screen.isIntendedOff())
+        } finally { darkOnReturn.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `a lamp turning off during an outage does not train the learned lease on a prompt tap after reconnect`() = runTest {
+        val h = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = h.start()
+            h.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            h.await { h.status().getString("phase") == "live" }
+            h.lit(edges = 0)
+
+            // Let the initial presence lease expire so only the room light holds the screen on.
+            h.at(11 * MINUTE)
+            assertFalse(h.screen.isIntendedOff())
+
+            h.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            h.lit(edges = 0, live = false)
+
+            // Reconnect at 710 s with both presence and lamp off (presence first, as HaExactEntityStreamOwner publishes).
+            h.now.set(710_000L)
+            h.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            h.settle()
+            h.dark(edges = 0)
+            assertTrue("sleeps once returning lights report the lamp off", h.screen.isIntendedOff())
+
+            // A prompt tap 5 s later follows a lamp-off sleep, not a lease expiry, so learning stays untouched.
+            h.now.set(715_000L)
+            h.wakeTap.fireTap()
+            h.settle()
+            assertFalse(h.screen.isIntendedOff())
+            assertTrue("lamp-off sleep across reconnect must not add a correction", h.learning.corrections.isEmpty())
+            assertEquals(MIN_AUTO_SLEEP_LEASE_MS, h.status().getLong("learned_lease_ms"))
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `a repeated OFF presence coalesced after returning lamp OFF still preserves no learning on prompt tap`() = runTest {
+        val h = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = h.start()
+            h.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            h.await { h.status().getString("phase") == "live" }
+            h.lit(edges = 0)
+
+            // Let the initial presence lease expire so only the room light holds the screen on.
+            h.at(11 * MINUTE)
+            assertFalse(h.screen.isIntendedOff())
+
+            h.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            h.lit(edges = 0, live = false)
+            h.settle()
+
+            // Reconnect at 710 s with OFF presence -> lamp OFF -> repeated OFF presence before draining:
+            // Slot.AGGREGATE overwrites with a higher sequence, so Slot.LIGHTS drains before Slot.AGGREGATE.
+            h.now.set(710_000L)
+            h.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            h.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = true)
+            h.offer(aggregate(request, 1L, HaPresenceValue.OFF, feed = 2L))
+            h.settle()
+            assertTrue("sleeps once both returning presence and returning lamp OFF have drained", h.screen.isIntendedOff())
+
+            // A prompt tap 5 s later still follows a lamp-off sleep, not a lease expiry, so learning stays untouched.
+            h.now.set(715_000L)
+            h.wakeTap.fireTap()
+            h.settle()
+            assertFalse(h.screen.isIntendedOff())
+            assertTrue("reordered drain must still preserve lamp-off cause and add no correction", h.learning.corrections.isEmpty())
+            assertEquals(MIN_AUTO_SLEEP_LEASE_MS, h.status().getLong("learned_lease_ms"))
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `a coalesced outage and reconnect in one drain still waits for returning room lights before sleeping`() = runTest {
+        val litOnReturn = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = litOnReturn.start()
+            litOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            litOnReturn.await { litOnReturn.status().getString("phase") == "live" }
+            litOnReturn.dark(edges = 0)
+
+            // Queue outage at 599.9 s and reconnect (presence OFF, then lamp ON) at 600.1 s before draining.
+            litOnReturn.now.set(599_900L)
+            litOnReturn.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            litOnReturn.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = false)
+
+            litOnReturn.now.set(600_100L)
+            litOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            litOnReturn.lights(mapOf(LAMP to HaPresenceValue.ON), edges = 0, live = true)
+            litOnReturn.settle()
+
+            assertFalse("coalesced outage must not sleep on stale OFF before draining returning ON lamp", litOnReturn.screen.isIntendedOff())
+            assertTrue("screen must never sleep transiently during the coalesced reconnect", litOnReturn.screenChanges.isEmpty())
+
+            litOnReturn.dark(edges = 0)
+            assertTrue("sleeps once the lamp turns off", litOnReturn.screen.isIntendedOff())
+        } finally { litOnReturn.closeWithVirtualTime(::runCurrent) }
+
+        val offOnReturn = virtualHarness(source = "home_assistant", roomLights = true)
+        try {
+            val request = offOnReturn.start()
+            offOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF))
+            offOnReturn.await { offOnReturn.status().getString("phase") == "live" }
+            offOnReturn.dark(edges = 0)
+
+            offOnReturn.now.set(599_900L)
+            offOnReturn.offer(aggregate(request, 1L, HaPresenceValue.OFF, phase = HaPresencePhase.RECONNECTING, hydrated = false))
+            offOnReturn.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = false)
+
+            offOnReturn.now.set(600_100L)
+            offOnReturn.offer(aggregate(request, 0L, HaPresenceValue.OFF, feed = 2L))
+            offOnReturn.lights(mapOf(LAMP to HaPresenceValue.OFF), edges = 0, live = true)
+            offOnReturn.settle()
+
+            assertTrue("sleeps once the coalesced returning lights confirm OFF", offOnReturn.screen.isIntendedOff())
+        } finally { offOnReturn.closeWithVirtualTime(::runCurrent) }
+    }
+
     @Test fun `a light no longer counted ends its hold at once, even before the stream is live again, in every mode`() = runTest {
         lightModes.forEach { mode ->
             val h = virtualHarness(source = mode.source, roomLights = true)

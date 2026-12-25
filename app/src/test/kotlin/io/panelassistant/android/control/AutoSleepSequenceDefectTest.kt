@@ -9,12 +9,6 @@ import org.junit.Test
  * longer shows the fault; remove it then, together with its [SleepDefect].
  */
 class AutoSleepSequenceDefectTest {
-    @Test fun `a returning feed turns the screen off under a room light that came on meanwhile`() = shows(
-        SleepDefect.RETURNING_FEED_IGNORES_A_LIGHT, "stays on while it should",
-        SleepStep.FeedLost, SleepStep.RoomLight(0, Lamp.ON), SleepStep.Wait(605), SleepStep.FeedBack,
-        watching = Watching.HOME_ASSISTANT,
-    )
-
     @Test fun `a second off that is refused leaves a screen no touch wakes`() = OffFault.entries.forEach {
         shows(
             SleepDefect.REFUSED_OFF_STRANDS_A_DARK_SCREEN, "a touch wakes",
