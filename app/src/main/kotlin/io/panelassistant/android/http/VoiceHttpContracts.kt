@@ -91,9 +91,10 @@ internal fun voiceDiagnosticsJson(
         "{\"rms_dbfs\":${decimal(it.rmsDbfs, 1)},\"peak_dbfs\":${decimal(it.peakDbfs, 1)}," +
             "\"floor_dbfs\":${decimal(it.floorDbfs, 1)},\"clipped\":${it.clipped}}"
     } ?: "null"
+    // The score and its cutoff are exact: rounded, a near miss would read as a match.
     val test = snapshot.wakeTest.let {
         "{\"state\":${Json.str(it.state)},\"model\":${it.model?.let(Json::str) ?: "null"}," +
-            "\"peak\":${decimal(it.peak, 2)},\"cutoff\":${decimal(it.cutoff, 2)}," +
+            "\"peak\":${it.peak ?: "null"},\"cutoff\":${it.cutoff ?: "null"}," +
             "\"fired\":${it.fired},\"remaining_ms\":${it.remainingMs}}"
     }
     val last = snapshot.lastCommand?.let {

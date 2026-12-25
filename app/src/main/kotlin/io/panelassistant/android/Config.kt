@@ -1776,6 +1776,7 @@ class Config private constructor(
             // different option set must present as one of THIS build's declared options.
             "dashboard_theme" -> dashboardTheme
             "camera_resolution" -> cameraResolution.wire
+            "voice_require_speech" -> org.json.JSONArray(voiceRequireSpeech.sorted()).toString()
             io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> gestureOverrides
             else -> stringPref(spec.key)
         }
