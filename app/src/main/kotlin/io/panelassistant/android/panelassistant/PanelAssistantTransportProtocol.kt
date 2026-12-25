@@ -485,7 +485,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
         // This panel follows each central group's settings in `shared_settings.apply`: `renderer_central`,
-        // `system_central` and central voice (released Panel Assistant refuses more than sixteen capabilities).
+        // `system_central`, `bluetooth_central` and central voice (released Panel Assistant refuses more than sixteen capabilities).
         .apply {
             if (CAPABILITY_MANAGEMENT in capabilities) {
                 CentralGroup.ALL.forEach { put(it.STATUS, 1) }
