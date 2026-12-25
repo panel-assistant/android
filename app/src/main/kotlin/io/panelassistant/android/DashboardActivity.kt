@@ -257,8 +257,8 @@ class DashboardActivity private constructor(
                 (position[1] + (bounds.first * view.height).toInt())..(position[1] + (bounds.second * view.height).toInt()) else null
             CompactNotice.clearBottomActions(window.decorView, band)
         }
-        override fun onNotificationLive(live: Boolean) {
-            notificationLive = live
+        override fun onCameraWatched(watched: Boolean) {
+            cameraWatched = watched
             applyRendererScreenPolicy()
         }
         override fun screenAwake() = pacer.screenAwake
@@ -345,8 +345,8 @@ class DashboardActivity private constructor(
     // Stored so onDestroy can clear it by identity — an old instance destroyed after a new one's onCreate
     // must not wipe the new instance's registration (see BuiltinDashboard.clearScreenListener).
     private val screenListener: (Boolean) -> Unit = { awake -> runOnUiThread { pacer.onScreenChanged(awake) } }
-    private var notificationLive = false
-    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || notificationLive }) { Log.i(TAG, it) }
+    private var cameraWatched = false
+    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || cameraWatched }) { Log.i(TAG, it) }
     private var themeObservationEpoch = 0L
 
     /**
