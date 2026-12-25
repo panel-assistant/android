@@ -15,6 +15,7 @@ import android.view.WindowManager
 import io.panelassistant.android.Churn
 import io.panelassistant.android.camera.CameraRtspServerTest.Client
 import io.panelassistant.android.control.LedEffectController
+import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.NoOpLedController
 import java.lang.reflect.Proxy
 import java.net.ServerSocket
@@ -310,6 +311,11 @@ class CameraChurnTest {
     private var enabled = true
     private var permitted = true
     @Volatile private var now = 0L
+    @Volatile private var dark = false
+    private val led = object : LedController by NoOpLedController() {
+        override fun setRgb(r: Int, g: Int, b: Int) = true
+        override fun off() = true
+    }
 
     private var promotions = 0
 
@@ -342,7 +348,7 @@ class CameraChurnTest {
             context = context, hasCamera = { true }, enabled = { enabled }, permissionGranted = { permitted },
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
-                context, LedEffectController(NoOpLedController()), restoreLed = {}, screenOff = { false },
+                context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
                 clock = { 0L }, overlayHeld = overlayHeld,
             ),
             foreground = object : CameraForegroundGate {
@@ -542,18 +548,70 @@ class CameraChurnTest {
         } }
     }
 
+    private val CameraSessionOwner.lightNow get() = hidden<CameraIndicator>("indicator").route()
+
+    /** The screen goes dark while this thread, the camera's, is blocked; where the room is told by the end. */
+    private fun CameraSessionOwner.darkWhileBlocked(): CameraIndication {
+        assertEquals(CameraIndication.OVERLAY, lightNow)
+        dark = true
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (lightNow != CameraIndication.LED && System.nanoTime() < deadline) Thread.sleep(10)
+        return lightNow
+    }
+
+    @Test fun aScreenThatGoesDarkWhileAnOpenBlocksMovesTheLightToTheLed() {
+        val owner = newOwner(overlayHeld = { true })
+        var told: CameraIndication? = null
+        promote = { told = owner.darkWhileBlocked(); false }
+        waitingCaller(owner, owner::open)
+        assertEquals("the room is told where it can see it", CameraIndication.LED, told)
+        owner.stop()
+    }
+
+    @Test fun aScreenThatGoesDarkWhileTheSessionIsConfiguredMovesTheLightToTheLed() {
+        val owner = newOwner(overlayHeld = { true })
+        var told: CameraIndication? = null
+        waitingCaller(owner) { attempt ->
+            assertTrue(owner.hidden<CameraIndicator>("indicator").show())
+            configure(owner, attempt, TestCamera { told = owner.darkWhileBlocked(); owner.openOverdue(attempt) })
+        }
+        assertEquals("the room is told where it can see it", CameraIndication.LED, told)
+        owner.stop()
+    }
+
+    @Test fun aScreenThatGoesDarkBeforeAndroidAnswersMovesTheLightToTheLed() {
+        val owner = newOwner(overlayHeld = { true })
+        var told: CameraIndication? = null
+        waitingCaller(owner) { attempt -> onVirtualTime {
+            promote = {
+                dark = true
+                SystemClock.advanceSensorTest(1_000) // the camera thread is free, and only waiting for its answer
+                told = owner.lightNow
+                false
+            }
+            owner.open(attempt)
+        } }
+        assertEquals("the room is told where it can see it", CameraIndication.LED, told)
+        owner.stop()
+    }
+
+    /** Hands [camera] to [attempt] as its open's answer. */
+    private fun configure(owner: CameraSessionOwner, attempt: Long, camera: TestCamera) {
+        val mine = Class.forName("${CameraSessionOwner::class.java.name}\$Attempt").declaredConstructors
+            .first { it.parameterCount == 3 }.apply { isAccessible = true }.newInstance(owner, attempt, true)
+        mine.javaClass.getDeclaredField("device").apply { isAccessible = true }.set(mine, camera)
+        owner.javaClass.getDeclaredField("current").apply { isAccessible = true }.set(owner, mine)
+        owner.javaClass.declaredMethods.single { it.name == "configure" }.apply { isAccessible = true }
+            .invoke(owner, mine, camera, ImageReader(bare<Surface>()), null, null)
+    }
+
     @Test fun aSessionConfiguredPastItsDeadlineNeverStartsCapturing() {
         for (late in listOf(false, true)) {
             val owner = newOwner()
             lateinit var camera: TestCamera
             waitingCaller(owner) { attempt ->
                 camera = TestCamera { if (late) owner.openOverdue(attempt) }
-                val mine = Class.forName("${CameraSessionOwner::class.java.name}\$Attempt").declaredConstructors
-                    .first { it.parameterCount == 3 }.apply { isAccessible = true }.newInstance(owner, attempt, true)
-                mine.javaClass.getDeclaredField("device").apply { isAccessible = true }.set(mine, camera)
-                owner.javaClass.getDeclaredField("current").apply { isAccessible = true }.set(owner, mine)
-                owner.javaClass.declaredMethods.single { it.name == "configure" }.apply { isAccessible = true }
-                    .invoke(owner, mine, camera, ImageReader(bare<Surface>()), null, null)
+                configure(owner, attempt, camera)
                 assertEquals("late $late", if (late) 0 else 1, camera.captures.get())
                 assertEquals("late $late", late, camera.closed)
                 if (!late) owner.stop()
