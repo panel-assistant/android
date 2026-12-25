@@ -14,6 +14,8 @@ import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.commitWithDurableVisibility
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.SystemProps
 import java.io.File
 import java.security.SecureRandom
@@ -105,7 +107,7 @@ class RuntimeProfileRegistry internal constructor(
     private val facts: DeviceFacts,
     coreVersion: String,
     clock: () -> Long,
-    revisionPersistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    revisionPersistence: DurableFiles = DeviceFiles,
     private val evdevInspector: EvdevDeviceInspector = SysfsEvdevDeviceInspector,
     catalogFileReader: ((File) -> String)? = null,
 ) : ProfileAdmin, ProfileResolver {

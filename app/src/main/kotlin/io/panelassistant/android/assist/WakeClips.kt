@@ -5,6 +5,9 @@ import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 import java.io.File
@@ -47,6 +50,8 @@ internal class WakeClips @JvmOverloads constructor(
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxClips: Int = MAX_CLIPS,
     private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
+    /** Saves the two markers; a clip is only worth [sync], which skips the directory's own sync. */
+    private val files: DurableFiles = DeviceFiles,
     private val newId: () -> String = ::randomClipId,
     /** The panel offers a microphone, without which the hello makes no `wake_clips` offer. */
     private val microphone: () -> Boolean = { true },
@@ -109,14 +114,7 @@ internal class WakeClips @JvmOverloads constructor(
         consentOwner = key
         epochStartNs = nanoTime()
         consentEpoch++
-        runCatching {
-            if (key != null) {
-                directory.parentFile?.mkdirs()
-                consentMarker.writeText(key)
-            } else {
-                consentMarker.delete()
-            }
-        }
+        mark(consentMarker, key)
     }
 
     private val consentMarker get() = File(directory.parentFile, directory.name + CONSENT_MARKER_SUFFIX)
@@ -136,7 +134,7 @@ internal class WakeClips @JvmOverloads constructor(
         for (entry in entries.filter { it.metadata.optString(OWNER) != ownerKey }) remove(entry.id)
         if (consentOwner.let { it != null && it != ownerKey }) {
             consentOwner = null
-            runCatching { consentMarker.delete() }
+            mark(consentMarker, null)
             endConsent()
         }
         owner = ownerKey
@@ -167,12 +165,16 @@ internal class WakeClips @JvmOverloads constructor(
     private fun remember(on: Boolean) {
         val key = owner
         granted = on && key != null
+        mark(grantMarker, key.takeIf { granted })
+    }
+
+    /** A marker names its owner or does not exist. Every accepted hello repeats the grant, so an unchanged one is not written. */
+    private fun mark(marker: File, owner: String?) {
         runCatching {
-            if (granted && key != null) {
-                directory.parentFile?.mkdirs()
-                grantMarker.writeText(key)
-            } else {
-                grantMarker.delete()
+            if (owner == null) {
+                if (files.delete(marker)) files.syncDirectory(marker.parentFile!!)
+            } else if (!marker.isFile || marker.readText() != owner) {
+                files.replace(marker, owner.toByteArray())
             }
         }
     }

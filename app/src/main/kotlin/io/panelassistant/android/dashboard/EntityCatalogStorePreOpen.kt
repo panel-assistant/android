@@ -8,16 +8,16 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.LinkOption
-import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
 import io.panelassistant.android.device.profile.PROFILE_PLACEMENT
-import io.panelassistant.android.device.profile.ProfileRevisionPersistence
-import io.panelassistant.android.device.profile.createDirectoriesDurably
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.createDirectoriesDurably
 
 internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED, PRESERVED_FRESH }
 
@@ -81,6 +81,7 @@ internal fun reconcilePreOpen(
     revalidateObservation: () -> DatabaseCompatibilityObservation = { observation },
     stageRecovery: (RecoveryDatabaseObservation) -> File? = { it.file },
     restoreTransaction: DatabaseRestoreTransaction = DatabaseRestoreTransaction(target),
+    files: DurableFiles = DeviceFiles,
 ): SchemaReconcile {
     val currentVersion = boundary.maximumSchema
     when (val durable = restoreTransaction.reconcile()) {
@@ -149,6 +150,7 @@ internal fun reconcilePreOpen(
             maxBackupBytes,
             freeSpace,
             checkpoint,
+            files,
         )
         return SchemaReconcile(
             if (backedUp) SchemaReconcileAction.BACKED_UP else SchemaReconcileAction.NONE,
@@ -183,8 +185,8 @@ private fun listVersioned(target: File, suffix: String): List<VersionedFile> {
     }
 }
 
-private fun pruneVersioned(target: File, suffix: String, keep: Int) {
-    listVersioned(target, suffix).sortedByDescending { it.version }.drop(keep.coerceAtLeast(0))
+private fun pruneOtherVersions(target: File, suffix: String, version: Int, keep: Int) {
+    listVersioned(target, suffix).filter { it.version != version }.sortedByDescending { it.version }.drop(keep.coerceAtLeast(0))
         .forEach { runCatching { it.file.delete() } }
 }
 
@@ -195,32 +197,37 @@ private fun writePreMigrationBackup(
     maxBytes: Long,
     freeSpace: (File) -> Long,
     checkpoint: (File) -> Boolean,
+    files: DurableFiles,
 ): Boolean {
     return runCatching {
         if (!target.isFile || !checkpoint(target)) return false
         val size = target.length()
         if (size > maxBytes) return false
         val dir = target.parentFile ?: return false
+        val dest = preMigrationBackupFile(target, version)
+        val tmp = File(dest.path + ".tmp")
+        // A copy cut short earlier can be what leaves too little room for this one.
+        if (tmp.exists()) files.delete(tmp)
         // Retain at most keepBackups-1 existing snapshots so the new copy stays within budget, then drop
         // further snapshots while disk space is tight. An upgrade must never fail for lack of room to
         // archive a rollback copy: a reduced or absent backup is acceptable, a failed upgrade is not.
+        // An earlier snapshot of this same version holds the new copy's slot until the copy replaces it.
         var keepExisting = (keepBackups - 1).coerceAtLeast(0)
-        pruneVersioned(target, PREMIGRATE_SUFFIX, keepExisting)
+        pruneOtherVersions(target, PREMIGRATE_SUFFIX, version, keepExisting)
         while (freeSpace(dir) < size + SPACE_MARGIN_BYTES && keepExisting > 0) {
             keepExisting--
-            pruneVersioned(target, PREMIGRATE_SUFFIX, keepExisting)
+            pruneOtherVersions(target, PREMIGRATE_SUFFIX, version, keepExisting)
         }
         if (freeSpace(dir) < size + SPACE_MARGIN_BYTES) return false // no room even after pruning — skip
-        val dest = preMigrationBackupFile(target, version)
-        val tmp = File(dest.path + ".tmp")
-        target.copyTo(tmp, overwrite = true)
-        val installed = tmp.length() == size && tmp.renameTo(dest) && dest.isFile && dest.length() == size
-        if (!installed) tmp.delete()
-        installed
-    }.getOrElse {
-        runCatching { File(preMigrationBackupFile(target, version).path + ".tmp").delete() }
-        false
-    }
+        try {
+            files.copyAndSync(target, tmp)
+            val installed = tmp.length() == size && files.atomicRename(tmp, dest)
+            if (installed) files.syncDirectory(dir)
+            installed
+        } finally {
+            if (tmp.exists()) files.delete(tmp)
+        }
+    }.getOrDefault(false)
 }
 
 /**
@@ -422,7 +429,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun restoreVaultedProfiles(
         filesDir: File,
         profiles: Map<String, String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ): List<String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
         return profiles.mapNotNull { (name, content) ->
@@ -434,7 +441,7 @@ internal object EntityCatalogStorePreOpen {
         importedDir: File,
         name: String,
         content: String,
-        persistence: ProfileRevisionPersistence,
+        persistence: DurableFiles,
     ): Boolean {
         if (!vaultedName(name)) return false
         val destination = File(importedDir, name)
@@ -532,7 +539,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun restoreProfilesAroundRows(
         filesDir: File,
         profiles: Map<String, String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
         commitRows: () -> Unit,
     ): List<String> {
         var restoredFirst: List<String>? = null
@@ -575,7 +582,7 @@ internal object EntityCatalogStorePreOpen {
     internal fun markProfileRestorePending(
         filesDir: File,
         names: Collection<String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ): Boolean = runCatching {
         val marker = pendingProfileRestore(filesDir)
         val parent = marker.parentFile ?: return false
@@ -596,7 +603,7 @@ internal object EntityCatalogStorePreOpen {
     private fun settleProfileRestorePending(
         filesDir: File,
         unrestored: List<String>,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ) {
         val marker = pendingProfileRestore(filesDir)
         if (unrestored.isNotEmpty()) {
@@ -615,7 +622,7 @@ internal object EntityCatalogStorePreOpen {
      */
     internal fun retryPendingProfileRestore(
         filesDir: File,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
     ) {
         runCatching {
             val marker = pendingProfileRestore(filesDir)

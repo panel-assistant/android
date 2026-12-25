@@ -158,6 +158,20 @@ class AndroidWebViewUpdateIoTest {
         assertEquals("original", fixture.io.readReceipt()!!.getString("request_id"))
     }
 
+    @Test fun aReceiptCutShortByAPowerCutDoesNotBlockTheNextUpdate() {
+        val fixture = fixture()
+        val value = JSONObject().put("request_id", "first").put("state", "downloading")
+        for (kept in listOf(0, 9)) {
+            fixture.io.directory.mkdirs()
+            val cut = value.toString().take(kept)
+            File(fixture.io.directory, "receipt.json").writeText(cut)
+            assertNull("$kept bytes", fixture.io.readReceipt())
+            assertEquals(cut, File(fixture.io.directory, "receipt.json.damaged").readText())
+            fixture.io.writeReceipt(value)
+            assertEquals("first", fixture.io.readReceipt()!!.getString("request_id"))
+        }
+    }
+
     @Test fun deletedReceiptLeavesNoFileOrBackupToRecover() {
         val fixture = fixture()
         val receipt = File(fixture.io.directory, "receipt.json")

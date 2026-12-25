@@ -80,7 +80,7 @@ class ConfigRevisionPublicationTest {
     @Test fun `a revision publication failure still quiesces the app upgrade and keeps the old history`() =
         withFullReadServer { config, fixture ->
             val store = RevisionStore(fixture.directory)
-            val directory = File(fixture.directory, "config-revisions")
+            val directory = File(fixture.directory, "config-revisions").apply { mkdirs() }
             // Future ids let a directory reliably block the next revision's atomic rename.
             val newest = System.currentTimeMillis() + 60_000
             val oldest = newest - RevisionRing.MAX + 1
