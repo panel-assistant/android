@@ -3,7 +3,6 @@ package io.panelassistant.android.assist
 import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicPurpose
 import io.panelassistant.android.audio.MicrophonePresence
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
@@ -85,7 +84,7 @@ class AnnouncementLanePlaybackTest {
                     override suspend fun execute() = playUrl(url)
                     override fun cancel() = Unit
                 }
-                override fun createStream(streamId: String, kind: SpeechKind): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(stream, streamId, kind)
+                override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(stream, streamId)
                 override fun streamEnded(streamId: String) = stream.ended(streamId)
                 override fun retireStream(streamId: String) = stream.retire(streamId)
                 override suspend fun awaitRetiredOutput() = stream.awaitRetiredOutput()
@@ -182,7 +181,7 @@ class AnnouncementLanePlaybackTest {
         val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("Stop does not open music") },
             post = { it() },
-            announce = { url, stream, _ ->
+            announce = { url, stream ->
                 check(stream == null)
                 lane.coordinator.submitForGeneration(url, speech = true) != null
             },
@@ -283,7 +282,7 @@ class AnnouncementLanePlaybackTest {
         val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("Stop does not open music") },
             post = { it() },
-            announce = { _, _, _ -> error("this command only stops the named announcement") },
+            announce = { _, _ -> error("this command only stops the named announcement") },
             cancelAnnouncement = lane.coordinator::stopAnnouncements,
             ownerStopped = assist::ownerStopped,
             muted = { false },

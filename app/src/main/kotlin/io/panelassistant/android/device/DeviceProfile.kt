@@ -180,10 +180,6 @@ interface DeviceProfile {
      *  combinations. It scales only ha-paneld's click sample and never changes Android stream volume. */
     val touchClickGain: Float get() = hardware.touchClickGain ?: 0.2f
 
-    /** Gain for a live broadcast, which plays on the alarm channel. Profile-owned for the same reason as
-     *  [touchClickGain], and likewise never changes an Android stream volume. */
-    val broadcastGain: Float get() = hardware.broadcastGain ?: io.panelassistant.android.audio.SpeechGain.DEFAULT_BROADCAST_GAIN
-
     /** Per-channel LED transfer function (requested 0..255 → hardware value), correcting the panel's
      *  non-linear LED response. Defaults to passthrough. The rk3576 four-bit transfer is specific to
      *  the ledjni route. See [io.panelassistant.android.hardware.LedTransfer]. */

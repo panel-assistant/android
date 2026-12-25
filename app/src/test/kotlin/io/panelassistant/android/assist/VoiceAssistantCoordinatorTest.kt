@@ -14,7 +14,6 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.media.PanelMediaCommand
 import io.panelassistant.android.media.PanelMediaPlayer
 import kotlinx.coroutines.CompletableDeferred
@@ -162,8 +161,7 @@ class VoiceAssistantCoordinatorTest {
             }
         }
 
-        override suspend fun playStream(streamId: String, kind: SpeechKind): Boolean {
-            if (kind == SpeechKind.CHIME) chimes += "stream@$streamId"
+        override suspend fun playStream(streamId: String): Boolean {
             play("stream@$streamId")
             return streamListenAfter
         }
@@ -171,6 +169,11 @@ class VoiceAssistantCoordinatorTest {
         override suspend fun playChime(url: String) {
             chimes += url
             play(url)
+        }
+
+        override suspend fun playStreamChime(streamId: String): Boolean {
+            chimes += "stream@$streamId"
+            return playStream(streamId)
         }
     }
 
@@ -2037,7 +2040,7 @@ class VoiceAssistantCoordinatorTest {
     private fun mediaPlayer(c: VoiceAssistantCoordinator) = PanelMediaPlayer(
         streams = { _, _, _ -> error("an announcement should not use the media output") },
         post = { it() },
-        announce = { url, stream, broadcast -> c.announceStreamedMedia(url, requireNotNull(stream), broadcast) },
+        announce = { url, stream -> c.announceStreamedMedia(url, requireNotNull(stream)) },
         cancelAnnouncement = {},
         ownerStopped = c::ownerStopped,
         muted = { false },

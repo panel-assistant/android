@@ -1,6 +1,5 @@
 package io.panelassistant.android.media
 
-import io.panelassistant.android.audio.SpeechKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -50,7 +49,7 @@ class AudioPlaybackCoordinatorTest {
         val coordinator = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler))
         coordinator.submitTrackedSpeech("reply")
         runCurrent()
-        coordinator.submitTrackedSpeech("chime", kind = SpeechKind.CHIME)
+        coordinator.submitTrackedSpeech("chime", adaptive = false)
         runCurrent()
         coordinator.submitForGeneration("announce", speech = true)
         runCurrent()
@@ -60,7 +59,7 @@ class AudioPlaybackCoordinatorTest {
         assertTrue(coordinator.close(1_000L))
     }
 
-    @Test fun aStreamStartsAsTheKindOfSoundItWasSubmittedAs() = runTest {
+    @Test fun aStreamedChimeKeepsItsVolumeAndAStreamedReplyAdapts() = runTest {
         val selected = mutableListOf<String>()
         val factory = object : AudioPlaybackRunFactory {
             private fun run(kind: String) = object : AudioPlaybackRun {
@@ -68,18 +67,17 @@ class AudioPlaybackCoordinatorTest {
                 override fun cancel() {}
             }
             override fun create(url: String) = run("media:$url")
-            override fun createStream(streamId: String, kind: SpeechKind) = run("$streamId:$kind")
+            override fun createStream(streamId: String) = run("stream:$streamId:true")
+            override fun createStreamChime(streamId: String) = run("stream:$streamId:false")
         }
         val coordinator = AudioPlaybackCoordinator(factory, StandardTestDispatcher(testScheduler))
         coordinator.submitTrackedSpeech("", "reply")
         runCurrent()
-        coordinator.submitTrackedSpeech("", "timer", kind = SpeechKind.CHIME)
+        coordinator.submitTrackedSpeech("", "timer", adaptive = false)
         runCurrent()
         coordinator.submitStreamForGeneration("announce")
         runCurrent()
-        coordinator.submitStreamForGeneration("live", SpeechKind.BROADCAST)
-        runCurrent()
-        assertEquals(listOf("reply:SPEECH", "timer:CHIME", "announce:SPEECH", "live:BROADCAST"), selected)
+        assertEquals(listOf("stream:reply:true", "stream:timer:false", "stream:announce:true"), selected)
         assertTrue(coordinator.close(1_000L))
     }
 

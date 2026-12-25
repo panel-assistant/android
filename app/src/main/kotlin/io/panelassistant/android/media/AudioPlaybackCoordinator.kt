@@ -1,6 +1,5 @@
 package io.panelassistant.android.media
 
-import io.panelassistant.android.audio.SpeechKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -35,8 +34,11 @@ internal fun interface AudioPlaybackRunFactory {
     fun createNotification(url: String?, route: NotificationAudioRoute, canStart: () -> Boolean): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no notification audio")
 
-    /** The [kind] of sound Panel Assistant streams as [streamId]: held until that stream's end. */
-    fun createStream(streamId: String, kind: SpeechKind): AudioPlaybackRun =
+    /** Speech Panel Assistant streams as [streamId]: held until that stream's end. */
+    /** As [createStream], for a streamed chime (a timer), which keeps the panel volume. */
+    fun createStreamChime(streamId: String): AudioPlaybackRun = createStream(streamId)
+
+    fun createStream(streamId: String): AudioPlaybackRun =
         throw UnsupportedOperationException("this panel has no voice stream")
 
     /** Stop a queued stream that will never acquire the playback lane. */
@@ -91,7 +93,7 @@ internal class AudioPlaybackCoordinator(
         val stream: String? = null,
         val notification: Notification? = null,
         val completion: CompletableDeferred<Completion>? = null,
-        val kind: SpeechKind = SpeechKind.SPEECH,
+        val adaptive: Boolean = speech,
     )
 
     private data class Notification(
@@ -172,14 +174,13 @@ internal class AudioPlaybackCoordinator(
      * cancelling it stops the stream on this panel.
      */
     @Synchronized
-    fun submitStreamForGeneration(streamId: String, kind: SpeechKind = SpeechKind.SPEECH): Long? =
-        admit("", true, streamId, kind = kind)?.generation
+    fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)?.generation
 
     /** Assist waits for this request's own result, even if newer audio changes the visible snapshot. */
     @Synchronized
-    fun submitTrackedSpeech(url: String, streamId: String? = null, kind: SpeechKind = SpeechKind.SPEECH): Playback? {
+    fun submitTrackedSpeech(url: String, streamId: String? = null, adaptive: Boolean = true): Playback? {
         val completion = CompletableDeferred<Completion>()
-        val request = admit(url, true, streamId, completion = completion, kind = kind) ?: return null
+        val request = admit(url, true, streamId, completion = completion, adaptive = adaptive) ?: return null
         return Playback(request.generation, completion)
     }
 
@@ -209,10 +210,10 @@ internal class AudioPlaybackCoordinator(
         stream: String?,
         notification: Notification? = null,
         completion: CompletableDeferred<Completion>? = null,
-        kind: SpeechKind = SpeechKind.SPEECH,
+        adaptive: Boolean = speech,
     ): Request? {
         if (closed) return null
-        val request = Request(++generation, url, speech, stream, notification, completion, kind)
+        val request = Request(++generation, url, speech, stream, notification, completion, adaptive)
         if (notification == null) {
             replaceQueued(request)
             snapshot = Snapshot(State.QUEUED, request.generation)
@@ -340,8 +341,9 @@ internal class AudioPlaybackCoordinator(
                                     (route == NotificationAudioRoute.MEDIA || route == currentRoute)
                             }
                         }
-                        request.stream != null -> factory.createStream(request.stream, request.kind)
-                        request.speech -> if (request.kind == SpeechKind.CHIME) factory.createChime(request.url) else factory.createSpeech(request.url)
+                        request.stream != null ->
+                            if (request.adaptive) factory.createStream(request.stream) else factory.createStreamChime(request.stream)
+                        request.speech -> if (request.adaptive) factory.createSpeech(request.url) else factory.createChime(request.url)
                         else -> factory.create(request.url)
                     }
                 } catch (error: Throwable) {

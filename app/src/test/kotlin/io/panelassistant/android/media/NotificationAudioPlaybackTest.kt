@@ -82,7 +82,7 @@ class NotificationAudioPlaybackTest {
                 }
             },
             post = { it() },
-            announce = { _, _, _ -> error("this fixture only uses the media stream directly") },
+            announce = { _, _ -> error("this fixture only uses the media stream directly") },
             cancelAnnouncement = ::stopAnnouncements,
             muted = { mediaLevel == 0.0 },
             setMuted = {},

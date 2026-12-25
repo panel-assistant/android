@@ -14,7 +14,6 @@ import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PageMicrophoneYield
 import io.panelassistant.android.audio.PcmConsumer
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.VoiceTurn
 import kotlinx.coroutines.CancellationException
@@ -249,20 +248,14 @@ internal data class VoiceAnnouncement(
     val stream: String? = null,
     /** The announcement's text, when Panel Assistant sends it. */
     val text: String? = null,
-    /** [stream] is someone speaking to the panel live. */
-    val broadcast: Boolean = false,
     /** Called once the announcement has played, or could not be; true when the owner stopped it. */
     val done: (stopped: Boolean) -> Unit,
 ) {
     /**
-     * A ringing timer is a chime: Panel Assistant's timer sound alone, or before a named timer's name. It plays
-     * at the panel volume, never adapted, whether by URL or streamed (where the sound and the name are one stream).
+     * A ringing timer: Panel Assistant's timer sound alone, or before a named timer's name. It plays at the
+     * panel volume, never adapted, whether by URL or streamed (where the sound and the name are one stream).
      */
-    val kind: SpeechKind get() = when {
-        broadcast -> SpeechKind.BROADCAST
-        isTimerSound(url) || preannounceUrl?.let(::isTimerSound) == true -> SpeechKind.CHIME
-        else -> SpeechKind.SPEECH
-    }
+    val isTimer: Boolean get() = isTimerSound(url) || preannounceUrl?.let(::isTimerSound) == true
 }
 
 /**
@@ -667,8 +660,8 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /** A media player announcement Panel Assistant streams: played like a satellite announcement, wake word paused. */
-    internal fun announceStreamedMedia(url: String, stream: String, broadcast: Boolean): Boolean =
-        queueAnnouncement(VoiceAnnouncement(url, null, listenAfter = false, done = {}, stream = stream, broadcast = broadcast))
+    internal fun announceStreamedMedia(url: String, stream: String): Boolean =
+        queueAnnouncement(VoiceAnnouncement(url, null, listenAfter = false, done = {}, stream = stream))
 
     /**
      * Play what Home Assistant asked the panel to say, replacing whatever it was saying or hearing: Home
@@ -807,14 +800,14 @@ class VoiceAssistantCoordinator internal constructor(
                             val stream = accepted.stream
                             if (stream != null) {
                                 // Panel Assistant's end decides whether to listen, within what the event allowed.
-                                if (!speaker.playStream(stream, accepted.kind)) listens = false
+                                val played = if (accepted.isTimer) speaker.playStreamChime(stream) else speaker.playStream(stream)
+                                if (!played) listens = false
                             } else {
                                 // The chime follows its announcement's volume (maintainer, 2026-12-05: "Chime follows
                                 // the announcement volume"), as it must when streamed with the speech; a timer does not.
-                                val timer = accepted.kind == SpeechKind.CHIME
-                                accepted.preannounceUrl?.let { if (timer) speaker.playChime(it) else speaker.play(it) }
+                                accepted.preannounceUrl?.let { if (accepted.isTimer) speaker.playChime(it) else speaker.play(it) }
                                 coroutineContext.ensureActive()
-                                if (timer) speaker.playChime(accepted.url) else speaker.play(accepted.url)
+                                if (accepted.isTimer) speaker.playChime(accepted.url) else speaker.play(accepted.url)
                             }
                         }
                         finishActiveAnnouncement(request, retire = played.isFailure)
@@ -963,14 +956,19 @@ class VoiceAssistantCoordinator internal constructor(
             playback.play(url)
         }
 
-        override suspend fun playStream(streamId: String, kind: SpeechKind): Boolean {
+        override suspend fun playStream(streamId: String): Boolean {
             stop.playbackStarted()
-            return playback.playStream(streamId, kind)
+            return playback.playStream(streamId)
         }
 
         override suspend fun playChime(url: String) {
             stop.playbackStarted()
             playback.playChime(url)
+        }
+
+        override suspend fun playStreamChime(streamId: String): Boolean {
+            stop.playbackStarted()
+            return playback.playStreamChime(streamId)
         }
 
         override fun silence() = playback.silence()

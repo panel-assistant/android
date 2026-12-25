@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "max_bytes": 131072,
-  "sha256": "706907cef418e7ce01397ee0801afcc65bd8ff908ea9f2a5a318417c06553e16",
+  "sha256": "0a6a7dcb7e698653bec322211cafeda846ce64269ba5abdc0906e21fab7487bd",
   "required_blocks": ["metadata","requires","match","match.any","platform","hardware","hardware.led","provisioning"],
   "fields": [
     {"path": "schema", "type": "integer", "required": true, "description": "Profile schema version; schema 2 is the current preview."},
@@ -58,7 +58,6 @@
     {"path": "hardware.relay_gpio_control", "type": "integer[]", "required": false, "description": "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."},
     {"path": "hardware.button_led_gpio_base", "type": "integer", "required": false, "minimum": 0, "maximum": 4092, "description": "First GPIO in a button LED block."},
     {"path": "hardware.touch_click_gain", "type": "number", "required": false, "minimum": 0.05, "maximum": 1.0, "description": "Touch-click feedback volume, 0.05 through 1.0."},
-    {"path": "hardware.broadcast_gain", "type": "number", "required": false, "minimum": 0.05, "maximum": 1.0, "description": "Live broadcast volume on the alarm channel, 0.05 through 1.0; defaults to 0.3."},
     {"path": "hardware.camera", "type": "boolean", "required": false, "description": "Board carries a usable camera."},
     {"path": "hardware.microphone", "type": "boolean", "required": false, "description": "Board carries a usable microphone; independent of hardware.camera."},
     {"path": "hardware.microphone_capture.source", "type": "enum", "required": false, "values": ["voice_recognition","mic","voice_communication"], "description": "Android audio source the microphone opens through; the owner's audio source setting overrides it."},

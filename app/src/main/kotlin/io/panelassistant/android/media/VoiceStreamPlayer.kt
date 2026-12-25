@@ -5,7 +5,6 @@ import android.media.AudioFormat
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.util.Log
-import io.panelassistant.android.audio.SpeechGain
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer
 import kotlinx.coroutines.delay
@@ -217,9 +216,8 @@ internal class PresentationClock(private val rate: Int) {
     }
 }
 
-/** [VoiceOutput] on an [AudioTrack], on the channel and at the gain of the kind of stream being started. */
+/** [VoiceOutput] on an [AudioTrack] with the attributes today's speech uses, so the same volume applies. */
 internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
-    private val kind = SpeechGain.streamKind
     private val stamp = AudioTimestamp()
     private val clock = PresentationClock(rate)
     private val track: AudioTrack = run {
@@ -228,7 +226,7 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
         AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(kind.usage)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
@@ -243,7 +241,8 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
     }
 
     override fun play() {
-        track.setVolume(SpeechGain.forStream(kind))
+        // Streamed replies and announcements follow adaptive volume, read as each starts; chimes do not.
+        track.setVolume(io.panelassistant.android.audio.SpeechGain.forStream())
         track.play()
     }
     override fun write(data: ByteArray, offset: Int, length: Int) =

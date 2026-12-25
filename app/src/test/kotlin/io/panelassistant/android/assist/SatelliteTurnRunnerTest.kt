@@ -2,7 +2,6 @@ package io.panelassistant.android.assist
 
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import kotlinx.coroutines.async
@@ -74,7 +73,7 @@ class SatelliteTurnRunnerTest {
                 { AutoCloseable {} },
                 object : AssistPlayback {
                     override suspend fun play(url: String) { played += url }
-                    override suspend fun playStream(streamId: String, kind: SpeechKind): Boolean {
+                    override suspend fun playStream(streamId: String): Boolean {
                         played += "stream@$streamId"
                         return false
                     }
@@ -103,7 +102,7 @@ class SatelliteTurnRunnerTest {
                     { AutoCloseable {} },
                     object : AssistPlayback {
                         override suspend fun play(url: String) {}
-                        override suspend fun playStream(streamId: String, kind: SpeechKind): Boolean = atEnd
+                        override suspend fun playStream(streamId: String): Boolean = atEnd
                     },
                     {},
                 )

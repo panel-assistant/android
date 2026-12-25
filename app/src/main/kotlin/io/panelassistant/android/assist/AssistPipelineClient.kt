@@ -1,7 +1,6 @@
 package io.panelassistant.android.assist
 
 import io.panelassistant.android.Config
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.util.AddressFamilyPolicy
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
@@ -72,11 +71,13 @@ internal fun interface AssistPlayback {
     suspend fun playChime(url: String) = play(url)
 
     /**
-     * Hold for the stream [streamId], a sound of [kind] that Panel Assistant plays, until it ends; returns its
-     * end's `listen_after`.
+     * Hold for the stream [streamId] Panel Assistant plays until it ends; returns its end's `listen_after`.
      */
-    suspend fun playStream(streamId: String, kind: SpeechKind = SpeechKind.SPEECH): Boolean =
+    suspend fun playStream(streamId: String): Boolean =
         throw AssistPlaybackException(AssistPipelineClient.CODE_PLAYBACK_FAILED, "This panel has no voice stream")
+
+    /** As [playStream], for a stream that is a chime (a timer): never adapted to the room's noise. */
+    suspend fun playStreamChime(streamId: String): Boolean = playStream(streamId)
 
     /** Retire accepted streamed speech whose announcement has not submitted its playback yet. */
     fun retireStream(streamId: String) {}

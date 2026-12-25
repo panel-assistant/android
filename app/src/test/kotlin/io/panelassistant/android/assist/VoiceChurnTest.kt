@@ -25,7 +25,6 @@ import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.audio.PlaybackActivity
 import io.panelassistant.android.audio.RoomNoiseMonitor
-import io.panelassistant.android.audio.SpeechKind
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
@@ -207,7 +206,7 @@ class VoiceChurnTest {
                         override fun cancel() = Unit
                     },
                 )
-                override fun createStream(streamId: String, kind: SpeechKind): AudioPlaybackRun = StreamedSpeechRun(stream, streamId, kind)
+                override fun createStream(streamId: String): AudioPlaybackRun = StreamedSpeechRun(stream, streamId)
                 override fun streamEnded(streamId: String) = stream.ended(streamId)
                 override fun retireStream(streamId: String) = stream.retire(streamId)
                 override suspend fun awaitRetiredOutput() = stream.awaitRetiredOutput()
