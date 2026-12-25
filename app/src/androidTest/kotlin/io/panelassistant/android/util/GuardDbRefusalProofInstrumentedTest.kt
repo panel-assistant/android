@@ -29,6 +29,7 @@ class GuardDbRefusalProofInstrumentedTest {
     private val root = context.filesDir.parentFile!!
     private val databases by lazy { context.getDatabasePath("ha-paneld.db").parentFile!! }
     private val staging = GuardDbAppStaging(context.filesDir, ::inspection)
+    private lateinit var manifest: GuardDbArmManifest
     private lateinit var prepared: GuardDbPreparedArm
     private lateinit var databaseBytes: ByteArray
 
@@ -36,16 +37,17 @@ class GuardDbRefusalProofInstrumentedTest {
         root.deleteRecursively()
         write(File(context.filesDir, "guard-db-candidate-a.apk"), "candidate a")
         write(File(context.filesDir, "guard-db-candidate-b.apk"), "candidate b")
+        manifest = GuardDbArmManifest(
+            session = "1".repeat(64),
+            bootNonce = "2".repeat(64),
+            a = checkNotNull(staging.load(GuardDbMaintenanceProtocol.Role.A)),
+            b = checkNotNull(staging.load(GuardDbMaintenanceProtocol.Role.B)),
+            overallBudgetMs = GuardDbMaintenanceProtocol.MIN_OVERALL_BUDGET_MS,
+            settingsAuthority = checkNotNull(guardDbSettingsAuthorityStore(context).materializeExact()),
+            securityAuthorityEpoch = 1L,
+        )
         prepared = GuardDbPreparedArm.create(
-            GuardDbArmManifest(
-                session = "1".repeat(64),
-                bootNonce = "2".repeat(64),
-                a = checkNotNull(staging.load(GuardDbMaintenanceProtocol.Role.A)),
-                b = checkNotNull(staging.load(GuardDbMaintenanceProtocol.Role.B)),
-                overallBudgetMs = GuardDbMaintenanceProtocol.MIN_OVERALL_BUDGET_MS,
-                settingsAuthority = checkNotNull(guardDbSettingsAuthorityStore(context).materializeExact()),
-                securityAuthorityEpoch = 1L,
-            ),
+            manifest,
             CleanDatabaseProof(1L, "3".repeat(64), A_SCHEMA, 1L, "4".repeat(64), "5".repeat(64)),
         )
         val database = context.getDatabasePath("ha-paneld.db")
@@ -113,6 +115,19 @@ class GuardDbRefusalProofInstrumentedTest {
             "installed build replaced during the check",
             proof { if (reads++ == 0) installed else prepared.aSha256 to prepared.aVersionCode },
         )
+    }
+
+    @Test fun preparedManifestRequiresBothStagedCandidatesToMatch() {
+        assertEquals("the unchanged pair", manifest, prepared.exactManifest(staging))
+        for (role in GuardDbMaintenanceProtocol.Role.values()) {
+            val file = File(context.filesDir, guardDbCandidateName(role))
+            val original = file.readText()
+            file.writeText(original.uppercase())
+            assertNotNull("changed $role still loads", staging.load(role))
+            assertNull("only $role changed", prepared.exactManifest(staging))
+            file.writeText(original)
+            assertEquals("$role restored", manifest, prepared.exactManifest(staging))
+        }
     }
 
     private fun fingerprint(): String? = proof()?.databaseInventorySha256
