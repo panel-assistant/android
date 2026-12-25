@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -298,6 +299,7 @@ internal class ServiceStatusProjection(
                 // Network ADB is switched through su: offer it while su is known to work, from this
                 // snapshot's privilege view rather than another root call.
                 networkAdb = directSuReady,
+                hasBluetoothLe = service.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE),
                 canPersistUsbAdb = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id) &&
                     io.panelassistant.android.control.AndroidUsbAdbStore(service).canWriteSecureSettings(),
                 zigbeePresent = controllers?.let {

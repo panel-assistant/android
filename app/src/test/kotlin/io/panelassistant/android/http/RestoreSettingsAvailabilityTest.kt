@@ -170,4 +170,12 @@ class RestoreSettingsAvailabilityTest {
             onDurableStateRestored = { error("no state") }, onWakeWordsChanged = { error("no wake words") },
         )
     }
+
+    /** Every panel's own backup carries the switch, so a panel without a radio must restore its backup in full. */
+    @Test fun `the Bluetooth proxy restores as off without a radio and as on only with one`() {
+        val without = Capabilities()
+        assertEquals(emptyList<String>(), unavailableRestoreSettings(mapOf("bluetooth_proxy" to "false"), without))
+        assertEquals(listOf("bluetooth_proxy"), unavailableRestoreSettings(mapOf("bluetooth_proxy" to "true"), without))
+        assertEquals(emptyList<String>(), unavailableRestoreSettings(mapOf("bluetooth_proxy" to "true"), Capabilities(hasBluetoothLe = true)))
+    }
 }

@@ -38,8 +38,8 @@ internal class ConfigValueProjection(
         { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
 ) {
     /**
-     * Every central group's status block (`renderer_central`, `system_central`), each followed by a comma, judged on
-     * the capabilities the server last observed.
+     * Every central group's status block (`renderer_central`, `system_central`, `bluetooth_central`), each followed by
+     * a comma, judged on the capabilities the server last observed.
      */
     private fun centralStatusJson(): String =
         io.panelassistant.android.panelassistant.CentralGroup.ALL.joinToString("") { group ->

@@ -92,7 +92,7 @@
     }, [label, ctl]);
   }
 
-  // A central setting (Built-in renderer, System) while Panel Assistant sends its group's values: "From All panels."
+  // A central setting (Built-in renderer, System, Bluetooth proxy) while Panel Assistant sends its group's values: "From All panels."
   // when this panel follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the
   // panel follow All panels again. Nothing with no central values (today's card).
   function centralValueText(f, value) {
