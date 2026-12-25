@@ -33,6 +33,7 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.LedFactory
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.http.PaneldServer
@@ -669,7 +670,7 @@ class PaneldService internal constructor(
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
         )
-        storageHealth.subscribe(::onStorageHealthSnapshot)
+        storageHealth.subscribe(::onStorageHealthSnapshot, ::restartForDamagedDatabase)
         diagnostics.watchSensorAvailability()
     }
 
@@ -1493,6 +1494,14 @@ class PaneldService internal constructor(
         closeServiceAdmissions()
         mainHandler.post { stopSelf() }
         return true
+    }
+
+    /** The next start puts a damaged database aside and fills a new one with its settings. */
+    private fun restartForDamagedDatabase() {
+        val processAgeMs = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        if (EntityCatalogStorePreOpen.damageAwaitsStart(this, processAgeMs) && recoveryRestart.request()) {
+            Log.e(TAG, "the settings database is damaged; restarting to restore the settings")
+        }
     }
 
     private fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {

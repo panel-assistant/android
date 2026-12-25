@@ -19,6 +19,8 @@ import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteOutOfMemoryException
 import android.database.sqlite.SQLiteTableLockedException
+import android.util.Log
+import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.StateBackupPolicy
 import io.panelassistant.android.persistence.decodeStateValue
@@ -279,6 +281,8 @@ internal object EntityCatalogStorePreOpen {
     /** SQLite needs a few pages for the log's index; with this much free, an I/O error is not for lack of space. */
     private const val LOG_INDEX_BYTES = 1L * 1024 * 1024
 
+    private const val REPEATED_DAMAGE_RESTART_MS = 10 * 60 * 1000L
+
     // ---- Schema downgrade safety net (Tier-2). See reconcilePreOpen() below. ----
     internal val DATABASE_RESTORE_OPEN_LEASE = DatabaseRestoreOpenLease()
 
@@ -353,6 +357,47 @@ internal object EntityCatalogStorePreOpen {
             retainDatabaseFailure("database-preopen-reconcile", failure)
             throw failure
         }
+    }
+
+    /**
+     * The running app met damage. Its connections go on saving into the file, so only a start may put it aside: this
+     * marks the file for the next one, and the service restarts for that ([damageAwaitsStart]). The settings in memory
+     * go into the vault first, for those the file no longer gives. While Guard or a restore may be working on the file,
+     * a start leaves it alone, so it gets no mark.
+     */
+    internal fun keepDamageForNextStart(context: Context) {
+        synchronized(damageLock) {
+            val damaged = damagedFiles(context)
+            val restore = DatabaseRestoreTransaction(context.getDatabasePath(EntityCatalogStore.DATABASE_NAME))
+            if (damaged.marked() || guardDbSessionPresent(context) || restore.hasRestoreEvidence()) return
+            runCatching { vaultSettingsInMemory(context) }.onFailure { retainDatabaseFailure("database-vault-memory", it) }
+            runCatching { damaged.mark() }.onSuccess { markedByThisProcess = true }
+                .onFailure { Log.e("EntityCatalogStore", "could not mark a damaged database", it) }
+        }
+        StorageHealthRuntime.recordDatabaseFailure("database-damaged", SQLiteDatabaseCorruptException())
+    }
+
+    private val damageLock = Any()
+
+    @Volatile
+    internal var markedByThisProcess = false
+
+    /** What is in memory is newer than any copy. A group of settings that is not loaded keeps its last copy. */
+    private fun vaultSettingsInMemory(context: Context) {
+        val now = System.currentTimeMillis()
+        val held = AppState.rowsInMemory(context, now).ifEmpty { return }
+        val older = ConfigVault.newestValid(File(context.filesDir, ConfigVault.VAULT_DIRECTORY))?.rows.orEmpty()
+        vaultGeneration(context.filesDir, lasting(held.values.flatten() + older.filter { it.namespace !in held }), now)
+    }
+
+    /**
+     * Whether to restart for a damaged database now. Two cases mean that the storage is failing, and wait until the
+     * process has run for a while, so that the panel does not spend its time restarting: this start found the mark but
+     * could not put the file aside, or the database is damaged that replaced a damaged one and has not been through a
+     * second start.
+     */
+    internal fun damageAwaitsStart(context: Context, processAgeMs: Long): Boolean = damagedFiles(context).let {
+        it.marked() && (processAgeMs >= REPEATED_DAMAGE_RESTART_MS || markedByThisProcess && !it.present())
     }
 
     private fun damagedFiles(context: Context) = DamagedDatabaseFiles(
@@ -814,6 +859,7 @@ internal object EntityCatalogStorePreOpen {
                     null,
                     SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS or
                         SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+                    DatabaseErrorHandler { },
                 ).use { opened ->
                     opened.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
                         cursor.moveToFirst() && cursor.columnCount == 3 &&

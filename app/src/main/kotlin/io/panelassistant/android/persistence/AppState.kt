@@ -118,6 +118,15 @@ object AppState {
     ): Boolean = processes[context.applicationContext.packageName]?.helper
         ?.provesLegacyAutoIdentity(legacy, stable, path, record, ids) == true
 
+    /** Every setting the running app holds, by namespace. Reads no database: the caller has just found it damaged. */
+    internal fun rowsInMemory(context: Context, now: Long): Map<String, List<ConfigVault.StateRow>> =
+        processes[context.packageName]?.stores?.snapshot().orEmpty().mapValues { (namespace, store) ->
+            store.all.map { (key, value) ->
+                val (type, text) = encodeStateValue(checkNotNull(value))
+                ConfigVault.StateRow(namespace, key, type, text, now)
+            }
+        }
+
     fun quiesceForSelfReplace(context: Context, timeoutMs: Long): StateQuiescence? =
         process(context.applicationContext).quiesce(timeoutMs)
 
@@ -232,6 +241,8 @@ internal class AtomicFactoryCache<K : Any, V : Any> {
     private val values = ConcurrentHashMap<K, V>()
 
     operator fun get(key: K): V? = values[key]
+
+    fun snapshot(): Map<K, V> = values.toMap()
 
     fun snapshotValues(): List<V> = values.values.toList()
 
@@ -965,7 +976,7 @@ private class SqliteNamespacePersistence(
     }
 
     private fun putValue(db: SQLiteDatabase, key: String, value: Any, revision: Long) {
-        val (type, text) = encode(value)
+        val (type, text) = encodeStateValue(value)
         db.execSQL(
             """INSERT OR REPLACE INTO app_state(
                 namespace,state_key,value_type,value_text,updated_at,revision
@@ -986,22 +997,22 @@ private class SqliteNamespacePersistence(
         )
     }
 
-    private fun encode(value: Any): Pair<String, String> = when (value) {
-        is String -> "string" to value
-        is Int -> "int" to value.toString()
-        is Long -> "long" to value.toString()
-        is Float -> "float" to value.toString()
-        is Boolean -> "boolean" to if (value) "1" else "0"
-        is Set<*> -> {
-            require(value.all { it is String }) { "only string sets are supported" }
-            "string_set" to JSONArray(value.toList()).toString()
-        }
-        else -> error("unsupported state type ${value.javaClass.name}")
-    }
-
     private companion object {
         const val REVISION_RETENTION = 256
     }
+}
+
+internal fun encodeStateValue(value: Any): Pair<String, String> = when (value) {
+    is String -> "string" to value
+    is Int -> "int" to value.toString()
+    is Long -> "long" to value.toString()
+    is Float -> "float" to value.toString()
+    is Boolean -> "boolean" to if (value) "1" else "0"
+    is Set<*> -> {
+        require(value.all { it is String }) { "only string sets are supported" }
+        "string_set" to JSONArray(value.toList()).toString()
+    }
+    else -> error("unsupported state type ${value.javaClass.name}")
 }
 
 internal fun decodeStateValue(type: String, text: String?): Any = when (type) {

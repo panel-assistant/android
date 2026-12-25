@@ -12,7 +12,7 @@ import java.nio.file.LinkOption
 internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
 
 /**
- * Keeps a database that SQLite reports as corrupt, where Android would delete it, until its settings are safe.
+ * Keeps a damaged database, which Android would delete, until its settings are safe.
  *
  * The file becomes `<name>.damaged-<n>`, with its log files beside it. [saveSettings] copies its settings to where a new
  * database is filled from, and the main file then gets `.saved` behind its name. The next start that can read the new
@@ -23,6 +23,8 @@ internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
  *
  * `.moving` behind the main file's new name is the only sign of a move that was interrupted. A log without its main
  * file is no such sign: it can belong to a later database, and would spoil the set it was given to.
+ *
+ * The running app has connections, so when it meets damage it only leaves a [mark] for the next start.
  */
 internal class DamagedDatabaseFiles(
     private val target: File,
@@ -39,6 +41,7 @@ internal class DamagedDatabaseFiles(
     private val report: (Throwable) -> Unit = {},
 ) {
     private val directory = checkNotNull(target.absoluteFile.parentFile)
+    private val mark = File(directory, "${target.name}.damaged")
     private val name = Regex("^" + Regex.escape("${target.name}.damaged-") + "(\\d{1,9})(.*)$")
 
     /** One file of a set; [rest] is what follows the number. */
@@ -52,7 +55,14 @@ internal class DamagedDatabaseFiles(
     fun observeKeepingDamage(
         observe: () -> DatabaseCompatibilityObservation,
     ): DatabaseCompatibilityObservation {
-        val settled = attempt { kept().filter { it.rest == MOVING }.forEach(::finish) }
+        val settled = attempt {
+            kept().filter { it.rest == MOVING }.forEach(::finish)
+            if (marked()) {
+                // The check below can pass a file that the running app could not read, so it is not asked.
+                if (exists(target)) setAside()
+                unmark()
+            }
+        }
         var found = observe()
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
         if (settled && corrupt && attempt(::setAside)) found = observe()
@@ -68,6 +78,17 @@ internal class DamagedDatabaseFiles(
 
     /** Whether a damaged database is what a start without a database is missing. */
     fun present(): Boolean = newestSet() != null
+
+    /** Makes the next start put the database aside, whatever its own check says of it. */
+    fun mark() = files.writeAndSync(mark, ByteArray(0))
+
+    fun marked(): Boolean = exists(mark)
+
+    /** Before a new database exists: the mark would put that one aside too. */
+    private fun unmark() {
+        delete(mark)
+        files.syncDirectory(directory)
+    }
 
     /** Whether a new database must be filled from the copy that [saveSettings] made. */
     fun settingsCopied(): Boolean = newestSet()?.rest == SAVED
@@ -151,8 +172,12 @@ internal class DamagedDatabaseFiles(
 
     /** The main file goes last: it is what tells the next start to finish an interrupted deletion. */
     private fun delete(unused: List<Kept>) = unused.sortedBy { !it.rest.startsWith("-") }.forEach {
-        if (!files.delete(it.file)) throw IOException("could not delete ${it.file.name}")
+        delete(it.file)
         Log.w(TAG, "deleted ${it.file.name}")
+    }
+
+    private fun delete(file: File) {
+        if (!files.delete(file)) throw IOException("could not delete ${file.name}")
     }
 
     /** The set a missing database went to; none once a new database was read. */

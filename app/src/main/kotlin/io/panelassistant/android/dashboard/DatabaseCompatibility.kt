@@ -212,7 +212,6 @@ internal data class DatabaseFileInspection(
     val schema: Int,
     val integrityValid: Boolean,
     val hasSchemaObjects: Boolean = true,
-    val reportedCorrupt: Boolean = false,
 )
 
 /** Injectable file observer used by JVM tests to prove absent/unreadable/recovery classification. */
@@ -246,10 +245,7 @@ internal fun observeDatabaseCompatibility(
             } else if (it.integrityValid) {
                 PrimaryDatabaseObservation.Readable(it.schema)
             } else {
-                PrimaryDatabaseObservation.Unreadable(
-                    if (it.reportedCorrupt) "database disk image is malformed" else "database quick_check failed",
-                    it.reportedCorrupt,
-                )
+                PrimaryDatabaseObservation.Unreadable("database disk image is malformed", reportedCorrupt = true)
             }
         } ?: PrimaryDatabaseObservation.Unreadable("database could not be inspected read-only")
     }
@@ -272,7 +268,7 @@ internal fun observeDatabaseCompatibility(
 private fun inspectSqlite(file: File): DatabaseFileInspection? {
     var reportedCorrupt = false
     return runCatching { readSqlite(file) { reportedCorrupt = true } }.getOrNull()
-        ?: DatabaseFileInspection(schema = 0, integrityValid = false, reportedCorrupt = true).takeIf { reportedCorrupt }
+        ?: DatabaseFileInspection(schema = 0, integrityValid = false).takeIf { reportedCorrupt }
 }
 
 private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): DatabaseFileInspection =
