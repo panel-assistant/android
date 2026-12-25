@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -704,7 +705,31 @@ static int run_supervisor_entry(char **argv) {
     return run_lifecycle(1, argv, NULL, 1, 0);
 }
 
+/* On Android 11+, app-launched su inherits the app's per-UID mount namespace, where /data/data is
+ * a private tmpfs holding a bind-mount of the launching install's directory inode. After an
+ * uninstall and reinstall, that bind-mount stays pinned to the deleted inode and former uid, so
+ * peer auth rejects the reinstalled app and uninstall retirement never sees ENOENT. Joining init's
+ * mount namespace while still single-threaded ensures live /data/data and /data/user/0 resolution. */
+static void enter_init_mount_namespace(void) {
+    if (geteuid() != 0) return;
+    struct stat self_ns, init_ns;
+    if (stat("/proc/self/ns/mnt", &self_ns) != 0 ||
+        stat("/proc/1/ns/mnt", &init_ns) != 0) return;
+    if (self_ns.st_dev == init_ns.st_dev && self_ns.st_ino == init_ns.st_ino) return;
+    int fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (setns(fd, CLONE_NEWNS) == 0) {
+        if (chdir("/") != 0) {
+            fprintf(stderr, "hapaneld-helper could not chdir after mount namespace switch: %s\n", strerror(errno));
+        }
+    } else {
+        fprintf(stderr, "hapaneld-helper could not enter init mount namespace: %s\n", strerror(errno));
+    }
+    close(fd);
+}
+
 int main(int argc, char **argv) {
+    enter_init_mount_namespace();
     sysexec_set_lifecycle_owner(1);
     if (argc >= 2 && strcmp(argv[1], "--reconcile-stale-replacement") == 0) {
         int result = argc == 2 && geteuid() == 0

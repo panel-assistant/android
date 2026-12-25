@@ -99,6 +99,65 @@ class BundledHelperRecoveryTest {
         assertEquals(1, probes)
     }
 
+    @Test fun `recovery that already brought up the canonical bundled helper finishes installed`() {
+        val empty = GuardDbMaintenanceClient.StatusProbe.Valid(requireNotNull(
+            GuardDbMaintenanceProtocol.parseStatus(BundledHelperShellFixtures.emptyStatus),
+        ))
+        val active = GuardDbMaintenanceClient.StatusProbe.Valid(
+            empty.status.copy(phase = GuardDbMaintenanceProtocol.Phase.STAGING),
+        )
+        var cleanups = 0
+        assertEquals(
+            BundledHelperInstaller.Result.INSTALLED,
+            bundledHelperReconciledCurrentResult(
+                statusProbe = empty,
+                bundledBuildMatches = { true },
+                companionSupported = { true },
+                guardSupported = { true },
+                cleanup = { cleanups++; true },
+            ),
+        )
+        assertEquals(1, cleanups)
+        assertEquals(
+            BundledHelperInstaller.Result.FAILED,
+            bundledHelperReconciledCurrentResult(
+                statusProbe = empty,
+                bundledBuildMatches = { true },
+                companionSupported = { true },
+                guardSupported = { true },
+                cleanup = { cleanups++; false },
+            ),
+        )
+        assertEquals(2, cleanups)
+        // Non-idle, unreachable, different-build, or non-canonical helpers fall through without cleanup.
+        for ((probe, matches, companion, guard) in listOf(
+            Quad(active, true, true, true),
+            Quad(GuardDbMaintenanceClient.StatusProbe.Unreachable, true, true, true),
+            Quad(empty, false, true, true),
+            Quad(empty, true, false, true),
+            Quad(empty, true, true, false),
+        )) {
+            assertEquals(
+                null,
+                bundledHelperReconciledCurrentResult(
+                    statusProbe = probe,
+                    bundledBuildMatches = { matches },
+                    companionSupported = { companion },
+                    guardSupported = { guard },
+                    cleanup = { cleanups++; true },
+                ),
+            )
+        }
+        assertEquals(2, cleanups)
+    }
+
+    private data class Quad(
+        val probe: GuardDbMaintenanceClient.StatusProbe,
+        val matches: Boolean,
+        val companion: Boolean,
+        val guard: Boolean,
+    )
+
     @Test fun `failed settlement retries once only after strict stalled recovery`() {
         var recoveries = 0
         var retries = 0

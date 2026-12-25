@@ -213,7 +213,7 @@ $(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_ha
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/stale-replacement-cli: $(CORE_SRCS) $(STUB) $(SRC_DIR)/main.c test/guard_boundary_harness.h test/stale_replacement_cli.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DSOCK_NAME='"hapaneld-stale-replacement-cli-test"' -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/stale_replacement_cli.c $(LDLIBS) -o $@
 
 $(BUILD)/post-replacement-supervisor: $(CORE_SRCS) $(STUB) $(SRC_DIR)/main.c test/guard_boundary_harness.h test/post_replacement_supervisor.c | $(BUILD)

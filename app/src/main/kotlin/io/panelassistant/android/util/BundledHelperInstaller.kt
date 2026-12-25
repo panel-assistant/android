@@ -151,6 +151,19 @@ internal object BundledHelperInstaller {
             // the replacement namespace empty before it can touch any candidate bytes.
             val statusProbe = bundledHelperReplacementStatusAfterRecovery(staged, expectedSha256)
                 ?: return because(Result.FAILED, "replacement_reconcile_refused")
+            bundledHelperReconciledCurrentResult(
+                statusProbe = statusProbe,
+                bundledBuildMatches = HelperClient::matchesBundledHelper,
+                companionSupported = HelperClient::supportsCompanionData,
+                guardSupported = GuardDbMaintenance.client::supported,
+                cleanup = ::cleanupAnyBundledLegacyTakeoverRecord,
+            )?.let { reconciled ->
+                return because(
+                    reconciled,
+                    if (reconciled == Result.INSTALLED) "replacement_reconciled_current"
+                    else "legacy_takeover_cleanup_failed",
+                )
+            }
             val replacementProbe = bundledHelperReplacementProbe(statusProbe) {
                 probeBundledLegacyHelper(staged, expectedSha256, stagedBuildId)
             } ?: return because(Result.FAILED, "legacy_probe_refused")
