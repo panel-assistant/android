@@ -4124,9 +4124,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.notification.image": {
-      "text": "Picture",
+      "text": "Obrázek",
       "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.notification.reminder": {
       "text": "Oznámení",

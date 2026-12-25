@@ -14,9 +14,6 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
 /** Auto-sleep's line while the panel has no Area; the translation pass removes this. */
 private const val NO_AREA_PENDING_TRANSLATION = "configure.auto_sleep.no_area_touch_delay"
 
-/** The spoken name of a notification card's picture; the translation pass removes this. */
-private const val NOTIFICATION_IMAGE_PENDING_TRANSLATION = "dashboard.notification.image"
-
 /**
  * The one release-readiness rule for a translated record: reviewed (cross-checked or community-corrected),
  * a machine draft in an early-access locale, an early-access review hold, or a named approved English
@@ -27,10 +24,9 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
         key == NO_AREA_PENDING_TRANSLATION ||
-        key == NOTIFICATION_IMAGE_PENDING_TRANSLATION ||
         key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
     ) {
-        // Attended APK upload, Auto-sleep without an Area and the notification picture's name await the next translation pass.
+        // Attended APK upload and Auto-sleep without an Area await the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
