@@ -76,6 +76,10 @@ class GuardDbMaintenanceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val startup = GuardDbMaintenanceStartupGate(scope)
     private var destroyed = false
+    // The restart's outside effects, replaceable so a JVM test can run the real restart below.
+    internal var publishSuccessorAlarm: () -> Unit = { GuardDbSuccessorAlarm.schedule(applicationContext) }
+    internal var sleep: (Long) -> Unit = { Thread.sleep(it) }
+    internal var exitProcess: () -> Unit = { Process.killProcess(Process.myPid()) }
 
     override fun onCreate() {
         super.onCreate()
@@ -184,22 +188,25 @@ class GuardDbMaintenanceService : Service() {
                 },
                 monotonicMs = SystemClock::elapsedRealtime,
             ),
-        ) { requestFreshProcessBoundary(responseGraceMs = 500L) }.also { it.start() }
+            onFinalized = ::restartAfterReply,
+        ).also { it.start() }
     }
+
+    internal fun restartAfterReply() = requestFreshProcessBoundary(responseGraceMs = 500L)
 
     private fun requestFreshProcessBoundary(responseGraceMs: Long = 0L) {
         // The OS-owned alarm starts PaneldService after this process dies. It must be published
         // before exit; direct start could be consumed under this process's still-valid fence.
         GuardDbSuccessorHandoff(
-            publishAlarmRetry = { GuardDbSuccessorAlarm.schedule(applicationContext) },
+            publishAlarmRetry = publishSuccessorAlarm,
             exitCurrentProcess = {
                 if (responseGraceMs == 0L) {
-                    Process.killProcess(Process.myPid())
+                    exitProcess()
                 } else {
                     // Let an accepted HTTP response flush before crossing the process boundary.
                     Thread {
-                        Thread.sleep(responseGraceMs)
-                        Process.killProcess(Process.myPid())
+                        sleep(responseGraceMs)
+                        exitProcess()
                     }.start()
                 }
             },

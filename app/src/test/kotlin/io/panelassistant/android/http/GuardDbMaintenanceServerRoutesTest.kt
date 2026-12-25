@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.GuardDbMaintenanceService
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.security.ApprovalBroker
@@ -16,6 +17,7 @@ import io.panelassistant.android.util.GuardDbSentinelState
 import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbSettingsAuthority
 import io.panelassistant.android.util.GuardDbStartupSentinel
+import io.panelassistant.android.util.GuardDbSuccessorAlarm
 import io.ktor.client.request.header
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -33,6 +35,9 @@ import java.io.File
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.ArrayDeque
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -279,6 +284,49 @@ class GuardDbMaintenanceServerRoutesTest {
         assertTrue(response.bodyAsText().contains("\"outcome\":\"$terminalOutcome\""))
         assertEquals(1, fixture.transport.commands.count { it.startsWith("GUARDACTION ") })
         assertEquals(1, fixture.restartCalls)
+    }
+
+    @Test fun `approved finalize delivers its reply before the service exits`() = testApplication {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val replyRead = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        var graceMs = 0L
+        val service = GuardDbMaintenanceService().apply {
+            publishSuccessorAlarm = { events += "alarm" }
+            sleep = {
+                graceMs = it
+                replyRead.await(10, TimeUnit.SECONDS)
+                events += "grace over"
+            }
+            exitProcess = {
+                events += "exit"
+                exited.countDown()
+            }
+        }
+        val fixture = fixture().apply { onFinalized = service::restartAfterReply }
+        application {
+            sendPipeline.intercept(ApplicationSendPipeline.Before) {
+                proceed()
+                events += "reply"
+            }
+        }
+        install(fixture)
+        val body = actionBody(fixture.session, 10L)
+        assertEquals(HttpStatusCode.Accepted, postAction(body, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        repeat(2) { fixture.transport.statusReplies.add(fixture.aHealthy()) }
+        fixture.transport.statusReplies.add(fixture.finalized())
+        events.clear()
+
+        val response = postAction(body, DIRECT_PEER)
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("CANARY_PASSED", org.json.JSONObject(response.bodyAsText()).getString("outcome"))
+        assertEquals("the process outlives its reply", listOf("reply", "alarm"), events)
+        replyRead.countDown()
+        assertTrue("the process exits", exited.await(10, TimeUnit.SECONDS))
+        assertEquals("the process waits before it exits", listOf("reply", "alarm", "grace over", "exit"), events)
+        // The alarm starts the successor, which must find this process already gone.
+        assertTrue("grace was $graceMs ms", graceMs in 500L until GuardDbSuccessorAlarm.DELAY_MS)
     }
 
     @Test fun `ARM commit revalidates exact custody authority and submits once after approval`() {
@@ -635,6 +683,7 @@ class GuardDbMaintenanceServerRoutesTest {
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
         val security = FakeSecurity()
         var restartCalls = 0
+        var onFinalized: () -> Unit = {}
         var exactFinal = true
         var exactFinalCalls = 0
         var refusalProofCalls = 0
@@ -747,7 +796,10 @@ class GuardDbMaintenanceServerRoutesTest {
             sentinelStore = sentinelStore,
             security = security,
             broker = broker,
-            onFinalized = { restartCalls++ },
+            onFinalized = {
+                restartCalls++
+                onFinalized()
+            },
             currentBootNonce = { currentBoot },
             loadPrepared = { if (readStoredProof) preparedStore.load() else GuardDbPreparedArmLoad.Valid(loadedPrepared) },
             exactManifest = {
