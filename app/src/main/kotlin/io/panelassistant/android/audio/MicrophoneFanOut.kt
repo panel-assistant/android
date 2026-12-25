@@ -1,5 +1,6 @@
 package io.panelassistant.android.audio
 
+import io.panelassistant.android.util.MonotonicDeadline
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -165,8 +166,8 @@ class MicrophoneFanOut(
      * what makes a missed stop impossible rather than merely unlikely.
      */
     private val deviceFactory: () -> PcmCaptureDevice,
-    /** Clock for the open-retry backoff only; thread joins deliberately use wall time. */
-    private val backoffClockMs: () -> Long = System::currentTimeMillis,
+    /** Clock for the open-retry backoff. Monotonic: a wall clock set back would hold the microphone shut until it caught up. */
+    private val backoffClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val nanoTime: () -> Long = System::nanoTime,
     private val threadNamePrefix: String = "ha-paneld-mic",
     /** Seam for tests that need to hold a thread between being admitted and running its body. */
@@ -269,7 +270,7 @@ class MicrophoneFanOut(
     }
 
     override fun shutdown(timeoutMs: Long): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(0L)
+        val deadline = MonotonicDeadline(timeoutMs)
         val retiring: List<LeaseImpl>
         val capture: Thread?
         val device: PcmCaptureDevice?
@@ -592,11 +593,10 @@ class MicrophoneFanOut(
         }
     }
 
-    private fun joinBounded(thread: Thread, deadlineMs: Long): Boolean {
-        val remaining = deadlineMs - System.currentTimeMillis()
+    private fun joinBounded(thread: Thread, deadline: MonotonicDeadline): Boolean {
         try {
             // join(0) waits forever; a spent budget still gets the shortest real wait, never that.
-            thread.join(if (remaining > 0L) remaining else 1L)
+            thread.join(deadline.remainingMs().coerceAtLeast(1L))
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -791,7 +791,7 @@ class MicrophoneFanOut(
                 device?.stop()
                 // The capture thread releases the hardware in its own finally, so the lease that
                 // closes last can prove the microphone is shut before it returns.
-                joinBounded(capture, System.currentTimeMillis() + CAPTURE_JOIN_MS)
+                joinBounded(capture, MonotonicDeadline(CAPTURE_JOIN_MS))
             }
         }
 
