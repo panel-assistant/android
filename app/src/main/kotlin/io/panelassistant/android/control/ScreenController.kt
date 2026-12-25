@@ -288,6 +288,10 @@ class ScreenController(
     /** Whether the last screen state ha-paneld set was a deliberate off (vs. never-asked / woken). */
     fun isIntendedOff(): Boolean = intendedOff
 
+    /** Whether the current intentional off is confirmed dark rather than a visible floor dim after a refused off. */
+    @Synchronized
+    fun isConfirmedDark(): Boolean = intendedOff && intendedOffGeneration != 0L && observedDarkGeneration == intendedOffGeneration
+
     /** What the screen-timeout sleep this controller currently holds displaced, or null while it holds
      *  none: from before the first temporary settings write through the last restore attempt, whatever
      *  the screen intent and route say meanwhile. A record left by a failed restore is not configured state,
