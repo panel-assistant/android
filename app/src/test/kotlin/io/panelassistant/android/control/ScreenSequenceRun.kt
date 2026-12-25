@@ -180,6 +180,7 @@ internal class ScreenSequenceRun(
                 val slept = screen.sleepAutomatically()
                 automaticOff = slept ?: screen.automaticRecoveryEpoch()
                 if (slept != null) publishState()
+                return slept != null
             }
             Step.AutoOn -> undoAutomaticOff()
             Step.Approach -> screen.currentOffGeneration()?.let {

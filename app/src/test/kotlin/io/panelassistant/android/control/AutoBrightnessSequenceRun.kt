@@ -91,7 +91,9 @@ internal class AutoBrightnessSequenceRun(
     private fun wallClock() = STARTED_WALL_MS + panel.nowMs + clockMovedMs
 
     /** The first broken rule, or null. */
-    fun run(): BrightnessFailure? {
+    fun run(): BrightnessFailure? = try { play() } finally { panel.letGo() }
+
+    private fun play(): BrightnessFailure? {
         set(case.traits.startLevel)
         startApp()
         val model = AutoBrightnessModel(case.traits, seen(), known)

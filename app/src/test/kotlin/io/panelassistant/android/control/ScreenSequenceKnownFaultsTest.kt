@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.control.Happening.AndroidSleeps
 import io.panelassistant.android.control.Happening.AppKilled
+import io.panelassistant.android.control.Happening.BacklightReadable
 import io.panelassistant.android.control.Happening.BacklightWritten
 import io.panelassistant.android.control.Happening.DeviceAdmin
 import io.panelassistant.android.control.Happening.HelperIs
@@ -88,6 +89,21 @@ class ScreenSequenceKnownFaultsTest {
         KnownFault.FAILED_TAKEOVER_FREEZES_DASHBOARD, "lit-dashboard-runs", PanelTraits(ScreenOff.SU_BLPOWER, poweredOffReadsZero = true),
         Off, Happens(HelperIs(Helper.REFUSES_ALL)), Happens(AppKilled), Wait(70), Happens(HelperIs(Helper.WORKS)), OnAt(60),
     )
+
+    /** A run is no longer judged once it meets a known fault, so a healthy off must not count as one. */
+    @Test fun aVendorThatStillFadesOutMeetsNoKnownFault() = meetsNone(
+        PanelTraits(ScreenOff.VENDOR_RPC, vendorFadeMs = 300), Happens(BacklightReadable(false)), Off,
+    )
+
+    @Test fun aSecondOffAtTheLowestLevelMeetsNoKnownFault() = meetsNone(
+        PanelTraits(ScreenOff.SU_BLPOWER), Step.AutoLevel(10), Off, Off,
+    )
+
+    private fun meetsNone(traits: PanelTraits, vararg steps: Step) {
+        val rules = OwnerView()
+        assertNull(ScreenSequenceRun(SequenceCase(traits, steps.toList()), rules).run())
+        assertNull(rules.met)
+    }
 
     private fun stillBreaks(fault: KnownFault, rule: String, traits: PanelTraits, vararg steps: Step) {
         val case = SequenceCase(traits, steps.toList())

@@ -83,7 +83,8 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
     private var restoreFailed = false
     private var savesFailed = false
 
-    private var met: KnownFault? = null
+    var met: KnownFault? = null
+        private set
     /** An off was refused and nothing has woken the panel since. */
     private var refusedOff = false
 
@@ -151,13 +152,17 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         // A first off gets there only by a lost answer or by something that lands in the middle of it.
         val lostAnswer = after.conditions.helper == Helper.LOSES_REPLY || after.conditions.root == Root.LOSES_REPLY
         val mayFall = !before.lit || lostAnswer || !m.clear
-        val lowered = after.setting <= lowest() && (!before.lit || lostAnswer || after.setting < before.setting)
+        // A second off at the lowest level changes nothing when all goes well.
+        val troubled = lostAnswer || !before.lit && (helperFails || !m.clear || !after.conditions.wakeWindowAllowed || !after.conditions.settingsWritable)
+        val lowered = after.setting <= lowest() && (troubled || after.setting < before.setting)
         val offFellToLevel = m.turnsOff && !after.lit && mayFall &&
             (lowered || (helperFails && (Happening.Touch in m.others || !after.conditions.settingsWritable)))
         val unproven = helperFails && after.conditions.helper != Helper.REFUSES_WRITES
-        val vendorSilent = after.conditions.vendor == Vendor.REFUSES || after.conditions.vendor == Vendor.LOSES_REPLY
+        // A vendor that answers well may still be fading the panel out, which is no fault.
+        val vendorFails = (listOf(before.conditions.vendor, after.conditions.vendor) + m.others.filterIsInstance<Happening.VendorIs>().map { it.mode })
+            .any { it == Vendor.REFUSES || it == Vendor.LOSES_REPLY }
         return when {
-            vendorRoute() && after.lit && !after.dashboardRuns && (m.turnsOff || vendorSilent) -> KnownFault.REFUSED_VENDOR_OFF_COUNTS_AS_DONE
+            vendorRoute() && after.lit && !after.dashboardRuns && vendorFails -> KnownFault.REFUSED_VENDOR_OFF_COUNTS_AS_DONE
             powersBacklight() && (offFellToLevel || m.turnsOff && m.refused && !after.lit) -> KnownFault.OFF_FORGETS_POWERED_OFF_BACKLIGHT
             powersBacklight() && unproven && !m.turnsOff && !m.kills() && dead(after) &&
                 before.touch == TouchDoes.WAKES_THROUGH_APP -> KnownFault.UNPROVEN_WAKE_DISARMS_TOUCH

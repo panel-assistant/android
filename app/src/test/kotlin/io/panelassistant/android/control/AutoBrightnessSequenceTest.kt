@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import java.util.TimeZone
 import kotlin.math.abs
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -45,6 +46,14 @@ class AutoBrightnessSequenceTest {
             // Automatic control leaves a difference this small alone.
             assertTrue("seed $seed ended at $low after starting at 40 and at $high after 230\n$case", abs(low - high) < 4)
         }
+    }
+
+    /** The dashboard's flags belong to the whole JVM, so a run that ends dark must not leave them to the next test. */
+    @Test fun aRunThatEndsDarkLeavesNoTrace() {
+        val dark = AutoBrightnessSequenceRun(BrightnessCase(BrightnessTraits(), listOf(BrightnessStep.ScreenOff)), watch = { assertFalse(it.lit) })
+        assertNull(dark.run())
+        assertTrue(BuiltinDashboard.screenAwakeNow)
+        assertFalse(BuiltinDashboard.keepScreenOnReleased)
     }
 
     /** In a calm room the app looks once a minute, but a clear change of light does not wait for that look. */
