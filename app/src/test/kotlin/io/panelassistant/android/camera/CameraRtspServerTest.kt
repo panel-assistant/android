@@ -3,7 +3,9 @@ package io.panelassistant.android.camera
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -76,11 +78,12 @@ class CameraRtspServerTest {
         maxBodyBytes: Int = 16 * 1024,
         afterAdoption: () -> Unit = {},
         audio: CameraAudioSource? = null,
+        openSocket: () -> ServerSocket = ::ServerSocket,
     ): CameraRtspServer {
         val s = CameraRtspServer(
             port = 0, source = { source }, maxClients = maxClients, queuePackets = queuePackets,
             readTimeoutMs = readTimeoutMs, maxConnections = maxConnections, maxBodyBytes = maxBodyBytes,
-            afterAdoption = afterAdoption, audio = audio,
+            afterAdoption = afterAdoption, audio = audio, openSocket = openSocket,
         )
         servers += s
         s.setListening(true)
@@ -93,6 +96,24 @@ class CameraRtspServerTest {
 
     @After fun tearDown() {
         servers.forEach { it.stop() }
+    }
+
+    /** Running out of open files fails an accept while the listening socket stays good. */
+    @Test fun `a viewer is served after accepting connections failed for a moment`() {
+        val failures = AtomicInteger()
+        val s = server(FakeSource(), openSocket = {
+            object : ServerSocket() {
+                override fun accept(): Socket =
+                    if (failures.incrementAndGet() <= 2) throw SocketException("Too many open files") else super.accept()
+            }
+        })
+        val port = s.boundPort!!
+
+        Client(port).use { assertEquals(200, it.request("OPTIONS", "rtsp://127.0.0.1:$port/").status) }
+
+        assertTrue("accept failed twice first", failures.get() > 2)
+        s.stop()
+        assertNull("a stopped server is not listening", s.facts().port)
     }
 
     internal class Client(port: Int) : AutoCloseable {
