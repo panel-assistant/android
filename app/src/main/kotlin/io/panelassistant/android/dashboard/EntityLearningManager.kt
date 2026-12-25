@@ -35,6 +35,7 @@ import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityInitialActivationPending
 import io.panelassistant.android.dashboardEntityInstanceKey
+import io.panelassistant.android.dashboardEntityInstanceOf
 import io.panelassistant.android.dashboardEntityInstanceOrigin
 import io.panelassistant.android.dashboardEntityInstanceUuid
 import io.panelassistant.android.dashboardEntityLearningApplied
@@ -1931,27 +1932,65 @@ class EntityLearningManager(
             "entity-learning target changed during discovery"
         }
         check(credentialFingerprint(config) == target.credentialFingerprint) { "Home Assistant credential changed during discovery" }
-        val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
-        // Publishing the new key and moving the lookup's reads to it are one step under the manager lock:
-        // a timer or report taking that lock sees either the old key on both sides or the new key on both.
         synchronized(this) {
-            val before = currentTelemetryTarget()
-            check(config.adoptDashboardEntityInstance(
-                target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
-            )) { "Home Assistant identity changed during discovery" }
+            check(publishInstance(target.origin, target.dashboardPath, target.legacyKey, uuid)) {
+                "Home Assistant identity changed during discovery"
+            }
             if (config.dashboardEntityInstanceKey != target.instanceKey) {
                 syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
             }
-            val after = currentTelemetryTarget()
-            unknownReads.rekey(before, after)
-            // Renderer reads still queued under the origin key are the same HA's; a new-key report must
-            // join them rather than clear them. Admission takes this lock too, so none lands in between.
-            telemetryPending.rekey(before, after)
         }
         return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,
         )
+    }
+
+    /**
+     * Publishing the new key and moving the lookup's reads to it are one step under the manager lock, which the
+     * caller holds: a timer or report taking that lock sees either the old key on both sides or the new key on both.
+     */
+    private fun publishInstance(origin: String, path: String, legacyKey: String, uuid: String): Boolean {
+        val before = currentTelemetryTarget()
+        val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
+        if (!config.adoptDashboardEntityInstance(origin, path, uuid, legacyKey, stableKey)) return false
+        val after = currentTelemetryTarget()
+        unknownReads.rekey(before, after)
+        // Renderer reads still queued under the origin key are the same HA's; a new-key report must
+        // join them rather than clear them. Admission takes this lock too, so none lands in between.
+        telemetryPending.rekey(before, after)
+        return true
+    }
+
+    /**
+     * Take the Home Assistant instance that an accepted Panel Assistant session proved, when this panel's saved pins
+     * belong to it but an address change left only the URL-derived key. A scan replaces that key only when mDNS
+     * answers; until then the pins stay hidden and Panel Assistant cannot serve the filter. The scan requested here
+     * rebuilds the list with the pins. A panel without such pins keeps its key: the evidence and rule decisions
+     * recorded under it do not move. Failures are logged, never thrown: the session is good without this.
+     */
+    internal fun adoptAcceptedInstance(uuid: String, whileCurrent: (() -> Unit) -> Unit) {
+        // Checked first without a lock: an ordinary session must not wait here for a scan's commit.
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || !hidesPinsOf(uuid)) return
+        runCatching {
+            var adopted = false
+            whileCurrent {
+                adopted = synchronized(this) { config.synchronizedTransaction { adoptLearnedInstance(uuid) } }
+            }
+            if (adopted) syncNow("instance-identified")
+        }.onFailure { Log.w(TAG, "Home Assistant instance from the session: ${it.message}") }
+    }
+
+    private fun hidesPinsOf(uuid: String): Boolean = config.dashboardEntityInstanceUuid.isBlank() &&
+        dashboardEntityInstanceOf(config.prefs.getString("dashboard_entity_override_instance", "").orEmpty()) ==
+        EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
+
+    private fun adoptLearnedInstance(uuid: String): Boolean {
+        if (closed || !config.dashboardEntityLearningEnabled || config.legacyAutoSelectionHeld || !hidesPinsOf(uuid) ||
+            !HaConnectionRoutes.matchesLearnedInstance(config, uuid)) return false
+        prepareCurrentTarget() ?: return false
+        val origin = EntityFilterProtocol.origin(config.haUrl.trim().trimEnd('/'))
+        return publishInstance(origin, dashboardPath(), EntityLearningProtocol.hash(origin), uuid)
     }
 
     private fun requireLookupAuthority(lookup: Boolean) {
