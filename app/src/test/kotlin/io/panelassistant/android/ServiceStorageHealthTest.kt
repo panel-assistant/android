@@ -144,6 +144,42 @@ class ServiceStorageHealthTest {
         health.close()
     }
 
+    /** What a bundled-engine build leaves behind, written moments ago, beside files that are not the engine's. */
+    @Test fun aNormalBuildRemovesTheFilesABundledEngineLeft() = runTest {
+        val left = listOf(
+            "files/mozilla/profiles.ini",
+            "files/mozilla/ab12cd34.default/cookies.sqlite",
+            "files/mozilla/Crash Reports/events/one",
+            "files/geckoview-config.yaml",
+            "cache/ab12cd34.default/cache2/entries/one",
+        ).map(::write)
+        val others = listOf(
+            "files/settings.json",
+            "cache/WebView/Default/one",
+            // Another writer's folder, though the engine's own folder holds one of the same name.
+            "cache/Crash Reports/one",
+            "cache/ef56ab78.default/one",
+        ).map(::write)
+        val outside = write("outside/one")
+        Files.createSymbolicLink(File(root, "files/mozilla/ab12cd34.default/link").toPath(), outside.parentFile!!.toPath())
+        val health = unit(RecordingDatabase(observation(usedPercent = 50)), backgroundScope)
+
+        health.startStorageHealthChecks()
+        runCurrent()
+
+        if (DashboardEngine.bundled == null) {
+            assertEquals("everything the engine left is gone", emptyList<File>(), left.filter { it.exists() })
+            assertFalse(File(root, "files/mozilla").exists())
+            assertFalse(File(root, "cache/ab12cd34.default").exists())
+        } else {
+            assertEquals("a build with the engine keeps the engine's files", left, left.filter { it.exists() })
+        }
+        assertEquals("nothing else is touched", others + outside, (others + outside).filter { it.exists() })
+        health.close()
+    }
+
+    private fun write(path: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText("left") }
+
     private fun unit(
         database: ServiceStorageHealth.Database,
         scope: CoroutineScope,
