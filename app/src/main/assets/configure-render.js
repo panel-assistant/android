@@ -335,7 +335,7 @@
       autoSleepParking.appendChild(retainedAutoSleepPanel);
     }
     if (cfg.haPickerCleanup) cfg.haPickerCleanup();
-    cfg.haOauthButton = null; cfg.haOauthStatus = null; cfg.haOauthLinks = null;
+    cfg.haOauthButton = null; cfg.haOauthStatus = null; cfg.haOauthLinks = null; cfg.haOauthEnterUrl = null;
     var shown = 0, total = 0, explained = 0, desiredCards = [];
     var terms = cfg.filterTerms();
     // Basic includes the available prerequisites of its blocked settings, in schema order. Keep this

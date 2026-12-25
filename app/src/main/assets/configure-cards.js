@@ -15,6 +15,7 @@
     if (!cfg.haOauthButton) return;
     cfg.haOauthButton.disabled = !validHaUrlForOAuth();
     cfg.haOauthButton.title = cfg.haOauthButton.disabled ? cfg.i18nText("configure.oauth.valid_url_first", "Enter a valid Home Assistant URL first.") : "";
+    if (cfg.haOauthEnterUrl) cfg.haOauthEnterUrl.hidden = !cfg.haOauthButton.disabled;
   }
 
   function copyText(value) {
@@ -27,66 +28,32 @@
     return copied ? Promise.resolve() : Promise.reject(new Error("copy unavailable"));
   }
 
-  function startHaOAuth() {
-    if (!cfg.haOauthButton || !validHaUrlForOAuth()) return;
-    var target = String(cfg.values.ha_url || "").trim().replace(/\/+$/, "");
-    // Reserve the tab during the click: the relay's asynchronous answer has no user activation.
-    // The sign-in tab never needs access to Configure or its Home Assistant parent.
-    var signInWindow = null;
-    try {
-      if (!cfg.EMBEDDED) signInWindow = window.open("", "_blank");
-      if (signInWindow) signInWindow.opener = null;
-    } catch (_) {
-      if (signInWindow) signInWindow.close();
-      signInWindow = null;
-    }
-    // Choosing browser sign-in supersedes a manually typed token immediately. This also prevents a
-    // private-window completion, which cannot signal the ordinary browser context, from being overwritten
-    // by that stale form value on a later unrelated save.
+  // The address a sign-in uses, or "" while none is valid. Choosing browser sign-in supersedes a manually typed
+  // token immediately. This also prevents a private-window completion, which cannot signal the ordinary browser
+  // context, from being overwritten by that stale form value on a later unrelated save.
+  function claimHaOAuthTarget() {
+    if (!validHaUrlForOAuth()) return "";
     cfg.values.ha_token = "";
     var tokenInput = document.querySelector("#cfg-ha_token input");
     if (tokenInput) tokenInput.value = "";
+    cfg.haOauthTargetUrl = String(cfg.values.ha_url).trim().replace(/\/+$/, "");
+    return cfg.haOauthTargetUrl;
+  }
+
+  function startHaOAuth() {
+    var target = cfg.haOauthButton ? claimHaOAuthTarget() : "";
+    if (!target) return;
     cfg.haOauthButton.disabled = true;
-    setHaOauthStatus(cfg.i18nText("configure.oauth.starting", "Starting sign-in…"));
-    cfg.haOauthAuthorizationUrl = "";
-    cfg.haOauthTargetUrl = "";
-    cfg.haOauthLinks.hidden = true;
-    var oauthLocale = window.HaI18n && typeof window.HaI18n.locale === "string"
-      ? window.HaI18n.locale : (document.documentElement.lang || "en");
-    window.PaneldTransport.request("ha.oauth.start", {
-      ha_url: target,
-      ui_locale: oauthLocale,
-      return_surface: "configure",
-      preserve_explicit_english: new URLSearchParams(location.search).has("lang") && oauthLocale === "en" ? "1" : "0"
-    }).then(function (reply) {
-      return Promise.resolve(reply.result && typeof reply.result === "object" ? reply.result : {}).then(function (body) {
-        if (reply.outcome !== "applied" || !body.authorization_url) {
-          // A frame that was lost or timed out settles as failed with no body.
-          if (reply.outcome === "failed" && !reply.result) throw new Error("no answer");
-          var failure = new Error(body && body.error === "invalid-ha-url"
-            ? cfg.i18nText("configure.oauth.valid_url_first", "Enter a valid Home Assistant URL first.")
-            : body.error === "ha-binding-owner-required" || body.error === "rest_api_off"
-            ? cfg.i18nText("configure.oauth.start_elsewhere", "Sign-in cannot start from this page while the REST API is off. Start it on the panel, or from this panel's Configure page in Panel Assistant.")
-            : cfg.i18nText("configure.oauth.start_failed", "Sign-in could not start. Try again, or sign in on the panel."));
-          failure.localizedMessage = failure.message;
-          throw failure;
-        }
-        return body.authorization_url;
-      });
-    }).then(function (authorizationUrl) {
-      cfg.haOauthAuthorizationUrl = authorizationUrl;
-      cfg.haOauthTargetUrl = target;
-      var openLink = cfg.haOauthLinks.querySelector("a");
-      openLink.href = authorizationUrl;
-      cfg.haOauthLinks.hidden = false;
-      setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."));
-      if (signInWindow && !signInWindow.closed) signInWindow.location.replace(authorizationUrl);
-    }).catch(function (error) {
-      if (signInWindow && !signInWindow.closed) signInWindow.close();
-      setHaOauthStatus(error && error.localizedMessage
-        ? error.localizedMessage
-        : cfg.i18nText("configure.oauth.start_unanswered", "The panel did not answer, so sign-in has not started. Check that the panel is on and connected, then try again."));
-    }).then(function () { syncHaOAuthAvailability(); });
+    window.HaSignIn.start(target, {
+      status: setHaOauthStatus,
+      link: function (url) {
+        cfg.haOauthAuthorizationUrl = url;
+        cfg.haOauthLinks.hidden = !url;
+        if (!url) return;
+        cfg.haOauthLinks.querySelector("a").href = url;
+        setHaOauthStatus(cfg.i18nText("configure.oauth.link_ready", "Sign-in link ready. Open it normally or copy it into a private window."));
+      }
+    }).then(syncHaOAuthAvailability);
   }
 
   function haConnectionStatusText() {
@@ -166,7 +133,8 @@
 
   function haOAuthRow() {
     cfg.haOauthButton = cfg.el("button", {
-      class: "pbtn", type: "button", text: cfg.haAuth.configured ? cfg.i18nText("configure.oauth.reconnect", "Reconnect") : cfg.i18nText("configure.oauth.connect", "Connect")
+      class: cfg.haAuth.configured ? "pbtn" : "pbtn primary", type: "button",
+      text: cfg.haAuth.configured ? cfg.i18nText("configure.oauth.reconnect", "Reconnect") : cfg.i18nText("configure.oauth.sign_in", "Sign in")
     });
     cfg.haOauthButton.addEventListener("click", startHaOAuth);
     cfg.haOauthStatus = cfg.el("div", {
@@ -186,15 +154,17 @@
     cfg.haOauthLinks = cfg.el("div", { class: "ha-oauth-links" }, [openLink, copyButton]);
     cfg.haOauthLinks.hidden = !cfg.haOauthAuthorizationUrl;
     if (cfg.haOauthAuthorizationUrl) openLink.href = cfg.haOauthAuthorizationUrl;
-    var guidance = !cfg.haAuth.configured
-      ? cfg.i18nText("configure.oauth.enter_url", "Enter the Home Assistant URL above, then connect this panel.")
-      : !cfg.haAuth.oauth ? cfg.i18nText("configure.oauth.browser_recommended", "Browser sign-in is recommended; the long-lived token remains available as an advanced fallback.") : "";
+    cfg.haOauthEnterUrl = cfg.haAuth.configured ? null : cfg.el("small", {
+      class: "ha-oauth-guidance", text: cfg.i18nText("configure.oauth.enter_url", "Enter the Home Assistant URL above, then sign in.")
+    });
+    var guidance = cfg.haAuth.configured && !cfg.haAuth.oauth ? cfg.i18nText("configure.oauth.browser_recommended", "Browser sign-in is recommended; the long-lived token remains available as an advanced fallback.") : "";
     var row = cfg.el("div", { class: "frow ha-oauth-row", id: "cfg-ha-oauth" }, [
       cfg.el("div", { class: "flabel" }, [
-        cfg.el("span", { text: cfg.i18nText("configure.oauth.browser_sign_in", "Browser sign-in") }),
+        cfg.el("span", { text: cfg.i18nText("configure.oauth.sign_in", "Sign in") }),
         cfg.haOauthStatus,
         cfg.el("small", { text: cfg.i18nText("configure.oauth.sign_in_help", "Sign in from this computer. To sign in as another user, copy the link into a private window.") }),
         cfg.EMBEDDED ? cfg.el("small", { class: "ha-oauth-guidance", text: cfg.i18nText("configure.oauth.panel_reachability", "To finish sign-in, this browser must reach the panel's address. If it cannot, open Configure from the panel's network or sign in on the panel.") }) : null,
+        cfg.haOauthEnterUrl,
         guidance ? cfg.el("small", { class: "ha-oauth-guidance", text: guidance }) : null
       ]),
       cfg.el("div", { class: "fctl ha-oauth-actions" }, [cfg.haOauthButton, cfg.haOauthLinks])
@@ -1341,6 +1311,7 @@
 
   cfg.handleHaOAuthResult = handleHaOAuthResult;
   cfg.syncHaOAuthAvailability = syncHaOAuthAvailability;
+  cfg.claimHaOAuthTarget = claimHaOAuthTarget;
   cfg.loadHaUserStatus = loadHaUserStatus;
   cfg.haOAuthRow = haOAuthRow;
   cfg.loadCameraCapability = loadCameraCapability;

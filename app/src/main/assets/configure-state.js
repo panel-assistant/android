@@ -143,6 +143,7 @@ window.ConfigurePage = {};
   cfg.haOauthButton = null;
   cfg.haOauthStatus = null;
   cfg.haOauthLinks = null;
+  cfg.haOauthEnterUrl = null;
   cfg.haOauthAuthorizationUrl = "";
   cfg.haOauthTargetUrl = "";
   cfg.haUserStatus = { phase: "unknown" };

@@ -37,6 +37,7 @@ internal fun adHocWarnings(
             detail = """${esc(strings.get("dashboard.banner.auth_rejected.explanation"))} """ +
                 """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.auth_rejected.action"))}</a>; """ +
                 esc(strings.get("dashboard.banner.auth_rejected.reload_suffix")),
+            action = haSignInAction(strings),
         ),
     )
     recoveryNotice(dashboardRecoveryState(), strings)?.let { append(it.html(strings)) }

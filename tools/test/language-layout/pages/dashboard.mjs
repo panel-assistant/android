@@ -225,7 +225,8 @@ function bannersHtml(s) {
     noticeRow(s, 'warning', t('dashboard.banner.proximity_learning.title'),
       `${t('dashboard.banner.proximity_learning.touch_available')} <a href="${href(s, 'configure#cfg-proximity-learning')}">${t('dashboard.banner.proximity_learning.action')}</a>.`),
     noticeRow(s, 'warning', t('dashboard.banner.ha_sign_in.title'),
-      `${t('dashboard.banner.ha_sign_in.explanation')} <a href="${href(s, 'configure#cfg-ha-oauth')}">${t('dashboard.banner.ha_sign_in.action')}</a>.`),
+      `${t('dashboard.banner.ha_sign_in.explanation')} <a href="${href(s, 'configure#cfg-ha-oauth')}">${t('dashboard.banner.ha_sign_in.action')}</a>.`,
+      `<span class="muted" role="status" aria-live="polite"></span><a class="pbtn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>${t('configure.oauth.open_sign_in')}</a><button class="pbtn primary" type="button" data-ha-sign-in>${t('dashboard.banner.ha_sign_in.button')}</button>`),
   ].join('');
 }
 
@@ -306,7 +307,7 @@ export default {
     const revealBtn = `<button id="revbtn" class="pbtn" onclick="toggleReveal()" title="${s.t('dashboard.reveal.title')}">${s.t('dashboard.action.reveal')}</button>`;
     const haLink = `<a class="pbtn" href="https://example.invalid/home-assistant" target="_blank" rel="noopener" title="${s.t('dashboard.open_in_ha.title')}">${s.t('shell.open_in_ha')}</a>`;
     return shellHtml({
-      ...context, active: 'dashboard', sectionTitle: null, prefixes: ['shell.', 'dashboard.', 'runtime.'],
+      ...context, active: 'dashboard', sectionTitle: null, prefixes: ['shell.', 'dashboard.', 'runtime.', 'configure.oauth.'],
       bodyAttrs: 'data-ver="0.9.8" data-build="layout-gate" data-hydrate="cold"',
       rightControls: `${haLink}${revealBtn} ${ghLink(s)}`,
       body: body(s),

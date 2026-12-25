@@ -4959,18 +4959,6 @@
       "softMaxChars": 119,
       "hardMaxChars": 171
     },
-    "configure.oauth.browser_sign_in": {
-      "text": "Browser sign-in",
-      "sourceHash": "5db278ec4eec0987c1ef9ed55e817c498622433d61be782224386d481f9fd11b",
-      "surface": "configure",
-      "context": "oauth",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 40
-    },
     "configure.oauth.configured": {
       "text": "Home Assistant configured.",
       "sourceHash": "e77ad48809534103b9980cdaa816ddf12f6a4d0914dbb7865945f84895a5bf80",
@@ -4984,18 +4972,6 @@
       ],
       "softMaxChars": 33,
       "hardMaxChars": 47
-    },
-    "configure.oauth.connect": {
-      "text": "Connect",
-      "sourceHash": "1a2303ede07493acc7caaa7c737f3c52bcc9cf04372be19ed1b0af6b9f2c791e",
-      "surface": "configure",
-      "context": "oauth",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 40
     },
     "configure.oauth.connected": {
       "text": "Connected",
@@ -5050,8 +5026,8 @@
       "hardMaxChars": 40
     },
     "configure.oauth.enter_url": {
-      "text": "Enter the Home Assistant URL above, then connect this panel.",
-      "sourceHash": "731913177c87bd9f3829e7bbb1169127c6092ba3b914de790b4497bc1e377a20",
+      "text": "Enter the Home Assistant URL above, then sign in.",
+      "sourceHash": "250336d11082c7c8d41917847201cc7daa0249d8d32f0aefbd7025aa44681bf9",
       "surface": "configure",
       "context": "oauth",
       "risk": "ordinary",
@@ -5186,6 +5162,18 @@
       ],
       "softMaxChars": 58,
       "hardMaxChars": 83
+    },
+    "configure.oauth.sign_in": {
+      "text": "Sign in",
+      "sourceHash": "bfd402b2f6f3812529b55596136d3a11c51616317e3b1cd999928e2d4eae7d3f",
+      "surface": "configure",
+      "context": "Configure > Home Assistant connection: the row that signs the panel in to Home Assistant from this browser, and its button. The panel's own screens name this row, so keep them the same.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 24,
+      "hardMaxChars": 40
     },
     "configure.oauth.sign_in_help": {
       "text": "Sign in from this computer. To sign in as another user, copy the link into a private window.",
@@ -8554,8 +8542,8 @@
       "hardMaxChars": 74
     },
     "dashboard.banner.auth_rejected.explanation": {
-      "text": "the saved login settings were rejected, so the dashboard stopped retrying (it shows fix instructions on the panel). Use Browser sign-in on",
-      "sourceHash": "e414f00aea1c8c8d9ac8a59a1fa6902c8fca809a1ad9990d1bed61898c4d8e96",
+      "text": "the saved login settings were rejected, so the dashboard stopped retrying (it shows fix instructions on the panel). Sign in again here, or on",
+      "sourceHash": "8daad2837576ad17e149cfc0f9216201db23fd93034d13c7a622ff6056aa5afc",
       "surface": "dashboard",
       "context": "Dashboard auth rejected banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
       "risk": "consequential",
@@ -8761,6 +8749,24 @@
       "frozen": [],
       "softMaxChars": 47,
       "hardMaxChars": 66
+    },
+    "dashboard.banner.ha_sign_in.button": {
+      "text": "Sign in to Home Assistant",
+      "sourceHash": "e4a8bccd1b2c38a0eb5ce9801af2a2d6907bb2f70952a39b45ab265c0ac33895",
+      "surface": "dashboard",
+      "context": "Button in the Home Assistant sign-in notices on Dashboard and Configure: signs the panel in from this browser. Same words as setup.sign_in.title.",
+      "risk": "consequential",
+      "siblings": [
+        "dashboard.banner.ha_sign_in.action",
+        "dashboard.banner.ha_sign_in.explanation",
+        "dashboard.banner.ha_sign_in.title"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 40,
+      "hardMaxChars": 64
     },
     "dashboard.banner.ha_sign_in.explanation": {
       "text": "Panel Assistant's built-in renderer is selected. Complete the sign-in shown on the panel, or",

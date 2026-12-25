@@ -7,6 +7,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.setHaConnection
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -44,6 +45,26 @@ class PicklesPageFixtureTest {
                     val html = response.bodyAsText()
                     if (name == "dashboard-stale") assertEquals(true, html.contains("data-hydrate=\"1\""))
                     File(output, "$name-$locale.html").writeText(html)
+                }
+            }
+        }
+    }
+
+    @Test fun `export the pages and setting schema of a panel signed out of Home Assistant`() {
+        val output = File("build/test-fixtures/signed-out").apply { mkdirs() }
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            fixture.config.setHaConnection("http://ha.invalid:8123", "")
+            testApplication {
+                application { fixture.mount(this) }
+                for ((name, path) in listOf(
+                    "dashboard.html" to "/?lang=en", "configure.html" to "/configure?lang=en",
+                    "schema.json" to "/api/v1/config/schema",
+                )) {
+                    val response = client.get(path) { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                    assertEquals(name, HttpStatusCode.OK, response.status)
+                    File(output, name).writeText(response.bodyAsText())
                 }
             }
         }

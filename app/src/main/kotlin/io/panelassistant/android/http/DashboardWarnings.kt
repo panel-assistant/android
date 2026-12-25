@@ -36,11 +36,18 @@ internal fun titled(severity: NoticeSeverity, text: String, action: String = "",
     else NoticeSpec(severity, esc(plain), "", action, attrs)
 }
 
+/** The button that signs the panel in from the page its notice is on, with the progress and the link `ha-sign-in.js` shows. */
+internal fun haSignInAction(strings: AppStrings): String =
+    """<span class="muted" role="status" aria-live="polite"></span>""" +
+        """<a class="pbtn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>${esc(strings.get("configure.oauth.open_sign_in"))}</a>""" +
+        """<button class="pbtn primary" type="button" data-ha-sign-in>${esc(strings.get("dashboard.banner.ha_sign_in.button"))}</button>"""
+
 internal fun haSignInBanner(strings: AppStrings): String = notice(
     NoticeSeverity.WARNING, strings,
     title = esc(strings.get("dashboard.banner.ha_sign_in.title")),
     detail = """${esc(strings.get("dashboard.banner.ha_sign_in.explanation"))} """ +
         """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.ha_sign_in.action"))}</a>.""",
+    action = haSignInAction(strings),
 )
 
 /** A measured mismatch still present after the best effort correction, shared by page and status. */

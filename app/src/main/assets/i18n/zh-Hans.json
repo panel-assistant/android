@@ -1328,20 +1328,10 @@
       "state": "machine-cross-checked",
       "text": "建议通过浏览器登录；长期访问令牌仍可作为高级备用选项。"
     },
-    "configure.oauth.browser_sign_in": {
-      "sourceHash": "5db278ec4eec0987c1ef9ed55e817c498622433d61be782224386d481f9fd11b",
-      "state": "machine-cross-checked",
-      "text": "浏览器登录"
-    },
     "configure.oauth.configured": {
       "sourceHash": "e77ad48809534103b9980cdaa816ddf12f6a4d0914dbb7865945f84895a5bf80",
       "state": "machine-cross-checked",
       "text": "Home Assistant 已配置。"
-    },
-    "configure.oauth.connect": {
-      "sourceHash": "1a2303ede07493acc7caaa7c737f3c52bcc9cf04372be19ed1b0af6b9f2c791e",
-      "state": "machine-cross-checked",
-      "text": "连接"
     },
     "configure.oauth.connected": {
       "sourceHash": "22965568d22a14ee17af055d2870b50afcfe9fd94a83eec3196e266932297bb2",
@@ -1364,9 +1354,9 @@
       "text": "复制链接"
     },
     "configure.oauth.enter_url": {
-      "sourceHash": "731913177c87bd9f3829e7bbb1169127c6092ba3b914de790b4497bc1e377a20",
-      "state": "machine-cross-checked",
-      "text": "请在上方输入 Home Assistant 网址，然后连接此面板。"
+      "text": "Enter the Home Assistant URL above, then sign in.",
+      "sourceHash": "250336d11082c7c8d41917847201cc7daa0249d8d32f0aefbd7025aa44681bf9",
+      "state": "english-fallback"
     },
     "configure.oauth.link_copied": {
       "sourceHash": "9f8b0b0cc949988198be709a2f3dfc4d695794c9af20a9793492f02456e2ec2c",
@@ -1417,6 +1407,11 @@
       "sourceHash": "5c0f79bb1a6969fa6c1381b5d93fe5e65d64a67861291a34d108ff459c79ae0e",
       "state": "machine-cross-checked",
       "text": "登录被拒绝 — 请重新连接 Home Assistant"
+    },
+    "configure.oauth.sign_in": {
+      "text": "Sign in",
+      "sourceHash": "bfd402b2f6f3812529b55596136d3a11c51616317e3b1cd999928e2d4eae7d3f",
+      "state": "english-fallback"
     },
     "configure.oauth.sign_in_help": {
       "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
@@ -2504,9 +2499,9 @@
       "text": "设置 → Home Assistant 连接"
     },
     "dashboard.banner.auth_rejected.explanation": {
-      "text": "已保存的登录设置被拒绝，因此仪表盘已停止重试（面板上会显示修复说明）。如需使用浏览器登录，请打开",
-      "sourceHash": "e414f00aea1c8c8d9ac8a59a1fa6902c8fca809a1ad9990d1bed61898c4d8e96",
-      "state": "machine-cross-checked"
+      "text": "the saved login settings were rejected, so the dashboard stopped retrying (it shows fix instructions on the panel). Sign in again here, or on",
+      "sourceHash": "8daad2837576ad17e149cfc0f9216201db23fd93034d13c7a622ff6056aa5afc",
+      "state": "english-fallback"
     },
     "dashboard.banner.auth_rejected.reload_suffix": {
       "text": "凭据更改后，仪表盘会自动重载。",
@@ -2562,6 +2557,11 @@
       "sourceHash": "b9ce2f85fea6f8548721dc2e95170eb6501d1cb71444f211656d9aa22f968553",
       "state": "machine-cross-checked",
       "text": "通过浏览器连接此面板"
+    },
+    "dashboard.banner.ha_sign_in.button": {
+      "sourceHash": "e4a8bccd1b2c38a0eb5ce9801af2a2d6907bb2f70952a39b45ab265c0ac33895",
+      "state": "machine-cross-checked",
+      "text": "登录 Home Assistant"
     },
     "dashboard.banner.ha_sign_in.explanation": {
       "sourceHash": "292e6ed9a5a9232a1799eddeb578c3f5a8d9cd40ebdc43c0f0693ab11ae644f2",

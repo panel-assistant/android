@@ -79,7 +79,7 @@
     <string name="home_assistant_did_not_start_detail">A page loaded, but the Home Assistant dashboard did not start in it. The panel keeps trying by itself. If this keeps happening, check that Home Assistant opens on another device, then tap Configure and see whether the Install tab says the System WebView is too old.</string>
     <string name="sign_in_rejected_title">Home Assistant sign-in rejected</string>
     <string name="sign_in_rejected_terminal_detail">The saved Home Assistant login stopped working, so the panel has stopped retrying it.</string>
-    <string name="sign_in_rejected_fix">Fix: open %1$s → Home Assistant connection, then use Browser sign-in. The dashboard reloads automatically when the login changes.</string>
+    <string name="sign_in_rejected_fix">Fix: open %1$s → Home Assistant connection, then choose Sign in. The dashboard reloads automatically when the login changes.</string>
     <string name="dashboard_reconnecting">Reconnecting to Home Assistant…</string>
     <string name="web_viewer_too_old_title">This panel’s web viewer is too old</string>
     <string name="web_viewer_update_detail">The built-in dashboard needs a newer Android System WebView than this panel has, so it cannot open. Open this panel’s Install tab, through Configure here or from a phone or computer, to see how to update it. Another dashboard app on the panel may still work.</string>
@@ -106,7 +106,7 @@
     <string name="ha_transport_unusable_answer">The panel did not get a usable answer from Home Assistant. Check that the address shown on this screen opens Home Assistant and not another page, such as a network sign-in page.</string>
     <string name="ha_transport_unexplained">The connection failed and the panel could not tell why. Check that Home Assistant opens at the address shown on this screen.</string>
     <string name="ha_sign_in_page_failed">Home Assistant sign-in could not be completed</string>
-    <string name="ha_sign_in_page_failed_detail">Configure opens this panel’s settings. Check the Home Assistant address there, or use Browser sign-in on the same page.</string>
+    <string name="ha_sign_in_page_failed_detail">Configure opens this panel’s settings. Check the Home Assistant address there, or choose Sign in on the same page.</string>
     <string name="no_dashboard_title">This account has no dashboard to open</string>
     <string name="no_dashboard_detail">Home Assistant lists no dashboard that the panel’s account is allowed to open. Create one in Home Assistant, or give the account access to an existing one. The panel keeps checking.</string>
     <string name="selecting_ha_dashboard">Selecting the Home Assistant dashboard</string>

@@ -9,7 +9,7 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 
 const assets = fileURLToPath(new URL('../../app/src/main/assets/', import.meta.url));
 const chrome = process.env.CHROME || '/usr/bin/chromium';
-const scripts = ['configure-state', 'configure-view', 'configure-help', 'configure-controls', 'configure-brightness', 'configure-auto-sleep', 'configure-cards', 'configure-render', 'configure'];
+const scripts = ['ha-sign-in', 'configure-state', 'configure-view', 'configure-help', 'configure-controls', 'configure-brightness', 'configure-auto-sleep', 'configure-cards', 'configure-render', 'configure'];
 const sandbox = "frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox";
 const haUrl = 'http://ha.local:8123';
 const schema = [{ key: 'ha_url', label: 'Home Assistant URL', group: 'Home Assistant connection', type: 'STRING', tier: 'BASIC', available: true, help: '' }];

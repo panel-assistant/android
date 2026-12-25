@@ -523,7 +523,7 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .ha-oauth-status.connected{color:var(--ok-dim);font-weight:700}
 .ha-oauth-status.connected::before{content:"";display:inline-block;width:7px;height:7px;margin:0 7px 1px 1px;border-radius:50%;background:var(--ok-dim)}
 .ha-oauth-actions,.ha-oauth-links{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
-.ha-oauth-links[hidden]{display:none}
+.ha-oauth-links[hidden],.ha-oauth-row .ha-oauth-guidance[hidden],.notice-action [hidden]{display:none}
 .ha-oauth-actions .pbtn{white-space:nowrap}
 .ha-entity-picker{display:flex;flex-direction:column;gap:4px;width:min(260px,100%);min-width:170px}
 .ha-entity-picker .ha-entity-input{min-width:0;width:100%}

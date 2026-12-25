@@ -128,7 +128,8 @@ $switcher<div id="halifebar" class="notice" style="display:none"></div>
 $versionNotice
 <div class="sr-only"><p id="halifebar-said" role="status"></p><p id="hanetbar-said" role="status"></p><p id="verbar-said" role="status"></p></div>
 $body
-$extraScripts<script src="assets/power-safety.js"></script>
+$extraScripts<script src="assets/ha-sign-in.js"></script>
+<script src="assets/power-safety.js"></script>
 <script src="assets/buildwatch.js"></script>
 </div></body></html>"""
     }
@@ -160,8 +161,8 @@ $extraScripts<script src="assets/power-safety.js"></script>
             strings = strings,
             translationPrefixes = buildSet {
                 addAll(listOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."))
-                // Texts Install shows under another page's name: an old WebView, and a restore whose profile step failed.
-                if (active == "install") addAll(listOf("dashboard.banner.webview_old.", "profiles.result."))
+                // Texts Install shows under another page's name: an old WebView, a restore whose profile step failed, and sign-in.
+                if (active == "install") addAll(listOf("dashboard.banner.webview_old.", "profiles.result.", "configure.oauth."))
             },
             embed = embed,
         )
