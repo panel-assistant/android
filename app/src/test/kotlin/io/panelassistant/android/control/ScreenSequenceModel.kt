@@ -24,9 +24,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         REFUSED_OFF_STILL_COUNTS_AS_OFF,
         /** Android's settings that could not be given back at the wake are not given back later either. */
         FAILED_RESTORE_IS_NOT_RETRIED,
-        /** The app remembers the level of an earlier wake, so a panel that went dark or to sleep by itself, or whose wake failed once,
-         *  comes back at that level and not at its latest one. */
-        WAKE_USES_AN_OLDER_LEVEL,
         /** A vendor's panel that wakes from Android's own sleep keeps the waking touch while lit: it swallows the next
          *  touch and brings an older level back. Spoils only what that touch does, so the run goes on. */
         WAKE_FROM_ANDROID_SLEEP_KEEPS_TOUCH,
@@ -139,12 +136,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
                 KnownFault.FAILED_RESTORE_IS_NOT_RETRIED
-            !before.lit && after.lit && levelKnown && !fair(after.level) && !names(m, after.level) &&
-                (passive(m.step) && !mayBeOff || m.turnsOn && !before.androidAwake && offLightsUntilPass()) ->
-                KnownFault.WAKE_USES_AN_OLDER_LEVEL
-            powersBacklight() && !m.turnsOff && !after.lit && before.setting > 0 && after.setting > 0 &&
-                after.setting != before.setting && !fair(after.setting) &&
-                !names(m, after.setting) && m.result.during.none { it is Happening.OtherAppBrightness } -> KnownFault.WAKE_USES_AN_OLDER_LEVEL
             else -> null
         }
     }
@@ -618,8 +609,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         // A wake with no other off may miss a level that arrives while a refused off holds the lowest one; the next
         // off saves it, which [ScreenSequenceTest] checks by itself.
         if (refusedOff) levelKnown = false
-        // Also when an off comes before the relight.
-        if (level == 0 && KnownFault.WAKE_USES_AN_OLDER_LEVEL in excused) levelKnown = false
         val wasLit = m.before.lit
         when {
             // The vendor's own level does not become the owner's: the next vendor check puts it right.
