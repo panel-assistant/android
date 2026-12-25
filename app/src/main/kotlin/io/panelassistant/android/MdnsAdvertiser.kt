@@ -995,11 +995,15 @@ internal fun saturatingAdd(left: Long, right: Long): Long =
 /** One key=value entry of a TXT record. JmDNS publishes an empty record when any entry is longer. */
 private const val MAX_TXT_ENTRY_BYTES = 255
 
-/** The longest start of [value] whose UTF-8 form fits [maxBytes], cut between characters. */
+/**
+ * The longest start of [value] whose UTF-8 form fits [maxBytes], cut between characters. Cut from the finished bytes:
+ * Android's encoder, unlike the JVM's, leaves part of a character in a buffer that is too small.
+ */
 private fun utf8Prefix(value: String, maxBytes: Int): String {
-    val out = java.nio.ByteBuffer.allocate(maxBytes)
-    Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(value), out, true)
-    return String(out.array(), 0, out.position(), Charsets.UTF_8)
+    val bytes = value.toByteArray()
+    var end = minOf(bytes.size, maxBytes)
+    while (end < bytes.size && bytes[end].toInt() and 0xC0 == 0x80) end--
+    return String(bytes, 0, end)
 }
 
 internal fun monotonicMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
