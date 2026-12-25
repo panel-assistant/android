@@ -506,6 +506,8 @@ class CameraChurnTest {
             { openOverdue(it); switchOff(); null },
             { openOverdue(it); stop() },
             { switchOff(); openOverdue(it); stop() }, // the session is over before its deadline
+            { switchOff(); null },
+            { stop() },
         )
         endings.forEachIndexed { index, end -> onVirtualTime {
             enabled = true
@@ -520,10 +522,12 @@ class CameraChurnTest {
                 val stuck = StuckThread(owner)
                 promote = {
                     stopped = owner.end(attempt)
+                    // A caller still leaving would earn the session a reopen, which the clock below would fire.
+                    until("the caller to have left") { owner.hidden<CameraSessionState>("state").clients == 0 }
                     SystemClock.advanceSensorTest(60_000) // the callers are answered, and any hold is long over
                     assertHeld("while the open blocks")
                     // Android answers the late open behind whatever was posted meanwhile.
-                    if (index < 3) stuck.post { assertHeld("until the late camera is closed") }
+                    stuck.post { assertHeld("until the late camera is closed") }
                     true
                 }
                 owner.open(attempt)
