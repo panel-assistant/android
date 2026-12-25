@@ -19,6 +19,7 @@ import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.metrics.ProcessResources
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.VendorSoftwareState
@@ -316,6 +317,7 @@ object DiagReader {
         // Capture metadata — a normalise-me line for the regression harness: when this dump was taken +
         // how long the panel has been up (uptime is often more telling than wall-clock on a panel).
         appendLine("[captured] ${java.time.OffsetDateTime.now()} uptime=${fmtUptime(android.os.SystemClock.elapsedRealtime())}")
+        appendLine(ProcessResources.shared.sample(ProcessResources.processAgeMs()))
         // Which application id wrote this dump.
         appendLine("[package] ${BuildConfig.APPLICATION_ID}")
         if (facts.isNotEmpty()) {
