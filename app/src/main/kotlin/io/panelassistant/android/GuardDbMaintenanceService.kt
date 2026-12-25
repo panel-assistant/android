@@ -34,6 +34,7 @@ import io.panelassistant.android.control.encodeRemoteDebugSecurityAuthority
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.GuardDbCandidateInspection
 import io.panelassistant.android.util.GuardDbMaintenance
 import io.panelassistant.android.util.GuardDbMaintenanceClient
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
@@ -284,18 +285,20 @@ internal fun guardDbBootstrapExportSnapshot(
     exactManifest: (GuardDbPreparedArm) -> Boolean,
     remoteDebugOff: () -> Boolean,
     cdpRelayAbsent: () -> Boolean,
+    inspectInstalled: (File) -> GuardDbCandidateInspection? = { inspectGuardDbCandidate(context, it) },
+    currentBootNonce: () -> String? = { guardDbBootNonce() },
 ): GuardDbBootstrapExportSnapshot? {
     val sentinel = (loadSentinel() as? GuardDbSentinelLoad.Valid)?.sentinel
         ?.takeIf { it == expectedSentinel && it.state == GuardDbSentinelState.BASELINE_READY }
         ?: return null
-    if (guardDbBootNonce() != sentinel.bootNonce || expectedSecurityEpoch != sentinel.securityAuthorityEpoch) {
+    if (currentBootNonce() != sentinel.bootNonce || expectedSecurityEpoch != sentinel.securityAuthorityEpoch) {
         return null
     }
     val prepared = (loadPrepared() as? GuardDbPreparedArmLoad.Valid)?.prepared
         ?.takeIf { it.matches(sentinel) && exactManifest(it) }
         ?: return null
     val source = File(context.applicationInfo.sourceDir)
-    val installed = inspectGuardDbCandidate(context, source) ?: return null
+    val installed = inspectInstalled(source) ?: return null
     if (installed.bytes != prepared.aBytes || installed.sha256 != prepared.aSha256 ||
         installed.versionCode != prepared.aVersionCode || installed.contractMinimum != prepared.aContractMinimum ||
         installed.contractMaximum != prepared.aContractMaximum || installed.expectedSchema != prepared.aSchema
