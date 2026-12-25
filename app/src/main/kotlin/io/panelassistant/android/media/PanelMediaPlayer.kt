@@ -140,6 +140,9 @@ internal class PanelMediaPlayer(
         return true
     }
 
+    /** Pause the current media, or carry on with it once paused; nothing without any. */
+    fun playPause() = owner { if (userPaused) resume() else pause() }
+
     /** End media and the current announcement for a teardown, which is no owner's Stop. */
     fun halt() {
         owner { end() }

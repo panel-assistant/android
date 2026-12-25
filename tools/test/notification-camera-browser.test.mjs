@@ -236,6 +236,67 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual([dark.players, dark.posts], [0, [true, false]], 'the screen going dark ends it at once');
   });
 
+  // A gesture opens a camera with no notification behind it.
+  const open = (p, id = 'camera.front_door') => p.evaluate((camera) => window.__panelNotifications.camera(camera), id);
+  const press = (p, id) => p.evaluate((button) => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById(button).click(), id);
+
+  check('a gesture shows its camera live under its own name, and Close ends it', { setup: () => {
+    const host = document.querySelector('home-assistant'), read = host.hass.callApi;
+    host.hass.callApi = (...a) => read(...a).then((s) => ({ ...s, attributes: { ...s.attributes, friendly_name: 'Porch' } }));
+  } }, async (p) => {
+    assert.equal(await open(p), true);
+    const live = await until(p, isLive, 'live');
+    assert.deepEqual([live.title, live.entity, live.players, live.buttons.length, live.posts], ['Porch', 'camera.front_door', 1, 1, [true]]);
+    assert.equal(await p.evaluate(() => localStorage.getItem('__panelNotificationsHeld')), null, 'a reloaded dashboard does not bring it back');
+    assert.equal(await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelector('.pill').getClientRects().length), 0, 'it is not called a notification');
+    await open(p, 'camera.back');
+    const second = await until(p, (s) => isLive(s) && s.entity === 'camera.back', 'another camera takes its place');
+    assert.equal(second.players, 1);
+    await press(p, 'notification-close');
+    const gone = await look(p);
+    assert.deepEqual([gone.card, gone.players, gone.urls], [false, 0, 0]);
+  });
+
+  check('a camera a gesture opened leaves by itself when its time is up', {}, async (p) => {
+    await open(p); await until(p, isLive, 'live');
+    await pass(p, 121_000);
+    const gone = await look(p);
+    assert.deepEqual([gone.card, gone.players, gone.posts.at(-1)], [false, 0, false]);
+  });
+
+  check('a gesture whose camera Home Assistant no longer has says so', { setup: () => { window.state = null; window.still = null; window.stream = null; } }, async (p) => {
+    await open(p, 'camera.old_porch');
+    const text = () => p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-message').textContent);
+    await until(p, (s) => s.card && s.title === 'old porch' && !s.picture, 'the card');
+    await pass(p, 2000);
+    assert.equal(await text(), 'This camera is not available right now.');
+    assert.equal((await look(p)).players, 0);
+    await p.evaluate(() => { window.__panelNotifications.screen(false); window.state = 'idle'; window.still = window.stream = { width: 960, height: 960, fps: 24 }; window.__panelNotifications.screen(true); });
+    await until(p, isLive, 'live once it is back');
+    assert.equal(await text(), '', 'a live camera is not called unavailable');
+  });
+
+  check('a gesture camera takes no alert\'s place, before or after it opens', {}, async (p) => {
+    const alerts = () => p.evaluate(() => JSON.parse(localStorage.getItem('__panelNotificationsHeld')).map((entry) => entry.id));
+    await ring(p, 'smoke', { prominence: 'critical', camera: undefined, actions: ACTIONS });
+    for (let i = 1; i <= 6; i++) await ring(p, `note-${i}`, { camera: undefined });
+    assert.equal(await open(p), true);
+    await ring(p, 'note-7', { camera: undefined });
+    assert.equal(await open(p), true);
+    assert.deepEqual(await alerts(), ['smoke', 'note-1', 'note-2', 'note-3', 'note-4', 'note-5', 'note-6', 'note-7']);
+    assert.equal((await look(p)).buttons.length, 3, 'the critical card keeps its buttons');
+    await ring(p, 'note-8', { camera: undefined });
+    assert.equal((await alerts()).length, 8, 'the limit still holds for alerts');
+  });
+
+  check('a gesture camera gives way to a doorbell and is refused for anything but a camera', {}, async (p) => {
+    for (const bad of ['light.door', 'camera.', "camera.a');x("]) assert.equal(await open(p, bad), false, bad);
+    await open(p); await until(p, isLive, 'live');
+    await ring(p, 'door', { prominence: 'time-sensitive', camera: 'camera.door', actions: ACTIONS });
+    const bell = await until(p, (s) => isLive(s) && s.entity === 'camera.door', 'the doorbell');
+    assert.deepEqual([bell.title, bell.players, bell.buttons.length], ['Someone is at the door', 1, 3]);
+  });
+
   check('only a camera entity is accepted', {}, async (p) => {
     for (const camera of ['light.door', 'camera.', 'camera.Door', 'camera.a/../b', ['camera.door'], 7]) assert.equal(await ring(p, `bad-${camera}`, { camera }), false, String(camera));
   });

@@ -541,6 +541,12 @@ class VoiceAssistantCoordinator internal constructor(
         pending?.finishPending(stopped = true)
     }
 
+    /** The Stop Assist gesture: end the turn, announcement or timer under way, and withdraw a waiting announcement. */
+    internal fun stopAssist() {
+        ownerStopped()
+        synchronized(lock) { runJob?.let { stopHeard(it, AtomicBoolean()) } }
+    }
+
     /** The run whose exchange the card shows. Outside the lock, so a tap can name it from the main thread. */
     @Volatile private var conversing: Job? = null
 

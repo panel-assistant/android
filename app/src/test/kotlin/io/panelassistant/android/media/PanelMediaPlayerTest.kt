@@ -118,6 +118,25 @@ class PanelMediaPlayerTest {
         assertEquals("playing", h.state())
     }
 
+    @Test fun theGestureTogglesTheMediaAndWithNoneDoesNothing() {
+        val h = Harness()
+        h.player.playPause()
+        assertEquals("idle", h.state())
+        h.player.command(PanelMediaCommand.Play(url, announce = false))
+        h.last().onPrepared()
+        h.player.playPause()
+        assertEquals("paused", h.state())
+        h.player.playPause()
+        assertEquals("playing", h.state())
+        // Pressed while a voice turn holds the media: it stays paused once the turn is over.
+        h.player.hold(PanelMediaPlayer.Hold.VOICE, true)
+        h.player.playPause()
+        h.player.hold(PanelMediaPlayer.Hold.VOICE, false)
+        assertEquals("paused", h.state())
+        h.player.playPause()
+        assertEquals("playing", h.state())
+    }
+
     @Test fun mediaPreparedDuringAHoldWaitsForItToEnd() {
         val h = Harness()
         h.player.command(PanelMediaCommand.Play(url, announce = false))

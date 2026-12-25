@@ -20,7 +20,7 @@ internal class NativeGestureChannelTest : PanelRuntimeRig() {
         val rig = rig()
         val gestures = ServiceGestures(
             ServiceTeardownBoundary(), { error("config") }, { rig.core }, { error("screen") }, { error("controls") },
-            { error("commands") }, { error("voice") },
+            { error("commands") }, { error("voice") }, { error("media") }, { false },
         )
         try {
             val native = PanelAssistantStateReporter(log = {}).also { native ->

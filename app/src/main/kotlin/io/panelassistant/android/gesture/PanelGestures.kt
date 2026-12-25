@@ -47,22 +47,42 @@ internal object PanelGestures {
      */
     private val DEFAULTS = mapOf(EDGE_TOP to RELOAD)
 
+    const val SEARCH = "search"
+    const val GUIDE = "guide"
+    const val ASSIST_STOP = "assist_stop"
+    const val PLAY_PAUSE = "play_pause"
+
     /** Panel-side actions with no target. */
     private val PANEL_ACTIONS = setOf(
         "back", "next_view", "previous_view", "default_dashboard", RELOAD, WAKE, "screen_off",
         "brightness_up", "brightness_down", "navbar", "settings", "launcher", "lock", "assist",
+        SEARCH, GUIDE, ASSIST_STOP, PLAY_PAUSE,
     )
-    private val ACCEPTED_ONLY = setOf("search", "screensaver", "guide", "assist_stop", "play_pause")
+    private val ACCEPTED_ONLY = setOf("screensaver")
 
     const val DASHBOARD_PREFIX = "dashboard:"
-    private const val CAMERA_PREFIX = "camera:"
+    const val CAMERA_PREFIX = "camera:"
     private const val SCRIPT_PREFIX = "script:"
     private const val AUTOMATION_PREFIX = "automation:"
     private val HOME_ASSISTANT_ACTIONS = setOf("area:lights_off", "area:lights_on", "event")
 
-    /** Fixed actions and target prefixes the dispatcher runs or forwards to Panel Assistant. */
-    val performedActions = PANEL_ACTIONS.toList() + HOME_ASSISTANT_ACTIONS +
-        listOf(DASHBOARD_PREFIX, SCRIPT_PREFIX, AUTOMATION_PREFIX)
+    /**
+     * The fixed actions and target prefixes this panel can run or forward to Panel Assistant, which is what the
+     * gesture menus offer. Search, the guide and a camera are drawn on the panel's own dashboard; media needs a
+     * [speaker]. Stop Assist needs something that listens or speaks: announcements and timers play on a panel
+     * with no [microphone]. [supported] never depends on this, so a saved choice is kept on a panel that has
+     * lost the means to run it.
+     */
+    fun performedActions(ownDashboard: Boolean, speaker: Boolean, microphone: Boolean): List<String> =
+        (PANEL_ACTIONS + HOME_ASSISTANT_ACTIONS + listOf(DASHBOARD_PREFIX, CAMERA_PREFIX, SCRIPT_PREFIX, AUTOMATION_PREFIX))
+            .filter { action ->
+                when (action) {
+                    SEARCH, GUIDE, CAMERA_PREFIX -> ownDashboard
+                    PLAY_PAUSE -> speaker
+                    ASSIST_STOP -> speaker || microphone
+                    else -> true
+                }
+            }
 
     // Home Assistant's own shapes: a Lovelace url_path, and an object id after the domain.
     private val URL_PATH = Regex("^[a-z0-9_-]+$")
