@@ -1243,6 +1243,29 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aStreamThatCouldNotStartDeclinesItsOutputAndTheNextOneIsUnaffected() {
+        val library = Library()
+        for (failure in listOf("record", "client")) {
+            var failing = true
+            val native = object : SendspinApi by library {
+                override fun writeRecord(stateDir: String, serverId: String, psk: ByteArray) =
+                    !(failing && failure == "record")
+                override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int) =
+                    if (failing && failure == "client") 0L else library.create(stateDir, name, softwareVersion, requiredLeadMs)
+            }
+            val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", native = native, openOutput = Speakers().factory)
+            try {
+                player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)), closed = {}) { _, _ -> }
+                awaitPromptly("$failure: no reply waits for this stream") { player.outputDeclined("reply") }
+                failing = false
+                player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)), closed = {}) { _, _ -> }
+                assertFalse("$failure: the next session takes output", player.outputDeclined("reply"))
+            } finally {
+                player.close()
+            }
+        }
+    }
+
     /** 20 ms of non-silent mono PCM, distinct per [n]. */
     private fun chunk(n: Int) = ByteArray(RATE / 50 * FRAME_BYTES) { (n + 1).toByte() }
 
