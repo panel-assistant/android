@@ -18,13 +18,10 @@
   --chart-proposed:#b77cff;--chart-ram:#48c774;--chart-updates:#4a9eff;--edge-crit:#e05a48;
   --edge-info:#3d7fd0;--install-rule:#2a2a2a;--listbox-shadow:rgba(0,0,0,.28);--log-error:#f07868;
   --log-info:#cfcfcf;--log-verbose:#888;--log-warn:#f5c451;--primary-text:#fff;
-  --profile-danger-border:#8b342f;--profile-editor-active-line:rgba(127,153,204,.09);
-  --profile-editor-selection:rgba(77,121,195,.35);--profile-issue-error:#d05248;--profile-issue-info:#4284bb;
-  --profile-modal-backdrop:rgba(0,0,0,.66);--profile-modal-shadow:rgba(0,0,0,.5);
-  --screenshot-backdrop:rgba(0,0,0,.72);--screenshot-frame-bg:#000;--self-row-border:#2a2a2a;
-  --sleep-allow-fg:#172533;--sleep-blocked-a:#c05050;--sleep-blocked-b:#5b2626;--sleep-detected-fg:#17130a;
-  --sleep-interval-fg:#fff;--sleep-loading-overlay:rgba(18,22,28,.76);--sleep-off-fg:#f4f6f8;
-  --sleep-policy-lane:rgba(74,158,255,.11);--api-response-fg:#cdd;}
+  --profile-danger-border:#8b342f;--screenshot-backdrop:rgba(0,0,0,.72);--screenshot-frame-bg:#000;
+  --self-row-border:#2a2a2a;--sleep-allow-fg:#172533;--sleep-blocked-a:#c05050;--sleep-blocked-b:#5b2626;
+  --sleep-detected-fg:#17130a;--sleep-interval-fg:#fff;--sleep-loading-overlay:rgba(18,22,28,.76);
+  --sleep-off-fg:#f4f6f8;--sleep-policy-lane:rgba(74,158,255,.11);--api-response-fg:#cdd;}
 @media (prefers-color-scheme: light){:root:not([data-theme=dark]),:host(:not([theme=dark])){color-scheme:light;
   --bg:#f2f3f5;--card:#fff;--card-head:#e7ebef;--input-bg:#f6f7f9;--input-bg2:#fafbfc;--card-border:#d9dde3;
   --divider:#e4e7ec;--config-divider:#e4e7ec;--border:#c9cfd7;--border2:#828b96;--border-strong:#b6bec8;
