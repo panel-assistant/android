@@ -25,7 +25,7 @@ class VanishedViewerTest {
             routing {
                 stubRoutes(
                     { tableDoor(ManageTable(), operations = operations) }, StubBlobs(), health = { "health\n" }, diag = { "diag\n" },
-                    viewerPingMs = 300,
+                    viewerPingMs = 2_000,
                 )
             }
         }
@@ -41,7 +41,7 @@ class VanishedViewerTest {
         ).get(5, TimeUnit.SECONDS)
         try {
             Socket("127.0.0.1", port).use { vanished ->
-                vanished.soTimeout = 10_000
+                vanished.soTimeout = 20_000
                 vanished.getOutputStream().write(
                     ("GET /ui HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
                         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray(),

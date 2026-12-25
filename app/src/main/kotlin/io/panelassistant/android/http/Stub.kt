@@ -432,7 +432,11 @@ private fun Route.uiSocket(
         launch {
             for ((frame, after, live) in queued) {
                 try {
-                    if (live == null || live()) outgoing.send(Frame.Text(frame.toString()))
+                    if (live == null || live()) {
+                        outgoing.send(Frame.Text(frame.toString()))
+                        // Ktor queues without a limit, so a frame counts as sent only once the socket took it.
+                        flush()
+                    }
                     after()
                 } catch (_: ClosedSendChannelException) {
                 }
@@ -446,6 +450,8 @@ private fun Route.uiSocket(
                 if (frame !is Frame.Text) continue
                 frames.handle(runCatching { JSONObject(frame.readText()) }.getOrNull(), blobs)
             }
+        } catch (_: java.io.IOException) {
+            // The viewer answered no ping: it has gone, which is no fault of this server.
         } finally {
             authObserver?.close()
             generationEnded.close()
