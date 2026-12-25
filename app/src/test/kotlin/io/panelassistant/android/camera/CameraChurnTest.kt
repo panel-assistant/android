@@ -15,6 +15,7 @@ import android.view.WindowManager
 import io.panelassistant.android.Churn
 import io.panelassistant.android.camera.CameraRtspServerTest.Client
 import io.panelassistant.android.control.LedEffectController
+import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.NoOpLedController
 import java.lang.reflect.Proxy
 import java.net.ServerSocket
@@ -310,6 +311,11 @@ class CameraChurnTest {
     private var enabled = true
     private var permitted = true
     @Volatile private var now = 0L
+    @Volatile private var dark = false
+    private val led = object : LedController by NoOpLedController() {
+        override fun setRgb(r: Int, g: Int, b: Int) = true
+        override fun off() = true
+    }
 
     private var promotions = 0
 
@@ -342,7 +348,7 @@ class CameraChurnTest {
             context = context, hasCamera = { true }, enabled = { enabled }, permissionGranted = { permitted },
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
-                context, LedEffectController(NoOpLedController()), restoreLed = {}, screenOff = { false },
+                context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
                 clock = { 0L }, overlayHeld = overlayHeld,
             ),
             foreground = object : CameraForegroundGate {
@@ -535,6 +541,25 @@ class CameraChurnTest {
             assertTrue("$index: and the stop is done", stopped?.isDone != false)
             if (stopped == null) owner.stop()
         } }
+    }
+
+    @Test fun aScreenThatGoesDarkWhileAnOpenBlocksMovesTheLightToTheLed() {
+        val owner = newOwner(overlayHeld = { true })
+        var told: CameraIndication? = null
+        promote = {
+            // The open blocks its own thread from here, as a camera service that does not answer would.
+            assertEquals(CameraIndication.OVERLAY, owner.hidden<CameraIndicator>("indicator").route())
+            dark = true
+            val deadline = System.nanoTime() + 5_000_000_000L
+            do {
+                Thread.sleep(10)
+                told = owner.hidden<CameraIndicator>("indicator").route()
+            } while (told != CameraIndication.LED && System.nanoTime() < deadline)
+            false
+        }
+        waitingCaller(owner, owner::open)
+        assertEquals("the room is told where it can see it", CameraIndication.LED, told)
+        owner.stop()
     }
 
     @Test fun aSessionConfiguredPastItsDeadlineNeverStartsCapturing() {

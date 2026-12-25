@@ -618,7 +618,33 @@ class CameraSessionOwner(
         return false
     }
 
-    internal fun open(attemptId: Long) {
+    internal fun open(attemptId: Long) = keepingTheLight { openNow(attemptId) }
+
+    /**
+     * Runs [step], which may block in Android's camera service, while another thread moves the light to wherever the
+     * room can see it, as [tick] does for a live session. A step that returns at once never needs a refresh.
+     */
+    private fun keepingTheLight(step: () -> Unit) {
+        val gate = java.lang.Object()
+        var over = false
+        Thread({
+            synchronized(gate) {
+                gate.wait(BLOCKED_REFRESH_MS)
+                while (!over) {
+                    runCatching { indicator.refresh() }
+                    gate.wait(BLOCKED_REFRESH_MS)
+                }
+            }
+        }, "ha-paneld-camera-light").start()
+        try {
+            step()
+        } finally {
+            // Waits out a refresh in progress, so none can land after the light has been put out.
+            synchronized(gate) { over = true; gate.notifyAll() }
+        }
+    }
+
+    private fun openNow(attemptId: Long) {
         val attempt: Attempt
         val target: CameraResolution
         val fps: Int
@@ -666,7 +692,7 @@ class CameraSessionOwner(
                         if (current === attempt && state.isCurrent(attempt.id) && state.phase == Phase.OPENING) { attempt.device = camera; true } else false
                     }
                     if (!live) { camera.close(); return }
-                    configure(attempt, camera, r, fpsRange, chosen.second)
+                    keepingTheLight { configure(attempt, camera, r, fpsRange, chosen.second) }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -1480,6 +1506,8 @@ class CameraSessionOwner(
         private const val OPEN_WAIT_MS = 8_000L
         /** Inside [OPEN_WAIT_MS], so an open that never answers is failed while its callers still wait. */
         private const val OPEN_DEADLINE_MS = 7_000L
+        /** How soon the light follows a screen that goes dark while a camera call blocks. */
+        private const val BLOCKED_REFRESH_MS = 1_000L
         private const val FOREGROUND_WAIT_MS = 3_000L
         private const val SNAPSHOT_WAIT_MS = 5_000L
         /** Codec start plus its first config buffer is well under a second; a bound, not a budget. */
