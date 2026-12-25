@@ -95,8 +95,6 @@ internal data class BrightnessResult(
     val offLanded: Boolean = false,
     /** When, in seconds into the step, the screen first went dark; null if it never did. */
     val darkAtSecond: Long? = null,
-    /** How long before the step the app last looked at the backlight, in seconds. */
-    val lookedSecondsAgo: Long = 0,
 )
 
 /** A broken rule: its short name, which shrinking keeps, and what was seen. */
@@ -106,8 +104,6 @@ internal data class BrokenBrightness(val rule: String, val detail: String)
 internal enum class KnownBrightnessFault {
     /** A level Android refused is recorded as if it had been stored, so it is not tried again. */
     REFUSED_LEVEL_FORGOTTEN,
-    /** On a panel turned off by level, another app's write seconds after the app last looked stays lit until the next regular pass. */
-    OFF_SCREEN_STAYS_LIT,
     /**
      * After a start, while the app has set no level yet, a level asked for on a screen at 0 or below the lowest the app
      * would use is not taken as chosen by hand.
@@ -152,7 +148,7 @@ internal class AutoBrightnessModel(
     private val writtenWhileOff = mutableListOf<Int>()
     /** When another app's write lit a screen that is off, and whether a new process even knows that it is off. */
     private var litByOthersAt: Long? = null
-    /** That write fell to [KnownBrightnessFault.OFF_SCREEN_STAYS_LIT]. */
+    /** That write hit refused writes and will retry at the next regular pass. */
     private var mayStayLit = false
     private var offForgotten = false
     private var forgottenAt = 0L
@@ -300,7 +296,7 @@ internal class AutoBrightnessModel(
     /** On a panel turned off by level, another app's write may light the screen, but only for a moment. */
     private fun litElsewhere(step: BrightnessStep, seen: BrightnessSeen, result: BrightnessResult): Boolean {
         if (!traits.offIsLevelZero) return false
-        if (step.fromOtherApp()) mayStayLit = result.lookedSecondsAgo <= LOOK_SECONDS && KnownBrightnessFault.OFF_SCREEN_STAYS_LIT in known
+        if (step.fromOtherApp()) mayStayLit = false
         val since = litByOthersAt ?: now.takeIf { step.fromOtherApp() } ?: return !seen.lit
         val until = result.darkAtSecond?.let { now - result.seconds + it } ?: now
         // Open: how short that moment is, and what happens while Android refuses the app's writes. The app tries again
@@ -581,7 +577,6 @@ internal class AutoBrightnessModel(
         const val RELIT_SECONDS = 10L
         /** The service looks at the whole panel once a minute. */
         const val PASS_SECONDS = 61L
-        const val LOOK_SECONDS = 5L
         /** A rise must last a moment first. */
         const val PROMPT_SECONDS = 5L
         /** For half an hour after a start the app only smooths the light. */

@@ -37,6 +37,12 @@ internal class BrightnessWriteAttribution(
         entries.removeAll { it === claim }
     }
 
+    /** Drop older acknowledged claims superseded by a newer accepted write (such as blanking to 0). */
+    @Synchronized
+    fun clearAcceptedExcept(keep: Claim) {
+        entries.removeAll { it !== keep && it.acceptedAtMs != null }
+    }
+
     @Synchronized
     fun record(level: Int, nowMs: Long) = accept(begin(level), nowMs)
 

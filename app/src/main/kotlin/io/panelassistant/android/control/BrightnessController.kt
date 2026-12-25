@@ -188,7 +188,14 @@ class BrightnessController internal constructor(
             }
         } finally {
             // Android stored nothing for a refused or thrown write, so only this claim goes.
-            if (settingWritten) writeAttribution.accept(claim, SystemClock.elapsedRealtime()) else writeAttribution.cancel(claim)
+            // Blanking to 0 supersedes earlier unconsumed non-zero claims so an outside write of that
+            // same level during screen-off is not mistaken for our pre-off write.
+            if (settingWritten) {
+                if (v == 0) writeAttribution.clearAcceptedExcept(claim)
+                writeAttribution.accept(claim, SystemClock.elapsedRealtime())
+            } else {
+                writeAttribution.cancel(claim)
+            }
         }
         if (settingWritten) {
             // Only a write Android accepted may claim the setting; a failed one leaves the last owner.
@@ -288,6 +295,11 @@ class BrightnessController internal constructor(
         val eff = effective.get()
         if (eff >= 0) return eff
         return setting.read()?.let(::levelFromSetting) ?: -1
+    }
+
+    override fun getFreshBrightness(): Int {
+        effective.invalidate()
+        return getBrightness()
     }
 
     /**

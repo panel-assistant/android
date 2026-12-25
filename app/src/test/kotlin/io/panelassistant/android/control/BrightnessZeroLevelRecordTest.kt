@@ -60,6 +60,91 @@ class BrightnessZeroLevelRecordTest {
         assertEquals(120, backlight.level)
     }
 
+    @Test fun anOutsideSettingWhileOffDoesNotReblankBeforeItsLevelIsDurable() {
+        val first = process()
+        first.sleep()
+        val generation = first.currentOffGeneration()!!
+
+        store.commits = false
+        backlight.calls.clear()
+        first.noteBrightnessWhileOff(generation, 150)
+        assertFalse("not re-blanked before 150 is durable: ${backlight.calls}", "raw:0" in backlight.calls)
+        assertEquals(90, store.displacedOnLevel)
+
+        store.commits = true
+        first.noteBrightnessWhileOff(generation, 150)
+        assertTrue("positive outside setting re-blanks even while backlight still reads 0: ${backlight.calls}", "raw:0" in backlight.calls)
+        assertEquals(150, store.displacedOnLevel)
+    }
+
+    @Test fun queuedOutsideSettingsPreserveTheLatestCommandedLevelOnWake() {
+        val sc = process()
+        sc.sleep()
+        val generation = sc.currentOffGeneration()!!
+
+        // Another app wrote 150 and then 200 before the observer callback for 150 drained.
+        backlight.level = 200
+        sc.noteBrightnessWhileOff(generation, 150)
+        assertEquals(0, backlight.level)
+        assertEquals(200, store.displacedOnLevel)
+
+        assertTrue(sc.wake())
+        assertEquals("wake must restore the newest outside choice (200), not the stale 150", 200, backlight.level)
+    }
+
+    @Test fun overlappingOutsideWriteAtEndOfSettleWindowStaysDarkAndPreservesLatestLevel() {
+        val panel = SimulatedPanel(PanelTraits(route = ScreenOff.BRIGHTNESS_ZERO, androidLowest = 1, rampMs = 400L))
+        val app = panel.startApp()
+        var injectAtMs = Long.MAX_VALUE
+        var injected = false
+        val napWithOverlap: (Long) -> Unit = { ms ->
+            if (!injected && panel.nowMs + ms >= injectAtMs) {
+                val before = injectAtMs - panel.nowMs
+                if (before > 0) app.nap(before)
+                injected = true
+                panel.happen(Happening.OtherAppBrightness(200))
+                val after = ms - before
+                if (after > 0) app.nap(after)
+            } else {
+                app.nap(ms)
+            }
+        }
+        val sc = ScreenController(
+            app.backlight, app.power, app.root, app.helper, app.wakeTap, ScreenOff.BRIGHTNESS_ZERO,
+            nap = napWithOverlap, displacedTimeout = app.saved,
+        )
+        panel.offGeneration = sc::currentOffGeneration
+        try {
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            panel.advance(60_000L)
+            sc.maintainBrightnessZeroOff()
+            panel.advance(2_000L)
+            assertFalse("panel must be dark at +62s before outside write", panel.lit)
+
+            // Write 150 now and inject 200 at +1900 ms (just before the 2 s settle window closes).
+            injectAtMs = panel.nowMs + 1_900L
+            panel.happen(Happening.OtherAppBrightness(150))
+            val first = panel.outsideSettings.removeFirst()
+            sc.noteBrightnessWhileOff(first.offGeneration!!, first.level)
+            assertTrue("overlap write at +1900 ms must have been injected", injected)
+            // Drain any queued second delivery the same way BrightnessSettingObserver's lane does.
+            while (panel.outsideSettings.isNotEmpty()) {
+                val next = panel.outsideSettings.removeFirst()
+                next.offGeneration?.let { sc.noteBrightnessWhileOff(it, next.level) }
+            }
+
+            panel.advance(20_000L)
+            assertFalse("panel must stay dark after overlapping 200 write at +1900 ms (level=${panel.level}, setting=${panel.setting})", panel.lit)
+            assertEquals(0, panel.level)
+            assertEquals(0, panel.setting)
+
+            assertTrue(sc.wake())
+            assertEquals("wake must restore the overlapping 200 level", 200, panel.setting)
+        } finally {
+            panel.letGo()
+        }
+    }
+
     @Test fun aBareOnOvertakenByAnAutomaticOffWakesAtTheOwnersLevel() {
         val sc = process()
         val delivered = ScreenCommandPolicy.executeOn(

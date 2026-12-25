@@ -43,9 +43,15 @@ internal class AutoBrightnessSequenceRun(
     private val trace: ((String) -> Unit)? = null,
     /** Receives what the owner sees after each step. */
     private val watch: ((BrightnessSeen) -> Unit)? = null,
+    private val rampMs: Long = 0L,
+    private val androidLowest: Int = 1,
 ) {
     private val panel = SimulatedPanel(
-        PanelTraits(route = if (case.traits.offIsLevelZero) ScreenOff.BRIGHTNESS_ZERO else ScreenOff.SU_BLPOWER),
+        PanelTraits(
+            route = if (case.traits.offIsLevelZero) ScreenOff.BRIGHTNESS_ZERO else ScreenOff.SU_BLPOWER,
+            rampMs = rampMs,
+            androidLowest = androidLowest,
+        ),
     )
     private val saved = fakePreferences(mapOf(
         "auto_brightness" to true, SettingsRegistry.RESPONSE_PERCENT_KEY to case.traits.sensitivity,
@@ -84,8 +90,6 @@ internal class AutoBrightnessSequenceRun(
     private var offArmed = false
     private var offLanded = false
     private var darkAtMs: Long? = null
-    /** When the app last read the backlight for a reason of its own. */
-    private var lookedMs = 0L
 
     private fun elapsed() = BOOTED_MS + panel.nowMs
     private fun wallClock() = STARTED_WALL_MS + panel.nowMs + clockMovedMs
@@ -103,11 +107,10 @@ internal class AutoBrightnessSequenceRun(
             ownLevels.clear()
             offLanded = false
             darkAtMs = null
-            val looked = (panel.nowMs - lookedMs) / 1000
             perform(step)
             look()
             val result = BrightnessResult(
-                seen(), ownLevels.toList(), (panel.nowMs - stepStart) / 1000, offLanded, darkAtMs?.let { (it - stepStart) / 1000 }, looked,
+                seen(), ownLevels.toList(), (panel.nowMs - stepStart) / 1000, offLanded, darkAtMs?.let { (it - stepStart) / 1000 },
             )
             trace?.invoke("$step -> ${brief(result)}")
             watch?.invoke(result.seen)
@@ -208,7 +211,6 @@ internal class AutoBrightnessSequenceRun(
             offArmed = false
             offLanded = true
             screen.sleep()
-            lookedMs = panel.nowMs
         }
         inAutomaticLevel = true
         return try { screen.actuateBrightnessIfOn(write) } finally { inAutomaticLevel = false }
@@ -287,7 +289,7 @@ internal class AutoBrightnessSequenceRun(
             is BrightnessStep.Firmware -> if (panel.lit) panel.happen(Happening.BacklightWritten(step.level))
             is BrightnessStep.WritesAccepted -> panel.happen(Happening.SettingsWritable(step.yes))
             is BrightnessStep.Permission -> permission = step.held
-            BrightnessStep.ScreenOff -> { screen.sleep(); lookedMs = panel.nowMs }
+            BrightnessStep.ScreenOff -> screen.sleep()
             BrightnessStep.ScreenOn -> turnOn(null)
             BrightnessStep.OffDuringNextLevel -> offArmed = true
             is BrightnessStep.Automatic -> {
@@ -417,7 +419,6 @@ internal class AutoBrightnessSequenceRun(
 
     /** The screen part of the service's regular pass over the panel's state, and the check for an unexplained dark. */
     private fun regularPass() {
-        lookedMs = panel.nowMs
         screen.maintainBrightnessZeroOff()
         val off = screen.currentOffGeneration()
         when (screen.observedDark()) {

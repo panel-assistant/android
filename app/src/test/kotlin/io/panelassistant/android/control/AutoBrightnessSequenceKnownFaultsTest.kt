@@ -4,7 +4,6 @@ import io.panelassistant.android.control.BrightnessStep.ChooseSensor
 import io.panelassistant.android.control.BrightnessStep.HomeAssistantSensor
 import io.panelassistant.android.control.BrightnessStep.HomeAssistantSets
 import io.panelassistant.android.control.BrightnessStep.Light
-import io.panelassistant.android.control.BrightnessStep.OtherApp
 import io.panelassistant.android.control.BrightnessStep.Restart
 import io.panelassistant.android.control.BrightnessStep.ScreenOff
 import io.panelassistant.android.control.BrightnessStep.Slider
@@ -28,11 +27,6 @@ class AutoBrightnessSequenceKnownFaultsTest {
     @Test fun aRefusedLevelIsNotTriedAgain() = stillBreaks(
         KnownBrightnessFault.REFUSED_LEVEL_FORGOTTEN, "a refused level is tried again",
         Wait(700), WritesAccepted(false), Light(0), Wait(700), WritesAccepted(true), Wait(180),
-    )
-
-    @Test fun anotherAppLightsAnOffScreenUntilTheNextPass() = stillBreaks(
-        KnownBrightnessFault.OFF_SCREEN_STAYS_LIT, "an off screen stays off",
-        ScreenOff, OtherApp(150), Wait(20), offIsLevelZero = true,
     )
 
     @Test fun theFirstLevelOnADarkScreenIsNotTakenAsChosenByHand() = stillBreaks(

@@ -286,6 +286,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 }
                 return reading?.takeIf { it != UNREADABLE } ?: setting
             }
+            override fun getFreshBrightness(): Int { reading = null; return getBrightness() }
             override fun getCommanded(): Int { call(); return setting }
             override fun setBrightness(level: Int) { trySetBrightness(level) }
             override fun setBrightnessRaw(level: Int) { write(level.coerceIn(0, 255)) }
