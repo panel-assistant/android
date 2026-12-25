@@ -330,12 +330,12 @@ class CameraChurnTest {
         return unsafe.allocateInstance(T::class.java) as T
     }
 
-    private fun newOwner(overlayHeld: () -> Boolean = { false }): CameraSessionOwner {
+    private fun newOwner(cameras: CameraManager = bare(), overlayHeld: () -> Boolean = { false }): CameraSessionOwner {
         val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, _, _ -> null }
         val context = object : ContextWrapper(null) {
             override fun getSystemService(name: String): Any? = when (name) {
                 Context.WINDOW_SERVICE -> windows
-                Context.CAMERA_SERVICE -> bare<CameraManager>() // it finds no camera
+                Context.CAMERA_SERVICE -> cameras // the bare one finds no camera
                 else -> null
             }
             override fun getPackageName() = "panel"
@@ -489,6 +489,24 @@ class CameraChurnTest {
             owner.open(attempt)
         }
         assertEquals("an overtaken one does not", 1, promotions)
+        owner.stop()
+    }
+
+    @Test fun anOpenOvertakenWhileItLooksForACameraNeverAsksForOne() {
+        var overtake = {}
+        val cameras = CameraManager { overtake() }
+        val owner = newOwner(cameras, overlayHeld = { true })
+        promote = { true }
+        waitingCaller(owner) { attempt ->
+            owner.open(attempt)
+            assertEquals("an open in time asks for the camera", 1, cameras.opens.get())
+            owner.openOverdue(attempt)
+        }
+        waitingCaller(owner) { attempt ->
+            overtake = { owner.openOverdue(attempt) }
+            owner.open(attempt)
+        }
+        assertEquals("an overtaken one does not", 1, cameras.opens.get())
         owner.stop()
     }
 
