@@ -39,6 +39,8 @@ class RevisionStore internal constructor(filesDir: File, private val files: Dura
             val existing = ids()
             val id = maxOf(System.currentTimeMillis(), (existing.lastOrNull() ?: 0L) + 1)
             val revision = bundle(id)
+            // A process that ended mid-write left its hidden staging file; under this lock none is still being written.
+            dir.listFiles { f -> f.name.startsWith(".") }?.forEach { runCatching { files.delete(it) } }
             val snapshot = revision.copy(values = revision.values.withoutRevisionHaConnection())
             files.replace(File(dir, "$id.json"), snapshot.serialize().toByteArray())
             RevisionRing.toEvict(existing).forEach { files.delete(File(dir, "$it.json")) }

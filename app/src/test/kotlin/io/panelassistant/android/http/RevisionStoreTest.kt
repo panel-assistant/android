@@ -41,6 +41,9 @@ class RevisionStoreTest {
             val history = names(start.root)
             assertTrue("$history", history.containsAll(full.drop(1)))
             if (start.returned != null) assertEquals("changed", history.first())
+            RevisionStore(start.root).snapshot(ConfigBundle.fromValues(mapOf("friendly_name" to "next")))
+            val leftovers = File(start.root, "config-revisions").list().orEmpty().filterNot { it.endsWith(".json") }
+            assertEquals("the next revision clears what the cut left", emptyList<String>(), leftovers)
         }
         save.whenEveryStepIsRefused { start ->
             val history = names(start.root)
