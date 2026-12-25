@@ -692,7 +692,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "4c5cdb4da7cd936b41cf9d9b9deced085b4e63095918fc36381fad8300fd6a04"
+        const val SHA256 = "84aca4dac6919f3681ae23317de52731e0715758e4802bdb9f7a688094598a53"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)
