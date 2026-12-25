@@ -223,12 +223,14 @@ internal class PanelAssistantRelayBlobs(
         taken[reference]?.let { return it.inputStream() }
         dir?.mkdirs()
         val file = File.createTempFile("relay", ".blob", dir)
-        if (blobs.download(reference, file) != PanelAssistantBlobs.Fetched.WRITTEN) {
-            file.delete()
-            return null
+        try {
+            if (blobs.download(reference, file) != PanelAssistantBlobs.Fetched.WRITTEN) return null
+            taken[reference] = file
+            return file.inputStream()
+        } finally {
+            // A request cancelled while its body arrives leaves no file either.
+            if (taken[reference] !== file) file.delete()
         }
-        taken[reference] = file
-        return file.inputStream()
     }
 
     /** Delete every body [take] fetched; the request has its final answer. */
