@@ -71,7 +71,7 @@ class DamagedDatabaseFilesTest {
     }
 
     @Test fun `a second damaged database replaces the first set`() {
-        for (older in listOf("", ".saved", ".unread")) {
+        for (older in listOf("", ".saved")) {
             lay(keptAs(1, older) + second(DAMAGED))
             start(directory)
             assertEquals(second(keptAs(2, ".saved") + VAULTED), contents(directory))
@@ -91,21 +91,16 @@ class DamagedDatabaseFilesTest {
         assertEquals(keptAs(1), contents(directory).filterKeys { "damaged-1" in it })
     }
 
-    /** Months later its settings are old, so they may not fill another new database. */
-    @Test fun `a set that does not give its settings stays but is not asked again once a new database works`() {
+    @Test fun `a set that does not give its settings stays only until a new database works`() {
         val unusable = DAMAGED + (NAME to "corrupt unusable")
         lay(unusable)
-        assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
-        assertEquals(unusable.values.sorted(), contents(directory).values.sorted())
-
+        repeat(2) {
+            assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
+            assertEquals(keptAs(1) + ("$NAME.damaged-1" to "corrupt unusable"), contents(directory))
+        }
         lay(NEW)
         start(directory)
-        assertEquals("corrupt unusable", contents(directory)["$NAME.damaged-1.unread"])
-
-        lay(mapOf("$NAME.damaged-1.unread" to "corrupt but readable after all"))
-        NEW.keys.forEach { File(directory, it).delete() }
-        assertEquals(PrimaryDatabaseObservation.Missing, start(directory).primary)
-        assertTrue(VAULT !in contents(directory))
+        assertEquals(NEW, contents(directory))
     }
 
     @Test fun `a set is not deleted before the new database is on storage`() {
@@ -162,7 +157,7 @@ class DamagedDatabaseFilesTest {
     @Test fun `a new database keeps its own log when an unfinished move is completed`() {
         lay(mapOf("$NAME.damaged-1.moving" to "corrupt old database") + NEW)
         assertEquals(PrimaryDatabaseObservation.Readable(14), start(directory).primary)
-        assertEquals(mapOf("$NAME.damaged-1.unread" to "corrupt old database") + NEW, contents(directory))
+        assertEquals(NEW, contents(directory))
     }
 
     /** Two unfinished moves at once could not tell whose log files are left. */

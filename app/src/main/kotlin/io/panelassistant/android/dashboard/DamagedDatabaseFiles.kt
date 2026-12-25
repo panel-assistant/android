@@ -13,8 +13,8 @@ import java.nio.file.LinkOption
  *
  * The file becomes `<name>.damaged-<n>`, with its log files beside it. [saveSettings] copies its settings to where a new
  * database is filled from, and the main file then gets `.saved` behind its name. The next start that can read the new
- * database deletes the set. Panels have little storage, so only the newest set is kept: one whose settings could not be
- * read becomes `.unread`, for someone to read by hand, and stays until another database is damaged.
+ * database deletes the set, also when it did not give its settings: panels have little storage, and nobody can reach the
+ * file without root. For the same reason only the newest set is kept.
  *
  * Only for a start that has no connection to the database yet. One would go on saving into the renamed file.
  *
@@ -112,12 +112,12 @@ internal class DamagedDatabaseFiles(
         delete(all.filter { it.number != newest })
     }
 
-    /** From here on the new database holds newer settings than the set, which may never fill another one. */
+    /** From here on the new database holds newer settings than the set, which has no use left. */
     private fun retireSet() {
         val set = newestSet() ?: return
         if (!checkpoint(target)) return
         files.syncDirectory(directory)
-        if (set.rest == SAVED) delete(kept().filter { it.number == set.number }) else rename(set.file, File(set.file.path + UNREAD))
+        delete(kept().filter { it.number == set.number })
     }
 
     /** The main file goes last: it is what tells the next start to finish an interrupted deletion. */
@@ -148,7 +148,6 @@ internal class DamagedDatabaseFiles(
         const val TAG = "DamagedDatabaseFiles"
         const val MOVING = ".moving"
         const val SAVED = ".saved"
-        const val UNREAD = ".unread"
 
         /** Ample for a new database with its log; both take well under 2 MiB. */
         const val NEW_DATABASE_BYTES = 8L * 1024 * 1024

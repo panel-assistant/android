@@ -160,7 +160,7 @@ class DamagedDatabaseTest {
         // Loses: the history, and every setting saved since the upgrade.
         assertKeptUnderANewNameAnd(Start("fresh", SETTINGS))
         assertEquals(Start(OPENED, SETTINGS), startApp())
-        assertEquals("only the newest damaged file stays", listOf("ha-paneld.db.damaged-1.unread"), damagedMainFiles())
+        assertEquals("the new database works", emptyList<String>(), damagedMainFiles())
     }
 
     @Test fun aDamagedSettingsPageBesideASnapshotWithoutAVaultIsKeptUnderANewNameAndEveryStartIsRefused() {
