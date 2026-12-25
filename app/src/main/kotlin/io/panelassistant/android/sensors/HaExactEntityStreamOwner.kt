@@ -615,17 +615,19 @@ internal class HaExactEntityStreamOwner(
                 forceAuth = false
                 publishTransportStatus(run, expected, HaExactEntityStreamPhase.CONNECTING, attempt = attempt)
                 publishTransportStatus(run, expected, HaExactEntityStreamPhase.SUBSCRIBING, attempt = attempt)
-                connection = withTimeout(subscribeTimeoutMs) {
+                val subscribed = withTimeout(subscribeTimeoutMs) {
                     withContext(workerDispatcher) {
+                        // Kept here as well: a cancel or timeout as this returns drops the returned value, and
+                        // the open connection with it.
                         transport.subscribe(
                             session.baseUrl,
                             checkNotNull(session.accessToken),
                             expected.union,
-                        )
+                        ).also { connection = it }
                     }
                 }
                 publishTransportStatus(run, expected, HaExactEntityStreamPhase.SYNCHRONIZING, attempt = attempt)
-                runConnected(run, expected, session, connection) {
+                runConnected(run, expected, session, subscribed) {
                     attempt = 0
                     authRefreshAttempted = false
                     protocolFailures = 0
@@ -1336,11 +1338,15 @@ internal class KtorHaExactEntityStreamTransport(
      */
     private val onRouteConnected: ((java.net.InetAddress, Boolean?) -> Unit)? = null,
 ) : HaExactEntityStreamTransport {
+    /**
+     * Runs on the caller's worker dispatcher. Switching to one here would lose the open connection when a
+     * cancel arrives as it is handed back.
+     */
     override suspend fun subscribe(
         baseUrl: String,
         accessToken: String,
         entityIds: Set<String>,
-    ): HaExactEntityConnection = withContext(Dispatchers.IO) {
+    ): HaExactEntityConnection {
         require(entityIds.isNotEmpty())
         val policy = socketFamilyPolicy()
         val client = HaWebSocketClients.client(
@@ -1364,7 +1370,7 @@ internal class KtorHaExactEntityStreamTransport(
                     .put("entity_ids", JSONArray(batch.sorted()))
                     .toString()))
             }
-            KtorExactEntityConnection(
+            return KtorExactEntityConnection(
                 client,
                 active,
                 HaCompressedEntityProjection(entityIds),
