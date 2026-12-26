@@ -697,6 +697,8 @@ class Config private constructor(
 
     val voiceMicGainDb: Int get() = intPrefInRange("voice_mic_gain_db")
 
+    val voiceWakeChime: Boolean get() = boolPref("voice_wake_chime")
+
     val voiceStopWord: Boolean get() = boolPref("voice_stop_word")
     val roomNoiseSensor: Boolean get() = boolPref("room_noise_sensor")
     val adaptiveVolume: Boolean get() = boolPref("adaptive_volume")

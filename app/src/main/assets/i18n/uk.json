@@ -9943,6 +9943,16 @@
    "sourceHash": "76a087aa8402b64f4be9f3f428c0df4ee90d531cffddf1b62a289277fef00ea8",
    "state": "machine-cross-checked"
   },
+  "settings.voice_wake_chime.label": {
+   "text": "Звук активації",
+   "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
+   "state": "machine-cross-checked"
+  },
+  "settings.voice_wake_chime.summary": {
+   "text": "Вимкніть, щоб говорити відразу після слова активації. Візуальний сигнал залишиться.",
+   "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
+   "state": "machine-cross-checked"
+  },
   "settings.voice_wake_words.help": {
    "text": "Слова активації, які слухає панель: вбудовані «Okay Nabu», «Hey Jarvis», «Hey Mycroft» і «Alexa», а також ті, що ви імпортуєте нижче.",
    "sourceHash": "37cd4d65e9c9c982c2c938663ae0863a2a8545f81d0b5165e73d5ad0f56cfbc2",

@@ -1096,6 +1096,12 @@ object SettingsRegistry {
             availableWhen = { it.microphone.offered },
         ),
         SettingSpec(
+            key = "voice_wake_chime", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Turn off to speak immediately after the wake word. Visual feedback stays on.",
+            label = "Wake sound", default = "true", scope = Scope.DEVICE,
+            availableWhen = { it.microphone.offered },
+        ),
+        SettingSpec(
             key = "voice_stop_word", type = SettingType.BOOL, group = "Voice",
             tier = Tier.ADVANCED, summary = "Say \"stop\" to end a reply, an announcement or a ringing timer.",
             label = "Stop word", default = "true", scope = Scope.DEVICE,
