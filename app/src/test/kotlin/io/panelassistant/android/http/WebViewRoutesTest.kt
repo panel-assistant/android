@@ -227,6 +227,7 @@ class WebViewRoutesTest {
 
     private class FakeIo(override val directory: File) : WebViewUpdateIo {
         @Volatile var receipt: JSONObject? = null
+        @Volatile var ownership: JSONObject? = null
         var installs = 0
         var acceptedSpec: WebViewSpec? = null
         var downloader: ((WebViewSpec, File) -> String?)? = null
@@ -240,6 +241,20 @@ class WebViewRoutesTest {
         override fun readReceipt() = receipt
         override fun writeReceipt(receipt: JSONObject) { this.receipt = receipt }
         override fun deleteReceipt() { receipt = null }
+        override fun readOwnership() = ownership?.let { JSONObject(it.toString()) }
+        override fun writeOwnership(record: JSONObject) { ownership = JSONObject(record.toString()) }
+        override fun currentBinding() = WebViewOwnershipBinding(
+            "3".repeat(64), WebViewOwnership.sha256Text("routes-fp"), 27, 0, true,
+        )
+        override fun captureOwnershipPreSubmit(pkg: String) = WebViewPreSubmitCapture(
+            currentBinding(),
+            WebViewPackageBaseline(pkg, "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(), true, false, null, true),
+            WebViewSystemFallback(pkg, "/system/app/WebView/WebView.apk", "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(), true, true, true),
+        )
+        override fun readInstalledPackageSnapshot(pkg: String) = WebViewInstalledSnapshot(
+            pkg, "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(),
+            "/system/app/WebView/WebView.apk", 500L, true, false, null, true, false,
+        )
         override fun download(spec: WebViewSpec, destination: File): String? {
             downloader?.let { return it(spec, destination) }
             if (acceptedSpec == null) return "failed"

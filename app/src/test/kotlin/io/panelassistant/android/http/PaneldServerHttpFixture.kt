@@ -149,6 +149,11 @@ internal class PaneldServerHttpFixture(
                 override fun deleteReceipt() = error("Unexpected WebView mutation")
                 override fun download(spec: io.panelassistant.android.device.WebViewSpec, destination: File): String? = error("Unexpected WebView download")
                 override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec) = InstalledApkReadback.DIFFERENT
+                override fun readOwnership(): org.json.JSONObject? = null
+                override fun writeOwnership(record: org.json.JSONObject) = error("Unexpected WebView ownership mutation")
+                override fun currentBinding(): io.panelassistant.android.util.WebViewOwnershipBinding? = null
+                override fun captureOwnershipPreSubmit(pkg: String): io.panelassistant.android.util.WebViewPreSubmitCapture? = null
+                override fun readInstalledPackageSnapshot(pkg: String): io.panelassistant.android.util.WebViewInstalledSnapshot? = null
                 override suspend fun install(file: File, beforeSubmit: () -> io.panelassistant.android.util.InstallOutcome.Failure?): io.panelassistant.android.util.InstallOutcome = error("Unexpected WebView installation")
             })
         })

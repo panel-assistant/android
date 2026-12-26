@@ -28,6 +28,15 @@ internal fun PublicVendorMetadata.filterWebViewObservation(observation: JSONObje
         val version = provider.opt("version_name") as? String ?: continue
         provider.put("version_name", vendorText(version) ?: JSONObject.NULL)
     }
+    observation.optJSONObject("ownership")?.let { ownership ->
+        for (nested in listOf("original_baseline", "system_fallback", "prepared", "committed")) {
+            val section = ownership.optJSONObject(nested) ?: continue
+            val version = section.opt("version_name") as? String
+            if (version != null) section.put("version_name", vendorText(version) ?: JSONObject.NULL)
+            val installer = section.opt("installer_package") as? String
+            if (installer != null) section.put("installer_package", vendorText(installer) ?: JSONObject.NULL)
+        }
+    }
 }
 
 /** Owner-started provider operation; the native session calls the same owner with its own admission, and only it may offer Home Assistant's copy of the pin (`args.blob`). */
@@ -50,6 +59,15 @@ internal fun Route.webViewRoutes(
         val parameters = receiveBoundedConfigParameters(call, 1024L) ?: return@post
         val (status, body) = withContext(Dispatchers.IO) {
             val answer = owner.install(parameters["request_id"], parameters["artifact_sha256"], admit = call.origin.admitsExecution)
+            HttpStatusCode.fromValue(answer.status) to publicBody(answer.body)
+        }
+        call.respondText(body, ContentType.Application.Json, status)
+    }
+    post("/webview/ownership-ack", name = "webview.ownership_ack") {
+        val parameters = receiveBoundedConfigParameters(call, 512L) ?: return@post
+        val revision = parameters["revision"]?.toIntOrNull()
+        val (status, body) = withContext(Dispatchers.IO) {
+            val answer = owner.acknowledgeMirror(revision, parameters["panel_id"])
             HttpStatusCode.fromValue(answer.status) to publicBody(answer.body)
         }
         call.respondText(body, ContentType.Application.Json, status)

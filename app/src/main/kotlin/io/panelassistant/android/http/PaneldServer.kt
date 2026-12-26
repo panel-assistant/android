@@ -292,7 +292,11 @@ class PaneldServer internal constructor(
             { profile.recommendedWebView?.let { spec ->
                 io.panelassistant.android.device.profile.ProfileArtifacts.webViews.entries.firstOrNull { it.value == spec }?.key?.let { it to spec }
             } },
-            io.panelassistant.android.util.AndroidWebViewUpdateIo(appContext, profile),
+            io.panelassistant.android.util.AndroidWebViewUpdateIo(
+                appContext,
+                profile,
+                panelId = { io.panelassistant.android.panelAssistantDiscoveryId(config.deviceUid) },
+            ),
             requestRebind = { onWebViewRebind() },
             policy = { profile.webViewPolicy },
         )
@@ -914,9 +918,19 @@ class PaneldServer internal constructor(
      * Null for a name this build does not serve.
      */
     internal suspend fun managementRequest(op: String, args: JSONObject, auth: HaApiSessionProvider): PanelAssistantManageReply? {
-        if (op == "webview.observe") return PanelAssistantManageReply(
-            PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, withContext(Dispatchers.IO) { webViewUpdate.observe() },
-        )
+        if (op == "webview.observe") {
+            val hasAck = args.has("ack_revision") || args.has("ack_panel_id")
+            if (hasAck) {
+                val revision = (args.opt("ack_revision") as? Number)?.takeUnless { it is Double || it is Float }?.toInt()
+                val panelId = args.opt("ack_panel_id") as? String
+                val answer = withContext(Dispatchers.IO) { webViewUpdate.acknowledgeMirror(revision, panelId) }
+                val mapped = manageReplyFor(answer.status, answer.body, ContentType.Application.Json.toString(), emptyList())
+                return PanelAssistantManageReply(mapped.outcome, mapped.code, answer.body)
+            }
+            return PanelAssistantManageReply(
+                PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, withContext(Dispatchers.IO) { webViewUpdate.observe() },
+            )
+        }
         if (op == PanelAssistantTransportProtocol.MANAGE_RECOVERY_OBSERVE) return withContext(Dispatchers.IO) {
             io.panelassistant.android.panelassistant.PanelAssistantRecoveryObservation.reply(appContext) }
         if (op == "webview.install") {
