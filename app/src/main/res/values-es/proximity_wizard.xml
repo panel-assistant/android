@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Los ajustes del gesto de activación están guardados. La detección de presencia normal no estaba disponible.</string>
     <string name="proximity_wizard_raw_label">Valor bruto en vivo</string>
     <string name="proximity_wizard_raw_waiting">esperando una lectura</string>
+    <string name="proximity_wizard_review_nothing_to_save">El sensor no detectó cuándo estabas aquí ni cuándo moviste la mano, así que no hay nada que guardar. Se conservan los ajustes anteriores. Para volver a intentarlo, toca Cancelar y reinicia la configuración desde Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuración detenida</string>
+    <string name="proximity_wizard_not_finished">No se pudo completar la configuración</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir la configuración, abre Configurar, busca Presencia y activación y selecciona Configurar proximidad en el panel.</string>
+    <string name="proximity_wizard_last_tap_pending">El panel sigue procesando tu último toque. Espera un momento y vuelve a tocar si nada cambia.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">No pude detectar cuándo estabas aquí ni cuándo moviste la mano, así que no hay nada que guardar. Se conservan los ajustes anteriores. Para volver a intentarlo, selecciona Cancelar e inicia de nuevo la configuración.</string>
+    <string name="proximity_wizard_speech_stopped">La configuración se ha detenido. Se conservan los ajustes de proximidad anteriores.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configuración tardó más de cinco minutos y se detuvo. Se conservan los ajustes de proximidad anteriores. Selecciona Reintentar para empezar de nuevo.</string>
+    <string name="proximity_wizard_speech_not_finished">No se pudo completar la configuración. Se conservan los ajustes de proximidad anteriores. Selecciona Reintentar para volver a intentarlo.</string>
 </resources>

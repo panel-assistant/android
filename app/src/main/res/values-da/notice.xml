@@ -54,4 +54,8 @@
     <string name="voice_heard">“%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d af %2$d netværksmålinger til Home Assistant gik tabt fordelt på %3$d måleserier</string>
     <string name="network_chip_echo_time">Netværksmålinger til Home Assistant tager %1$s ved p95</string>
+    <string name="notice_line_checks_need_decision">du skal tage stilling til entitetskontrollerne, før filtreringen kan starte</string>
+    <string name="notice_checks_explanation">Der er ikke noget galt med Home Assistant. Da panelet læste dine entiteter, fandt det sikkerhedstjek, som du skal tage stilling til, før filtreringen kan starte. Vælg en mulighed her, ellers åbner betjeningspanelet uden filter inden for to minutter.</string>
+    <string name="voice_failed_hint">Panelet hørte dig, men fik ikke svar. Tjek, om det, du bad om, blev gjort, før du spørger igen.</string>
+    <string name="broadcast_from">Fællesbesked fra %1$s</string>
 </resources>

@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Dine indstillinger for vækkebevægelsen er gemt. Normal tilstedeværelsesregistrering var ikke tilgængelig.</string>
     <string name="proximity_wizard_raw_label">Aktuel råværdi</string>
     <string name="proximity_wizard_raw_waiting">venter på en måling</string>
+    <string name="proximity_wizard_review_nothing_to_save">Sensoren kunne ikke registrere, hvornår du stod her eller vinkede, så der er ikke noget at gemme. Dine tidligere indstillinger bevares. Tryk på Annuller, og start opsætningen igen fra Konfigurér for at prøve igen.</string>
+    <string name="proximity_wizard_stopped">Opsætningen er stoppet</string>
+    <string name="proximity_wizard_not_finished">Opsætningen kunne ikke fuldføres</string>
+    <string name="proximity_wizard_run_again_hint">Åbn Konfigurér, find Tilstedeværelse og vækning, og vælg Sæt nærhedsregistrering op på panelet for at starte opsætningen igen.</string>
+    <string name="proximity_wizard_last_tap_pending">Panelet behandler stadig dit seneste tryk. Vent lidt, og tryk igen, hvis der ikke sker noget.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Jeg kunne ikke registrere, hvornår du stod her eller vinkede, så der er ikke noget at gemme. Dine tidligere indstillinger bevares. Vælg Annuller, og start opsætningen igen for at prøve igen.</string>
+    <string name="proximity_wizard_speech_stopped">Opsætningen er stoppet. Dine tidligere indstillinger for nærhedsregistrering er uændrede.</string>
+    <string name="proximity_wizard_speech_took_too_long">Opsætningen tog mere end fem minutter og blev derfor stoppet. Dine tidligere indstillinger for nærhedsregistrering er uændrede. Vælg Prøv igen for at starte forfra.</string>
+    <string name="proximity_wizard_speech_not_finished">Opsætningen kunne ikke fuldføres. Dine tidligere indstillinger for nærhedsregistrering er uændrede. Vælg Prøv igen for at gøre et nyt forsøg.</string>
 </resources>

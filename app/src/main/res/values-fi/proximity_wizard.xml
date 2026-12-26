@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Herätyseleen asetukset on tallennettu. Tavallinen läsnäolotunnistus ei ollut käytettävissä.</string>
     <string name="proximity_wizard_raw_label">Raaka-arvo nyt</string>
     <string name="proximity_wizard_raw_waiting">odotetaan lukemaa</string>
+    <string name="proximity_wizard_review_nothing_to_save">Anturi ei tunnistanut, milloin seisoit tässä tai heilautit kättäsi, joten tallennettavaa ei ole. Aiemmat asetukset säilyvät ennallaan. Jos haluat yrittää uudelleen, napauta Peruuta ja aloita määritys uudelleen kohdasta Määritä.</string>
+    <string name="proximity_wizard_stopped">Määritys keskeytyi</string>
+    <string name="proximity_wizard_not_finished">Määritystä ei voitu viimeistellä</string>
+    <string name="proximity_wizard_run_again_hint">Aloita määritys uudelleen avaamalla Määritä. Etsi kohta Läsnäolotunnistus ja herätys ja valitse Määritä lähitunnistus paneelissa.</string>
+    <string name="proximity_wizard_last_tap_pending">Paneeli käsittelee vielä edellistä napautustasi. Odota hetki ja napauta uudelleen, jos mikään ei muutu.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">En tunnistanut, milloin seisoit tässä tai heilautit kättäsi, joten tallennettavaa ei ole. Aiemmat asetukset säilyvät ennallaan. Jos haluat yrittää uudelleen, valitse Peruuta ja aloita määritys alusta.</string>
+    <string name="proximity_wizard_speech_stopped">Määritys keskeytyi. Aiemmat lähitunnistuksen asetukset säilyvät ennallaan.</string>
+    <string name="proximity_wizard_speech_took_too_long">Määritys kesti yli viisi minuuttia, joten se keskeytyi. Aiemmat lähitunnistuksen asetukset säilyvät ennallaan. Aloita alusta valitsemalla Yritä uudelleen.</string>
+    <string name="proximity_wizard_speech_not_finished">Määritystä ei voitu viimeistellä. Aiemmat lähitunnistuksen asetukset säilyvät ennallaan. Valitse Yritä uudelleen.</string>
 </resources>

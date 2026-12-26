@@ -54,4 +54,8 @@
     <string name="voice_heard">„%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d van %2$d netwerkcontroles naar Home Assistant verloren over %3$d reeksen</string>
     <string name="network_chip_echo_time">Netwerkcontroles naar Home Assistant duren %1$s bij p95</string>
+    <string name="notice_line_checks_need_decision">Voor het filteren moet je beslissen over de resultaten van de entiteitscontrole</string>
+    <string name="notice_checks_explanation">Er is niets mis met Home Assistant. Bij het lezen van je entiteiten kwam het paneel veiligheidscontroles tegen waarvoor het je antwoord nodig heeft voordat het kan filteren. Kies hier een optie. Anders opent het dashboard binnen twee minuten zonder filter.</string>
+    <string name="voice_failed_hint">Het paneel heeft je gehoord, maar kreeg geen antwoord. Controleer of je opdracht al is uitgevoerd voordat je het opnieuw vraagt.</string>
+    <string name="broadcast_from">Omroepbericht van %1$s</string>
 </resources>

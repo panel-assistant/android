@@ -54,4 +54,8 @@
     <string name="voice_heard">„%1$s”</string>
     <string name="network_chip_echoes_lost">A Home Assistant felé végzett hálózati ellenőrzésekből %1$d nem járt válasszal, összesen %2$d ellenőrzés és %3$d sorozat alatt</string>
     <string name="network_chip_echo_time">A Home Assistant felé végzett hálózati ellenőrzések válaszideje: %1$s (p95)</string>
+    <string name="notice_line_checks_need_decision">a szűrés előtt válaszolnia kell az entitások ellenőrzésekor felmerült kérdésekre</string>
+    <string name="notice_checks_explanation">A Home Assistant rendben működik. Az entitások beolvasásakor olyan biztonsági kérdések merültek fel, amelyekre a szűrés előtt válaszolnia kell. Válasszon egy lehetőséget ezen a képernyőn, különben az irányítópult két percen belül szűrés nélkül nyílik meg.</string>
+    <string name="voice_failed_hint">A panel hallotta Önt, de nem érkezett válasz. Mielőtt újra kérné, ellenőrizze, hogy teljesült-e a kérése.</string>
+    <string name="broadcast_from">Bemondás innen: %1$s</string>
 </resources>

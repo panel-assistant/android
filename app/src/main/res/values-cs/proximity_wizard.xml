@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Vaše nastavení gesta probuzení je uloženo. Běžná detekce přítomnosti nebyla dostupná.</string>
     <string name="proximity_wizard_raw_label">Aktuální nezpracovaná hodnota</string>
     <string name="proximity_wizard_raw_waiting">čekání na hodnotu</string>
+    <string name="proximity_wizard_review_nothing_to_save">Senzor nerozpoznal, kdy jste tu stáli nebo mávli, takže není co uložit. Původní nastavení se nezmění. Pro další pokus klepněte na Zrušit a znovu spusťte nastavení přes Konfigurovat.</string>
+    <string name="proximity_wizard_stopped">Nastavení se zastavilo</string>
+    <string name="proximity_wizard_not_finished">Nastavení se nepodařilo dokončit</string>
+    <string name="proximity_wizard_run_again_hint">Chcete-li nastavení spustit znovu, otevřete Konfigurovat, najděte část Přítomnost a probuzení a vyberte Nastavit detekci přiblížení na panelu.</string>
+    <string name="proximity_wizard_last_tap_pending">Panel stále zpracovává vaše poslední klepnutí. Chvíli počkejte, a pokud se nic nezmění, klepněte znovu.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nepodařilo se mi rozpoznat, kdy jste tu stáli nebo mávli, takže není co uložit. Původní nastavení se nezmění. Pro další pokus vyberte Zrušit a spusťte nastavení znovu.</string>
+    <string name="proximity_wizard_speech_stopped">Nastavení se zastavilo. Původní nastavení detekce přiblížení se nezměnilo.</string>
+    <string name="proximity_wizard_speech_took_too_long">Nastavení trvalo déle než pět minut, proto se zastavilo. Původní nastavení detekce přiblížení se nezměnilo. Pro nový pokus vyberte Zkusit znovu.</string>
+    <string name="proximity_wizard_speech_not_finished">Nastavení se nepodařilo dokončit. Původní nastavení detekce přiblížení se nezměnilo. Pro další pokus vyberte Zkusit znovu.</string>
 </resources>

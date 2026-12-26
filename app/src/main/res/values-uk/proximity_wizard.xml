@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Ваші налаштування жесту пробудження збережено. Звичайне виявлення присутності було недоступним.</string>
     <string name="proximity_wizard_raw_label">Необроблене значення наживо</string>
     <string name="proximity_wizard_raw_waiting">очікування показника</string>
+    <string name="proximity_wizard_review_nothing_to_save">Датчик не розпізнав, коли ви стояли тут або махали рукою, тож зберігати нічого. Попередні налаштування не змінилися. Щоб спробувати ще раз, натисніть «Скасувати» й почніть налаштування знову в розділі «Налаштувати».</string>
+    <string name="proximity_wizard_stopped">Налаштування зупинено</string>
+    <string name="proximity_wizard_not_finished">Не вдалося завершити налаштування</string>
+    <string name="proximity_wizard_run_again_hint">Щоб почати налаштування знову, відкрийте «Налаштувати», знайдіть «Присутність та пробудження» й виберіть «Налаштувати датчик наближення на панелі».</string>
+    <string name="proximity_wizard_last_tap_pending">Панель ще обробляє ваше останнє натискання. Зачекайте трохи й натисніть ще раз, якщо нічого не зміниться.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Мені не вдалося розпізнати, коли ви стояли тут або махали рукою, тож зберігати нічого. Попередні налаштування не змінилися. Щоб спробувати ще раз, виберіть «Скасувати» й почніть налаштування знову.</string>
+    <string name="proximity_wizard_speech_stopped">Налаштування зупинено. Попередні налаштування датчика наближення не змінилися.</string>
+    <string name="proximity_wizard_speech_took_too_long">Налаштування тривало понад п’ять хвилин, тому його зупинено. Попередні налаштування датчика наближення не змінилися. Щоб почати знову, виберіть «Повторити спробу».</string>
+    <string name="proximity_wizard_speech_not_finished">Не вдалося завершити налаштування. Попередні налаштування датчика наближення не змінилися. Щоб спробувати ще раз, виберіть «Повторити спробу».</string>
 </resources>

@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Vos réglages du geste de réveil sont enregistrés. La détection de présence normale n’était pas disponible.</string>
     <string name="proximity_wizard_raw_label">Valeur brute en direct</string>
     <string name="proximity_wizard_raw_waiting">en attente d’une mesure</string>
+    <string name="proximity_wizard_review_nothing_to_save">Le capteur n’a pas pu déterminer quand vous étiez devant le panneau ou faisiez un signe de la main. Il n’y a donc rien à enregistrer. Vos réglages restent inchangés. Pour réessayer, appuyez sur Annuler et relancez la configuration depuis Configurer.</string>
+    <string name="proximity_wizard_stopped">Configuration interrompue</string>
+    <string name="proximity_wizard_not_finished">Impossible de terminer la configuration</string>
+    <string name="proximity_wizard_run_again_hint">Pour relancer la configuration, ouvrez Configurer, puis dans Présence et réveil, sélectionnez Configurer la proximité sur le panneau.</string>
+    <string name="proximity_wizard_last_tap_pending">Le panneau traite encore votre dernier appui. Patientez un instant, puis appuyez à nouveau si rien ne change.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Je n’ai pas pu déterminer quand vous étiez devant le panneau ou faisiez un signe de la main. Il n’y a donc rien à enregistrer. Vos réglages restent inchangés. Pour réessayer, sélectionnez Annuler et relancez la configuration.</string>
+    <string name="proximity_wizard_speech_stopped">Configuration interrompue. Vos réglages de proximité restent inchangés.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configuration a dépassé cinq minutes et s’est interrompue. Vos réglages de proximité restent inchangés. Sélectionnez Réessayer pour recommencer.</string>
+    <string name="proximity_wizard_speech_not_finished">Impossible de terminer la configuration. Vos réglages de proximité restent inchangés. Sélectionnez Réessayer pour recommencer.</string>
 </resources>

@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Le impostazioni del gesto di risveglio sono state salvate. Il normale rilevamento della presenza non era disponibile.</string>
     <string name="proximity_wizard_raw_label">Valore grezzo in tempo reale</string>
     <string name="proximity_wizard_raw_waiting">in attesa di una lettura</string>
+    <string name="proximity_wizard_review_nothing_to_save">Il sensore non ha rilevato quando eri qui né quando hai mosso la mano, quindi non c’è nulla da salvare. Le impostazioni precedenti restano invariate. Per riprovare, tocca Annulla e riavvia la configurazione da Configura.</string>
+    <string name="proximity_wizard_stopped">Configurazione interrotta</string>
+    <string name="proximity_wizard_not_finished">Impossibile completare la configurazione</string>
+    <string name="proximity_wizard_run_again_hint">Per ripetere la configurazione, apri Configura, cerca Presenza e riattivazione e seleziona Configura prossimità sul pannello.</string>
+    <string name="proximity_wizard_last_tap_pending">Il pannello sta ancora elaborando il tuo ultimo tocco. Attendi un attimo e, se non cambia nulla, tocca di nuovo.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Non ho rilevato quando eri qui né quando hai mosso la mano, quindi non c’è nulla da salvare. Le impostazioni precedenti restano invariate. Per riprovare, seleziona Annulla e riavvia la configurazione.</string>
+    <string name="proximity_wizard_speech_stopped">Configurazione interrotta. Le impostazioni di prossimità precedenti restano invariate.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configurazione ha superato i cinque minuti e si è interrotta. Le impostazioni di prossimità precedenti restano invariate. Seleziona Riprova per ricominciare.</string>
+    <string name="proximity_wizard_speech_not_finished">Non è stato possibile completare la configurazione. Le impostazioni di prossimità precedenti restano invariate. Seleziona Riprova per fare un altro tentativo.</string>
 </resources>

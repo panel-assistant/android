@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Je wek-gebaarinstellingen zijn opgeslagen. Normale aanwezigheidsdetectie was niet beschikbaar.</string>
     <string name="proximity_wizard_raw_label">Live ruwe waarde</string>
     <string name="proximity_wizard_raw_waiting">wachten op een meting</string>
+    <string name="proximity_wizard_review_nothing_to_save">De sensor kon niet vaststellen wanneer je hier stond of zwaaide. Er valt dus niets op te slaan. Je vorige instellingen blijven behouden. Tik op ‘Annuleren’ en begin opnieuw met instellen via ‘Configureren’.</string>
+    <string name="proximity_wizard_stopped">Instellen gestopt</string>
+    <string name="proximity_wizard_not_finished">Instellen kon niet worden voltooid</string>
+    <string name="proximity_wizard_run_again_hint">Open ‘Configureren’ en kies onder ‘Aanwezigheid &amp; wekken’ de optie ‘Nabijheid instellen op paneel’ om opnieuw te beginnen.</string>
+    <string name="proximity_wizard_last_tap_pending">Het paneel verwerkt je laatste tik nog. Wacht even en tik opnieuw als er niets verandert.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Ik kon niet vaststellen wanneer je hier stond of zwaaide. Er valt dus niets op te slaan. Je vorige instellingen blijven behouden. Kies ‘Annuleren’ en begin opnieuw met instellen.</string>
+    <string name="proximity_wizard_speech_stopped">Het instellen is gestopt. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd.</string>
+    <string name="proximity_wizard_speech_took_too_long">Het instellen duurde langer dan vijf minuten en is daarom gestopt. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd. Kies ‘Opnieuw proberen’ om opnieuw te beginnen.</string>
+    <string name="proximity_wizard_speech_not_finished">Het instellen kon niet worden voltooid. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd. Kies ‘Opnieuw proberen’ om het nog eens te proberen.</string>
 </resources>

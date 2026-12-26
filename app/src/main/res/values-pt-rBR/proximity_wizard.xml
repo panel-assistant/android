@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Suas configurações do gesto de ativação foram salvas. A detecção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">aguardando uma leitura</string>
+    <string name="proximity_wizard_review_nothing_to_save">O sensor não detectou quando você ficou aqui ou acenou, então não há nada para salvar. Suas configurações anteriores continuam iguais. Para tentar novamente, toque em Cancelar e reinicie a configuração em Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuração interrompida</string>
+    <string name="proximity_wizard_not_finished">Não foi possível concluir a configuração</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir a configuração, abra Configurar, procure Presença e despertar e selecione Configurar proximidade no painel.</string>
+    <string name="proximity_wizard_last_tap_pending">O painel ainda está processando seu último toque. Aguarde um momento e, se nada mudar, toque novamente.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Não consegui detectar quando você ficou aqui ou acenou, então não há nada para salvar. Suas configurações anteriores continuam iguais. Para tentar novamente, selecione Cancelar e reinicie a configuração.</string>
+    <string name="proximity_wizard_speech_stopped">A configuração foi interrompida. Suas configurações de proximidade anteriores continuam iguais.</string>
+    <string name="proximity_wizard_speech_took_too_long">A configuração foi interrompida porque levou mais de cinco minutos. Suas configurações de proximidade anteriores continuam iguais. Selecione Tentar novamente para recomeçar.</string>
+    <string name="proximity_wizard_speech_not_finished">Não foi possível concluir a configuração. Suas configurações de proximidade anteriores continuam iguais. Selecione Tentar novamente para repetir a configuração.</string>
 </resources>

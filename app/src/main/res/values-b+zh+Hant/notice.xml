@@ -54,4 +54,8 @@
     <string name="voice_heard">「%1$s」</string>
     <string name="network_chip_echoes_lost">有 %1$d 次網路檢查未收到回應（共對 Home Assistant 檢查 %2$d 次，分 %3$d 批進行）</string>
     <string name="network_chip_echo_time">對 Home Assistant 進行網路檢查的耗時為 %1$s（p95）</string>
+    <string name="notice_line_checks_need_decision">請先確認實體檢查結果，才能開始篩選</string>
+    <string name="notice_checks_explanation">Home Assistant 運作正常。面板讀取實體時遇到需要你確認的安全檢查，確認後才能篩選實體。請在此畫面選擇一個選項，否則儀表板會在兩分鐘內開啟，不進行篩選。</string>
+    <string name="voice_failed_hint">面板聽到了你的指令，但沒有收到回覆。請先確認操作是否已完成，再決定是否重試。</string>
+    <string name="broadcast_from">來自 %1$s 的廣播</string>
 </resources>
