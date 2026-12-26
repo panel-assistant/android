@@ -15,7 +15,9 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.FakeWifiSetupPlatform
 import io.panelassistant.android.control.WifiConnectionObservation
 import io.panelassistant.android.control.WifiRawScanEntry
+import io.panelassistant.android.control.WifiSecurity
 import io.panelassistant.android.control.WifiSetupController
+import io.panelassistant.android.control.WifiSuggestionIdentity
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,12 +113,19 @@ class WifiRoutesTest {
                 assertEquals(HttpStatusCode.OK, errStatus.status)
                 assertTrue(JSONObject(errStatus.bodyAsText()).getBoolean("wrong_password"))
 
-                // Pre-existing network ID is refused with 403.
+                // Pre-existing network ID is refused with 403; missing/null net_id on legacy stays 400.
                 val denyPreExisting = client.post("/api/v1/wifi/forget") {
                     contentType(ContentType.Application.Json)
                     setBody("""{"net_id":0}""")
                 }
                 assertEquals(HttpStatusCode.Forbidden, denyPreExisting.status)
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    client.post("/api/v1/wifi/forget") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{}""")
+                    }.status,
+                )
 
                 val forgetResp = client.post("/api/v1/wifi/forget") {
                     contentType(ContentType.Application.Json)
@@ -194,8 +203,71 @@ class WifiRoutesTest {
         }
     }
 
+    @Test fun android10LoopbackRouteUsesSuggestionModeAndForgetsSessionOwnedSuggestion() {
+        val secret = "Android10Secret!99"
+        val platform = FakeWifiSetupPlatform(sdkInt = 29).apply {
+            rawScans = listOf(WifiRawScanEntry("QNet", -50, "[WPA3-SAE+CCMP][ESS]"))
+        }
+        val controller = WifiSetupController(platform)
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useWifiSetup(controller)
+            testApplication {
+                application { fixture.server.mount(this) { "127.0.0.1" } }
+                val st = JSONObject(client.get("/api/v1/wifi/status").bodyAsText())
+                assertTrue(st.getBoolean("supported"))
+                assertEquals(29, st.getInt("sdk"))
+                assertEquals(
+                    listOf("open", "owe", "wpa2", "wpa3"),
+                    (0 until st.getJSONArray("securities").length()).map { st.getJSONArray("securities").getString(it) },
+                )
+
+                val joinResp = client.post("/api/v1/wifi/join") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"ssid":"QNet","security":"wpa3","password":"$secret","hidden":true}""")
+                }
+                assertEquals(HttpStatusCode.OK, joinResp.status)
+                val joinBody = joinResp.bodyAsText()
+                assertFalse(joinBody.contains(secret))
+                val joinJson = JSONObject(joinBody)
+                assertTrue(joinJson.getBoolean("ok"))
+                assertEquals("suggestion", joinJson.getString("mode"))
+                assertTrue(joinJson.isNull("net_id"))
+                assertTrue(joinJson.getBoolean("added"))
+
+                // Integer net_id on suggestion mode is refused with 403.
+                assertEquals(
+                    HttpStatusCode.Forbidden,
+                    client.post("/api/v1/wifi/forget") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"net_id":0}""")
+                    }.status,
+                )
+
+                // Empty body forgets ONLY the active suggestion cleanly.
+                val forgetResp = client.post("/api/v1/wifi/forget") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{}""")
+                }
+                assertEquals(HttpStatusCode.OK, forgetResp.status)
+                assertEquals(
+                    listOf(WifiSuggestionIdentity("QNet", WifiSecurity.WPA3)),
+                    platform.removedSuggestionIdentities,
+                )
+
+                // Second forget returns 403 not_owned.
+                assertEquals(
+                    HttpStatusCode.Forbidden,
+                    client.post("/api/v1/wifi/forget") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"net_id":null}""")
+                    }.status,
+                )
+            }
+        }
+    }
+
     @Test fun unsupportedAndroidVersionAnswersSupportedFalseAnd501ForMutations() {
-        val platform = FakeWifiSetupPlatform(sdkInt = 29)
+        val platform = FakeWifiSetupPlatform(sdkInt = 30)
         val controller = WifiSetupController(platform)
         PaneldServerHttpFixture().use { fixture ->
             fixture.useWifiSetup(controller)
