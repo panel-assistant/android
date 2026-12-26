@@ -169,13 +169,13 @@
     <string name="storage_almost_full_title">面板儲存空間即將用盡</string>
     <string name="storage_almost_full_body">面板儲存空間即將用盡%1$s，更新或儲存變更可能會失敗。請在「安裝」→「解除安裝應用程式」或 Android 系統設定中解除安裝不需要的應用程式。面板每天會重新檢查一次。</string>
     <string name="storage_database_file_title">面板有一個資料庫檔案過大</string>
-    <string name="storage_database_file_body">面板本身有一個資料庫檔案過大。面板每天會嘗試縮小該檔案一次，成功後此通知會消失。如果兩天後仍顯示此通知，請開啟「儀表板」分頁，選取「傳送給開發人員」。</string>
+    <string name="storage_database_file_body">面板本身有一個資料庫檔案過大。面板每天會嘗試縮小該檔案一次，成功後此通知會消失。如果兩天後仍顯示此通知，請開啟「儀表板」分頁，選取「Support」。</string>
     <string name="database_detail_suffix">" 詳細資料：%1$s。"</string>
     <string name="database_storage_full_body">面板儲存空間已用盡，近期的某次變更可能未儲存。請在「安裝」→「解除安裝應用程式」或 Android 系統設定中解除安裝不需要的應用程式。面板有足夠空間並再次成功儲存後，此通知會消失。%1$s</string>
-    <string name="database_read_write_body">面板無法讀寫資料庫，近期的某次變更可能未儲存。如果某項設定未生效，請重新設定。如果明天仍顯示此通知，請開啟「儀表板」分頁，選取「傳送給開發人員」。%1$s</string>
-    <string name="database_damaged_body">面板資料庫已損毀，部分設定或歷程記錄可能遺失或無法儲存。變更任何設定前，請先開啟「儀表板」分頁，選取「傳送給開發人員」。%1$s</string>
+    <string name="database_read_write_body">面板無法讀寫資料庫，近期的某次變更可能未儲存。如果某項設定未生效，請重新設定。如果明天仍顯示此通知，請開啟「儀表板」分頁，選取「Support」。%1$s</string>
+    <string name="database_damaged_body">面板資料庫已損毀，部分設定或歷程記錄可能遺失或無法儲存。變更任何設定前，請先開啟「儀表板」分頁，選取「Support」。%1$s</string>
     <string name="database_in_use_body">面板資料庫遭占用過久，近期的某次變更可能未儲存。如果某項設定未生效，請重新設定。面板會自動重新檢查資料庫，下次成功儲存後此通知會消失。%1$s</string>
-    <string name="database_error_body">面板資料庫回報錯誤，近期的某次變更可能未儲存。如果某項設定未生效，請重新設定。如果明天仍顯示此通知，請開啟「儀表板」分頁，選取「傳送給開發人員」。%1$s</string>
+    <string name="database_error_body">面板資料庫回報錯誤，近期的某次變更可能未儲存。如果某項設定未生效，請重新設定。如果明天仍顯示此通知，請開啟「儀表板」分頁，選取「Support」。%1$s</string>
     <string name="profile_startup_undoing">新的面板設定檔未能啟動。正在還原先前的設定檔。</string>
     <string name="startup_failed">Panel Assistant 未正常啟動。如果此訊息持續顯示，請重新啟動面板。</string>
     <string name="dashboard_assist_not_started">Assist 無法開始聆聽。請稍候，再輕觸一次按鈕。</string>

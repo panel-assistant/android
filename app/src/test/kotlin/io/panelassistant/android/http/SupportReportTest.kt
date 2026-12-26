@@ -30,7 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Send to the developer from the panel's own diagnostics: the report the panel builds, the upload to the
+ * Support from the panel's own diagnostics: the report the panel builds, the upload to the
  * intake, and `POST /api/v1/support-report` on both doors, against a local stand-in for the intake that
  * answers as the Worker does (support-reports.js: 201 with the reference, an error status otherwise).
  */

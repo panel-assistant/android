@@ -255,5 +255,5 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
     }
 }
 
-/** A rendered panel report as the dashboard's Send to the developer hands it over (SupportReport.kt's format). */
+/** A rendered panel report as the dashboard's Support hands it over (SupportReport.kt's format). */
 private const val SUPPORT_REPORT = "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```"

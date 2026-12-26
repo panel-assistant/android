@@ -513,25 +513,49 @@ function inspStop(){var hint=document.getElementById('insthint');if(hint)hint.se
   inspApply(reply.result,true);
  }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.stop_failed','Remote debugging may still be open to your network, because the panel could not confirm that it is closed. Press Stop. If this message returns, restart the panel.');});}
 
-// Send to the developer (Capabilities card): the first press says what is sent and who reads it, the second
-// sends. The panel uploads the report itself (support_report) and answers the reference, or an error that
-// leaves the owner with the diagnostics dump to share by hand.
-var supportReportArmed=false,supportReportBusy=false;
-function supportReportShow(label,cancel,text){var send=document.getElementById('supportreportsend'),stop=document.getElementById('supportreportcancel'),msg=document.getElementById('supportreportmsg');
- if(send){send.textContent=label;send.disabled=supportReportBusy;}if(stop)stop.hidden=!cancel;if(msg&&text!=null)msg.textContent=text;}
-function supportReportSendLabel(){return i18nText('dashboard.support_report.send','Send to the developer');}
-function supportReportCancel(){if(supportReportBusy)return;supportReportArmed=false;
- supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.explanation','Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.'));}
-function supportReportSend(){if(supportReportBusy)return;
- if(!supportReportArmed){supportReportArmed=true;
-  supportReportShow(i18nText('dashboard.support_report.confirm','Send'),true,i18nText('dashboard.support_report.confirm_explanation','This sends the panel\'s name, model, versions, diagnostics dump and recent log lines to the Panel Assistant developer. Only the developer can read it.'));return;}
- supportReportArmed=false;supportReportBusy=true;supportReportShow(i18nText('dashboard.support_report.sending','Sending…'),false,null);
- PT.request('support_report').then(function(reply){var id=reply&&reply.result&&reply.result.id;
-  if(!reply||reply.outcome!=='applied'||typeof id!=='string'||!/^PA-[1-9][0-9]{5}$/.test(id))throw new Error('send_failed');return id;})
- .then(function(id){supportReportBusy=false;
-  supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.sent','Sent. Your reference is {reference}. Quote it in a GitHub issue or Discord message about this panel.',{reference:id}));},
- function(){supportReportBusy=false;
-  supportReportShow(supportReportSendLabel(),false,i18nText('dashboard.support_report.failed','The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.'));});}
+// Support (Capabilities card), the same page as Support in Home Assistant Repairs. Automatic has the panel upload its
+// report (support_report) and shows the reference; Manual shows the diagnostics dump to copy. Nothing is sent or
+// read before Submit. `supportRun` is the open dialog; an answer for a closed one is dropped.
+var supportRun=null;
+function supportEl(id){return document.getElementById('support-'+id);}
+function supportText(id,text){var el=supportEl(id);if(el.textContent!==text)el.textContent=text;}
+function supportStep(step){
+ supportEl('choose').hidden=supportEl('submit').hidden=step!=='choose';
+ supportEl('copy').hidden=supportEl('copy-report').hidden=step!=='copy';
+ supportEl('sent').hidden=supportEl('copy-reference').hidden=step!=='sent';
+ supportText('title',step==='copy'?i18nText('dashboard.support_report.copy_title','Copy the report'):step==='sent'?i18nText('dashboard.support_report.sent_title','Report sent'):i18nText('dashboard.support_report.open','Support'));
+ supportText('close',step==='choose'?i18nText('dashboard.support_report.cancel','Cancel'):i18nText('dashboard.support_report.close','Close'));}
+function supportBusy(busy,text){supportRun.busy=busy;supportEl('how').disabled=supportEl('submit').disabled=supportEl('close').disabled=busy;supportText('status',text||'');}
+function supportError(text){supportText('error',text);supportEl('error').hidden=!text;}
+function supportOpen(){var dialog=supportEl('dialog');if(dialog.open)return;
+ supportRun={busy:false};supportEl('automatic').checked=true;supportStep('choose');supportBusy(false);supportError('');
+ dialog.oncancel=function(event){if(supportRun&&supportRun.busy)event.preventDefault();};
+ dialog.onclose=function(){supportRun=null;supportEl('text').value='';supportEl('open').focus();};
+ dialog.showModal();}
+function supportClose(){if(!supportRun||!supportRun.busy)supportEl('dialog').close();}
+function supportSubmit(){var run=supportRun;if(!run||run.busy)return;
+ var manual=supportEl('manual').checked;supportError('');
+ supportBusy(true,manual?'':i18nText('dashboard.support_report.sending','Sending…'));
+ (manual?supportRead():supportSend()).then(function(show){if(run!==supportRun)return;supportBusy(false);show();},
+ function(){if(run!==supportRun)return;supportBusy(false);
+  supportError(manual?i18nText('dashboard.support_report.load_failed','The report could not be read from the panel. Select Submit to try again.'):i18nText('dashboard.support_report.failed','The report could not be sent. Select Submit to try again, or choose Manual to copy the report yourself.'));
+  supportEl('submit').focus();});}
+function supportRead(){return PT.request('diag').then(function(reply){
+ if(!reply||reply.outcome!=='applied'||typeof reply.result!=='string'||!reply.result)throw new Error('no_report');
+ return function(){supportEl('text').value=reply.result;supportStep('copy');supportEl('copy-report').focus();};});}
+function supportSend(){return PT.request('support_report').then(function(reply){var id=reply&&reply.result&&reply.result.id;
+ if(!reply||reply.outcome!=='applied'||typeof id!=='string'||!/^PA-[1-9][0-9]{5}$/.test(id))throw new Error('send_failed');
+ return function(){supportRun.reference=id;
+  supportText('receipt',i18nText('dashboard.support_report.receipt','The report was sent. Your reference is {reference}.',{reference:id}));
+  supportText('quote',i18nText('dashboard.support_report.quote','Add what you were doing to the issue. Only the developer can read the report, so quote {reference} in any GitHub discussion or Discord message about this problem too.',{reference:id}));
+  supportEl('issue').href='https://github.com/panel-assistant/ha-integration/issues/new?title='+encodeURIComponent('Panel problem (support report '+id+')')+'&body='+encodeURIComponent('Support report reference: '+id+'\n\nWhat were you doing?\n\n\nWhat happened on the panel?\n');
+  supportStep('sent');supportEl('title').focus();};});}
+// A panel page is plain HTTP and the sidebar's frame has no clipboard permission, so copy the selected text itself.
+function supportCopied(){var copied=false;try{copied=document.execCommand('copy');}catch(e){}
+ supportText('status',copied?i18nText('dashboard.support_report.copied','Copied to the clipboard.'):i18nText('dashboard.support_report.selected','The text is selected. Use your device’s copy command.'));}
+function supportCopyReport(){var text=supportEl('text');text.focus();text.select();supportCopied();}
+function supportCopyReference(){var sentence=supportEl('receipt').firstChild,id=supportRun.reference,at=sentence.data.indexOf(id);
+ window.getSelection().setBaseAndExtent(sentence,at,sentence,at+id.length);supportCopied();}
 insp();
 
 var scheduleDashboardColumnAlignment=window.CardColumnAlignment

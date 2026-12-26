@@ -114,7 +114,7 @@ class NativeStringResourceSemanticsTest {
 
             val detail = compiledValue(table, "database_detail_suffix", "()").replace("%1\$s", "backup")
             val databaseBody = compiledValue(table, "database_error_body", "()").replace("%1\$s", detail)
-            assertTrue(databaseBody, databaseBody.endsWith("developer. Detail: backup."))
+            assertTrue(databaseBody, databaseBody.endsWith("Support. Detail: backup."))
             val capacity = compiledValue(table, "storage_capacity_suffix", "()").replace("%1\$d", "512")
             val storageBody = compiledValue(table, "storage_almost_full_body", "()").replace("%1\$s", capacity)
             assertTrue(storageBody, storageBody.contains("almost out of storage (512 MiB free), so"))

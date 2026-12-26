@@ -119,7 +119,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nb", "configure.gestures.action.assist"): "Start Assist",
     ("nb", "configure.gestures.group.panel"): "Panel",
     ("da", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
-    ("da", "dashboard.support_report.confirm"): "Send",
     ("nb", "configure.group.system"): "System",
     ("nb", "configure.option.auto"): "auto",
     ("nb", "configure.option.auto_detail"): "auto ({value})",

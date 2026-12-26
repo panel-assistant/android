@@ -61,7 +61,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "dashboard.performance.peak_core" to "0f520be08837255e92703ad37a957c7f2f582b4ac22156400a7c3b48853b6020",
     "dashboard.performance.samples_note" to "df85a9a8e2c841f096ebb91613aef0a0c812609d2534a6256da3402fb372dd9e",
     "dashboard.screenshot.tap_completed_capturing" to "08b636edf865023b936211d78b6f3ac24e1910c899049181c150e2e364291e88",
-    "dashboard.support_report.failed" to "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
     "entities.scan.complete_unchanged" to "700d9dd54f5cbdb25b1daf336f7ac7afc0bd5713f4e109c8065af376a65b2033",
     "entities.table.review.note" to "96035cee159d53cfff753798302c0d73e6ff3552be2aca08d4003359264efbbe",
     "install.backup.dynamic.export_downloaded_secrets" to "ae37ceaa873c24a5a3c68d5b18cab8d6eee930d43ef2d924224163f1dc31a3b3",

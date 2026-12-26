@@ -758,7 +758,7 @@ internal class ProximityCalibrationEngine(
     companion object {
         const val SESSION_TIMEOUT_MS = 300_000L
         // Leave enough time to read or hear each instruction before observation begins.
-        const val SAVE_FAILED_MESSAGE = "The panel could not save the new proximity settings. Your previous settings are unchanged. Start setup again; if saving fails again, open the Dashboard tab and select Send to the developer."
+        const val SAVE_FAILED_MESSAGE = "The panel could not save the new proximity settings. Your previous settings are unchanged. Start setup again; if saving fails again, open the Dashboard tab and select Support."
         const val TIMED_OUT_MESSAGE = "Setup stopped because it took longer than five minutes. Your previous settings are unchanged. Start setup again when you are ready."
         const val UNUSABLE_READING_MESSAGE = "The proximity sensor sent a reading the panel could not use, so setup stopped. Your previous settings are unchanged. Start setup again; if it stops again, restart the panel."
         const val COUNTDOWN_MS = 8_000L

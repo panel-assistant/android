@@ -64,6 +64,32 @@ internal fun dashboardHeaderControls(config: Config, strings: AppStrings): Strin
     return "$infoHaLink$revealBtn ${ghLink(strings)}"
 }
 
+/**
+ * The Support dialog, the same page as Support in Home Assistant Repairs: Automatic sends this panel's report,
+ * Manual (`support-copy`, one step of its own) shows the diagnostics dump to copy. info.js drives it.
+ */
+private fun supportDialog(strings: AppStrings): String {
+    fun text(key: String) = esc(strings.get("dashboard.support_report.$key"))
+    return """<dialog id="support-dialog" class="support-dialog" aria-labelledby="support-title">
+<h2 id="support-title" tabindex="-1">${text("open")}</h2>
+<div id="support-choose"><p>${text("disclosure")}</p>
+<p><a href="https://panel-assistant.io/go/support-report" target="_blank" rel="noopener">${text("guide")}</a></p>
+<p id="support-error" class="support-error" role="alert" hidden></p>
+<fieldset id="support-how"><legend>${text("how")}</legend>
+<label><input id="support-automatic" type="radio" name="support-how" checked autofocus><span>${text("automatic")}</span></label>
+<label><input id="support-manual" type="radio" name="support-how"><span>${text("manual")}</span></label></fieldset></div>
+<div id="support-copy" hidden><p>${text("copy_intro")}</p>
+<ol><li>${text("review")}</li><li><a href="https://panel-assistant.io/go/report-issue" target="_blank" rel="noopener">${text("new_issue")}</a></li></ol>
+<textarea id="support-text" readonly rows="8" aria-labelledby="support-title"></textarea></div>
+<div id="support-sent" hidden><p id="support-receipt"></p>
+<p><a id="support-issue" target="_blank" rel="noopener">${text("issue")}</a></p><p id="support-quote"></p></div>
+<p id="support-status" role="status"></p>
+<div class="support-actions"><button type="button" class="pbtn" id="support-close" onclick="supportClose()">${text("cancel")}</button>
+<button type="button" class="pbtn primary" id="support-copy-report" onclick="supportCopyReport()" hidden>${text("copy")}</button>
+<button type="button" class="pbtn primary" id="support-copy-reference" onclick="supportCopyReference()" hidden>${text("copy_reference")}</button>
+<button type="button" class="pbtn primary" id="support-submit" onclick="supportSubmit()">${text("submit")}</button></div></dialog>"""
+}
+
 internal fun dashboardBody(
     config: Config,
     strings: AppStrings,
@@ -85,8 +111,9 @@ internal fun dashboardBody(
     val entityDiagnostics = if (config.localEntityFilterWritesBlocked) "" else
         """ <a href="${localizedHref("entities", strings)}">${esc(strings.get("dashboard.ha_stream.open_diagnostics"))}</a>."""
     val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--accent2)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>
-<div class="note" id="supportreport"><button type="button" class="pbtn" id="supportreportsend" onclick="supportReportSend()">${esc(strings.get("dashboard.support_report.send"))}</button> <button type="button" class="pbtn" id="supportreportcancel" onclick="supportReportCancel()" hidden>${esc(strings.get("dashboard.support_report.cancel"))}</button>
-<p id="supportreportmsg" role="status" aria-live="polite">${esc(strings.get("dashboard.support_report.explanation"))}</p></div>"""
+<div class="note"><button type="button" class="pbtn" id="support-open" onclick="supportOpen()">${esc(strings.get("dashboard.support_report.open"))}</button>
+<p>${esc(strings.get("dashboard.support_report.explanation"))}</p></div>
+${supportDialog(strings)}"""
     return """<div id="bannerzone">${banners}</div>
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
 <div class="card" data-layout-key="controls"><h2>${esc(strings.get("dashboard.card.controls"))} <small>· ${esc(strings.get("dashboard.card.software_nav_bar"))}</small></h2>

@@ -5784,9 +5784,9 @@
       "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Use Browser sign-in under Configure, then select Scan dashboard now again."
     },
     "entities.scan.start_failed": {
-      "sourceHash": "fb08a147b47febdc96bd9ca93c2ef4984b07888a4ab580af3bea420ef62a6e42",
+      "sourceHash": "76c02565379e11a9c1ed227ac9bc17629416d904696cd66c0596f44c6901b8a6",
       "state": "english-fallback",
-      "text": "The panel could not start the scan. Wait a minute, then select Scan dashboard now again. If it still fails, use Send to the developer on the Dashboard tab."
+      "text": "The panel could not start the scan. Wait a minute, then select Scan dashboard now again. If it still fails, select Support on the Dashboard tab."
     },
     "entities.scan.starting": {
       "text": "正在扫描 Home Assistant 实体目录和仪表盘；仅当启用的策略发现不同的集合时，实时订阅才会更改。",
@@ -6314,9 +6314,9 @@
       "text": "Another APK is still being uploaded to this panel, so this one was not accepted. Try again in a few minutes."
     },
     "install.apk_status.upload_staging_failed": {
-      "sourceHash": "afc2771f3b3f417ff02014c868c7ff07fc756ba0c370de30bc17df0a424e96fe",
+      "sourceHash": "ad00536aa6227738db38760ecf354800d770ddb387ed4eeb362b1087fe874997",
       "state": "english-fallback",
-      "text": "The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, use Send to the developer on the Dashboard tab."
+      "text": "The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, select Support on the Dashboard tab."
     },
     "install.apk_status.upload_timeout": {
       "sourceHash": "1e30b094c076d576d66ad0bd3c18ef3c962a3ac8adbb4978a8bb9ee5677ce290",
@@ -7019,8 +7019,8 @@
       "state": "english-fallback"
     },
     "install.presentation.companion_rollback_failed": {
-      "text": "The panel could not finish replacing the Home Assistant Companion data, which may be incomplete. The panel does not open the app until its data is safe to use. If the app still does not work after a few minutes, choose Send to the developer on the Dashboard tab.",
-      "sourceHash": "11548878b6da924013c4b00cc9cc267e6dd8b73648579af1fe7faf04a6c90155",
+      "text": "The panel could not finish replacing the Home Assistant Companion data, which may be incomplete. The panel does not open the app until its data is safe to use. If the app still does not work after a few minutes, select Support on the Dashboard tab.",
+      "sourceHash": "c65513614da05167cbfc7ec8b0894fbcde212eb6830cfcdb494bea5b055593ff",
       "state": "english-fallback"
     },
     "install.presentation.companion_unsupported_package": {
@@ -7059,9 +7059,9 @@
       "text": "{component} was not installed because the file did not pass the panel's safety checks. Nothing was changed. Choose another version, or try again later."
     },
     "install.presentation.install_guard_db_owned": {
-      "sourceHash": "88b0f6319a1e10b7229ba979fc52c24872bf9000ea4907b1b3fd37870cb906c7",
+      "sourceHash": "5c41081ff32a7be1451227d8065729944eee5cd1dab7f939bef4724a9d64ab2b",
       "state": "english-fallback",
-      "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, use Send to the developer on the Dashboard tab."
+      "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, select Support on the Dashboard tab."
     },
     "install.presentation.install_helper_unreachable": {
       "sourceHash": "70ddb2a307eae22091a29e916eee89a7924b46b56cc0c1db2406cf98d43c4771",
@@ -7189,9 +7189,9 @@
       "text": "This backup does not say which Home Assistant its dashboard entity choices belong to, so nothing was changed. Choose a newer backup, or download a new one from the panel it came from."
     },
     "install.presentation.restore_failed": {
-      "sourceHash": "6bf50e3f0fed552b368b234e12c83c37035a5eb5608b34d7b1f3a76a7e41b24e",
+      "sourceHash": "56e721429cf5f0d364bb3fe97834e21ee51f884f430569c3fbab7effba3742f2",
       "state": "english-fallback",
-      "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, use Send to the developer on the Dashboard tab."
+      "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, select Support on the Dashboard tab."
     },
     "install.presentation.restore_interrupted": {
       "sourceHash": "8f7fa6727e7616d91fcce1d2dcee127ee676d1b855c121c61c6a62899d9891b7",
@@ -7784,9 +7784,9 @@
       "text": "The panel did not confirm that this app was re-enabled, and your list of tamed apps was not changed. If the app is still installed, try again in a minute."
     },
     "install.tame.error.selection_commit": {
-      "sourceHash": "04bc0c0c09ae9ec86cb459989e699a97e3f5f7d0b22bf55645567ac5fe2fdc45",
+      "sourceHash": "407b4735ccc415b0393bfbfdb3634ecf8c36e2d2b39a8ecaad78065765b43630",
       "state": "english-fallback",
-      "text": "The panel could not save this change. Try again. If it keeps failing, use Send to the developer on the Dashboard tab."
+      "text": "The panel could not save this change. Try again. If it keeps failing, select Support on the Dashboard tab."
     },
     "install.tame.find": {
       "sourceHash": "1420c824157d194bfb0f0d4ba2a38feb1696d652b95e1236b069ff902b2f56a4",
@@ -8214,8 +8214,8 @@
       "text": "This page got no answer, so the repair may or may not have finished. Reload this page. If the message is still there, select Repair power safety again."
     },
     "runtime.power_safety.repair.failed_no_reboot": {
-      "text": "Power safety repair failed. Try again. If it fails again, use Send to the developer on the Dashboard tab.",
-      "sourceHash": "13013f4bb3362fa2dc15c223ce85b712ddff8d5dd6c8e5d8d0f4cf44b5bc04de",
+      "text": "Power safety repair failed. Try again. If it fails again, select Support on the Dashboard tab.",
+      "sourceHash": "87951fada52b2ee12f50f87d36c2f9db62eaa773c353e7d4d491f5b92c318170",
       "state": "english-fallback"
     },
     "runtime.power_safety.repair.partial": {
@@ -11188,45 +11188,130 @@
       "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
       "state": "machine-cross-checked"
     },
+    "dashboard.support_report.automatic": {
+      "text": "Automatic: sends it privately to the developer and shows a reference",
+      "sourceHash": "a9bbee070f5bb29669b58eb78dc445809c231cb97c0763092b5a21e42569b534",
+      "state": "english-fallback"
+    },
     "dashboard.support_report.cancel": {
       "text": "取消",
       "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.confirm": {
-      "text": "发送",
-      "sourceHash": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
-      "state": "machine-cross-checked"
+    "dashboard.support_report.close": {
+      "text": "Close",
+      "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
+      "state": "english-fallback"
     },
-    "dashboard.support_report.confirm_explanation": {
-      "text": "这会将面板的名称、型号、版本、诊断信息和近期日志发送给 Panel Assistant 开发者。只有开发者可以查看这份报告。",
-      "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
-      "state": "machine-cross-checked"
+    "dashboard.support_report.copied": {
+      "text": "Copied to the clipboard.",
+      "sourceHash": "abdc45eab72d4cb1655cfc425b756c6cf060c660a97959285429cbab1b7751f9",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.copy": {
+      "text": "Copy report",
+      "sourceHash": "ffedb1c8424a6b447027695bf12c1854996f8ea19484e55cb07b271fd6c03b7d",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.copy_intro": {
+      "text": "This report is the panel’s diagnostics dump. It leaves out the recent log lines, which only Automatic includes.",
+      "sourceHash": "27530273f241cfd2c3bf042a299afd40a1ea462af11ba27c3d8e329ef17cab52",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.copy_reference": {
+      "text": "Copy reference",
+      "sourceHash": "141ae3df92ab5e5174f75a8ec76ce67b2ec8cffaa743a31e53fe5f69e2221add",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.copy_title": {
+      "text": "Copy the report",
+      "sourceHash": "1f071616ccd1bb20a9663eddf33707eb74809e2f92ea4796d6ff83dc0f6124be",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.disclosure": {
+      "text": "Automatic sends the Panel Assistant developer the panel’s name, model and versions, its diagnostics dump and its recent log lines. Only the developer can read it.",
+      "sourceHash": "4f926d9c6954467f59c4768aabb853e33c268fa66676364e2430936ab79eba02",
+      "state": "english-fallback"
     },
     "dashboard.support_report.explanation": {
-      "text": "此面板遇到问题？请将诊断信息和近期日志发送给开发者。",
-      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
-      "state": "machine-cross-checked"
+      "text": "Having a problem with this panel? Support sends a report to the developer, or shows you one to copy.",
+      "sourceHash": "caea879e1775ebd0891d111fda835cb50c4f5dc22c6bd7df935773d0f4f71063",
+      "state": "english-fallback"
     },
     "dashboard.support_report.failed": {
-      "text": "无法发送报告。请改为下载上方的诊断信息，并将其作为附件添加到 GitHub 议题。",
-      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
-      "state": "machine-cross-checked"
+      "text": "The report could not be sent. Select Submit to try again, or choose Manual to copy the report yourself.",
+      "sourceHash": "80cf375ca016c39350729333df9b63ab8e297d630270530f2e71375397ae32b1",
+      "state": "english-fallback"
     },
-    "dashboard.support_report.send": {
-      "text": "发送给开发者",
-      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
-      "state": "machine-cross-checked"
+    "dashboard.support_report.guide": {
+      "text": "How support reports are used",
+      "sourceHash": "2245fbc82b295f886cb99586b479579b4a3e7197a28a2660aeb74706f791ad5e",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.how": {
+      "text": "How to report",
+      "sourceHash": "2ee208947047ae0ba02b0655a4b405b2f0552ec8fa28ed8c077f770b21bb37e4",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.issue": {
+      "text": "Open a GitHub issue with this reference filled in",
+      "sourceHash": "e12aa74e473d8826bafbcd5cf3a2b38ab1aab6275e9368261e7916676b2ec0a8",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.load_failed": {
+      "text": "The report could not be read from the panel. Select Submit to try again.",
+      "sourceHash": "cc2cd213fb7577a9ac6466da8a116a47dd754f22a3cb3821f6d2cc778b586f2a",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.manual": {
+      "text": "Manual: shows the text to copy into a public GitHub issue",
+      "sourceHash": "b1e66f3b5a54d71f4426ce27b37a5e927fa409196719c421e3f4eda448e942c9",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.new_issue": {
+      "text": "Copy it into a new GitHub issue.",
+      "sourceHash": "ba4cc48a13e2d20d3f2dcebd4ba820b8b4fb48c453692b4bf095e550c96a4296",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.open": {
+      "text": "Support",
+      "sourceHash": "be91940b79f469101df9a50544b6873aa5509a12f1f93f1cb5e3be3990d344b3",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.quote": {
+      "text": "Add what you were doing to the issue. Only the developer can read the report, so quote {reference} in any GitHub discussion or Discord message about this problem too.",
+      "sourceHash": "2ad89b663e3a432df10b71385498b541495a7c7d270abe7be17b5ba41e6e8259",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.receipt": {
+      "text": "The report was sent. Your reference is {reference}.",
+      "sourceHash": "68664977452177357d235d813b28853e0f2f5efc7d94b471996b668f5b91af26",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.review": {
+      "text": "Review the report for private information.",
+      "sourceHash": "b93f22855e542c235aaae914c1e92117289823981ad5171dcea01f08ed4a2ed1",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.selected": {
+      "text": "The text is selected. Use your device’s copy command.",
+      "sourceHash": "98c798fbbea9714b1956150639149e3721e5f5067416b21b76733790fa6656cc",
+      "state": "english-fallback"
     },
     "dashboard.support_report.sending": {
       "text": "正在发送…",
       "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.sent": {
-      "text": "已发送。你的参考编号是 {reference}。在 GitHub 议题或 Discord 消息中讨论此面板时，请注明该编号。",
-      "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
-      "state": "machine-cross-checked"
+    "dashboard.support_report.sent_title": {
+      "text": "Report sent",
+      "sourceHash": "400e6a728f705907173fb9269bb202a8408521202ed2349071ae163fb9c95776",
+      "state": "english-fallback"
+    },
+    "dashboard.support_report.submit": {
+      "text": "Submit",
+      "sourceHash": "155f816c0407310c0dab222493370773e045ee7fe04e6c9a951b07f495531264",
+      "state": "english-fallback"
     },
     "configure.voice.wake_clips.command": {
       "text": "唤醒后有语音命令",
