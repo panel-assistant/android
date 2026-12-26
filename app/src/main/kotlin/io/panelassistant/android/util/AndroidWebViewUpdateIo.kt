@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -301,6 +302,7 @@ internal class AndroidWebViewUpdateIo(
     companion object {
         private val PROCESS_ID = UUID.randomUUID().toString()
 
+        @SuppressLint("MissingPermission") // Android refuses the user count to ordinary apps; a refusal reads as unknown.
         internal fun querySingleUserFromUserManager(context: Context, expectedUserId: Int): Boolean? {
             val um = runCatching { context.getSystemService(UserManager::class.java) }.getOrNull() ?: return null
             val profiles = runCatching { um.userProfiles }.getOrNull()
