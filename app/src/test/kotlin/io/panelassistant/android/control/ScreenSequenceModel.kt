@@ -159,9 +159,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val darkened = m.turnsOff && (before.lit || (m.result.accepted == true && before.conditions.wakeWindowAllowed))
         val kept = !before.lit && before.androidAwake && before.touch == TouchDoes.WAKES_THROUGH_APP &&
             before.conditions.wakeWindowAllowed && after.conditions.wakeWindowAllowed && !m.kills()
-        // Off by brightness alone, and Android still moves the backlight to a level that shows.
-        val stillMoving = offLightsUntilPass() && traits.rampMs > 0 && after.setting > 0
-        if ((darkened || kept) && dead(after) && !stillMoving) {
+        if ((darkened || kept) && dead(after)) {
             return Broken("dark-keeps-touch", "expected a touch that wakes after ${m.step}, saw ${brief(after)}")
         }
 
@@ -316,13 +314,10 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val after = m.after
         val freshPass = m.statePassRan && (sinceOutside >= READING_KEPT_S || m.waited >= CHECK_S + READING_KEPT_S)
         val asRequested = if (offLightsUntilPass()) freshPass else m.waited >= SETTLE_S
-        // Android may still be moving the backlight to the 0 it was given, and stop short of it. One pass takes a level
-        // written meanwhile and the next one darkens the panel for good.
-        val rampsOn = offLightsUntilPass() && traits.rampMs > 0 && passesSinceWrite < 2
         return when {
             // An off holds through regular passes, automatic brightness and outside writes. On the route that
             // darkens by brightness alone, an outside write may show until the next state pass.
-            !mayBeOn && after.lit && !clamps() && !rampsOn && passive(m.step) && (!m.before.lit || asRequested) ->
+            !mayBeOn && after.lit && !clamps() && passive(m.step) && (!m.before.lit || asRequested) ->
                 Broken("off-stays-dark", "expected dark after ${m.step}, saw ${brief(after)}")
             !mayBeOff && m.before.lit && !after.lit && passive(m.step) ->
                 Broken("on-stays-lit", "expected light after ${m.step}, saw ${brief(after)}")

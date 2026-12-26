@@ -43,6 +43,52 @@ class ScreenSequenceTest {
         assertEquals(140, last?.level)
     }
 
+    /** A brightness-zero off stays dark through Android's brightness ramp and does not bounce back to Android's floor. */
+    @Test fun aBrightnessZeroOffStaysDarkThroughAndroidsRamp() {
+        val traits = PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 1_300L)
+        for (steps in listOf(
+            listOf(Step.Off, Step.Wait(1)),
+            listOf(Step.Later(Happening.BacklightWritten(140), 7), Step.Off, Step.Wait(1)),
+            listOf(Step.Happens(Happening.OtherAppBrightness(0)), Step.Off, Step.Wait(1)),
+        )) {
+            val case = SequenceCase(traits, steps)
+            val failure = runCase(case)
+            if (failure != null) fail(describe(case, 0L))
+        }
+        val unreadableWake = SequenceCase(
+            PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 0, rampMs = 400L),
+            listOf(
+                Step.Happens(Happening.HelperIs(Helper.LOSES_REPLY)),
+                Step.Happens(Happening.BacklightReadable(false)),
+                Step.Off,
+                Step.Happens(Happening.Touch),
+            ),
+        )
+        if (runCase(unreadableWake) != null) fail(describe(unreadableWake, 0L))
+
+        val degradedSuWake = SequenceCase(
+            PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = true, androidLowest = 0, rampMs = 400L),
+            listOf(
+                Step.Happens(Happening.HelperIs(Helper.REFUSES_ALL)),
+                Step.Happens(Happening.BacklightReadable(false)),
+                Step.Off,
+                Step.Happens(Happening.Touch),
+            ),
+        )
+        if (runCase(degradedSuWake) != null) fail(describe(degradedSuWake, 0L))
+
+        val positiveOutsideRamp = SequenceCase(
+            PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 400L),
+            listOf(
+                Step.Happens(Happening.OtherAppBrightness(180)),
+                Step.Happens(Happening.SettingsWritable(false)),
+                Step.Off,
+                Step.Wait(1),
+            ),
+        )
+        if (runCase(positiveOutsideRamp) != null) fail(describe(positiveOutsideRamp, 0L))
+    }
+
     private fun explore(route: ScreenOff) {
         val count = sequenceCount(usual = 2_000)
         val found = linkedMapOf<String, String>()

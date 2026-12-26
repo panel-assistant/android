@@ -295,6 +295,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 val elapsed = nowMs - lastWriteMs
                 return if (elapsed in 0L until BrightnessController.RAMP_SETTLE_MS) BrightnessController.RAMP_SETTLE_MS - elapsed else 0L
             }
+            override fun readHardwareBrightness(): Int? { call(); return readBacklight() }
             override fun getCommanded(): Int { call(); return setting }
             override fun setBrightness(level: Int) { trySetBrightness(level) }
             override fun setBrightnessRaw(level: Int) { write(level.coerceIn(0, 255)) }
