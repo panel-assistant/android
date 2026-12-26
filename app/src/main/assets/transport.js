@@ -30,7 +30,9 @@
   // "METHOD path" or ["METHOD path", options]. Options: b = POST body ("form" default, "json", "raw":
   // args.blob or args.body is the body and the other args go to the query), q = args sent in the query of
   // a POST, h = {arg: request header}, H = fixed request headers, f = fixed args, t = raw body type,
-  // c = let the browser cache the answer as the route's headers allow.
+  // c = let the browser cache the answer as the route's headers allow,
+  // d = always plain HTTP to the panel serving the page: a route that answers only on the panel itself and is
+  // no registered operation, so neither the socket nor the sidebar relay can carry it.
   // A route that answers an HTML form page unless asked for JSON; the socket door always asks for JSON.
   var JSON_ANSWER = { Accept: "application/json" };
   var ROUTES = {
@@ -128,6 +130,8 @@
     "voice.diagnostics": "GET voice/diagnostics",
     "voice.diagnostics.audio": ["GET voice/diagnostics/audio", { H: { "X-Voice-UI": "1" } }],
     "voice.diagnostics.set": ["POST voice/diagnostics", { H: { "X-Voice-UI": "1" } }],
+    "wifi.status": ["GET wifi/status", { d: 1 }], "wifi.scan": ["POST wifi/scan", { b: "json", d: 1 }],
+    "wifi.join": ["POST wifi/join", { b: "json", d: 1 }], "wifi.forget": ["POST wifi/forget", { b: "json", d: 1 }],
   };
   // Channel commands the HTTP implementation can carry: action channels post to /action; every other
   // channel is a setting key and posts to /config.
@@ -773,7 +777,10 @@
   }
 
   var api = {
-    request: function (op, args, options) { return transport().request(op, args || {}, options); },
+    request: function (op, args, options) {
+      var r = route(op);
+      return (r && r.options.d ? new HttpTransport() : transport()).request(op, args || {}, options);
+    },
     command: function (channel, value) { return transport().command(channel, value); },
     subscribe: subscribe,
     close: function () {

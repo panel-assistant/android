@@ -2,7 +2,8 @@
 // scans networks, joins with WPA2/WPA3, clears and remasks passwords on submit/scan/SSID edit/unload,
 // keeps [hidden] rows visually hidden despite flex styles, warns (never claims success or forgets A)
 // when joining B times out while still connected to A, clears "Scanning" on scan failure,
-// and hides the form on unsupported Android 11+.
+// and hides the form on unsupported Android 11+. The body carries the shell's data-ui-socket, as every page
+// the panel serves does, and this server has no such door: the Wi-Fi calls must go straight over HTTP.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -23,7 +24,7 @@ function wifiPageHtml() {
       .wifi-wrap [hidden]{display:none!important}
       .wifi-row{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
       .wifi-check{display:flex;align-items:center;gap:8px;margin-bottom:14px}
-    </style></head><body>
+    </style></head><body data-ui-socket="ui">
     <div class="wifi-wrap"><div class="card">
       <h2>Wi-Fi</h2>
       <p id="wifi-status" class="muted wifi-status" role="status" aria-live="polite">Checking Wi-Fi…</p>

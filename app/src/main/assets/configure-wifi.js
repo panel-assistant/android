@@ -152,29 +152,16 @@
     }
   }
 
-  function apiJson(path, method, payload) {
-    var init = { method: method || "GET", cache: "no-store", headers: {} };
-    if (payload !== undefined) {
-      init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(payload);
-    }
-    return fetch(path, init).then(function (resp) {
-      return resp.text().then(function (text) {
-        var data = null;
-        try { data = text ? JSON.parse(text) : null; } catch (_) {}
-        return { status: resp.status, data: data };
-      });
-    });
-  }
+  function ask(op, args) { return window.PaneldTransport.request(op, args); }
 
   function sleep(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
   function refreshStatus(token) {
-    return apiJson("api/v1/wifi/status", "GET").then(function (st) {
+    return ask("wifi.status").then(function (st) {
       if (token !== runToken) return;
-      if (st.status === 200) renderStatus(st.data);
+      if (st.outcome === "applied") renderStatus(st.result);
       else statusEl.textContent = i18nText("configure.wifi.status.unavailable", "Could not read Wi-Fi status.");
     }).catch(function () {
       if (token === runToken) {
@@ -189,7 +176,7 @@
     clearNotice();
     setBusy(true);
     statusEl.textContent = i18nText("configure.wifi.status.scanning", "Scanning for Wi-Fi networks…");
-    return apiJson("api/v1/wifi/scan", "POST", {}).then(function (res) {
+    return ask("wifi.scan").then(function (res) {
       if (token !== runToken) return;
       if (res.status === 501 || res.status === 404) {
         formEl.hidden = true;
@@ -197,13 +184,13 @@
           i18nText("configure.wifi.unsupported.body", "Wi-Fi switching on this panel uses Android's own Wi-Fi settings."));
         return refreshStatus(token);
       }
-      if (res.status !== 200 || !res.data || res.data.ok !== true) {
+      if (res.outcome !== "applied" || !res.result || res.result.ok !== true) {
         populateNetworks([], true);
         showNotice("warning", i18nText("configure.wifi.error.scan_failed", "Could not scan for Wi-Fi networks."));
         return refreshStatus(token);
       }
-      var restricted = res.data.scan_restricted === true;
-      populateNetworks(res.data.networks || [], restricted);
+      var restricted = res.result.scan_restricted === true;
+      populateNetworks(res.result.networks || [], restricted);
       if (restricted) {
         showNotice("note", i18nText("configure.wifi.scan_restricted.title", "Scan unavailable"),
           i18nText("configure.wifi.scan_restricted.body", "Location is off on this panel, so enter the network name below."));
@@ -222,7 +209,7 @@
   function forgetAdded(isSuggestion, netId, added) {
     if (!added) return Promise.resolve();
     if (!isSuggestion && typeof netId !== "number") return Promise.resolve();
-    return apiJson("api/v1/wifi/forget", "POST", isSuggestion ? {} : { net_id: netId }).catch(function () {});
+    return ask("wifi.forget", isSuggestion ? {} : { net_id: netId }).catch(function () {});
   }
 
   function matchesJoin(snap, ssid, netId) {
@@ -236,13 +223,12 @@
 
   function pollJoin(token, ssid, isSuggestion, netId, added) {
     var deadline = Date.now() + JOIN_TIMEOUT_MS;
-    var statusPath = typeof netId === "number" ? "api/v1/wifi/status?net_id=" + netId : "api/v1/wifi/status";
     function step() {
       if (token !== runToken) return Promise.resolve();
-      return apiJson(statusPath, "GET").then(function (st) {
+      return ask("wifi.status", { net_id: netId }).then(function (st) {
         if (token !== runToken) return;
-        if (st.status === 200 && st.data) {
-          var d = st.data;
+        if (st.outcome === "applied" && st.result) {
+          var d = st.result;
           if (matchesJoin(d, ssid, netId)) {
             renderStatus(d);
             showNotice("resolved", i18nText("configure.wifi.joined.title", "Connected"),
@@ -258,9 +244,9 @@
           }
         }
         if (Date.now() >= deadline) {
-          return apiJson(statusPath, "GET").then(function (finalSt) {
+          return ask("wifi.status", { net_id: netId }).then(function (finalSt) {
             if (token !== runToken) return;
-            var f = finalSt.status === 200 ? finalSt.data : null;
+            var f = finalSt.outcome === "applied" ? finalSt.result : null;
             if (f) renderStatus(f);
             if (matchesJoin(f, ssid, netId)) {
               showNotice("resolved", i18nText("configure.wifi.joined.title", "Connected"),
@@ -314,7 +300,7 @@
     var token = ++runToken;
     setBusy(true);
     statusEl.textContent = i18nText("configure.wifi.status.connecting", "Connecting to {ssid}…", { ssid: ssid });
-    apiJson("api/v1/wifi/join", "POST", {
+    ask("wifi.join", {
       ssid: ssid,
       security: security,
       password: password,
@@ -322,13 +308,13 @@
     }).then(function (res) {
       password = "";
       if (token !== runToken) return;
-      if (res.status === 200 && res.data && res.data.ok === true) {
-        var isSuggestion = res.data.mode === "suggestion";
-        var netId = typeof res.data.net_id === "number" ? res.data.net_id : null;
-        var added = res.data.added === true;
+      if (res.outcome === "applied" && res.result && res.result.ok === true) {
+        var isSuggestion = res.result.mode === "suggestion";
+        var netId = typeof res.result.net_id === "number" ? res.result.net_id : null;
+        var added = res.result.added === true;
         return pollJoin(token, ssid, isSuggestion, netId, added);
       }
-      var err = res.data && res.data.error;
+      var err = res.result && res.result.error;
       if (err === "invalid_ssid") {
         showNotice("action_needed", i18nText("configure.wifi.error.invalid_ssid", "Enter a valid Wi-Fi network name."));
       } else if (err === "invalid_password") {
@@ -369,17 +355,17 @@
   window.addEventListener("beforeunload", function () { runToken++; clearPassword(); });
 
   // Initial status & capability probe.
-  apiJson("api/v1/wifi/status", "GET").then(function (st) {
-    if (st.status !== 200 || !st.data || st.data.supported !== true) {
+  ask("wifi.status").then(function (st) {
+    if (st.outcome !== "applied" || !st.result || st.result.supported !== true) {
       formEl.hidden = true;
-      renderStatus(st.data);
+      renderStatus(st.outcome === "applied" ? st.result : null);
       showNotice("note", i18nText("configure.wifi.unsupported.title", "Use Android Wi-Fi settings"),
         i18nText("configure.wifi.unsupported.body", "Wi-Fi switching on this panel uses Android's own Wi-Fi settings."));
       return;
     }
-    hiddenSupported = st.data.hidden_supported === true;
-    populateSecurities(st.data.securities);
-    renderStatus(st.data);
+    hiddenSupported = st.result.hidden_supported === true;
+    populateSecurities(st.result.securities);
+    renderStatus(st.result);
     formEl.hidden = false;
     return runScan();
   }).catch(function () {

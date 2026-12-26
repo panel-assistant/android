@@ -206,6 +206,7 @@ const PAGE_CALLED = [
   'POST setup/attest', 'POST setup/entity-filter', 'POST setup/home-dashboard', 'POST setup/identity', 'GET status', 'POST tame',
   'POST tame/record', 'GET tame/suggest', 'POST uninstall', 'POST updates/ignore', 'GET voice/microphone', 'GET voice/pipelines',
   'GET voice/wake-words', 'POST voice/wake-words', 'POST voice/test', 'POST action', 'GET openapi.json',
+  'GET wifi/status', 'POST wifi/scan', 'POST wifi/join', 'POST wifi/forget',
 ];
 
 test('the name table names every route a page calls, and every name follows the 20.3 shape', () => {
