@@ -265,6 +265,12 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Compress native libraries in the universal APK so bundling Conscrypt for Android 8/9
+            // adds ~1.1 MiB instead of ~4.7 MiB to downloads. Android extracts only the device's
+            // active ABI at install time; GeckoView builds are already single-ABI.
+            useLegacyPackaging = !geckoRenderer
+        }
         resources {
             // These metadata files collide across the dependency graph.
             excludes += setOf(
@@ -348,6 +354,8 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.websockets)
+    // TLS 1.3 provider for Android 8–9 (API < 29) panels whose platform TLS stops at TLS 1.2.
+    implementation(libs.conscrypt.android)
 
     // mDNS advertise (_ha-paneld._tcp).
     implementation(libs.jmdns)
