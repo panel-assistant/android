@@ -181,6 +181,217 @@ class HaLifecycleCardTest {
         assertEquals("20000,60000,20000;1000,0,7000", saved.single())
     }
 
+    private fun DashboardRestart.startScript(): String {
+        var js: String? = null
+        readStarting { script, _ -> js = script }
+        return js!!
+    }
+
+    /** This start's feed, as the page's script hands it over. */
+    private fun DashboardRestart.hears(answer: String?) = readStarting { _, result -> result(answer) }
+
+    private fun heard(done: Any?, total: Any?, names: String = "null", phase: String = "setup") =
+        """{"phase":"$phase","done":$done,"total":$total,"names":$names}"""
+
+    /** Stopping until 10 s, then the page is back while Panel Assistant is not. The dashboard is usually ready at 100 s. */
+    private fun pageBackFirst() = HaLifecycle().apply {
+        notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
+        cardAt(this, 1_000L, true)
+        cardAt(this, 5_000L, false)
+        cardAt(this, 10_000L, true)
+    }
+
+    @Test fun theDashboardPageHearsOneFeedPerConnectionAndOnlyFromThisStart() {
+        Node.assumeAvailable()
+        pageBackFirst()
+        val (code, output) = Node.run(stdin = """
+            const assert = require('node:assert/strict');
+            let sent = [], stopped = 0, refuse = false, loads = [], titles = {};
+            // The page's library: a reconnect repeats every subscription that did not opt out.
+            const newConnection = () => ({socket: null, live: [], hear: [],
+              open() { this.socket = {}; this.hear = []; const again = this.live.filter(s => s.again); this.live = [];
+                again.forEach(s => this.subscribeMessage(s.callback, s.message)); },
+              async subscribeMessage(callback, message, options) {
+                sent.push(message.type);
+                if (refuse) throw {code: 'unknown_command'};
+                const one = {callback, message, again: options?.resubscribe !== false};
+                this.live.push(one); this.hear.push(callback);
+                return async () => { stopped++; this.hear = this.hear.filter(c => c !== callback); this.live = this.live.filter(s => s !== one); };
+              },
+              say(message) { this.hear.slice().forEach(c => c(message)); }});
+            const hass = {connected: true, connection: newConnection(),
+              localize: key => titles[key], loadBackendTranslation: async (kind, domains) => { loads.push([kind, ...domains]); }};
+            const document = {querySelector: key => key === 'home-assistant' ? {hass} : null};
+            const ask = () => ${restart.startScript()};
+            const settle = () => new Promise(resolve => setImmediate(resolve));
+            const setup = (done, active) => ({phase: 'setup', elapsed: 9, integrations: {total: 204, done, failed: ['cloud']}, active});
+            const show = label => console.log(label + ' ' + JSON.stringify(ask()));
+            (async () => {
+              const page = hass.connection;
+              assert.equal(ask(), null); // No socket yet.
+              assert.equal(sent.length, 0);
+
+              page.open(); ask(); // Back on the server that is still stopping.
+              page.say({phase: 'running', elapsed: 180, integrations: {total: 204, done: 204, failed: []}, active: {}});
+              await settle();
+              show('stale'); show('stale');
+              assert.equal(sent.length, 1);
+              assert.equal(stopped, 1);
+
+              page.open(); ask(); ask(); // This start.
+              assert.equal(sent.length, 2);
+              page.say(setup(140, {shelly: 5.8, eufy_robovac: 101, mqtt: 7, workday: 5}));
+              show('first');
+              titles['component.eufy_robovac.title'] = 'Eufy RoboVac'; titles['component.mqtt.title'] = 'MQTT';
+              show('titled');
+              page.say(setup(142, {shelly: 7.8, workday: 7, mqtt: 9, tado: 1})); // One more waits, not shown yet.
+              show('later');
+              assert.deepEqual(loads, [['title', 'eufy_robovac', 'mqtt', 'shelly', 'workday']]);
+              page.say(setup(144, {shelly: 9.8, tado: 3, nina: 2, ovo_energy: 1, bad: 'long'})); // Now it is, and others wait behind it.
+              ask(); ask();
+              assert.deepEqual(loads.slice(1), [['title', 'tado', 'nina', 'ovo_energy']]);
+
+              page.open(); // A second drop on the same page: the old count has gone and one subscription replaces it.
+              show('dropped');
+              assert.equal(sent.length, 3);
+              assert.equal(page.hear.length, 1);
+              page.say(setup(150, {}));
+              show('again');
+
+              hass.connection = newConnection(); hass.connection.open(); // The page reloaded.
+              show('reloaded');
+              assert.equal(sent.length, 4);
+              hass.connection.say(setup(203, {eufy_robovac: 170}));
+              show('last');
+              hass.connection.say({phase: 'wrap_up', integrations: {total: 204, done: 204}, active: {}});
+              show('wrapping');
+              hass.connection.say({phase: 'running', integrations: {total: 204, done: 204}, active: {}});
+              await settle();
+              show('finished'); show('finished');
+              assert.equal(sent.length, 4);
+              assert.equal(hass.connection.hear.length, 0);
+
+              refuse = true; hass.connection.open(); // Before 2026.12 the command is unknown.
+              show('older'); await settle(); show('older');
+              assert.equal(sent.length, 5);
+              hass.connected = false; hass.connection.open();
+              assert.equal(ask(), null);
+              assert.equal(sent.length, 5);
+
+              hass.connected = true; refuse = false; ask();
+              for (const bad of [null, 7, 'setup', [], {}, {phase: 3}, {phase: 'setup'},
+                  {phase: 'setup', integrations: 'x', active: 'y'}, {phase: 'setup', integrations: {total: null, done: 0}, active: []},
+                  {phase: 'setup', integrations: {total: 5, done: 1}, active: {a: 'long', b: null}}]) {
+                hass.connection.say(bad); show('bad');
+              }
+            })();
+        """.trimIndent())
+        assertEquals(output, 0, code)
+        val answers = output.trim().lines().groupBy({ it.substringBefore(' ') }, { it.substringAfter(' ') })
+        fun said(label: String, index: Int = 0): StartProgress? {
+            restart.hears(answers.getValue(label)[index])
+            return restart.starting
+        }
+        for (silent in listOf("stale", "dropped", "reloaded", "older")) {
+            assertTrue(silent, answers.getValue(silent).all { it == "null" })
+        }
+        assertEquals(StartProgress(IntegrationsSetUp(140, 204), listOf("Eufy robovac", "Mqtt", "Shelly")), said("first"))
+        assertEquals(StartProgress(IntegrationsSetUp(140, 204), listOf("Eufy RoboVac", "MQTT", "Shelly")), said("titled"))
+        assertEquals(StartProgress(IntegrationsSetUp(142, 204), listOf("MQTT", "Shelly", "Workday")), said("later"))
+        assertEquals(StartProgress(IntegrationsSetUp(150, 204), emptyList()), said("again"))
+        assertEquals(StartProgress(IntegrationsSetUp(203, 204), listOf("Eufy RoboVac")), said("last"))
+        assertEquals(StartProgress(null, emptyList()), said("wrapping"))
+        // This start has ended, so an older list Panel Assistant left behind stays unused.
+        assertEquals(StartProgress(null, emptyList()), said("finished"))
+        assertEquals(StartProgress(null, emptyList()), said("finished", 1))
+        val bad = answers.getValue("bad").indices.map { said("bad", it) }
+        assertEquals(List(6) { null }, bad.take(6))
+        assertEquals(List(2) { StartProgress(null, null) }, bad.subList(6, 8))
+        assertEquals(listOf(StartProgress(null, emptyList()), StartProgress(IntegrationsSetUp(1, 5), emptyList())), bad.drop(8))
+    }
+
+    @Test fun theCountReplacesOnlyTheReloadingLineAndNeverMovesTheTrack() {
+        val tracker = pageBackFirst()
+        val before = (11_000L..99_000L step 1_000L).associateWith { cardAt(tracker, it, true)!! }
+        assertTrue(before.values.all { haLifecycleDetail(it) == R.string.ha_reloading_detail && it.startingIntegrations.isEmpty() })
+        // One slow integration holds the count at 203 for minutes.
+        for ((at, plain) in before) {
+            restart.hears(heard(203, 204, """["Eufy RoboVac"]"""))
+            val card = cardAt(tracker, at, true)!!
+            assertEquals(R.string.ha_integrations_set_up, haLifecycleDetail(card))
+            assertEquals("only the words differ at $at",
+                plain.copy(setUp = IntegrationsSetUp(203, 204), startingIntegrations = listOf("Eufy RoboVac")), card)
+        }
+        val late = cardAt(tracker, 200_000L, true)!!
+        assertEquals("late is still late", R.string.ha_past_usual, haLifecycleDetail(late))
+        assertEquals(100_000L, late.overdueMs)
+        assertEquals(listOf("Eufy RoboVac"), late.startingIntegrations)
+
+        restart.check(tracker.snapshot(20_000), { it(true) }, { 20_000L })
+        val usable = cardAt(tracker, 21_000L, true)!!
+        assertEquals(R.string.ha_dashboard_ready, haLifecycleDetail(usable))
+        assertEquals(listOf("Eufy RoboVac"), usable.startingIntegrations)
+        assertEquals("the learned time is this panel's own", "20000,60000,20000;10000,0,10000", saved.single())
+    }
+
+    @Test fun aCountThatMakesNoSenseIsNotShown() {
+        val tracker = pageBackFirst()
+        for (answer in listOf(null, "null", "true", "[]", "{", heard(0, null), heard(null, 204), heard(0, 0), heard(5, 4), heard(-1, 4),
+            heard("\"3\"", 4), heard(1.5, 4), heard(3, 4, phase = "preparing"), heard(4, 4, phase = "wrap_up"), heard(4, 4, phase = "starting"))) {
+            restart.hears(heard(3, 4))
+            assertEquals(R.string.ha_integrations_set_up, haLifecycleDetail(cardAt(tracker, 20_000L, true)!!))
+            restart.hears(answer)
+            assertEquals("$answer", R.string.ha_reloading_detail, haLifecycleDetail(cardAt(tracker, 20_000L, true)!!))
+        }
+        val long = "x".repeat(65)
+        restart.hears(heard(3, 4, """["A","$long","B\u0007","","C"]"""))
+        assertEquals("names follow the same bounds as Panel Assistant's", listOf("A"), cardAt(tracker, 20_000L, true)!!.startingIntegrations)
+    }
+
+    @Test fun namesComeFromThePageWhileItAnswersAndOtherwiseFromPanelAssistant() {
+        val tracker = pageBackFirst()
+        restart.hears(heard(140, 204, """["Eufy RoboVac","MQTT"]"""))
+        assertEquals("before Panel Assistant is back", listOf("Eufy RoboVac", "MQTT"), cardAt(tracker, 20_000L, true)!!.startingIntegrations)
+        tracker.onNativeNotice(HaLifecycleNotice(HaLifecyclePhase.STARTING, HaLifecycleReason.RESTART, 25_000, 100_000, listOf("Vacuum")), 25_000)
+        fun names() = cardAt(tracker, 26_000L, true)!!.startingIntegrations
+        assertEquals("never both", listOf("Eufy RoboVac", "MQTT"), names())
+        restart.hears(heard(204, 204, "[]"))
+        assertEquals("the page says nothing is waiting", emptyList<String>(), names())
+        restart.hears(heard(204, 204))
+        assertEquals("the page's list was unreadable", listOf("Vacuum"), names())
+        restart.hears("null")
+        assertEquals(listOf("Vacuum"), names())
+        restart.hears(heard(140, 204, """["MQTT"]"""))
+        tracker.notice(HaLifecyclePhase.READY, 30_000L)
+        assertEquals(emptyList<String>(), haLifecycleCard(HaLifecycleState.BACK_ONLINE, tracker.snapshot(30_000L), true, restart = restart)
+            .startingIntegrations)
+    }
+
+    @Test fun anAnswerFromAnEarlierConnectionIsDropped() {
+        val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
+        val asked = mutableListOf<(String?) -> Unit>()
+        fun ask() = restart.readStarting { _, result -> asked += result }
+        cardAt(tracker, 1_000L, true)
+        ask()
+        assertTrue("the page is still on the server that is stopping", asked.isEmpty())
+        cardAt(tracker, 5_000L, false)
+        ask()
+        assertTrue(asked.isEmpty())
+        assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(cardAt(tracker, 10_000L, true)!!))
+        ask()
+        asked.single()(heard(140, 204))
+        assertEquals(R.string.ha_integrations_set_up, haLifecycleDetail(cardAt(tracker, 11_000L, true)!!))
+        ask()
+        cardAt(tracker, 12_000L, false)
+        assertNull("a drop forgets the count", restart.starting)
+        cardAt(tracker, 13_000L, true)
+        asked.last()(heard(141, 204))
+        assertEquals("asked before the drop", R.string.ha_reloading_detail, haLifecycleDetail(cardAt(tracker, 14_000L, true)!!))
+        ask()
+        asked.last()(heard(3, 204))
+        assertEquals(IntegrationsSetUp(3, 204), cardAt(tracker, 15_000L, true)!!.setUp)
+    }
+
     @Test fun nativeAuthWithAnOldConnectedPageStillNeedsAFreshRendererConnection() {
         val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
         cardAt(tracker, 0L, true)

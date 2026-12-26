@@ -68,6 +68,7 @@ internal enum class HaRestartStep { STOPPING, STARTING, RELOADING }
  * @property usualMs the measured usual time
  * @property restartedInMs once Home Assistant is ready and the dashboard is still catching up, how long
  *   this restart took
+ * @property setUp how much of Home Assistant is set up, while the page hears it; words only, never the track
  * @property offlineMs for an outage nothing explained, how long the dashboard has been disconnected, when known
  */
 internal data class HaLifecycleCard(
@@ -80,6 +81,7 @@ internal data class HaLifecycleCard(
     val offlineMs: Long? = null,
     val usable: Boolean = false,
     val startingIntegrations: List<String> = emptyList(),
+    val setUp: IntegrationsSetUp? = null,
 )
 
 internal const val HA_LIFECYCLE_PROGRESS_MAX = 10_000
@@ -131,6 +133,7 @@ internal fun haLifecycleCard(
         val sinceBack = backOnlineWindowMs - (snap?.backOnlineRemainingMs ?: 0L).coerceIn(0L, backOnlineWindowMs)
         (elapsed - sinceBack).coerceAtLeast(0L)
     } else null
+    val starting = restart?.starting.takeUnless { ready }
     return HaLifecycleCard(
         step = step,
         fills = fills,
@@ -140,7 +143,9 @@ internal fun haLifecycleCard(
         restartedInMs = restartedIn,
         offlineMs = dashboardLostMs.takeIf { step == null },
         usable = usable,
-        startingIntegrations = snap?.startingIntegrations.orEmpty(),
+        // The page hears first, often a minute before Panel Assistant. One source at a time, never both.
+        startingIntegrations = starting?.names ?: snap?.startingIntegrations.orEmpty(),
+        setUp = starting?.setUp,
     )
 }
 
@@ -154,6 +159,7 @@ internal fun haLifecycleDetail(card: HaLifecycleCard): Int = when {
     card.step == null -> if (card.offlineMs != null) R.string.ha_unreachable_retrying else R.string.ha_connection_trouble
     card.usable -> R.string.ha_dashboard_ready
     card.overdueMs != null -> R.string.ha_past_usual
+    card.setUp != null -> R.string.ha_integrations_set_up
     card.step == HaRestartStep.RELOADING -> R.string.ha_reloading_detail
     card.remainingMs != null -> R.string.ha_until_dashboard
     else -> R.string.ha_not_measured
@@ -257,6 +263,7 @@ internal class HaLifecycleBar private constructor(
             val progress = restartFor(snap)
             progress.observe(snap, dashboardConnected) { surface?.evaluate(it, null) }
             if (surface != null && dashboardConnected) {
+                progress.readStarting(surface::evaluate)
                 progress.check(snap, { result ->
                     surface.evaluate(progress.probe()) { value ->
                         if (value == "true" && restart === progress) {
@@ -310,7 +317,7 @@ internal class HaLifecycleBar private constructor(
         val clock = card.remainingMs?.let(::haLifecycleClock) ?: card.overdueMs?.let { "+" + haLifecycleClock(it) }
             ?: card.offlineMs?.let(::haLifecycleClock)
         notice.setHero(hero, clock ?: stepWord, word = clock == null)
-        sub.text = context.getString(haLifecycleDetail(card))
+        sub.text = context.getString(haLifecycleDetail(card), card.setUp?.done, card.setUp?.total)
         val reason = context.getString(when (snap?.reason ?: HaLifecycleReason.UNKNOWN) {
             HaLifecycleReason.RESTART -> R.string.ha_reason_restart
             HaLifecycleReason.HOST_REBOOT -> R.string.ha_reason_host_reboot

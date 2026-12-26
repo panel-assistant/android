@@ -1,6 +1,7 @@
 package io.panelassistant.android.sensors
 
 import io.panelassistant.android.haLifecycleClock
+import org.json.JSONArray
 
 /** Panel Assistant is the only reporter of Home Assistant lifecycle intent. */
 internal enum class HaLifecyclePhase { SHUTTING_DOWN, STARTING, READY }
@@ -14,6 +15,15 @@ internal data class HaLifecycleNotice(
     val expectedMs: Long?,
     val startingIntegrations: List<String> = emptyList(),
 )
+
+/** The integrations a sender says are still starting: at most three, each fit to show. Null when it sent no list. */
+internal fun startingIntegrationNames(names: JSONArray?): List<String>? = names?.let {
+    (0 until minOf(3, it.length())).mapNotNull { index ->
+        (it.opt(index) as? String)?.trim()?.takeIf { name ->
+            name.isNotEmpty() && name.codePointCount(0, name.length) <= 64 && name.none(Char::isISOControl)
+        }
+    }
+}
 
 /** What the panel is currently entitled to claim about its Home Assistant server. */
 internal enum class HaLifecycleState(val wireValue: String) {

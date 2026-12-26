@@ -17,6 +17,7 @@
     <string name="ha_until_dashboard">until your dashboard is ready</string>
     <string name="ha_dashboard_ready">Dashboard ready</string>
     <string name="ha_still_starting">Still starting: %1$s</string>
+    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
     <string name="ha_past_usual">Past the usual time</string>
     <string name="ha_reloading_detail">Your dashboard is reloading</string>
     <string name="ha_usually">%1$s · usually %2$s</string>

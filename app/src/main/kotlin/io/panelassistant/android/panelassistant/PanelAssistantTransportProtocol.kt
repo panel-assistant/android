@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import io.panelassistant.android.sensors.HaLifecycleNotice
 import io.panelassistant.android.sensors.HaLifecyclePhase
 import io.panelassistant.android.sensors.HaLifecycleReason
+import io.panelassistant.android.sensors.startingIntegrationNames
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -823,14 +824,8 @@ internal object PanelAssistantTransportProtocol {
         if ((body.opt("elapsed_ms") !== JSONObject.NULL && elapsed == null) ||
             (body.opt("expected_ms") !== JSONObject.NULL && expected == null) ||
             (elapsed != null && elapsed < 0) || (expected != null && expected <= 0)) return null
-        val names = body.optJSONArray("starting_integrations")
-        val integrations = if (phase != HaLifecyclePhase.STARTING || names == null) emptyList() else {
-            (0 until minOf(3, names.length())).mapNotNull { index ->
-                (names.opt(index) as? String)?.trim()?.takeIf { name ->
-                    name.isNotEmpty() && name.codePointCount(0, name.length) <= 64 && name.none { it.isISOControl() }
-                }
-            }
-        }
+        val integrations = if (phase != HaLifecyclePhase.STARTING) emptyList()
+            else startingIntegrationNames(body.optJSONArray("starting_integrations")).orEmpty()
         return HaLifecycleNotice(phase, reason, elapsed, expected, integrations)
     }
 
