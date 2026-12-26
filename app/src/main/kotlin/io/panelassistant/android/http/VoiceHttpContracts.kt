@@ -108,8 +108,11 @@ internal fun voiceDiagnosticsJson(
         (if (withLastCommand) "\"last_command\":$last," else "") + "\"route\":${voiceRouteJson(microphone)}}"
 }
 
-/** The raw audio in one part: its answer stays small enough to reach the sidebar in one message, held nowhere on the way. */
-private const val COMMAND_AUDIO_PART_BYTES = 128 * 1024
+/**
+ * The raw audio in one part. Its answer must stay under the relay's inline limit (`INLINE_RESULT_BYTES`, 256 KiB), or
+ * it would be uploaded and held on the way. Base64 can be all slashes, which Android's JSON writes as two characters.
+ */
+private const val COMMAND_AUDIO_PART_BYTES = 90 * 1024
 
 /** `GET /api/v1/voice/diagnostics/audio`: part [part] of [audio], or null past its end. */
 internal fun commandAudioJson(audio: io.panelassistant.android.assist.CommandAudio, part: Int): String? {

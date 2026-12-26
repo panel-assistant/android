@@ -159,23 +159,23 @@ class VoiceRoutesTest {
         }
         assertEquals("nothing held", HttpStatusCode.NotFound, part(0).status)
 
-        val pcm = ByteArray(300_000) { (it * 7).toByte() }
+        val pcm = ByteArray(300_000) { if (it < 200_000) -1 else (it * 7).toByte() }
         audio = CommandAudio(1_700_000_000_000L, pcm)
         assertEquals(HttpStatusCode.Forbidden, part(0, marked = false).status)
         var played = ByteArray(0)
-        for (index in 0..2) {
+        for (index in 0..3) {
             val response = part(index)
             assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
             val body = response.bodyAsText()
-            assertTrue("each part fits one relayed message", body.length < 256 * 1024)
+            assertTrue("each part fits one relayed message, its slashes escaped", body.length + body.count { it == '/' } <= 256 * 1024)
             val reply = JSONObject(body)
             assertEquals(1_700_000_000_000L, reply.getLong("at"))
             assertEquals(16_000, reply.getInt("rate_hz"))
-            assertEquals(3, reply.getInt("parts"))
+            assertEquals(4, reply.getInt("parts"))
             played += java.util.Base64.getDecoder().decode(reply.getString("pcm"))
         }
         assertTrue(pcm.contentEquals(played))
-        assertEquals(HttpStatusCode.NotFound, part(3).status)
+        assertEquals(HttpStatusCode.NotFound, part(4).status)
         assertEquals(HttpStatusCode.NotFound, part(-1).status)
     }
 

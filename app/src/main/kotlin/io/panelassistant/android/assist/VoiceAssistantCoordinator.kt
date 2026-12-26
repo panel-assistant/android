@@ -767,6 +767,8 @@ class VoiceAssistantCoordinator internal constructor(
             // The stop word needs the microphone while nothing else hears it; the wake word's lease is what
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
+            // The next command starts here: a verified one is captured from this line on, before its run begins.
+            if (request == null) lastAudio = null
             // The detector fires inside the final pre-roll frame. Keep its queue, including any frames
             // already captured behind that one, and switch its single consumer before this callback returns.
             val verification = activation?.let { resumeWatch?.beginVerification(it, current.micGainDb) }
