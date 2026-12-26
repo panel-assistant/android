@@ -119,6 +119,74 @@ internal class ImmediateBrightnessSyncTest : PanelRuntimeRig() {
         }
     }
 
+    @Test fun settledLocalAdoptionCapturesBaselineImmediatelySoNextPassReportsFirmwareDim() {
+        var settingVal = 150
+        var nodeVal = 150
+        var clockMs = 10_000L
+        val tmp = Files.createTempDirectory("immediate-brightness-local-adopt").toFile()
+        val daemon = object : Daemon {
+            override fun available(): Boolean = true
+            override fun send(cmd: String): String? = when {
+                cmd == "BLPOWER" -> "0"
+                cmd == "BLREAD" -> "$nodeVal 255"
+                cmd.startsWith("BLSET ") -> "ERR"
+                else -> null
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult = DaemonLongResult.Indeterminate
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val setting = object : BrightnessSetting {
+            override fun write(value: Int): Boolean { settingVal = value; return true }
+            override fun read(): Int = settingVal
+        }
+        val brightness = BrightnessController(
+            context = FakeContext(tmp, MemoryPreferences()),
+            daemon = daemon,
+            setting = setting,
+            elapsedRealtimeMs = { clockMs },
+        )
+        val rig = rig(
+            brightnessController = brightness,
+            screenOff = ScreenOff.DAEMON_BLPOWER,
+            screenBacklight = brightness,
+            screenDaemon = FakeDaemon(mapOf("BLPOWER" to "0", "SCREEN ON" to "OK")),
+        )
+        val screenLevels = mutableListOf<Int>()
+        rig.core.addStateSink { channel, obs ->
+            if (channel == "screen" && obs is StateConverger.Observation.Known) {
+                val json = JSONObject(obs.payload)
+                if (json.optString("state") == "ON" && json.has("brightness")) {
+                    screenLevels += json.getInt("brightness")
+                }
+            }
+        }
+        try {
+            rig.start()
+            pass(rig)
+            assertEquals(150, screenLevels.last())
+
+            // External local write sets both Android setting and hardware node to 40, held across
+            // two passes 60 s apart so the second pass adopts 40 and must capture baseline 40.
+            settingVal = 40
+            nodeVal = 40
+            clockMs += 60_000L
+            pass(rig)
+            clockMs += 60_000L
+            pass(rig)
+            assertEquals(40, screenLevels.last())
+
+            // Firmware dims node to 15 before the next pass: baseline 40 was captured on adoption,
+            // so the very next pass must report 15 rather than adopting 15 as baseline and staying 40.
+            nodeVal = 15
+            clockMs += 60_000L
+            pass(rig)
+            assertEquals("firmware dim after settled local adoption must be reported", 15, screenLevels.last())
+        } finally {
+            rig.close()
+            tmp.deleteRecursively()
+        }
+    }
+
     private fun pass(rig: Rig) {
         rig.core.requestLocalObservation { true }
         drainStatePump()

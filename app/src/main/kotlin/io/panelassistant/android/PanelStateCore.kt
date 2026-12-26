@@ -899,8 +899,7 @@ internal class PanelStateCore(
             lastScreenBrightness >= 0
         ) {
             val cur = brightness.getCommanded()
-            val publishedCommanded = settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)
-            if (publishedCommanded) {
+            if (settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)) {
                 Log.i(TAG, "local brightness changed outside the panel's API: $lastScreenBrightness -> $cur — syncing")
                 syncLog.record(SystemClock.elapsedRealtime(), "brightness $lastScreenBrightness→$cur")
                 publishScreenBrightness(cur.coerceAtLeast(1))
@@ -908,13 +907,13 @@ internal class PanelStateCore(
             prevTickBrightness = cur
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
-            // setting is positive, hasn't just changed, and no recent app write is still ramping
-            // (else capturing a mid-ramp node as baseline would report a bogus drift on the next pass).
+            // setting is positive, hasn't moved, and no recent app write is still ramping (else
+            // capturing a mid-ramp node as baseline would report a bogus drift on the next pass).
             // Catches firmware node-dims. On a panel whose framework maps the setting through its
             // own curve the node scale differs, so drift is back-mapped proportionally; a profile
             // curve already reads back on the HA scale.
             if (
-                !publishedCommanded && !brightness.isSettling() &&
+                !brightness.isSettling() &&
                 cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)
             ) {
                 val eff = brightness.getBrightness()
