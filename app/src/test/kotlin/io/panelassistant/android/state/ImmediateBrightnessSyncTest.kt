@@ -187,6 +187,114 @@ internal class ImmediateBrightnessSyncTest : PanelRuntimeRig() {
         }
     }
 
+    @Test fun explicitUnchangedLevelKeepsAndCapturesBaselineSoSubsequentFirmwareDimStillReports() {
+        var settingVal = 150
+        var nodeVal = 150
+        var clockMs = 10_000L
+        val tmp = Files.createTempDirectory("immediate-brightness-unchanged").toFile()
+        val daemon = object : Daemon {
+            override fun available(): Boolean = true
+            override fun send(cmd: String): String? = when {
+                cmd == "BLPOWER" -> "0"
+                cmd == "BLREAD" -> "$nodeVal 255"
+                cmd.startsWith("BLSET ") -> "ERR"
+                else -> null
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult = DaemonLongResult.Indeterminate
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val setting = object : BrightnessSetting {
+            override fun write(value: Int): Boolean { settingVal = value; return true }
+            override fun read(): Int = settingVal
+        }
+        val brightness = BrightnessController(
+            context = FakeContext(tmp, MemoryPreferences()),
+            daemon = daemon,
+            setting = setting,
+            elapsedRealtimeMs = { clockMs },
+        )
+        val rig = rig(
+            brightnessController = brightness,
+            screenOff = ScreenOff.DAEMON_BLPOWER,
+            screenBacklight = brightness,
+            screenDaemon = FakeDaemon(mapOf("BLPOWER" to "0", "SCREEN ON" to "OK")),
+        )
+        val screenLevels = mutableListOf<Int>()
+        rig.core.addStateSink { channel, obs ->
+            if (channel == "screen" && obs is StateConverger.Observation.Known) {
+                val json = JSONObject(obs.payload)
+                if (json.optString("state") == "ON" && json.has("brightness")) {
+                    screenLevels += json.getInt("brightness")
+                }
+            }
+        }
+        try {
+            rig.start()
+
+            // 1. Before any baseline capture, explicit 150 at 150 starts no Android ramp: +1 s tick
+            //    captures baseline 150, firmware dims node to 15 at +10 s, +61 s tick reports 15.
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 150)),
+            )
+            clockMs += 1_000L
+            pass(rig)
+            clockMs += 9_000L
+            nodeVal = 15
+            clockMs += 51_000L
+            pass(rig)
+            assertEquals("unchanged 150 at 150 before baseline capture must still detect +10 s dim", 15, screenLevels.last())
+
+            // 2. Restore 150 and establish baseline 150; then send explicit 150 at 150 again.
+            //    Baseline 150 stays valid and +1 s tick stays non-settling; firmware dim to 15 at +10 s reports 15.
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 150)),
+            )
+            clockMs += 5_000L
+            nodeVal = 150
+            pass(rig)
+
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 150)),
+            )
+            clockMs += 1_000L
+            pass(rig)
+            clockMs += 9_000L
+            nodeVal = 15
+            clockMs += 51_000L
+            pass(rig)
+            assertEquals("unchanged 150 at 150 after baseline capture must still detect +10 s dim", 15, screenLevels.last())
+
+            // 3. Duplicate 40 sent 0.5 s into an active 150 -> 40 ramp must NOT clear settling early.
+            nodeVal = 150
+            settingVal = 150
+            clockMs += 60_000L
+            pass(rig)
+            screenLevels.clear()
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 40)),
+            )
+            clockMs += 500L
+            nodeVal = 95
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 40)),
+            )
+            clockMs += 500L
+            pass(rig) // +1 s into 150 -> 40 ramp: must still be settling and skip capturing 95
+            clockMs += 60_000L
+            nodeVal = 40
+            pass(rig)
+            assertTrue("duplicate 40 mid-ramp must not drop settling and dip to 16; saw $screenLevels", screenLevels.all { it == 40 })
+        } finally {
+            rig.close()
+            tmp.deleteRecursively()
+        }
+    }
+
     private fun pass(rig: Rig) {
         rig.core.requestLocalObservation { true }
         drainStatePump()

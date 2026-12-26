@@ -142,6 +142,7 @@ class BrightnessController internal constructor(
     }
     @Volatile private var loggedNoHardwareRoute = false
     private val successfulWrites = BacklightWriteTracker()
+    private val rampWrites = BacklightWriteTracker()
     private val writeSequencer = BrightnessWriteSequencer(
         actuator = BrightnessWriteSequencer.Actuator(::applyBrightnessUnserialized),
         successfulWrites = successfulWrites,
@@ -176,8 +177,9 @@ class BrightnessController internal constructor(
 
     private fun applyBrightnessUnserialized(level: Int): Boolean {
         val v = scale.settingFor(level)
-        // Read before the write: once Android has the new value its ramp may already have moved the node.
-        val settingBefore = if (scale.firmwareDrivesNode) setting.read() else null
+        // Read before the write: once Android has the new value its ramp may already have moved the node,
+        // and an unchanged setting starts no Android ramp.
+        val settingBefore = setting.read()
         val nodeBefore = if (scale.firmwareDrivesNode) hardwareWriter.read() else null
         // Claim the value before Android has it: the observer can run on the main looper before this write
         // returns, and an unclaimed value there reads as an Android change and starts a manual preference.
@@ -204,6 +206,7 @@ class BrightnessController internal constructor(
         if (settingWritten) {
             // Only a write Android accepted may claim the setting; a failed one leaves the last owner.
             scale.recordOwned(level, v)
+            if (settingBefore != v) rampWrites.record(elapsedRealtimeMs())
         }
         // Where the firmware drives the node from the setting, a change that moves Android's target on a lit
         // node is its to apply: a node write would jump ahead of Android's ramp and the ramp would pull it
@@ -312,7 +315,7 @@ class BrightnessController internal constructor(
     }
 
     override fun isSettling(): Boolean {
-        val last = successfulWrites.snapshot()
+        val last = rampWrites.snapshot()
         if (last == Long.MIN_VALUE) return false
         val now = elapsedRealtimeMs()
         if (now <= 0L) return false

@@ -302,6 +302,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
         /** Android's setting first, then the backlight itself through the root helper, which a vendor's panel lacks. */
         private fun write(level: Int): Boolean {
             call()
+            val settingBefore = setting
             val settingWritten = conditions.settingsWritable
             if (settingWritten) writeSetting(level)
             var backlightWritten = false
@@ -311,7 +312,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 if (backlightWritten) driveBacklight(level)
             }
             val accepted = settingWritten || backlightWritten
-            if (accepted) lastWriteMs = nowMs
+            if (settingWritten && setting != settingBefore) lastWriteMs = nowMs
             reading = null
             return accepted
         }

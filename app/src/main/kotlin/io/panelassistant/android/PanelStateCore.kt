@@ -816,8 +816,8 @@ internal class PanelStateCore(
     /** Report screen=ON at [level] and remember it as the last-reported brightness (the reconcile
      *  in [syncLocalState] compares the effective backlight against this). */
     fun publishScreenBrightness(level: Int) {
+        if (level != lastScreenBrightness) screenEffectiveBaseline = -1   // re-capture on the next tick, after the framework settles
         lastScreenBrightness = level
-        screenEffectiveBaseline = -1   // re-capture on the next tick, after the framework settles
         reconcile("screen")
     }
 

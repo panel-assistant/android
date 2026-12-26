@@ -274,7 +274,11 @@ internal class ScreenSequenceRun(
 
     private fun publishOn() = publishLevel(app.backlight.getCommanded().coerceAtLeast(1))
 
-    private fun publishLevel(level: Int) { lastLevel = level; backlightBaseline = -1; reportScreen() }
+    private fun publishLevel(level: Int) {
+        if (level != lastLevel) backlightBaseline = -1
+        lastLevel = level
+        reportScreen()
+    }
 
     private fun publishState() = if (screen.isIntendedOff()) publishOff() else publishOn()
 
