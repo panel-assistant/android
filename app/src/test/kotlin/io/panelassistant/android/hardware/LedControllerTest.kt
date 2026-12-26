@@ -1,6 +1,7 @@
 package io.panelassistant.android.hardware
 
 import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.device.profile.ProfileLedSysfs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +22,131 @@ class LedControllerTest {
         val daemon = FakeDaemon(mapOf("RGB 56 0 255" to "OK"))
         assertTrue(SocketLedController(daemon, LedTransfer.curved(TransferCurve.Gamma(2.2))).setRgb(128, 0, 255))
         assertEquals(listOf("RGB 56 0 255"), daemon.sent)
+    }
+
+    @Test fun socketProfileSysfsDrivesRgbNumericAndSwappedOnOffThroughLedVerbs() {
+        val numericConfig = ProfileLedSysfs(
+            red = "/sys/class/leds/led_r/brightness",
+            green = "/sys/class/leds/led_g/brightness",
+            blue = "/sys/class/leds/led_b/brightness",
+            max = 100,
+        )
+        val gamma = TransferCurve.Gamma(2.2)
+        val expectedMid = SysfsLedController.scaleNumeric(gamma.toHardware(128), 100)
+        val numericDaemon = FakeDaemon(
+            mapOf(
+                "LEDCHECK /sys/class/leds/led_r/brightness" to "OK",
+                "LEDCHECK /sys/class/leds/led_g/brightness" to "OK",
+                "LEDCHECK /sys/class/leds/led_b/brightness" to "OK",
+                "LED /sys/class/leds/led_r/brightness 100" to "OK",
+                "LED /sys/class/leds/led_g/brightness $expectedMid" to "OK",
+                "LED /sys/class/leds/led_b/brightness 0" to "OK",
+                "LED /sys/class/leds/led_r/brightness 0" to "OK",
+                "LED /sys/class/leds/led_g/brightness 0" to "OK",
+            ),
+        )
+        val numericLed = SocketLedController(numericDaemon, LedTransfer.curved(gamma), numericConfig)
+        assertTrue(numericLed.colorCapable())
+        assertTrue(numericLed.brightnessCapable())
+        assertEquals(LedBackend.HELPER_SYSFS, numericLed.backend())
+        assertTrue(numericLed.available())
+        assertFalse(numericLed.confirmedAbsent)
+        assertTrue(numericLed.setRgb(255, 128, 0))
+        assertTrue(numericLed.off())
+        assertEquals(
+            listOf(
+                "LEDCHECK /sys/class/leds/led_r/brightness",
+                "LEDCHECK /sys/class/leds/led_g/brightness",
+                "LEDCHECK /sys/class/leds/led_b/brightness",
+                "LEDCHECK /sys/class/leds/led_r/brightness",
+                "LEDCHECK /sys/class/leds/led_g/brightness",
+                "LEDCHECK /sys/class/leds/led_b/brightness",
+                "LED /sys/class/leds/led_r/brightness 100",
+                "LED /sys/class/leds/led_g/brightness $expectedMid",
+                "LED /sys/class/leds/led_b/brightness 0",
+                "LED /sys/class/leds/led_r/brightness 0",
+                "LED /sys/class/leds/led_g/brightness 0",
+                "LED /sys/class/leds/led_b/brightness 0",
+            ),
+            numericDaemon.sent,
+        )
+
+        val onOffConfig = ProfileLedSysfs(
+            red = "/sys/class/leds/led_green/brightness",
+            green = "/sys/class/leds/led_red/brightness",
+            blue = "/sys/class/leds/led_blue/brightness",
+            on = "o",
+            off = "c",
+        )
+        val onOffDaemon = FakeDaemon(
+            mapOf(
+                "LEDCHECK /sys/class/leds/led_green/brightness" to "OK",
+                "LEDCHECK /sys/class/leds/led_red/brightness" to "OK",
+                "LEDCHECK /sys/class/leds/led_blue/brightness" to "OK",
+                "LED /sys/class/leds/led_green/brightness o" to "OK",
+                "LED /sys/class/leds/led_red/brightness c" to "OK",
+                "LED /sys/class/leds/led_blue/brightness c" to "OK",
+                "LED /sys/class/leds/led_green/brightness c" to "OK",
+            ),
+        )
+        val onOffLed = SocketLedController(onOffDaemon, sysfs = onOffConfig)
+        assertTrue(onOffLed.colorCapable())
+        assertFalse(onOffLed.brightnessCapable())
+        assertEquals(LedBackend.HELPER_SYSFS, onOffLed.backend())
+        assertTrue(onOffLed.setRgb(255, 0, 0))
+        assertTrue(onOffLed.off())
+    }
+
+    @Test fun socketProfileSysfsDrivesMonochromeAndDistinguishesOldHelperFromConfirmedAbsence() {
+        val monoConfig = ProfileLedSysfs(node = "/sys/class/leds/status/brightness", max = 255)
+
+        // Old helper (< 1.26) replies ERR to LEDCHECK -> UNAVAILABLE (not confirmedAbsent), so upgrading recovers.
+        val replies = mutableMapOf(
+            "LEDCHECK /sys/class/leds/status/brightness" to "ERR",
+            "VERSION" to "HELPER version=1.25.0 proto=1.25",
+        )
+        val upgradingDaemon = FakeDaemon(replies)
+        val led = SocketLedController(upgradingDaemon, sysfs = monoConfig)
+        assertFalse(led.colorCapable())
+        assertTrue(led.brightnessCapable())
+        assertEquals(LedBackend.UNAVAILABLE, led.backend())
+        assertFalse(led.confirmedAbsent)
+
+        replies["LEDCHECK /sys/class/leds/status/brightness"] = "OK"
+        replies["LED /sys/class/leds/status/brightness 128"] = "OK"
+        replies["LED /sys/class/leds/status/brightness 0"] = "OK"
+        assertEquals(LedBackend.HELPER_SYSFS, led.backend())
+        assertTrue(led.setRgb(128, 32, 0))
+        assertTrue(led.off())
+
+        // Protocol 1.26+ helper replying ERR to LEDCHECK proves the node is absent.
+        val absentDaemon = FakeDaemon(
+            mapOf(
+                "LEDCHECK /sys/class/leds/status/brightness" to "ERR",
+                "VERSION" to "HELPER version=1.26.0 proto=1.26",
+            ),
+        )
+        val absentLed = SocketLedController(absentDaemon, sysfs = monoConfig)
+        assertEquals(LedBackend.ABSENT, absentLed.backend())
+        assertTrue(absentLed.confirmedAbsent)
+        assertFalse(absentLed.available())
+    }
+
+    @Test fun socketProfileSysfsRefusesNonLedClassAndForbiddenPathsBeforeContactingHelper() {
+        for (badPath in listOf(
+            "/sys/class/adw/adwdev/adwred",
+            "/sys/class/leds/avs-pwm-led/avsux_select",
+            "/sys/class/leds/../backlight/brightness",
+        )) {
+            val daemon = FakeDaemon(emptyMap())
+            val led = SocketLedController(daemon, sysfs = ProfileLedSysfs(node = badPath))
+            assertEquals(LedBackend.ABSENT, led.backend())
+            assertTrue(led.confirmedAbsent)
+            assertFalse(led.available())
+            assertFalse(led.setRgb(255, 255, 255))
+            assertFalse(led.off())
+            assertEquals("must never send invalid path $badPath to helper", emptyList<String>(), daemon.sent)
+        }
     }
 
     @Test fun ioctlFallbackKeepsADeclaredCurveAndDropsOnlyTheStub() {

@@ -75,7 +75,7 @@ object LedFactory {
     fun detect(profile: DeviceProfile): LedController = when (profile.ledMechanism) {
         LedMechanism.NONE -> NoOpLedController()
         LedMechanism.SYSFS -> profile.ledSysfs?.let { SysfsLedController(it, profile.ledTransfer) } ?: NoOpLedController()
-        LedMechanism.SYSFS_DAEMON -> socket(profile)
+        LedMechanism.SYSFS_DAEMON -> SocketLedController(transfer = profile.ledTransfer, sysfs = profile.ledSysfs)
         LedMechanism.RK3576_IOCTL_DAEMON -> socket(profile)
         LedMechanism.RK3576_IOCTL, LedMechanism.AUTODETECT ->
             appDirect(profile, Rk3576LedController(profile.ledTransfer), NativeWs2812())

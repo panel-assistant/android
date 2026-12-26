@@ -81,37 +81,32 @@ object LedSysfsPath {
 }
 
 /**
- * App-direct sysfs LED controller driven by a validated [ProfileLedSysfs] declaration.
+ * Validated channel layout and payload formatter shared by app-direct ([SysfsLedController]) and
+ * helper-backed ([SocketLedController]) profile-described LEDs.
  *
- * Supports:
- * - RGB per-channel nodes (`red`, `green`, `blue` under `/sys/class/leds/<device>/<attribute>`),
- *   with arbitrary channel-to-node mapping so swapped wiring stays in the profile;
- * - Monochrome single-node LEDs (`node`);
- * - Numeric brightness mode (`0..max`, default 255, with [transfer] curve);
- * - On/off mode (`on`/`off` tokens such as `"o"`/`"c"`, exposing no brightness).
- *
- * Every path is re-validated through [LedSysfsPath.parse] at runtime, resolved against [ledClassRoot],
- * checked for canonical containment, and opened without following leaf symlinks (`NOFOLLOW_LINKS`)
- * and without creating files.
+ * Re-validates every path through [LedSysfsPath.parse] so an unvalidated [ProfileLedSysfs] can
+ * never cause a write or probe outside `/sys/class/leds/<device>/<attribute>`.
  */
-class SysfsLedController(
+internal class LedSysfsSpec(
     private val config: ProfileLedSysfs,
     private val transfer: LedTransfer = LedTransfer.Identity,
-    private val ledClassRoot: File = File("/sys/class/leds"),
-    private val allowRealSysDevices: Boolean = ledClassRoot.path == "/sys/class/leds",
-) : LedController {
-
-    private val rgbPaths: Triple<String, String, String>? =
+) {
+    val rgbPaths: Triple<String, String, String>? =
         if (config.node == null && config.red != null && config.green != null && config.blue != null &&
-            setOf(config.red, config.green, config.blue).size == 3
+            setOf(config.red, config.green, config.blue).size == 3 &&
+            LedSysfsPath.parse(config.red) != null &&
+            LedSysfsPath.parse(config.green) != null &&
+            LedSysfsPath.parse(config.blue) != null
         ) {
             Triple(config.red, config.green, config.blue)
         } else {
             null
         }
 
-    private val monoPath: String? =
-        if (config.node != null && config.red == null && config.green == null && config.blue == null) {
+    val monoPath: String? =
+        if (config.node != null && config.red == null && config.green == null && config.blue == null &&
+            LedSysfsPath.parse(config.node) != null
+        ) {
             config.node
         } else {
             null
@@ -127,18 +122,78 @@ class SysfsLedController(
             null
         }
 
-    private val formatValid: Boolean =
+    val formatValid: Boolean =
         (onOffTokens != null) || (config.on == null && config.off == null && config.effectiveMax in ProfileLedSysfs.MIN_MAX..ProfileLedSysfs.MAX_MAX)
 
-    private val allPaths: List<String>? = when {
+    val allPaths: List<String>? = when {
         !formatValid -> null
         rgbPaths != null -> listOf(rgbPaths.first, rgbPaths.second, rgbPaths.third)
         monoPath != null -> listOf(monoPath)
         else -> null
     }
 
-    override fun available(): Boolean {
+    val colorCapable: Boolean get() = rgbPaths != null
+    val brightnessCapable: Boolean get() = onOffTokens == null
+
+    fun channelPayload(value: Int): String {
+        val clamped = value.coerceIn(0, 255)
+        onOffTokens?.let { (on, off) ->
+            return if (clamped > 0) on else off
+        }
+        return SysfsLedController.scaleNumeric(transfer.toHardware(clamped), config.effectiveMax).toString()
+    }
+
+    fun writeRgb(r: Int, g: Int, b: Int, write: (path: String, payload: String) -> Boolean): Boolean {
+        if (!formatValid) return false
+        rgbPaths?.let { (redPath, greenPath, bluePath) ->
+            val okR = write(redPath, channelPayload(r))
+            val okG = write(greenPath, channelPayload(g))
+            val okB = write(bluePath, channelPayload(b))
+            return okR && okG && okB
+        }
+        monoPath?.let { path ->
+            val level = maxOf(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+            return write(path, channelPayload(level))
+        }
+        return false
+    }
+
+    fun writeOff(write: (path: String, payload: String) -> Boolean): Boolean {
         val paths = allPaths ?: return false
+        val offPayload = onOffTokens?.second ?: "0"
+        var allOk = true
+        for (path in paths) {
+            if (!write(path, offPayload)) allOk = false
+        }
+        return allOk
+    }
+}
+
+/**
+ * App-direct sysfs LED controller driven by a validated [ProfileLedSysfs] declaration.
+ *
+ * Supports:
+ * - RGB per-channel nodes (`red`, `green`, `blue` under `/sys/class/leds/<device>/<attribute>`),
+ *   with arbitrary channel-to-node mapping so swapped wiring stays in the profile;
+ * - Monochrome single-node LEDs (`node`);
+ * - Numeric brightness mode (`0..max`, default 255, with [transfer] curve);
+ * - On/off mode (`on`/`off` tokens such as `"o"`/`"c"`, exposing no brightness).
+ *
+ * Every path is re-validated through [LedSysfsPath.parse] at runtime, resolved against [ledClassRoot],
+ * checked for canonical containment, and opened without following leaf symlinks (`NOFOLLOW_LINKS`)
+ * and without creating files.
+ */
+class SysfsLedController(
+    config: ProfileLedSysfs,
+    transfer: LedTransfer = LedTransfer.Identity,
+    private val ledClassRoot: File = File("/sys/class/leds"),
+    private val allowRealSysDevices: Boolean = ledClassRoot.path == "/sys/class/leds",
+) : LedController {
+
+    private val spec = LedSysfsSpec(config, transfer)
+
+    override fun available(): Boolean {
+        val paths = spec.allPaths ?: return false
         return paths.all { path ->
             val file = resolveSafeFile(path) ?: return@all false
             file.canWrite()
@@ -147,42 +202,15 @@ class SysfsLedController(
 
     override fun backend(): LedBackend = if (available()) LedBackend.SYSFS else LedBackend.UNAVAILABLE
 
-    override fun colorCapable(): Boolean = rgbPaths != null
+    override fun colorCapable(): Boolean = spec.colorCapable
 
-    override fun brightnessCapable(): Boolean = onOffTokens == null
+    override fun brightnessCapable(): Boolean = spec.brightnessCapable
 
-    override fun setRgb(r: Int, g: Int, b: Int): Boolean {
-        if (!formatValid) return false
-        rgbPaths?.let { (redPath, greenPath, bluePath) ->
-            val okR = writePayload(redPath, channelPayload(r))
-            val okG = writePayload(greenPath, channelPayload(g))
-            val okB = writePayload(bluePath, channelPayload(b))
-            return okR && okG && okB
-        }
-        monoPath?.let { path ->
-            val level = maxOf(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
-            return writePayload(path, channelPayload(level))
-        }
-        return false
-    }
+    override fun setRgb(r: Int, g: Int, b: Int): Boolean = spec.writeRgb(r, g, b, ::writePayload)
 
-    override fun off(): Boolean {
-        val paths = allPaths ?: return false
-        val offPayload = onOffTokens?.second ?: "0"
-        var allOk = true
-        for (path in paths) {
-            if (!writePayload(path, offPayload)) allOk = false
-        }
-        return allOk
-    }
+    override fun off(): Boolean = spec.writeOff(::writePayload)
 
-    internal fun channelPayload(value: Int): String {
-        val clamped = value.coerceIn(0, 255)
-        onOffTokens?.let { (on, off) ->
-            return if (clamped > 0) on else off
-        }
-        return scaleNumeric(transfer.toHardware(clamped), config.effectiveMax).toString()
-    }
+    internal fun channelPayload(value: Int): String = spec.channelPayload(value)
 
     internal fun resolveSafeFile(path: String): File? {
         val parsed = LedSysfsPath.parse(path) ?: return null
