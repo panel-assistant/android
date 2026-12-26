@@ -30983,6 +30983,34 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.voice_wake_chime.label": {
+      "text": "Wake sound",
+      "sourceHash": "a6f1866c11b7feb402eee0e5eb57a12468bb221542dccdb02860b1ac1be098f3",
+      "surface": "settings",
+      "context": "Configure > Voice: label for the voice_wake_chime setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_wake_chime.summary"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.voice_wake_chime.summary": {
+      "text": "Turn off to speak immediately after the wake word. Visual feedback stays on.",
+      "sourceHash": "51db3d56e89dfd0f5f63d44b61cefb1ab5ed5c892127b4c9e2c7edf424c8a90b",
+      "surface": "settings",
+      "context": "Configure > Voice: summary for the voice_wake_chime setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_wake_chime.label"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
     "settings.voice_wake_clips_until.help": {
       "text": "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take clips, the panel holds at most 25, then saves no more until some are collected.",
       "sourceHash": "a7a9965bd44db32aab7b65a6fe3d5ba712982107e8384302ebb63a4bc3bda586",

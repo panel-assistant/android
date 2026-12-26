@@ -1,25 +1,35 @@
 package io.panelassistant.android.panelassistant
 
+import android.content.ContextWrapper
+import io.panelassistant.android.Config
 import io.panelassistant.android.ExternalBusProtocol
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.R
 import io.panelassistant.android.assist.DashboardAssist
 import io.panelassistant.android.assist.SatelliteTurnRunner
 import io.panelassistant.android.assist.VoiceAssistantCoordinator
+import io.panelassistant.android.assist.VoiceAttention
 import io.panelassistant.android.assist.VoiceSettings
 import io.panelassistant.android.assist.VoiceState
 import io.panelassistant.android.assist.VoiceStateAuthority
 import io.panelassistant.android.assist.VoiceTestTrigger
 import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.assist.WakeClips
+import io.panelassistant.android.assist.WakeSoundRig
 import io.panelassistant.android.assist.WakeWordActivation
 import io.panelassistant.android.assist.WakeWordEngine
 import io.panelassistant.android.assist.WakeWordEngineFactory
+import io.panelassistant.android.assist.voiceAssistantCoordinator
 import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicrophoneCheck
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.AudioPlaybackRun
+import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import kotlinx.coroutines.channels.Channel
@@ -463,6 +473,93 @@ class PanelAssistantVoiceTest {
     }
 
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun `Wake sound off silences the chime of every listen and keeps the ripple and the card`() = runTest {
+        val rig = rig()
+        val ha = rig.connection
+        val mic = FakeMicrophoneSource()
+        val config = Config(fakePreferences(mapOf("voice_enabled" to true)).instance)
+        var ripples = 0
+        val oldRipple = VoiceAttention.ripple
+        VoiceAttention.ripple = { ripples++ }
+        val sound = WakeSoundRig()
+        val audio = AudioPlaybackCoordinator(
+            AudioPlaybackRunFactory {
+                object : AudioPlaybackRun {
+                    override suspend fun execute() = Unit
+                    override fun cancel() = Unit
+                }
+            },
+            StandardTestDispatcher(testScheduler),
+        )
+        var fire = false
+        val coordinator = voiceAssistantCoordinator(
+            context = ContextWrapper(null),
+            config = config,
+            scope = backgroundScope,
+            audio = audio,
+            microphone = { MicrophonePresence.PROVEN },
+            onMicrophoneStatus = {},
+            muted = { false },
+            foregroundMicrophone = { true },
+            state = VoiceStateAuthority(),
+            engineFactory = WakeWordEngineFactory { _, hit ->
+                object : WakeWordEngine {
+                    override fun onFrame(frame: PcmFrame) {
+                        if (fire) hit(WakeWordActivation("okay_nabu", "Okay Nabu", frame.timestampNs))
+                    }
+                    override fun close() = Unit
+                }
+            },
+            voice = rig.voice,
+            log = {},
+            source = { mic },
+            wakeClips = WakeClips(temporary.newFolder(), until = { 0L }, versionCode = 1),
+        )
+        sound.audible(true)
+        var frames = 0
+        fun feed(wake: Boolean = false) {
+            fire = wake
+            mic.pushFrame(ShortArray(160), frames++ * 10_000_000L)
+            runCurrent()
+        }
+        fun chimed(): Boolean = !sound.takeChime().isEmpty()
+
+        coordinator.start()
+        try {
+            // One listener throughout: the switch is read as each listen starts.
+            for (on in listOf(true, false, true)) for (verified in listOf(false, true)) {
+                val case = "switch on=$on, Home Assistant checks the wake word=$verified"
+                config.setRaw(requireNotNull(SettingsRegistry.spec("voice_wake_chime")), on.toString())
+                val words = JSONObject().apply { if (verified) put("okay_nabu", "Okay Nabu") }
+                ha.event(JSONObject(ha.sent.first()), JSONObject().put("kind", "voice_verification").put("wake_words", words))
+                runCurrent()
+                ripples = 0
+                repeat(3) { feed() }
+                feed(wake = true)
+                val first = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+                assertEquals(case, verified, first.has("wake_word_audio_ms"))
+                assertEquals(case, on && !verified, chimed())
+                ha.reply(first, JSONObject().put("handler_id", 7))
+                ha.event(first, JSONObject().put("kind", "play").put("url", "/reply.wav").put("continue_conversation", true))
+                ha.event(first, JSONObject().put("kind", "end"))
+                runCurrent()
+                val followUp = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+                assertTrue(case, followUp.getBoolean("continued"))
+                assertEquals("$case, before a follow-up question", on, chimed())
+                assertEquals(case, 2, ripples)
+                assertTrue(case, VoiceAttention.conversation.card != null)
+                ha.reply(followUp, JSONObject().put("handler_id", 8))
+                ha.event(followUp, JSONObject().put("kind", "end"))
+                runCurrent()
+            }
+        } finally {
+            coordinator.shutdown(timeoutMs = 0)
+            runCurrent()
+            sound.close()
+            VoiceAttention.ripple = oldRipple
+        }
+    }
 
     @Test fun `verified wake streams the ring and queued speech once then rearms quietly on rejection`() = runTest {
         val rig = rig()

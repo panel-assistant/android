@@ -1921,6 +1921,38 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `a silent cue keeps the ripple and the listening card without blanking any frames`() {
+        val oldRipple = VoiceAttention.ripple
+        var ripples = 0
+        try {
+            VoiceAttention.ripple = { ripples++ }
+            VoiceAttention.cue("okay_nabu", chimeEnabled = false)
+            assertTrue(VoiceAttention.chime.isEmpty())
+            assertEquals(1, ripples)
+            assertEquals(VoiceConversation.Phase.LISTENING, VoiceAttention.conversation.card?.phase)
+        } finally {
+            VoiceAttention.ripple = oldRipple
+            VoiceAttention.conversation.close()
+            VoiceAttention.phase(VoiceState.IDLE)
+        }
+    }
+
+    @Test
+    fun `only a successfully played sound masks its duration and room tail`() {
+        WakeSoundRig(durationNs = 946_000_000L).use { rig ->
+            fun cued(enabled: Boolean, audible: Boolean): LongRange {
+                rig.audible(audible)
+                VoiceAttention.cue("okay_nabu", chimeEnabled = enabled)
+                return rig.takeChime()
+            }
+            val window = cued(enabled = true, audible = true)
+            assertEquals(1_046_000_000L, window.last - window.first)
+            assertTrue("switched off", cued(enabled = false, audible = true).isEmpty())
+            assertTrue("refused by the panel", cued(enabled = true, audible = false).isEmpty())
+        }
+    }
+
+    @Test
     fun `the panel's cue opens the card and every phase reaches it, not only the start and end of attention`() {
         try {
             VoiceAttention.cue("okay_nabu")

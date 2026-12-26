@@ -10,7 +10,7 @@ import java.io.File
 /**
  * How the panel shows it is listening: the Voice Preview Edition's wake sound, and a ripple, edge glow and
  * the [conversation] card over the dashboard while ha-paneld's own dashboard is on screen. A panel showing
- * another app's dashboard still sounds the chime.
+ * another app's dashboard can still sound the chime.
  */
 internal object VoiceAttention {
     private const val TAG = "ha-paneld/voice"

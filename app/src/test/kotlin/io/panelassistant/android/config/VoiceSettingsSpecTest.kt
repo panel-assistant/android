@@ -18,6 +18,7 @@ class VoiceSettingsSpecTest {
 
     private val requireSpeech = requireNotNull(SettingsRegistry.spec("voice_require_speech"))
     private val micGain = requireNotNull(SettingsRegistry.spec("voice_mic_gain_db"))
+    private val wakeChime = requireNotNull(SettingsRegistry.spec("voice_wake_chime"))
     private val stopWord = requireNotNull(SettingsRegistry.spec("voice_stop_word"))
     private val thinkingSound = requireNotNull(SettingsRegistry.spec("voice_thinking_sound"))
     private val captureRate = requireNotNull(SettingsRegistry.spec("voice_capture_rate"))
@@ -26,8 +27,15 @@ class VoiceSettingsSpecTest {
     private val microphoneMute = requireNotNull(SettingsRegistry.spec("microphone_mute"))
 
     private val everyMicrophoneGatedVoiceSpec =
-        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, requireSpeech, micGain, stopWord, thinkingSound, captureRate, captureChannels, captureDownmix) +
+        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, requireSpeech, micGain, wakeChime, stopWord, thinkingSound, captureRate, captureChannels, captureDownmix) +
             listOf("room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent").map { requireNotNull(SettingsRegistry.spec(it)) }
+
+    @Test fun `the wake sound remains on by default and is a per-panel choice`() {
+        assertEquals(SettingType.BOOL, wakeChime.type)
+        assertEquals("true", wakeChime.default)
+        assertEquals(Scope.DEVICE, wakeChime.scope)
+        assertNull(wakeChime.ha)
+    }
 
     @Test fun `every voice setting is offered wherever a microphone is present, proven or not, and lives in the Voice group`() {
         val expected = mapOf(
