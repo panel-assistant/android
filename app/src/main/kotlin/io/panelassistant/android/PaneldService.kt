@@ -1104,6 +1104,7 @@ class PaneldService internal constructor(
         controls.closeUsbAdbPersistence()
         controls.closePortalVolumeObserver()
         controls.closeAccessibilityRestore()
+        controls.closeLocalRelayBinding()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
         bluetoothProxy?.close()

@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "max_bytes": 131072,
-  "sha256": "2a6d4a78ec436fff5f66535eba0e0ea161e33a189c7407e6568d295df8f33690",
+  "sha256": "cae05c21703a6a11694da049580ff738dca27b1a259c7f4a2f3862fd9c071b22",
   "required_blocks": ["metadata","requires","match","match.any","platform","hardware","hardware.led","provisioning"],
   "fields": [
     {"path": "schema", "type": "integer", "required": true, "description": "Profile schema version; schema 2 is the current preview."},
@@ -131,6 +131,10 @@
     {"path": "input.proximity_keys.device_name", "type": "string", "required": true, "description": "Exact Android input device name."},
     {"path": "input.proximity_keys.near_code", "type": "integer", "required": true, "description": "Linux scan code for the near pulse."},
     {"path": "input.proximity_keys.far_code", "type": "integer", "required": true, "description": "Linux scan code for the far pulse."},
+    {"path": "input.relay_inputs[]", "type": "object[]", "required": false, "maximum_items": 16, "description": "Named Android input keys that toggle on-board relays locally, even while Home Assistant is unreachable."},
+    {"path": "input.relay_inputs[].device_name", "type": "string", "required": true, "description": "Exact Android input device name."},
+    {"path": "input.relay_inputs[].code", "type": "integer", "required": true, "minimum": 1, "maximum": 767, "description": "Linux input code, 1 through 767."},
+    {"path": "input.relay_inputs[].relay", "type": "integer", "required": true, "minimum": 1, "maximum": 16, "description": "1-based on-board relay toggled locally on press."},
     {"path": "cpu.governors", "type": "map<string,string>", "required": false, "description": "HA CPU tier to Linux governor mapping."},
     {"path": "display.physical_ppi", "type": "integer", "required": false, "minimum": 50, "maximum": 1000, "description": "Legacy approximate physical pixel density; read as approximate geometry. Not combinable with display.geometry."},
     {"path": "display.geometry[].variant", "type": "string", "required": false, "description": "Variant label, such as 86P."},

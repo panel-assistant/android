@@ -75,12 +75,20 @@ class ProfileRequiredFieldsTest {
         )
     }
 
-    /** The two blocks that are only valid beside another key. */
+    /** Blocks that are only valid beside another key. */
     private val full = plain.copy(
-        requires = plain.requires.copy(drivers = plain.requires.drivers + "input.button-backlight"),
-        hardware = plain.hardware.copy(hasButtonBacklight = true, buttonBacklight = ProfileLightCurve()),
+        requires = plain.requires.copy(drivers = plain.requires.drivers + "input.button-backlight" + "relay.sysfs"),
+        hardware = plain.hardware.copy(
+            hasButtonBacklight = true,
+            buttonBacklight = ProfileLightCurve(),
+            relayBase = "/sys/class/strelay",
+            relayCount = 1,
+        ),
         sensors = ProfileSensors(
             proximityCalibration = plain.sensors.proximityCalibration!!.copy(formatVersion = 2, wave = ProfileWaveCalibration("single", 0f, 100f)),
+        ),
+        input = plain.input.copy(
+            relayInputs = listOf(ProfileRelayInput("relay detect", 87, 1)),
         ),
     )
 

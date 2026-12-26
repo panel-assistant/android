@@ -294,6 +294,28 @@ internal object ProfileValidator {
             if (keys.nearCode !in 1..767 || keys.farCode !in 1..767 || keys.nearCode == keys.farCode) reject(path, "Use two distinct Linux input codes between 1 and 767.", "linux-input-code-range")
             if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "A button already uses the near or far code. Use different codes for the proximity keys, or remove that button.", "duplicate-evdev-mapping")
         }
+        val relayInputKeys = mutableSetOf<Pair<String, Int>>()
+        if (document.input.relayInputs.isNotEmpty() && document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) {
+            reject("input.relay_inputs", "Local relay inputs require hardware.relay_base or hardware.relay_gpio_control.", "relay-input-needs-relays")
+        }
+        document.input.relayInputs.forEachIndexed { index, mapping ->
+            val path = "input.relay_inputs[$index]"
+            val declaredCount = document.hardware.relayCount
+            if (declaredCount != null && mapping.relay > declaredCount) {
+                reject("$path.relay", "Relay ${mapping.relay} exceeds hardware.relay_count ($declaredCount).", "relay-input-exceeds-count")
+            }
+            if (!relayInputKeys.add(mapping.deviceName to mapping.code)) {
+                reject(path, "An earlier relay input already binds this device and code.", "duplicate-evdev-mapping")
+            }
+            if (document.input.evdevButtons.any { it.deviceName == mapping.deviceName && it.code == mapping.code }) {
+                reject(path, "A button already uses this device and code.", "duplicate-evdev-mapping")
+            }
+            document.input.proximityKeys?.let { keys ->
+                if (keys.deviceName == mapping.deviceName && mapping.code in setOf(keys.nearCode, keys.farCode)) {
+                    reject(path, "Proximity keys already use this device and code.", "duplicate-evdev-mapping")
+                }
+            }
+        }
         document.provisioning.software.webView?.let { webView ->
             if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null && webView.launchOptions == null) {
                 reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers, max_major or launch_options.")
@@ -371,7 +393,7 @@ internal object ProfileValidator {
         if (document.sensors.cht8305) add("sensor.cht8305-daemon")
         if (document.sensors.vi530x) add("sensor.vi530x-daemon")
         if (document.input.evdevButtons.any { it.deviceName == null }) add("input.evdev")
-        if (document.input.evdevButtons.any { it.deviceName != null } || document.input.proximityKeys != null) add("input.android-keys")
+        if (document.input.evdevButtons.any { it.deviceName != null } || document.input.proximityKeys != null || document.input.relayInputs.isNotEmpty()) add("input.android-keys")
         if (document.provisioning.software.webView != null) add("update.webview")
     }
 }

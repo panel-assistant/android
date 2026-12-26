@@ -538,6 +538,7 @@ data class ProfileInput(
     /** False declares a panel with no physical keys; null (the key absent) is unknown. */
     val hasPhysicalButtons: Boolean? = null,
     val proximityKeys: ProfileProximityKeys? = null,
+    val relayInputs: List<ProfileRelayInput> = emptyList(),
 ) {
     internal companion object : ProfileObject<ProfileInput>(ProfileInput()) {
         init {
@@ -548,6 +549,27 @@ data class ProfileInput(
                 "False for a panel with no physical keys: no button event is offered to Home Assistant. Omit when unknown.")
             optional("proximity_keys", ProfileProximityKeys, ProfileInput::proximityKeys, { copy(proximityKeys = it) },
                 "Binary proximity from named Android input key pulses; requires accessibility.", explainWrongType = true)
+            objects("relay_inputs", ProfileRelayInput, ProfileInput::relayInputs, { copy(relayInputs = it) },
+                "Named Android input keys that toggle on-board relays locally, even while Home Assistant is unreachable.",
+                omitDefault = true,
+                rule = atMost(16, "At most 16 local relay input mappings are allowed.", "relay-input-count-limit"))
+        }
+    }
+}
+
+/** Named Android input key that toggles an on-board relay locally without Home Assistant. */
+data class ProfileRelayInput(val deviceName: String, val code: Int, val relay: Int) {
+    internal companion object : ProfileObject<ProfileRelayInput>(ProfileRelayInput("", 0, 0)) {
+        init {
+            value("device_name", TEXT, ProfileRelayInput::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name.", required = true,
+                rule = FieldRule { if (!isInputDeviceName(it)) reject("Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid") })
+            value("code", INTEGER, ProfileRelayInput::code, { copy(code = it) },
+                "Linux input code, 1 through 767.", required = true,
+                rule = within(1..767, "Linux input code must be between 1 and 767.", "linux-input-code-range"))
+            value("relay", INTEGER, ProfileRelayInput::relay, { copy(relay = it) },
+                "1-based on-board relay toggled locally on press.", required = true,
+                rule = within(1..16, "Relay index must be between 1 and 16.", "relay-index-range"))
         }
     }
 }
