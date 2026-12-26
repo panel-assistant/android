@@ -11,6 +11,12 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.OfflineRelayAccess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
 /**
  * What stands over the dashboard's page: the launch's loading screen, the page's own last frame while it loads
  * again, and the notice that covers a page with nothing of Home Assistant's to show, reconnecting or refused.
@@ -33,6 +39,8 @@ internal class DashboardCovers(
     private val copyFrame: (Activity, View?, (Bitmap?) -> Unit) -> Unit = ::copyDashboardFrame,
     private val newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = ::DashboardLoadingScreen,
     private val dark: () -> Boolean = { StatusSurface.darkFor(activity, readConfig()) },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val offlineRelays: () -> OfflineRelayAccess? = { BuiltinDashboard.offlineRelays() },
 ) {
     private var holdingFrame = false
     /** How many cards the held frame shows. */
@@ -207,6 +215,7 @@ internal class DashboardCovers(
                 activity.getString(R.string.notice_pill_reconnecting),
                 hero,
                 notice.line(activity.getString(R.string.dashboard_reconnecting)),
+                OfflineRelayControls.attach(activity, notice, scope, readConfig, offlineRelays),
                 notice.footer(activity.getString(R.string.dashboard_connection_advice)),
                 notice.footer(detail, small = true),
             )

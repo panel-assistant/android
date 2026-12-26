@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.OfflineRelayAccess
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.LocalAdminEndpoint
 import io.panelassistant.android.util.localIpv4
@@ -60,6 +61,7 @@ internal class DashboardStatusScreens(
     private val cancelWaiting: (Runnable) -> Unit = { main.removeCallbacks(it) },
     private val paintWaitingHero: (TextView, String) -> Unit = { view, text -> view.text = text },
     private val paintReloadCard: (AppCompatActivity, View?, String) -> View = ::showReloadCard,
+    private val offlineRelays: () -> OfflineRelayAccess? = { BuiltinDashboard.offlineRelays() },
 ) {
     interface Host {
         fun teardownWeb()
@@ -297,7 +299,8 @@ internal class DashboardStatusScreens(
         val status = notice.footer("")
         // The step it is at now: the first tick would otherwise correct what was just read out.
         val step = networkWaitNotice(snapshot, 0L, waitingEstimateMs, waitingEstimateLearned).step
-        surface.setBody(activity.getString(NETWORK_STEPS[step]), hero, stage, track.view, actions, status)
+        val relays = OfflineRelayControls.attach(activity, notice, scope, { Config(activity) }, offlineRelays)
+        surface.setBody(activity.getString(NETWORK_STEPS[step]), hero, stage, track.view, actions, relays, status)
         showStatusSurface(surface) { showWaitingForNetwork() }
         waitingStatus = status
         waitingStage = stage
@@ -518,11 +521,15 @@ internal class DashboardStatusScreens(
         // A sign-in keeps its pill whether or not the code can be offered: the page behind it may simply not
         // answer from the network.
         val pill = admissionNoticePill(progress = retryLabel == null, signIn = qrSlots != null, retries = countdown != null)
+        val relays = if (OfflineRelayControls.showOnAdmissionOutcome(outcome)) {
+            OfflineRelayControls.attach(activity, notice, scope, { Config(activity) }, offlineRelays)
+        } else null
         surface.setBody(
             activity.getString(pill),
             qr ?: countdown ?: heroWord?.let { notice.hero(it, word = true) },
             notice.line(if (qr != null && qrSlots != null) activity.getString(qrSlots.line) else line),
             if (buttons.isEmpty()) null else notice.actions(*buttons.toTypedArray()),
+            relays,
             // The address under a code is the route when the code cannot be scanned.
             notice.footer(if (qr != null) phoneUrl!! else detail),
         )

@@ -194,4 +194,9 @@
     <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
     <string name="identify_done">Done · %1$s</string>
     <string name="identify_wifi">Wi-Fi %1$s</string>
+    <string name="offline_relay_default">Relay %1$d</string>
+    <string name="offline_relay_on">On</string>
+    <string name="offline_relay_off">Off</string>
+    <string name="offline_relay_unavailable">Unavailable</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>
