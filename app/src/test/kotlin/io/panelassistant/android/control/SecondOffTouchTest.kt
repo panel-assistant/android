@@ -2,10 +2,13 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.control.Happening.AndroidSleeps
 import io.panelassistant.android.control.Happening.AppKilled
+import io.panelassistant.android.control.Happening.BacklightWritten
 import io.panelassistant.android.control.Happening.DeviceAdmin
 import io.panelassistant.android.control.Happening.HelperIs
 import io.panelassistant.android.control.Happening.SavesWork
+import io.panelassistant.android.control.Happening.SecureSettingsWritable
 import io.panelassistant.android.control.Happening.SettingsWritable
+import io.panelassistant.android.control.Happening.StayOnWhilePluggedIn
 import io.panelassistant.android.control.Happening.Touch
 import io.panelassistant.android.control.Happening.VendorIs
 import io.panelassistant.android.control.Happening.WakeWindowAllowed
@@ -79,6 +82,27 @@ class SecondOffTouchTest {
             Happens(HelperIs(Helper.GONE)), Off, Wait(3), Happens(WakeWindowAllowed(false)), Off,
             Happens(WakeWindowAllowed(true)), Wait(3), Happens(Touch),
         )
+        // Mid down-ramp without helper: setting target is 0 while node still reads positive.
+        // Denying writes and wake window (or saves) on an immediate repeat off must NOT disarm
+        // the wake tap before the down-ramp hits 0.
+        assertSequencePasses(
+            PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 0, rampMs = 2_000L),
+            Happens(HelperIs(Helper.GONE)), Off,
+            Happens(SettingsWritable(false)), Happens(WakeWindowAllowed(false)), Off,
+            Wait(3), Happens(SettingsWritable(true)), Happens(WakeWindowAllowed(true)), Happens(Touch),
+        )
+        assertSequencePasses(
+            PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 0, rampMs = 2_000L),
+            Happens(HelperIs(Helper.GONE)), Off,
+            Happens(SavesWork(false)), Happens(SettingsWritable(false)), Off,
+            Wait(3), Happens(SavesWork(true)), Happens(SettingsWritable(true)), Happens(Touch),
+        )
+        assertSequencePasses(
+            PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = false, androidLowest = 0, rampMs = 2_000L),
+            Happens(HelperIs(Helper.REFUSES_WRITES)), Off,
+            Happens(SettingsWritable(false)), Happens(WakeWindowAllowed(false)), Off,
+            Wait(3), Happens(SettingsWritable(true)), Happens(WakeWindowAllowed(true)), Happens(Touch),
+        )
     }
 
     @Test fun vendorSecondOffWithoutTouchWindowWhileVendorRefusesKeepsEarlierOffAndTouch() {
@@ -108,6 +132,26 @@ class SecondOffTouchTest {
             PanelTraits(ScreenOff.VENDOR_RPC),
             Off, Happens(VendorIs(Vendor.GONE)), Happens(WakeWindowAllowed(false)), Off,
             Happens(VendorIs(Vendor.WORKS)), Happens(WakeWindowAllowed(true)), Wait(60), On, Wait(52),
+        )
+        // Applied vendor off, external relight, then repeat off when saves fail: must keep the
+        // touch wake armed behind the retained vendor overlay so the minute tick cannot re-blank
+        // the panel without touch.
+        assertSequencePasses(
+            PanelTraits(ScreenOff.VENDOR_RPC),
+            Off, Happens(BacklightWritten(140)), Happens(SavesWork(false)), Off,
+            Wait(60), Happens(SavesWork(true)), Happens(Touch), Wait(52),
+        )
+        // Applied vendor off, external relight, vendor unreachable and Android sleep blocked:
+        // repeat off must keep the touch wake armed behind the retained vendor overlay until
+        // vendor returns and either touch or wake dismisses it.
+        assertSequencePasses(
+            PanelTraits(ScreenOff.VENDOR_RPC),
+            Off, Happens(BacklightWritten(140)), Happens(VendorIs(Vendor.GONE)),
+            Happens(SecureSettingsWritable(false)), Happens(StayOnWhilePluggedIn(3)), Happens(DeviceAdmin(false)),
+            Off,
+            Happens(VendorIs(Vendor.WORKS)), Wait(60),
+            Happens(SecureSettingsWritable(true)), Happens(StayOnWhilePluggedIn(0)), Happens(DeviceAdmin(true)),
+            Happens(Touch), Wait(52),
         )
     }
 }
