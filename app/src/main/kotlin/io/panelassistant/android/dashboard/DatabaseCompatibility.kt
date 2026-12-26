@@ -212,7 +212,6 @@ internal data class DatabaseFileInspection(
     val schema: Int,
     val integrityValid: Boolean,
     val hasSchemaObjects: Boolean = true,
-    val reportedCorrupt: Boolean = false,
 )
 
 /** Injectable file observer used by JVM tests to prove absent/unreadable/recovery classification. */
@@ -246,10 +245,7 @@ internal fun observeDatabaseCompatibility(
             } else if (it.integrityValid) {
                 PrimaryDatabaseObservation.Readable(it.schema)
             } else {
-                PrimaryDatabaseObservation.Unreadable(
-                    if (it.reportedCorrupt) "database disk image is malformed" else "database quick_check failed",
-                    it.reportedCorrupt,
-                )
+                PrimaryDatabaseObservation.Unreadable("database disk image is malformed", reportedCorrupt = true)
             }
         } ?: PrimaryDatabaseObservation.Unreadable("database could not be inspected read-only")
     }
@@ -272,7 +268,7 @@ internal fun observeDatabaseCompatibility(
 private fun inspectSqlite(file: File): DatabaseFileInspection? {
     var reportedCorrupt = false
     return runCatching { readSqlite(file) { reportedCorrupt = true } }.getOrNull()
-        ?: DatabaseFileInspection(schema = 0, integrityValid = false, reportedCorrupt = true).takeIf { reportedCorrupt }
+        ?: DatabaseFileInspection(schema = 0, integrityValid = false).takeIf { reportedCorrupt }
 }
 
 private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): DatabaseFileInspection =
@@ -282,10 +278,12 @@ private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): Database
         SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
         onCorruption,
     ).use { database ->
-        val integrityValid = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
+        fun checkPasses() = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
                 !cursor.moveToNext()
         }
+        // SQLite also lists a page that it could not read just now, which is no damage, so a failed check runs again.
+        val integrityValid = checkPasses() || checkPasses()
         // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
         // creation that failed or died leaves it alone at user_version 0. Only that exact table is passed over: one
         // of any other shape could hold data, and the next locale refresh would erase it.

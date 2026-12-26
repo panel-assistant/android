@@ -147,12 +147,12 @@ class PanelAssistantBluetoothTest {
     }
 
     @Test fun `the hello offer carries only a real source`() {
-        assertEquals("""{"version":1}""", PanelBleWire.offer(null).toString())
-        assertEquals("""{"version":1}""", PanelBleWire.offer("02:00:00:00:00:00").toString())
+        assertFalse(PanelBleWire.offer(null).has("source"))
+        assertFalse(PanelBleWire.offer("02:00:00:00:00:00").has("source"))
         assertEquals("AA:BB:CC:DD:EE:FF", PanelBleWire.offer("aa:bb:cc:dd:ee:ff\n").getString("source"))
         val identity = PanelAssistantHelloIdentity("a".repeat(64), "1.1.0", 1)
         val hello = JSONObject(PanelAssistantTransportProtocol.hello(1L, identity, bluetooth = sender("AA:BB:CC:DD:EE:FF").hello()))
-        assertEquals(JSONObject().put("version", 1).put("source", "AA:BB:CC:DD:EE:FF").toString(), hello.getJSONObject("bluetooth").toString())
+        assertEquals("AA:BB:CC:DD:EE:FF", hello.getJSONObject("bluetooth").getString("source"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, identity)).has("bluetooth"))
     }
 

@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.database.SQLException
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.os.CancellationSignal
@@ -106,6 +107,17 @@ class ServiceStorageHealthTest {
 
         assertNull(health.refreshStorageHealthForStatus())
         assertEquals(emptyList<String>(), database.calls)
+    }
+
+    @Test fun aDatabaseFailureReachesTheServiceUntilTheOwnerCloses() = runTest {
+        var failures = 0
+        val unit = unit(RecordingDatabase(observation(usedPercent = 10)), backgroundScope)
+        unit.subscribe({}, { failures++ })
+        StorageHealthRuntime.recordDatabaseFailure("test", SQLException("damaged"))
+        assertEquals(1, failures)
+        unit.close()
+        StorageHealthRuntime.recordDatabaseFailure("test", SQLException("damaged"))
+        assertEquals(1, failures)
     }
 
     @Test fun theDailyCheckOnAHealthyPanelConvergesHistoryRetention() = runTest {

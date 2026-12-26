@@ -312,4 +312,53 @@ internal class ScreenCommandOutcomeTest : PanelRuntimeRig() {
             clampedRig.close()
         }
     }
+
+    @Test fun statePassUnfreezesDashboardOnLitPanelAndReportsOffForConfirmedDarkSuBlPowerWithoutHelper() {
+        // 1. A lit panel without a confirmed dark off never keeps a frozen dashboard past the next state pass.
+        val litRig = rig(screenOff = ScreenOff.BRIGHTNESS_ZERO)
+        try {
+            litRig.start()
+            BuiltinDashboard.onScreenAwake(false)
+            assertFalse(BuiltinDashboard.screenAwakeNow)
+            kotlinx.coroutines.runBlocking { litRig.core.observeForNativeHello { true } }
+            drainStatePump()
+            assertTrue("state pass must resume a frozen dashboard on a lit panel", BuiltinDashboard.screenAwakeNow)
+        } finally {
+            litRig.close()
+        }
+
+        // 2. Confirmed-dark su bl_power off with no helper and positive backlight reading reports OFF,
+        //    not stale ON/160, and stays frozen while dark.
+        val suRig = rig(
+            screenOff = ScreenOff.SU_BLPOWER,
+            screenBacklight = FakeBacklight(160),
+            screenRoot = FakeRootShell(runResult = true),
+            screenDaemon = FakeDaemon(), // helper gone -> observedBlPower() is null
+        )
+        try {
+            val states = java.util.concurrent.CopyOnWriteArrayList<org.json.JSONObject>()
+            suRig.core.addStateSink { channel, observation ->
+                if (channel == "screen" && observation is StateConverger.Observation.Known) {
+                    states += org.json.JSONObject(observation.payload)
+                }
+            }
+            suRig.start()
+            suRig.core.reconcile("screen")
+            drainStatePump()
+            assertEquals("ON", states.last().getString("state"))
+
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(suRig, "screen", CommandValue.Light(false)))
+            drainStatePump()
+            assertTrue(suRig.screen.isConfirmedDark())
+            assertEquals("confirmed-dark su bl_power off without helper must report OFF", "OFF", states.last().getString("state"))
+            assertFalse("confirmed-dark panel keeps dashboard frozen", BuiltinDashboard.screenAwakeNow)
+
+            kotlinx.coroutines.runBlocking { suRig.core.observeForNativeHello { true } }
+            drainStatePump()
+            assertEquals("OFF", states.last().getString("state"))
+            assertFalse(BuiltinDashboard.screenAwakeNow)
+        } finally {
+            suRig.close()
+        }
+    }
 }

@@ -226,7 +226,32 @@ class DamagedDatabaseFilesTest {
         assertEquals(1, reported.size)
     }
 
-    @Test fun `damage that Android would not delete is left where it is`() {
+    /** The running app met damage that the check does not see, so a start that asked the check would open it again. */
+    @Test fun `a marked database is put aside even when the check passes it`() {
+        PowerCut(prepare = { lay(MARKED, it) }) { root, files -> start(root, files) }.afterEveryStep { next ->
+            assertEquals(PrimaryDatabaseObservation.Missing, start(next.root).primary)
+            assertEquals(MARKED_AND_SAVED, contents(next.root))
+        }
+    }
+
+    /** A mark that stayed would put the new database aside at the start after it. */
+    @Test fun `no new database is created while the mark is there`() {
+        PowerCut(prepare = { lay(MARKED, it) }) { root, files -> start(root, files) }.whenEveryStepIsRefused { next ->
+            if (next.returned?.getOrThrow()?.primary == PrimaryDatabaseObservation.Missing) {
+                assertTrue(MARK !in contents(next.root))
+            }
+            assertEquals(PrimaryDatabaseObservation.Missing, start(next.root).primary)
+            assertEquals(MARKED_AND_SAVED, contents(next.root))
+        }
+    }
+
+    @Test fun `what a cut off write of the mark leaves is deleted`() {
+        lay(NEW + (".$MARK.tmp" to "every setting"))
+        assertEquals(PrimaryDatabaseObservation.Readable(14), start(directory).primary)
+        assertEquals(NEW, contents(directory))
+    }
+
+    @Test fun `a file that cannot be checked at all is left where it is`() {
         lay(mapOf(NAME to "unreadable", "$NAME-wal" to "its log"))
         assertTrue(start(directory).primary is PrimaryDatabaseObservation.Unreadable)
         assertEquals(mapOf(NAME to "unreadable", "$NAME-wal" to "its log"), contents(directory))
@@ -242,15 +267,15 @@ class DamagedDatabaseFilesTest {
         report: (Throwable) -> Unit = {},
     ): DatabaseCompatibilityObservation {
         val target = File(root, NAME)
-        val saveSettings = { damaged: File ->
+        val saveSettings = { damaged: File, memory: String? ->
             val content = damaged.readText()
-            if ("unusable" !in content) files.replace(File(root, VAULT), "settings of $content".toByteArray())
+            if ("unusable" !in content) files.replace(File(root, VAULT), ("settings of $content" + memory?.let { " and memory of $it" }.orEmpty()).toByteArray())
             "unusable" !in content
         }
         return DamagedDatabaseFiles(target, saveSettings, copyReadable, checkpoint, clearCache, files, freeSpace, report).observeKeepingDamage {
             observeDatabaseCompatibility(target) { file ->
                 val content = file.readText()
-                DatabaseFileInspection(14, content == "healthy", reportedCorrupt = content.startsWith("corrupt"))
+                DatabaseFileInspection(14, integrityValid = content == "healthy").takeIf { content != "unreadable" }
             }
         }
     }
@@ -270,6 +295,10 @@ class DamagedDatabaseFilesTest {
             "$NAME-journal" to "old journal",
         )
         val VAULTED = mapOf(VAULT to "settings of corrupt old database")
+        const val MARK = "$NAME.damaged"
+        val MARKED = mapOf(NAME to "healthy", "$NAME-wal" to "its log", MARK to "123")
+        val MARKED_AND_SAVED =
+            mapOf("$NAME.damaged-1.saved" to "healthy", "$NAME.damaged-1-wal" to "its log", VAULT to "settings of healthy and memory of 123")
         val NEW = mapOf(NAME to "healthy", "$NAME-wal" to "its log")
         fun keptAs(number: Int, rest: String = "") = DAMAGED.mapKeys { (name, _) ->
             if (name == NAME) "$NAME.damaged-$number$rest" else name.replace(NAME, "$NAME.damaged-$number")

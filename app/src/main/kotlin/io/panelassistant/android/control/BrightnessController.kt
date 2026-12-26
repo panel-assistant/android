@@ -297,9 +297,8 @@ class BrightnessController internal constructor(
         return setting.read()?.let(::levelFromSetting) ?: -1
     }
 
-    override fun getFreshBrightness(): Int {
+    override fun invalidateCache() {
         effective.invalidate()
-        return getBrightness()
     }
 
     /**
