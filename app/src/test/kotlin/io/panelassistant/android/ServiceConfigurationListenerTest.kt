@@ -45,6 +45,14 @@ class ServiceConfigurationListenerTest {
         assertEquals(1, restarts)
     }
 
+    @Test fun soundsReadAsEachListenOrWaitStartsNeverRestartVoice() {
+        val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }) {
+            error("unexpected voice restart")
+        }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_thinking_sound")
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_wake_chime")
+    }
+
     @Test fun panelAssistantsCentralVoiceRecordRestartsVoiceLikeTheSettingsItReplaces() {
         var restarts = 0
         val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }) { restarts++ }

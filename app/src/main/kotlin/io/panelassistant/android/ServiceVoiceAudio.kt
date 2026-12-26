@@ -532,8 +532,9 @@ internal fun serviceConfigurationListener(
         if (key == "voice_wake_clips_until") wakeClipsChanged()
         // The owner's mute closes capture at once; it is not a voice setting and never restarts the listener.
         if (key == "microphone_mute") microphoneMuteChanged()
-        // The thinking sound is read as each wait starts, so it never restarts the listener either.
-        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until" && key != "voice_thinking_sound") voiceSettingsChanged()
+        // The wake and thinking sounds are read as each listen or wait starts, so they never restart the listener either.
+        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until" && key != "voice_thinking_sound" &&
+            key != "voice_wake_chime") voiceSettingsChanged()
         // Panel Assistant's central voice record replaces three of them.
         if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()
     }
