@@ -247,6 +247,45 @@ class SatelliteTurnRunnerTest {
         assertEquals("what was said while it waited still arrives", 3, link.binary.first().size)
     }
 
+    @Test fun `a session lost while the panel waits ends the turn without answering`() = runTest {
+        val link = link()
+        var answering = 0
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { answering++; true }),
+                { AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        link.request(PanelAssistantVoice.COMMAND_VOICE_RUN)
+        link.voice.close()
+        runCurrent()
+        assertTrue(turn.isCompleted)
+        assertEquals(PanelAssistantVoice.CODE_SESSION_CLOSED, turn.await().error?.code)
+        assertEquals("it promised a listen that cannot come", 0, answering)
+    }
+
+    @Test fun `waiting to be picked is part of the four seconds a turn has to start`() = runTest {
+        val link = link()
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f)),
+                { AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        advanceTimeBy(SatelliteTurnRunner.MAX_START_MS - 1L)
+        runCurrent()
+        assertFalse(turn.isCompleted)
+        advanceTimeBy(2L)
+        runCurrent()
+        assertTrue("sound kept for four seconds would lose its start", turn.isCompleted)
+        assertEquals(SatelliteTurnRunner.CODE_NOT_STARTED, turn.await().error?.code)
+    }
+
     @Test fun `a turn started within four seconds keeps every frame heard before it started`() = runTest {
         val link = link()
         var capture: PcmConsumer? = null

@@ -223,7 +223,7 @@ internal class PanelAssistantVoice(
             // A dashboard press can race a reconnect. Check the grant on the session that queues this turn.
             if (pipelineId != null && !session.voiceRunPipeline) return null
             if (preRoll != null && (requestedBy == null || verification !== requestedBy)) return null
-            VoiceTurn(scope, session.connection, wakeWordId, continued, preRoll, ::cancel).also {
+            VoiceTurn(scope, session.connection, wakeWordId, continued, preRoll, ::cancel, held = claim != null).also {
                 outbound.addLast(Outbound.Run(it, pipelineId, claim = claim))
             }
         }
@@ -566,6 +566,8 @@ internal class VoiceTurn(
     val continued: Boolean,
     preRoll: ShortArray?,
     private val onCancel: (VoiceTurn) -> Unit,
+    /** Keep the sound on the panel until [release], even once Home Assistant has named the handler. */
+    held: Boolean = false,
 ) : PcmConsumer {
     /** Set by the session loop when it sends the turn's `voice_run`. */
     @Volatile
@@ -574,6 +576,7 @@ internal class VoiceTurn(
     val events = Channel<VoiceTurnEvent>(Channel.UNLIMITED)
 
     private val handler = CompletableDeferred<Int>()
+    private val released = CompletableDeferred<Unit>().apply { if (!held) complete(Unit) }
     private val audio = Channel<ByteArray>(MAX_BUFFERED_FRAMES, BufferOverflow.DROP_OLDEST)
 
     @Volatile
@@ -601,6 +604,7 @@ internal class VoiceTurn(
     private val sender = scope.launch {
         try {
             val id = handler.await().toByte()
+            released.await()
             // Keep the prefix out of the live queue so it can neither displace command frames nor be evicted.
             if (preRoll != null) connection.sendBinary(encode(preRoll).also { it[0] = id })
             for (frame in audio) {
@@ -649,6 +653,11 @@ internal class VoiceTurn(
         sender.cancel()
         if (!finished) onCancel(this)
         finished = true
+    }
+
+    /** This panel answers, so its sound may go up. */
+    fun release() {
+        released.complete(Unit)
     }
 
     internal fun attached(handlerId: Int) {

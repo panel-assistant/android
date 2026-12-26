@@ -78,17 +78,18 @@ internal class SatelliteTurnRunner(
             withTimeout(maxTurnMs) {
                 if (request.claim != null) {
                     // Heard here too, so silent until Panel Assistant says which panel answers. With no word
-                    // from it the panel answers by itself.
-                    withTimeoutOrNull(MAX_CLAIM_MS) { turn.awaitStart() }
+                    // from it the panel answers by itself; a turn lost meanwhile only reports its failure, below.
+                    val lost = withTimeoutOrNull(MAX_CLAIM_MS) { turn.awaitStart() } == false
                     val elsewhere = turn.failure == AssistError.DUPLICATE_WAKE_UP
-                    log(if (elsewhere) "wake word left to another panel in the room" else "wake word answered here")
-                    if (elsewhere || !request.answer()) {
+                    if (elsewhere) log("wake word left to another panel in the room")
+                    if (elsewhere || !lost && !request.answer()) {
                         rejected = true
                         return@withTimeout
                     }
+                    turn.release()
                 }
                 var listenDeadline: Long? = nanoTime() + maxListenMs * 1_000_000L
-                if (!withinStart(turn)) {
+                if (!withinStart(turn, (nanoTime() - listenStartNs) / 1_000_000L)) {
                     error = AssistError(CODE_NOT_STARTED, "Home Assistant did not start the voice turn")
                     return@withTimeout
                 }
@@ -186,8 +187,12 @@ internal class SatelliteTurnRunner(
         )
     }
 
-    /** False when Home Assistant has not started [turn] within [maxStartMs]; a turn it refused counts as started. */
-    private suspend fun withinStart(turn: VoiceTurn): Boolean = withTimeoutOrNull(maxStartMs) { turn.awaitStart() } != null
+    /**
+     * False when Home Assistant has not started [turn] within [maxStartMs] of the microphone opening, [waitedMs] of
+     * which have gone: no longer than the turn keeps sound for. A turn it refused counts as started.
+     */
+    private suspend fun withinStart(turn: VoiceTurn, waitedMs: Long): Boolean =
+        withTimeoutOrNull(maxStartMs - waitedMs) { turn.awaitStart() } != null
 
     private fun withoutChime(consumer: PcmConsumer): PcmConsumer = object : PcmConsumer {
         override fun onFrame(frame: PcmFrame) {

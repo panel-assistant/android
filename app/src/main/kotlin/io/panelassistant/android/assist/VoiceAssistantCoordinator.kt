@@ -403,6 +403,9 @@ class VoiceAssistantCoordinator internal constructor(
     private var lastCommand: LastCommand? = null
     private var lastAudio: CommandAudio? = null
 
+    /** The run in progress still waits to hear whether this panel answers its wake word. */
+    private var undecided = false
+
     // True from the moment a run is admitted until its capture attachment has been closed. The
     // microphone foreground-service type must outlive that attachment: dropping it while the run is
     // still unwinding tells the platform the microphone is closed while it is still being read.
@@ -453,7 +456,8 @@ class VoiceAssistantCoordinator internal constructor(
                 if (check != MicrophoneCheck.PASSED) abandonCheckLocked()
                 if (armed && runJob == null) state.set(VoiceState.IDLE)
                 // A turn sets LISTENING under this lock, so a turn starting now is either seen here or refused.
-                runJob?.takeIf { state.current() == VoiceState.LISTENING }
+                // One still waiting to hear which panel answers gives way to the others.
+                runJob?.takeIf { undecided || state.current() == VoiceState.LISTENING }
             }
             listeningRun?.cancel()
             return
@@ -801,12 +805,14 @@ class VoiceAssistantCoordinator internal constructor(
             // The stop word needs the microphone while nothing else hears it; the wake word's lease is what
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
-            // The next command starts here: a verified one is captured from this line on, before its run begins.
-            if (request == null) lastAudio = null
             // The detector fires inside the final pre-roll frame. Keep its queue, including any frames
             // already captured behind that one, and switch its single consumer before this callback returns.
             val claim = activation?.takeIf { voice != null && it.modelId in voice.sharedWakeWords }
                 ?.let { WakeClaim(it.aboveFloorDb ?: 0f, it.probability ?: 0f) }
+            undecided = claim != null
+            // The next command starts here: a verified one is captured from this line on, before its run begins.
+            // One another panel may answer is not yet this panel's.
+            if (request == null && claim == null) lastAudio = null
             val verification = activation?.let { resumeWatch?.beginVerification(it, current.micGainDb, claim) }
             if (verification == null) {
                 wakeLease?.pause()
@@ -888,6 +894,7 @@ class VoiceAssistantCoordinator internal constructor(
         synchronized(lock) {
             // This run owns the shared state until its cleanup drains.
             runJob = null
+            undecided = false
             if (pendingReconfigure) {
                 pendingReconfigure = false
                 // The run's foreground claim carries over to the listener it arms; it is released below if unused.
@@ -1059,6 +1066,7 @@ class VoiceAssistantCoordinator internal constructor(
                 // Again with the phase, which a mute arriving now reads to cancel a listening turn.
                 if (ownerMuted()) return false
                 lastAudio = null
+                undecided = false
                 state.set(VoiceState.LISTENING)
             }
             answering = true

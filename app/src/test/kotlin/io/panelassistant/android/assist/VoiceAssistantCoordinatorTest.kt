@@ -36,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1516,16 +1517,31 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
-    fun `a microphone muted while the panel waits does not start listening`() {
+    fun `a panel muted while it waits leaves the wake word to the others`() {
+        val side = PanelAssistantSide()
+        val c = coordinator(voice = side.voice)
+        c.start()
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        val waiting = awaitRunner(0)
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertNotNull("its turn ends at once", runBlocking { withTimeoutOrNull(2_000) { waiting.finished.await() } })
+    }
+
+    @Test
+    fun `a panel picked just as it is muted neither listens nor sends what it heard while it waited`() {
         val side = PanelAssistantSide()
         val c = shownCoordinator(side)
         side.share("okay_nabu")
         engines.single().onActivation(sharedWake)
         val run = side.asked()
+        mic.pushFrame()
+        // The pick arrives before the coordinator has been told of the mute.
         ownerMute = true
-        c.microphoneMuteChanged()
         side.answer(run.getLong("id"))
         awaitRunFinished(c)
+        assertTrue("sound left a muted panel", side.heard.isEmpty())
         assertTrue("it cued a listen that does not come", cues.isEmpty())
         assertEquals(VoiceState.IDLE, state.current())
     }
@@ -1593,6 +1609,13 @@ class VoiceAssistantCoordinatorTest {
         assertTrue(first[0].toInt() and 0xff > 100)
         assertEquals(c.diagnostics().lastCommand?.at, c.commandAudio()?.at)
         assertEquals(true, c.diagnostics().lastCommandAudio)
+
+        side.share("okay_nabu")
+        engines.last().fireAfterTurn(sharedWake)
+        side.answer(side.asked().getLong("id"), elsewhere = true)
+        awaitRunFinished(c)
+        assertArrayEquals("a command another panel answered replaces nothing", first, c.commandAudio()?.pcm)
+        side.share()
 
         assertFalse("the next command replaces it", command(50).contentEquals(first))
         settings = settings.copy(enabled = false)
