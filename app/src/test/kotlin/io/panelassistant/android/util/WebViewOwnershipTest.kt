@@ -1309,4 +1309,43 @@ class WebViewOwnershipTest {
         assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, afterDirectCommit.getString("reason"))
         assertTrue(afterDirectCommit.isNull("committed"))
     }
+
+    @Test fun `Android 8_1 hidden system package prefers pkgFlags over live flags`() {
+        // Real Android 8.1 dumpsys package prints UPDATED_SYSTEM_APP in flags=[] on Hidden system packages,
+        // while pkgFlags=[] holds the unmodified hidden system package flags.
+        val android81Dumpsys = """
+            Packages:
+              Package [com.android.webview] (f2718f5):
+                codePath=/data/app/com.android.webview-X_EpP3D92xRKTtdcoEHFNA==
+                versionCode=720406301 minSdk=26 targetSdk=35
+                versionName=138.0.7204.63
+                flags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP ]
+                pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP ]
+                User 0: ceDataInode=1426 installed=true hidden=false enabled=0
+            Hidden system packages:
+              Package [com.android.webview] (564226):
+                codePath=/system/app/WebView
+                versionCode=530410503 minSdk=24 targetSdk=33
+                versionName=107.0.5304.105
+                splits=[base]
+                flags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP ]
+                pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+                User 0: ceDataInode=1426 installed=true hidden=false suspended=false enabled=0
+        """.trimIndent()
+        val parsed = WebViewOwnership.parseHiddenSystemPackage(android81Dumpsys, AppInstaller.WEBVIEW_PKG, 0)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.systemApp)
+        assertFalse(parsed.updatedSystemApp)
+        assertEquals(530410503L, parsed.versionCode)
+        assertEquals("/system/app/WebView", parsed.codePath)
+
+        // When pkgFlags itself still claims UPDATED_SYSTEM_APP, updatedSystemApp remains true.
+        val stillUpdated = android81Dumpsys.replace(
+            "pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]",
+            "pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP ]",
+        )
+        val bad = WebViewOwnership.parseHiddenSystemPackage(stillUpdated, AppInstaller.WEBVIEW_PKG, 0)
+        assertNotNull(bad)
+        assertTrue(bad!!.updatedSystemApp)
+    }
 }

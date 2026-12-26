@@ -801,6 +801,8 @@ internal object WebViewOwnership {
         var targetSdk: Int? = null
         var splits: List<String> = emptyList()
         val flags = linkedSetOf<String>()
+        val pkgFlags = linkedSetOf<String>()
+        var hasPkgFlags = false
         var userInstalled: Boolean? = null
         var userHidden: Boolean? = null
         var userEnabled: Boolean? = null
@@ -821,9 +823,14 @@ internal object WebViewOwnership {
                     splits = trimmed.removePrefix("splits=[").removeSuffix("]")
                         .split(',').map { it.trim() }.filter { it.isNotEmpty() }
                 }
-                (trimmed.startsWith("flags=[") || trimmed.startsWith("pkgFlags=[")) && trimmed.endsWith("]") -> {
+                trimmed.startsWith("flags=[") && trimmed.endsWith("]") -> {
                     val inner = trimmed.substringAfter('[').substringBeforeLast(']')
                     inner.split(' ').map { it.trim() }.filter { it.isNotEmpty() }.forEach(flags::add)
+                }
+                trimmed.startsWith("pkgFlags=[") && trimmed.endsWith("]") -> {
+                    hasPkgFlags = true
+                    val inner = trimmed.substringAfter('[').substringBeforeLast(']')
+                    inner.split(' ').map { it.trim() }.filter { it.isNotEmpty() }.forEach(pkgFlags::add)
                 }
                 trimmed.startsWith(userPrefix) -> {
                     userInstalled = USER_INSTALLED_RE.find(trimmed)?.groupValues?.get(1)?.toBooleanStrictOrNull()
@@ -836,6 +843,7 @@ internal object WebViewOwnership {
         val resolvedPath = codePath?.takeIf { it.isNotBlank() } ?: return null
         val resolvedVersionName = versionName?.takeIf { it.isNotBlank() } ?: return null
         val resolvedVersionCode = versionCode?.takeIf { it > 0L } ?: return null
+        val effectiveFlags = if (hasPkgFlags) pkgFlags else flags
         return HiddenSystemPackage(
             pkg = pkg,
             codePath = resolvedPath,
@@ -843,8 +851,8 @@ internal object WebViewOwnership {
             versionCode = resolvedVersionCode,
             targetSdk = targetSdk,
             splits = splits,
-            systemApp = "SYSTEM" in flags,
-            updatedSystemApp = "UPDATED_SYSTEM_APP" in flags,
+            systemApp = "SYSTEM" in effectiveFlags,
+            updatedSystemApp = "UPDATED_SYSTEM_APP" in effectiveFlags,
             userInstalled = userInstalled == true,
             userHidden = userHidden ?: true,
             userEnabled = userEnabled == true,
