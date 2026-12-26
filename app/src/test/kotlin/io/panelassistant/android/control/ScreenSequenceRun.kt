@@ -118,7 +118,7 @@ internal class ScreenSequenceRun(
             try {
                 screen = ScreenController(
                     app.backlight, app.power, app.root, app.helper, app.wakeTap, case.traits.route, app::nap, app.saved,
-                    vendor = app.vendor, accessibility = app.accessibility,
+                    vendor = app.vendor, accessibility = app.accessibility, elapsedRealtimeMs = { panel.nowMs },
                 )
                 screen.onWakeByTap = { publishOn() }
                 panel.offGeneration = screen::currentOffGeneration

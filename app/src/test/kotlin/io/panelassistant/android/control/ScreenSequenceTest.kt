@@ -65,6 +65,28 @@ class ScreenSequenceTest {
             ),
         )
         if (runCase(unreadableWake) != null) fail(describe(unreadableWake, 0L))
+
+        val degradedSuWake = SequenceCase(
+            PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = true, androidLowest = 0, rampMs = 400L),
+            listOf(
+                Step.Happens(Happening.HelperIs(Helper.REFUSES_ALL)),
+                Step.Happens(Happening.BacklightReadable(false)),
+                Step.Off,
+                Step.Happens(Happening.Touch),
+            ),
+        )
+        if (runCase(degradedSuWake) != null) fail(describe(degradedSuWake, 0L))
+
+        val positiveOutsideRamp = SequenceCase(
+            PanelTraits(ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 400L),
+            listOf(
+                Step.Happens(Happening.OtherAppBrightness(180)),
+                Step.Happens(Happening.SettingsWritable(false)),
+                Step.Off,
+                Step.Wait(1),
+            ),
+        )
+        if (runCase(positiveOutsideRamp) != null) fail(describe(positiveOutsideRamp, 0L))
     }
 
     private fun explore(route: ScreenOff) {
