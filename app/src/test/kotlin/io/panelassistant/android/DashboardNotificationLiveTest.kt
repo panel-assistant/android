@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 
-/** The dashboard holds the screen on only while its page says a card is playing a camera, and never without an end. */
+/** The dashboard holds the screen on only while its page says a card or a camera's dialog is showing a camera, and never without an end. */
 class DashboardNotificationLiveTest {
     private val held = mutableListOf<Boolean>()
     private val told = mutableListOf<Boolean>()
@@ -22,7 +22,7 @@ class DashboardNotificationLiveTest {
     ) { _, method, args ->
         when (method.name) {
             "rendererCurrent", "routeCurrent" -> true
-            "onNotificationLive" -> { held += args[0] as Boolean; null }
+            "onCameraWatched" -> { held += args[0] as Boolean; null }
             "screenAwake" -> rig.pacer.screenAwake
             "currentWeb" -> web
             else -> null
@@ -99,5 +99,57 @@ class DashboardNotificationLiveTest {
     @Test fun `a page that shows no notifications cannot hold the screen`() {
         live(true)
         assertEquals(emptyList<Boolean>(), held)
+    }
+
+    private val hear = DashboardFrontendBridge::class.java.declaredMethods.single { it.name == "handleExternalBus" }
+        .apply { isAccessible = true }
+
+    /** The more-info dialog as the frontend reports it: opened again, with no close, when it moves to another entity. */
+    private fun dialog(entity: String?, was: String = "camera.door") {
+        val (type, id) = if (entity != null) "opened" to entity else "closed" to was
+        hear.invoke(bridge, ExternalBusProtocol.parse("""{"type":"more_info/$type","payload":{"entity_id":"$id"}}"""), 1L, bridge.session!!)
+    }
+
+    @Test fun `a camera's dialog holds the screen until it closes or moves to something else`() {
+        dialog("camera.door")
+        dialog(null)
+        assertEquals(listOf(true, false), held)
+        dialog("camera.door")
+        dialog("light.hall")
+        assertEquals(listOf(true, false, true, false), held)
+    }
+
+    @Test fun `any other dialog holds nothing`() {
+        dialog("light.hall")
+        assertEquals(emptyList<Boolean>(), held)
+    }
+
+    @Test fun `a camera's dialog left open lets go after the same limit as a card`() {
+        var renewed = 0
+        PanelNotificationRuntime.watched = { renewed++ }
+        dialog("camera.door")
+        SystemClock.advanceSensorTest(120_000)
+        assertEquals(listOf(true), held)
+        SystemClock.advanceSensorTest(180_000)
+        assertEquals(listOf(true, false), held)
+        assertEquals("the sleep delay is renewed only until then", 65, renewed)
+    }
+
+    @Test fun `a card's camera and a dialog's do not end each other`() {
+        ready()
+        live(true)
+        dialog("camera.door")
+        live(false)
+        assertEquals("the dialog is still open", listOf(true), held)
+        ready()
+        assertEquals("cards starting over leave the dialog alone", listOf(true), held)
+        dialog(null)
+        assertEquals(listOf(true, false), held)
+    }
+
+    @Test fun `a page replaced under its open dialog holds nothing`() {
+        dialog("camera.door")
+        bridge.openDocumentForCreate(config, 1)
+        assertEquals(listOf(true, false), held)
     }
 }

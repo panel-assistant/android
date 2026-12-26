@@ -436,8 +436,9 @@ class BundledProfileParityTest {
         )
         featureBearing.forEach { source ->
             assertEquals(
-                "${source.document.id} uses schema fields introduced in rc1",
+                "${source.document.id} uses schema fields introduced in rc1/rc2",
                 when {
+                    source.document.provisioning.software.webView?.launchOptions != null -> "1.1.0-rc2"
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
                     } == true || source.document.hardware.ezspMode != null ||
@@ -1461,7 +1462,7 @@ class BundledProfileParityTest {
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
             "sznaner-q10-pro.yaml" to "546320a7b8965e51adbb2c59d7f6c5155d45460b2a506184318f30e1eea1af40",
-            "tpa10.yaml" to "1c485c579ef647f8efd03a238c8d50a288b594c11d0017abc2b3d11aeb23fd58",
+            "tpa10.yaml" to "f0837229508e73e8fc98a14cb8f42ec7d15ed34b112eaf48b2da77143d386d18",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "444d23336d7d0f551ed32296db400f3113fd40644f7165baa27c434103e6ae33",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",

@@ -97,6 +97,8 @@ internal class LocalAdbRuntime(
     private val recoveryAsset: LocalAdbAsset? = null,
     private val hasExecutableSu: () -> Boolean = { true },
     private val beforePrepare: () -> Unit = {},
+    /** Clear PA-managed WebView launch options after confirmed handback/restore; returns false on cleanup failure. */
+    private val onHandbackOrRestore: () -> Boolean = { true },
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -626,8 +628,20 @@ internal class LocalAdbRuntime(
                     return try {
                         when {
                             typed != null -> when (val answer = endpoint.command(typed.first, typed.second, submit)) {
-                                is LocalAdbCommandReply.Fields -> PanelAssistantManageReply("applied", null,
-                                    JSONObject().put("ok", true).put("fields", JSONObject(answer.fields as Map<*, *>)))
+                                is LocalAdbCommandReply.Fields -> {
+                                    if (shouldClearLaunchOptionsAfterCommand(typed.first, answer.fields)) {
+                                        val cleared = runCatching { onHandbackOrRestore() }.getOrDefault(false)
+                                        if (!cleared) {
+                                            return PanelAssistantManageReply(
+                                                "failed",
+                                                "failed",
+                                                JSONObject().put("code", "webview_launch_options_unrestored"),
+                                            )
+                                        }
+                                    }
+                                    PanelAssistantManageReply("applied", null,
+                                        JSONObject().put("ok", true).put("fields", JSONObject(answer.fields as Map<*, *>)))
+                                }
                                 LocalAdbCommandReply.Busy -> busy()
                                 is LocalAdbCommandReply.Refused ->
                                     if (answer.code == "busy") busy()
@@ -775,10 +789,21 @@ internal class LocalAdbRuntime(
                         currentHelperServing = { daemon.supportsAdbRecovery() },
                         ensureBundledHelper = { io.panelassistant.android.util.BundledHelperInstaller.ensureCurrent(context) },
                     )
+                },
+                onHandbackOrRestore = {
+                    io.panelassistant.android.util.WebViewLaunchOptions.clearIfManaged(context) !=
+                        io.panelassistant.android.util.WebViewLaunchOptionsCleanup.FAILED
                 })
                 .also { ManagedNetworkAdb.owner = it }
         }
     }
+}
+
+/** Clear PA-managed WebView launch options only on confirmed handback or restore outcomes. */
+internal fun shouldClearLaunchOptionsAfterCommand(verb: String, fields: Map<String, String>): Boolean = when (verb) {
+    "PA_HANDBACK" -> fields["handed"] == "1"
+    "PA_RESTORE" -> fields["result"] == "restored"
+    else -> false
 }
 
 /** Refresh a direct-root app helper before staging recovery when the current build is not yet serving. */

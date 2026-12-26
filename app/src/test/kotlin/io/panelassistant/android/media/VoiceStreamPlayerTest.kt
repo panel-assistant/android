@@ -178,6 +178,35 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aStreamIsReportedSilentByWhatTheSpeakerWasWhenItsSoundStarted() = runBlocking {
+        for (heard in listOf(true, false)) {
+            val library = Library()
+            val audible = AtomicBoolean(!heard)
+            val output = Speaker()
+            val speech = PanelAssistantVoiceStream(
+                VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ -> output }, audible = audible::get),
+            )
+            speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32), playbackReceipt = true))
+            try {
+                val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                // The owner's change lands between the announcement's turn and its first sound.
+                audible.set(heard)
+                startSpeech(library, speech)
+                audible.set(!heard)
+                library.end()
+                val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+                assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+                assertEquals("silence changes nothing on the panel", VoiceStreamEnd("played", false), withTimeout(2_000) { announcement.await() })
+                val sent = generateSequence { speech.next(2) }.map(::JSONObject)
+                    .filter { it.getString("type") == "panel_assistant/voice_stream_result" }.toList()
+                assertEquals(listOf(if (heard) "played" else "silent"), sent.map { it.getString("outcome") })
+            } finally {
+                speech.close()
+                assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test fun wirePlayedDoesNotAuthorizeFollowUpWhenNativeEndDiscardedAllPcm() =
         assertDiscardedPcmCannotAuthorizeFollowUp(playBeforeStart = false)
 
@@ -921,7 +950,8 @@ class VoiceStreamPlayerTest {
         return loader.loadClass(root).getConstructor(
             java.io.File::class.java, kotlin.jvm.functions.Function0::class.java, String::class.java,
             SendspinApi::class.java, kotlin.jvm.functions.Function2::class.java, java.lang.Long.TYPE,
-        ).newInstance(temp.newFolder(), { "Panel" }, "test", library, speakers.factory, 2_000L) as PanelAssistantVoiceStreamPeer
+            kotlin.jvm.functions.Function0::class.java,
+        ).newInstance(temp.newFolder(), { "Panel" }, "test", library, speakers.factory, 2_000L, { true }) as PanelAssistantVoiceStreamPeer
     }
 
     /** The library: events and PCM the test queues, and every call the player makes. */

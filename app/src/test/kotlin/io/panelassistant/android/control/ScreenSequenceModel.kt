@@ -19,14 +19,8 @@ import kotlin.math.abs
 internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entries.toSet()) : ScreenSequenceRules {
     /** Faults found by these sequences and not yet repaired; [ScreenSequenceKnownFaultsTest] fails once one is gone. */
     internal enum class KnownFault {
-        /** A refused off leaves the panel visible, but the app goes on as if it were off: it no longer reports or holds
-         *  the level, and does not light the panel if something else darkens it. */
-        REFUSED_OFF_STILL_COUNTS_AS_OFF,
         /** Android's settings that could not be given back at the wake are not given back later either. */
         FAILED_RESTORE_IS_NOT_RETRIED,
-        /** The app remembers the level of an earlier wake, so a panel that went dark or to sleep by itself, or whose wake failed once,
-         *  comes back at that level and not at its latest one. */
-        WAKE_USES_AN_OLDER_LEVEL,
         /** A vendor's panel that wakes from Android's own sleep keeps the waking touch while lit: it swallows the next
          *  touch and brings an older level back. Spoils only what that touch does, so the run goes on. */
         WAKE_FROM_ANDROID_SLEEP_KEEPS_TOUCH,
@@ -126,7 +120,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
     /** The later phases need no question here: by then every step is judged by [whenAllWorks]. */
     override fun phaseEnded(phase: Phase, seen: Seen): Broken? = when {
         phase != Phase.SETTLED || met != null -> null
-        dead(seen) && !countsAsOff() -> Broken("dark-and-dead", "expected light or a touch that wakes, saw ${brief(seen)}")
+        dead(seen) -> Broken("dark-and-dead", "expected light or a touch that wakes, saw ${brief(seen)}")
         !seen.lit && !seen.androidAwake && traits.touchWakesAndroid && seen.touch == TouchDoes.NOTHING ->
             Broken("asleep-touch-wakes", "expected a touch to wake Android, saw ${brief(seen)}")
         else -> null
@@ -139,18 +133,9 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             restoreOwed && !m.before.lit && after.lit && m.calm &&
                 (timeouts?.contains(after.screenTimeoutMs) == false || stayOns?.contains(after.stayOnMask) == false) ->
                 KnownFault.FAILED_RESTORE_IS_NOT_RETRIED
-            !before.lit && after.lit && levelKnown && !fair(after.level) && !names(m, after.level) &&
-                (passive(m.step) && !mayBeOff || m.turnsOn && !before.androidAwake && offLightsUntilPass()) ->
-                KnownFault.WAKE_USES_AN_OLDER_LEVEL
-            powersBacklight() && !m.turnsOff && !after.lit && before.setting > 0 && after.setting > 0 &&
-                after.setting != before.setting && !fair(after.setting) &&
-                !names(m, after.setting) && m.result.during.none { it is Happening.OtherAppBrightness } -> KnownFault.WAKE_USES_AN_OLDER_LEVEL
             else -> null
         }
     }
-
-    /** [KnownFault.REFUSED_OFF_STILL_COUNTS_AS_OFF] spoils a few rules and nothing else, so the run goes on without them. */
-    private fun countsAsOff() = refusedOff && KnownFault.REFUSED_OFF_STILL_COUNTS_AS_OFF in excused
 
     // ---- Rules that hold with faults too ----
 
@@ -184,7 +169,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         // read the backlight and light it.
         val checked = m.step == Step.DarkCheck && deadFor >= 0 && dead(before) &&
             relightable(before) && relightable(after)
-        if (dead(after) && !countsAsOff() && (deadFor >= CHECK_S || checked)) {
+        if (dead(after) && (deadFor >= CHECK_S || checked)) {
             return Broken("dark-and-dead", "expected the dark check to light the panel, saw ${brief(after)}")
         }
 
@@ -295,10 +280,8 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         val before = m.before
         val after = m.after
         val step = m.step
-        if (m.turnsOn && !before.lit && countsAsOff()) return null
         return when {
-            // Android may have slept by itself; a reading from then can make a good wake look failed until the next pass.
-            m.turnsOn && m.refused && (before.androidAwake || sleepsAndroid()) ->
+            m.turnsOn && m.refused ->
                 Broken("on-not-refused", "expected $step to be accepted, saw ${brief(after)}")
             m.turnsOn && !after.lit && sinceOutside >= READING_KEPT_S -> Broken("on-lights", "expected light after $step, saw ${brief(after)}")
             step is Step.OnAt && !fits(after.level, step.level) ->
@@ -315,7 +298,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             m.turnsOff && traits.route == ScreenOff.KEYEVENT && before.conditions.pin && after.conditions.pin &&
                 before.androidAwake && !after.androidAwake ->
                 Broken("pin-stays-awake", "expected Android to stay awake with a PIN set, saw ${brief(after)}")
-            m.touch && !before.lit && !after.lit && !touchMayLeaveDark(m) && !countsAsOff() &&
+            m.touch && !before.lit && !after.lit && !touchMayLeaveDark(m) &&
                 !(ignoresSetting() && !before.androidAwake) &&
                 (before.touch == TouchDoes.WAKES_THROUGH_APP || before.touch == TouchDoes.WAKES_ANDROID) ->
                 Broken("tap-lights", "expected light after one touch, saw ${brief(after)}")
@@ -354,7 +337,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             !m.before.lit && wakes(m) && traits.rampMs == 0L ->
                 if (vendorRoute() && !m.before.androidAwake) null else Broken("wake-level", detail)
             // A lit panel keeps its level; one that the vendor moves is put right by the next vendor check.
-            settledWait(m) && !(offLightsUntilPass() && !mayBeOn) -> if (vendorRoute() && countsAsOff()) null else Broken("level-stays", detail)
+            settledWait(m) && !(offLightsUntilPass() && !mayBeOn) -> Broken("level-stays", detail)
             else -> null
         }
     }
@@ -378,7 +361,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
             // Open: which level to report when something wrote the backlight but not Android's setting.
             val reported = after.reportedLevel
             if (after.lit && !mayBeOff && steadyPasses >= REPORT_PASSES && reported != null &&
-                maxOf(reported, after.level) > lowest() && !ignoresSetting() && !countsAsOff() &&
+                maxOf(reported, after.level) > lowest() && !ignoresSetting() &&
                 abs(reported - after.level) > REPORT_TOLERANCE &&
                 (reported != maxOf(after.setting, 1) || (vendorRoute() && after.setting > 0))
             ) {
@@ -618,8 +601,6 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         // A wake with no other off may miss a level that arrives while a refused off holds the lowest one; the next
         // off saves it, which [ScreenSequenceTest] checks by itself.
         if (refusedOff) levelKnown = false
-        // Also when an off comes before the relight.
-        if (level == 0 && KnownFault.WAKE_USES_AN_OLDER_LEVEL in excused) levelKnown = false
         val wasLit = m.before.lit
         when {
             // The vendor's own level does not become the owner's: the next vendor check puts it right.

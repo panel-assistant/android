@@ -261,7 +261,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         @Synchronized override fun initialize(): Map<String, Any> = HashMap(disk)
         @Synchronized override fun persist(mutation: io.panelassistant.android.persistence.StateMutation): Boolean {
             if (refuses()) return false
-            if (mutation.clear) disk.clear()
             mutation.changes.forEach { (key, value) -> if (value == null) disk.remove(key) else disk[key] = value }
             return true
         }
@@ -299,8 +298,15 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                 node.readable = readable
                 refreshEffectiveRead(first)
                 persistence.refuseNext = true
-                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
-                assertEquals("$case: one refused write", 1, persistence.failures)
+                val repeat = submitNative(first, "screen", CommandValue.Light(false))
+                if (readable) {
+                    // The dark node offers no new level, so the repeat has nothing to write that could be refused.
+                    assertEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                    persistence.refuseNext = false
+                } else {
+                    assertNotEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                }
+                assertEquals("$case: refused writes", if (readable) 0 else 1, persistence.failures)
                 if (unrelatedWrite) assertTrue(case, first.config.commitBootChimeSilenced(true))
                 assertEquals("$case: on disk", 130, persistence.initialize()["displaced_screen_on_level"])
                 when (wake) {

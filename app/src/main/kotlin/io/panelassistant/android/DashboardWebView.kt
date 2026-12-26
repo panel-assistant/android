@@ -88,7 +88,7 @@ internal fun DashboardSurface.installDashboardDocument(
     val themeSignature = config.dashboardThemeEffective
     val forcedThemeDark = DashboardTheme.forcedDark(themeSignature)
     val documentStartOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
-    view.setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
+    view.setBackgroundColor(dashboardBackground(forcedThemeDark))
     runCatching {
         if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             addDocumentStartScript(
@@ -102,6 +102,11 @@ internal fun DashboardSurface.installDashboardDocument(
             )
         }
     }.onFailure { Log.w(TAG, "Home Assistant notice coordination unavailable", it) }
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(OfflineCopyScript.REMOVE, documentStartOrigins)
+        }
+    }.onFailure { Log.w(TAG, "Home Assistant's offline copy stays on this panel", it) }
     // No overscroll stretch/glow: a wall panel rarely scrolls, and the bounce looks out of place.
     view.overScrollMode = View.OVER_SCROLL_NEVER
     // Page zoom to match the HA Companion's default sizing (it scales by device density); pinch
@@ -216,6 +221,10 @@ internal fun DashboardSurface.installDashboardDocument(
     bridge.installLearningScripts(this, config)
 }
 
+/** What shows behind a page that has not painted yet. */
+internal fun dashboardBackground(forcedDark: Boolean?): Int =
+    if (forcedDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK
+
 /**
  * Give this surface's pages the panel's own words for a notification card: the page it shows now and every
  * later one. Called once the translated text is loaded, because reading it takes seconds on a slow panel and
@@ -224,7 +233,7 @@ internal fun DashboardSurface.installDashboardDocument(
 internal fun DashboardSurface.installNotificationLabels(strings: io.panelassistant.android.i18n.Strings, config: Config) {
     val labels = org.json.JSONObject().apply {
         put("lang", strings.requestedLocale)
-        listOf("reminder", "image", "live", "not_live", "close", "dismiss", "time_sensitive", "critical").forEach {
+        listOf("reminder", "image", "live", "not_live", "close", "dismiss", "time_sensitive", "critical", "no_camera").forEach {
             put(it, strings.get("dashboard.notification.$it"))
         }
     }

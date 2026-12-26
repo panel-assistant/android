@@ -3,10 +3,12 @@ package io.panelassistant.android.assist
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.os.SystemClock
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import io.panelassistant.android.CompactNotice
 import io.panelassistant.android.Config
 import io.panelassistant.android.Notice
 import io.panelassistant.android.NoticeForm
@@ -14,15 +16,19 @@ import io.panelassistant.android.R
 
 /**
  * The voice assistant's marks over the dashboard: the listening ripple and edge glow, the conversation card,
- * and the microphone mute chip. Each is a child of the decor view, so every content swap keeps it on top;
- * only the card takes a touch, which closes it. [show] attaches them once per window (the card afresh, in
- * the dashboard's current theme) and connects [VoiceAttention] to them while the dashboard is resumed;
- * [hide] disconnects them when it pauses.
+ * the microphone mute chip and the name of whoever is broadcasting. Each is a child of the decor view, so
+ * every content swap keeps it on top; only the card takes a touch, which closes it and ends the exchange.
+ * [show] attaches them once per window (the card and the name afresh, in the dashboard's current theme) and
+ * connects [VoiceAttention] to them while the dashboard is resumed; [hide] disconnects them when it pauses.
  */
 internal object VoiceOverlays {
     private const val RIPPLE_TAG = "voice-ripple"
     private const val GLOW_TAG = "voice-glow"
     private const val CARD_TAG = "voice-card"
+    private const val BROADCAST_TAG = "voice-broadcast"
+
+    /** The resumed dashboard's; one that is paused shows no name, since nothing would clear it. */
+    private var broadcast: CompactNotice? = null
 
     fun show(activity: Activity) {
         val decor = activity.window.decorView as? ViewGroup ?: return
@@ -42,6 +48,8 @@ internal object VoiceOverlays {
             ?: MicrophoneMutedChip.attach(activity, decor)
         decor.findViewWithTag<View>(CARD_TAG)?.let(decor::removeView)
         val card = VoiceNotice(activity, decor).also { it.view.tag = CARD_TAG }
+        decor.findViewWithTag<View>(BROADCAST_TAG)?.let(decor::removeView)
+        val speaker = broadcastNotice(activity, decor).also { broadcast = it }
         VoiceAttention.ripple = {
             activity.runOnUiThread {
                 ripple.bringToFront()
@@ -60,13 +68,38 @@ internal object VoiceOverlays {
         }
         VoiceAttention.conversation.changed = { activity.runOnUiThread(card::render) }
         VoiceAttention.muteShown = { muted, announce -> activity.runOnUiThread { mute.show(muted, announce) } }
+        VoiceAttention.broadcastShown = { activity.runOnUiThread { if (broadcast === speaker) renderBroadcast(activity, speaker) } }
         glow.setColor(VoiceAttention.color)
         glow.setListening(VoiceAttention.attending)
         mute.show(VoiceAttention.muted, announce = false)
         card.render()
+        renderBroadcast(activity, speaker)
+    }
+
+    /** A hidden one-line notice, bottom centre, where a held notification's buttons move it up as they do the chips. */
+    private fun broadcastNotice(activity: Activity, decor: ViewGroup): CompactNotice {
+        // Direct Boot: settings unreadable means the dark dashboard, and so the light notice.
+        val dark = runCatching { Config(activity).dashboardThemeDark }.getOrNull() ?: true
+        val notice = CompactNotice(activity, dark, inline = true, onDismiss = null)
+        notice.title.ellipsize = TextUtils.TruncateAt.END
+        notice.view.tag = BROADCAST_TAG
+        val margin = (12 * activity.resources.displayMetrics.density).toInt()
+        decor.addView(notice.view, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply { setMargins(margin, margin, margin, margin) })
+        return notice
+    }
+
+    private fun renderBroadcast(activity: Activity, notice: CompactNotice) {
+        val from = VoiceAttention.broadcastFrom ?: return notice.hide()
+        notice.show(activity.getString(R.string.broadcast_from, from))
+        notice.view.bringToFront()
     }
 
     fun hide() {
+        VoiceAttention.broadcastShown = null
+        broadcast?.hide()
+        broadcast = null
         VoiceAttention.conversation.changed = null
         VoiceAttention.ripple = null
         VoiceAttention.listening = null
@@ -77,7 +110,7 @@ internal object VoiceOverlays {
 /**
  * [VoiceAttention.conversation] as a Notice at the foot of the dashboard, with the Notice's margin on every
  * side: the phase in the pill, what was heard as the hero, the reply as the line and the three steps as the
- * track. A tap anywhere on it closes it; otherwise it leaves when the conversation says.
+ * track. A tap anywhere on it closes it and ends the exchange if one is still under way; otherwise it leaves when the conversation says.
  */
 private class VoiceNotice(private val activity: Activity, decor: ViewGroup) {
     // Direct Boot: settings unreadable means the dark dashboard, and so the light card.
@@ -98,7 +131,7 @@ private class VoiceNotice(private val activity: Activity, decor: ViewGroup) {
     init {
         notice.setBody(hero, line, track.view)
         view.visibility = View.GONE
-        view.setOnClickListener { VoiceAttention.conversation.close() }
+        view.setOnClickListener { if (VoiceAttention.conversation.close()) DashboardAssist.end() }
         val margin = notice.px(Notice.MARGIN)
         decor.addView(view, FrameLayout.LayoutParams(
             notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,

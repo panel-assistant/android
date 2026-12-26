@@ -12426,6 +12426,42 @@
       "softMaxChars": 20,
       "hardMaxChars": 40
     },
+    "dashboard.gesture_guide.bottom_edge": {
+      "text": "Bottom edge, swipe up",
+      "sourceHash": "0e80424ce6225782412eaeb464f752a42390dc544c9cbfd73936f679b422256d",
+      "surface": "dashboard",
+      "context": "Gesture guide, a card over the dashboard listing what each gesture on this panel does: the name of the fixed gesture that shows the navigation bar.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 44
+    },
+    "dashboard.gesture_guide.title": {
+      "text": "Gestures on this panel",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "surface": "dashboard",
+      "context": "Gesture guide, a card over the dashboard listing what each gesture on this panel does: its heading.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 44
+    },
+    "dashboard.gesture_guide.unlock": {
+      "text": "Seven quick taps, top-left corner",
+      "sourceHash": "9a2dae1a948bd802e27c784a9a1c90d376d523d7dc51316d5c25cb9582dbac42",
+      "surface": "dashboard",
+      "context": "Gesture guide, a card over the dashboard listing what each gesture on this panel does: the name of the fixed gesture that unlocks a locked dashboard.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 40,
+      "hardMaxChars": 56
+    },
     "dashboard.ha_stream.note": {
       "text": "Payload is uncompressed application JSON. Main-thread time measures dispatch until the browser yields; it is not claimed as Home Assistant-only CPU.",
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
@@ -12861,6 +12897,18 @@
       "frozen": [],
       "softMaxChars": 16,
       "hardMaxChars": 32
+    },
+    "dashboard.notification.no_camera": {
+      "text": "This camera is not available right now.",
+      "sourceHash": "23cf7ba5644aa3836978c0e4f69cc6041a363204fb696303a1f082a4bb251856",
+      "surface": "dashboard",
+      "context": "On the card a gesture opens to show a camera, when Home Assistant gives neither video nor a picture for it.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 60,
+      "hardMaxChars": 90
     },
     "dashboard.notification.not_live": {
       "text": "Not live",
@@ -26901,8 +26949,8 @@
       "hardMaxChars": 32
     },
     "settings.bluetooth_proxy.summary": {
-      "text": "Pass nearby Bluetooth adverts to Home Assistant.",
-      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+      "text": "Let Home Assistant hear and connect to nearby Bluetooth devices.",
+      "sourceHash": "94f174607a088a25df2d3f91d2595284c858921a0830f7b43231e76102a23f4a",
       "surface": "settings",
       "context": "Configure > System: one-line summary shown under the bluetooth_proxy setting's label; the full help opens behind an info button. Plain text, one line.",
       "risk": "ordinary",
@@ -30043,6 +30091,34 @@
       "frozen": [
         "stop"
       ],
+      "softMaxChars": 70,
+      "hardMaxChars": 90
+    },
+    "settings.voice_thinking_sound.label": {
+      "text": "Thinking sound",
+      "sourceHash": "ae561bd02efbb960bfa889d08dcd562fea9b40a68ea5ca0a309d3b7cd25a0cef",
+      "surface": "settings",
+      "context": "Configure > Voice: label for the voice_thinking_sound setting.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_thinking_sound.summary"
+      ],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.voice_thinking_sound.summary": {
+      "text": "Play a soft sound while Assist works out its answer.",
+      "sourceHash": "6eb9e91c16c87f7d06af6e5d0c7559f393ba380c52f187ef483096f8c15cb8b6",
+      "surface": "settings",
+      "context": "Configure > Voice: one-line summary shown under the voice_thinking_sound setting's label. Plain text, one line. Assist is Home Assistant's voice assistant.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.voice_thinking_sound.label"
+      ],
+      "placeholders": [],
+      "frozen": [],
       "softMaxChars": 70,
       "hardMaxChars": 90
     },

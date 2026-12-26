@@ -12,13 +12,17 @@ window.ConfigurePage = {};
   // Settings the dashboard on screen does not show yet (the panel's renderer_pending), as a key set.
   cfg.rendererPending = {};
   // Panel Assistant's central settings as the panel reports them, one block per group (renderer_central,
-  // system_central): null with none. [CENTRAL_GROUPS] names each block's state field and the Reset that clears one
+  // system_central, bluetooth_central): null with none. [CENTRAL_GROUPS] names each block's state field and the Reset that clears one
   // of its keys from the panel's own set.
   cfg.rendererCentral = null;
   cfg.systemCentral = null;
+  cfg.bluetoothCentral = null;
+  cfg.assistCentral = null;
   cfg.CENTRAL_GROUPS = [
     { state: "rendererCentral", status: "renderer_central", clear: "renderer_own_clear" },
-    { state: "systemCentral", status: "system_central", clear: "system_own_clear" }
+    { state: "systemCentral", status: "system_central", clear: "system_own_clear" },
+    { state: "bluetoothCentral", status: "bluetooth_central", clear: "bluetooth_own_clear" },
+    { state: "assistCentral", status: "assist_central", clear: "assist_own_clear" }
   ];
   // The panel's state as last read or pushed; the form shows it for every key it is not holding.
   cfg.panel = {};

@@ -3588,9 +3588,29 @@
     "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
     "state": "machine-cross-checked"
   },
+  "dashboard.gesture_guide.bottom_edge": {
+    "text": "Bottom edge, swipe up",
+    "sourceHash": "0e80424ce6225782412eaeb464f752a42390dc544c9cbfd73936f679b422256d",
+    "state": "english-fallback"
+  },
+  "dashboard.gesture_guide.title": {
+    "text": "Gestures on this panel",
+    "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+    "state": "english-fallback"
+  },
+  "dashboard.gesture_guide.unlock": {
+    "text": "Seven quick taps, top-left corner",
+    "sourceHash": "9a2dae1a948bd802e27c784a9a1c90d376d523d7dc51316d5c25cb9582dbac42",
+    "state": "english-fallback"
+  },
   "dashboard.notification.live": {
     "text": "Live",
     "sourceHash": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
+    "state": "english-fallback"
+  },
+  "dashboard.notification.no_camera": {
+    "text": "This camera is not available right now.",
+    "sourceHash": "23cf7ba5644aa3836978c0e4f69cc6041a363204fb696303a1f082a4bb251856",
     "state": "english-fallback"
   },
   "dashboard.notification.not_live": {
@@ -8123,6 +8143,16 @@
    "sourceHash": "76a087aa8402b64f4be9f3f428c0df4ee90d531cffddf1b62a289277fef00ea8",
    "state": "machine-cross-checked"
   },
+  "settings.voice_thinking_sound.label": {
+   "text": "Thinking sound",
+   "sourceHash": "ae561bd02efbb960bfa889d08dcd562fea9b40a68ea5ca0a309d3b7cd25a0cef",
+   "state": "english-fallback"
+  },
+  "settings.voice_thinking_sound.summary": {
+   "text": "Play a soft sound while Assist works out its answer.",
+   "sourceHash": "6eb9e91c16c87f7d06af6e5d0c7559f393ba380c52f187ef483096f8c15cb8b6",
+   "state": "english-fallback"
+  },
   "settings.voice_wake_words.help": {
    "text": "Слова активації, які слухає панель: вбудовані «Okay Nabu», «Hey Jarvis», «Hey Mycroft» і «Alexa», а також ті, що ви імпортуєте нижче.",
    "sourceHash": "37cd4d65e9c9c982c2c938663ae0863a2a8545f81d0b5165e73d5ad0f56cfbc2",
@@ -8184,9 +8214,9 @@
    "state": "machine-cross-checked"
   },
   "settings.bluetooth_proxy.summary": {
-   "text": "Передає в Home Assistant широкомовні пакети Bluetooth від пристроїв поруч.",
-   "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
-   "state": "machine-cross-checked"
+   "text": "Let Home Assistant hear and connect to nearby Bluetooth devices.",
+   "sourceHash": "94f174607a088a25df2d3f91d2595284c858921a0830f7b43231e76102a23f4a",
+   "state": "english-fallback"
   },
   "settings.zigbee_router.label": {
    "text": "Маршрутизатор Zigbee",

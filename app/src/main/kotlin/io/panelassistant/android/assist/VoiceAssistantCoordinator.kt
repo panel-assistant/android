@@ -24,6 +24,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -542,6 +543,25 @@ class VoiceAssistantCoordinator internal constructor(
         pending?.finishPending(stopped = true)
     }
 
+    /** The Stop Assist gesture: end the turn, announcement or timer under way, and withdraw a waiting announcement. */
+    internal fun stopAssist() {
+        ownerStopped()
+        synchronized(lock) { runJob?.let { stopHeard(it, AtomicBoolean()) } }
+    }
+
+    /** The run whose exchange the card shows. Outside the lock, so a tap can name it from the main thread. */
+    @Volatile private var conversing: Job? = null
+
+    /**
+     * The owner tapped the card. Names its exchange now and answers the work that ends it, as the stop word does,
+     * whatever its phase. That work waits for the lock, and by then the panel may be saying something else, which
+     * it leaves alone.
+     */
+    internal fun endTurn(): () -> Unit {
+        val run = conversing
+        return { if (run != null) stopHeard(run, AtomicBoolean()) }
+    }
+
     /** Press-to-talk: start one run with the panel's existing pipeline selection. */
     fun trigger(): VoiceTestTrigger.Result = trigger(pipelineId = null)
 
@@ -1014,6 +1034,7 @@ class VoiceAssistantCoordinator internal constructor(
             // The owner's mute ends the conversation before its next turn, and before the cue, which would
             // promise a listen that does not come.
             if (ownerMuted()) return true
+            conversing = currentCoroutineContext().job
             // Cued first, so the listening tint that the state change raises already has this pipeline's colour.
             attention(request.wakeWordId ?: current.wakeWords.firstOrNull(), request.verificationTurn == null)
             synchronized(lock) {

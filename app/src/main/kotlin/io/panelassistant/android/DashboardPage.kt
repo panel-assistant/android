@@ -86,6 +86,7 @@ internal class DashboardPage(
     fun gone() {
         surface = null
         shown.forget()
+        BuiltinDashboard.setShownRoute(owner, null)
         on(RendererEvent.TORN_DOWN)
     }
 

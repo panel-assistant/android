@@ -43,7 +43,12 @@ class ProfileRendererOrderTest {
         BundledProfileFixtures.bundled
             .filter { it.document.provisioning.software.renderers.isNotEmpty() }
             .forEach { loaded ->
-                assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
+                val expectedMinCore = if (loaded.document.provisioning.software.webView?.launchOptions != null) {
+                    "1.1.0-rc2"
+                } else {
+                    "1.1.0-rc1"
+                }
+                assertEquals(loaded.document.id, expectedMinCore, loaded.document.requires.minCoreVersion)
                 assertTrue(
                     "${loaded.document.id} must be refused by 1.0.9",
                     ProfileValidator.validate(loaded.document, "1.0.9", bundled = true)

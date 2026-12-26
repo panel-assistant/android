@@ -122,6 +122,38 @@ class DashboardLoaderTest {
         assertEquals("$HA/other", rig.shownPage.shown)
     }
 
+    @Test fun thePageReportedToHomeAssistantIsThePathOnScreenAndNothingElse() {
+        val reports = mutableListOf<String?>()
+        BuiltinDashboard.setShownListener { reports += BuiltinDashboard.shownRoute }
+        try {
+            engine.pageStarted(page, "$HA/other")
+            assertNull("a load that has only started", BuiltinDashboard.shownRoute)
+            engine.pageShown(page, "$HA/other?access_token=secret#code")
+            engine.historyChanged(page, "$HA/other/kitchen?edit=1")
+            engine.historyChanged(page, "$HA/other/kitchen")
+            engine.historyChanged(page, "$HA/api/webhook/secret")
+            engine.historyChanged(page, "$HA/ha/api/webhook/secret")
+            engine.historyChanged(page, "$HA/ha/%61pi/webhook/secret")
+            engine.historyChanged(page, "$HA/other/hall")
+            engine.pageShown(page, "data:text/html,")
+            assertEquals("each change once", listOf("/other", "/other/kitchen", null, "/other/hall", null), reports)
+
+            engine.pageShown(page, "$HA/other")
+            engine.historyChanged(page, "https://example.com/private")
+            assertNull("another site", BuiltinDashboard.shownRoute)
+
+            engine.pageShown(page, "$HA/other")
+            rig.page.gone()
+            assertNull("a page whose surface was lost", BuiltinDashboard.shownRoute)
+
+            BuiltinDashboard.setShownRoute(rig.owner, "/other")
+            rig.close()
+            assertNull("a dashboard that is gone shows nothing", BuiltinDashboard.shownRoute)
+        } finally {
+            BuiltinDashboard.setShownListener(null)
+        }
+    }
+
     @Test fun theOnPanelSignInIsReloadedAsItIs() {
         rig.signInUrl = HA
         rig.shownPage.onCommitVisible("http://127.0.0.1:8888/ha-oauth/start")

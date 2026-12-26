@@ -120,6 +120,8 @@ internal class PanelAssistantChannelCatalogTest : PanelRuntimeRig() {
     @Test fun enabledDefaultFollowsTheExposureDefaultAndWireOnlySettingsStartDisabled() {
         assertEquals(false, PanelAssistantChannelCatalog.describe("diag_cpu")?.enabledDefault)
         assertEquals(false, PanelAssistantChannelCatalog.describe("watchdog")?.enabledDefault)
+        assertEquals("what is on the screen is shared only when the owner asks", listOf(false, false),
+            listOf("current_route", "screenshot").map { PanelAssistantChannelCatalog.describe(it)?.enabledDefault })
         assertEquals(true, PanelAssistantChannelCatalog.describe("relay1")?.enabledDefault)
         assertNotNull(PanelAssistantChannelCatalog.describe("illuminance")?.takeIf { it.enabledDefault })
     }

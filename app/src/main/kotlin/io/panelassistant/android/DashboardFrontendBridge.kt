@@ -107,11 +107,14 @@ internal class DashboardFrontendBridge(
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
-        /** A notification card is showing its camera, so the screen stays on. */
-        fun onNotificationLive(live: Boolean) {}
+        /** A notification card or a camera's dialog is showing its camera, so the screen stays on. */
+        fun onCameraWatched(watched: Boolean) {}
         /** The screen is lit, as the renderer last saw it. */
         fun screenAwake(): Boolean = true
         fun openConfigScreen()
+        /** Whether this panel has voice settings to open. */
+        fun hasVoiceSettings(): Boolean = false
+        fun openVoiceSettings() {}
         /** Whether the page being answered was built to hand its Assist button to the panel. */
         fun nativeAssist(): Boolean = false
         /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
@@ -132,6 +135,7 @@ internal class DashboardFrontendBridge(
     private var v2BridgeDocument: V2BridgeDocument? = null
         set(document) {
             notificationSetting?.close()
+            setWatched(WatchedCamera.DIALOG, false)
             field = document
             // Observe the document even while HA is disconnected: held cards survive a new snapshot.
             notificationSetting = document?.config?.observeNotificationsOff {
@@ -318,6 +322,11 @@ internal class DashboardFrontendBridge(
     fun navigate(path: String, replace: Boolean = true) {
         val session = session ?: return
         dispatch(externalBus.navigate(session, path, replace))
+    }
+
+    /** Have a page that believes it is connected open a fresh connection to Home Assistant, without a reload. */
+    fun reconnect() {
+        session?.let { session -> dispatch(externalBus.restart(session)) }
     }
 
     fun updateKioskPreference(kiosk: Boolean) {
@@ -655,7 +664,7 @@ internal class DashboardFrontendBridge(
                 }
             }
             is HaPaneldV2Protocol.Incoming.NotificationLive ->
-                if (notificationAttachment != null) setNotificationLive(incoming.live)
+                if (notificationAttachment != null) setWatched(WatchedCamera.CARD, incoming.live)
             is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
                 Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
             is HaPaneldV2Protocol.Incoming.Launch -> {
@@ -709,9 +718,11 @@ internal class DashboardFrontendBridge(
         host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.screen(${host.screenAwake()})", null)
     }
 
-    private var notificationLive = false
-    private val endNotificationLive = Runnable { setNotificationLive(false) }
-    /** Renewed rather than held, so nothing has to be undone when the card goes: the last delay just runs out. */
+    /** Where a camera is on screen: a notification card, or the more-info dialog someone opened. */
+    private enum class WatchedCamera { CARD, DIALOG }
+    private val watched = mutableSetOf<WatchedCamera>()
+    private val endWatched = WatchedCamera.entries.associateWith { Runnable { setWatched(it, false) } }
+    /** Renewed rather than held, so nothing has to be undone when the camera goes: the last delay just runs out. */
     private val renewScreenDelay = object : Runnable {
         override fun run() {
             PanelNotificationRuntime.watched()
@@ -719,18 +730,21 @@ internal class DashboardFrontendBridge(
         }
     }
 
-    /** The card ends its own live time; the limit here is for a page that can no longer say so. */
-    private fun setNotificationLive(live: Boolean) {
-        main.removeCallbacks(endNotificationLive)
-        if (live) main.postDelayed(endNotificationLive, NOTIFICATION_LIVE_LIMIT_MS)
-        if (live == notificationLive) return
-        notificationLive = live
-        if (live) renewScreenDelay.run() else main.removeCallbacks(renewScreenDelay)
-        host.onNotificationLive(live)
+    /** The card ends its own live time and a dialog may stay open for good, so each is held for the limit at most. */
+    private fun setWatched(camera: WatchedCamera, on: Boolean) {
+        val end = endWatched.getValue(camera)
+        main.removeCallbacks(end)
+        if (on) main.postDelayed(end, CAMERA_WATCH_LIMIT_MS)
+        val before = watched.isNotEmpty()
+        if (on) watched += camera else watched -= camera
+        val now = watched.isNotEmpty()
+        if (now == before) return
+        if (now) renewScreenDelay.run() else main.removeCallbacks(renewScreenDelay)
+        host.onCameraWatched(now)
     }
 
     private fun retireNotifications() {
-        setNotificationLive(false)
+        setWatched(WatchedCamera.CARD, false)
         host.onNotificationActions(null)
         notificationAdmission.revokeAll()
         PanelNotificationRuntime.detach(notificationAttachment)
@@ -808,6 +822,7 @@ internal class DashboardFrontendBridge(
         val kind = when (completion.kind) {
             is ExternalBusController.CommandKind.Navigate -> "navigate"
             is ExternalBusController.CommandKind.KioskMode -> "kiosk_mode/set"
+            ExternalBusController.CommandKind.Restart -> "restart"
             null -> "unknown"
         }
         val error = completion.error?.let { " error=${it.code.orEmpty()}:${it.message.orEmpty()}" }.orEmpty()
@@ -840,11 +855,13 @@ internal class DashboardFrontendBridge(
                         appVersion(),
                         hasAssist = hasAssist,
                         hasSplashscreen = host.hasSplashscreen,
+                        hasAssistSettings = host.hasVoiceSettings(),
                     ),
                     null,
                 )
             }
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
+            ExternalBusProtocol.Incoming.AssistSettings -> runCatching { host.openVoiceSettings() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
             ExternalBusProtocol.Incoming.FrontendLoaded -> {
@@ -852,6 +869,8 @@ internal class DashboardFrontendBridge(
                 host.onFrontendLoaded(generation, session)
             }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
+            is ExternalBusProtocol.Incoming.MoreInfo ->
+                setWatched(WatchedCamera.DIALOG, incoming.entityId?.startsWith("camera.") == true)
             // Only a page told the panel takes the button may hand it a press.
             is ExternalBusProtocol.Incoming.AssistShow ->
                 if (v2BridgeDocument?.assistAdvertised == true && host.nativeAssist()) host.showAssist(incoming)
@@ -867,7 +886,7 @@ internal class DashboardFrontendBridge(
         const val TAG = DashboardActivity.TAG
         const val V2_MISSING_RELOAD_LIMIT = 2           // live-compatible HA but no V2 envelope after one retry
         const val EXTERNAL_APP_V2 = "externalAppV2"
-        const val NOTIFICATION_LIVE_LIMIT_MS = 130_000L // past the card's own two minutes (LIVE_MS in notifications.js)
+        const val CAMERA_WATCH_LIMIT_MS = 130_000L // past the card's own two minutes (LIVE_MS in notifications.js)
         const val SCREEN_DELAY_RENEWAL_MS = 2_000L      // under the shortest sleep delay, 5 s (auto_sleep_touch_delay_seconds)
     }
 }

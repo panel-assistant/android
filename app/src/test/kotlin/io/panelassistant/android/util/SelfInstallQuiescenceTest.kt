@@ -303,7 +303,6 @@ class SelfInstallQuiescenceTest {
         private val values = linkedMapOf<String, Any>()
         @Synchronized override fun initialize(): Map<String, Any> = values.toMap()
         @Synchronized override fun persist(mutation: StateMutation): Boolean {
-            if (mutation.clear) values.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) values.remove(key) else values[key] = value
             }

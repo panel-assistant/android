@@ -2,6 +2,7 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -25,8 +26,17 @@ class EntityCatalogStore internal constructor(
     context: Context,
     databaseUsageNowMs: () -> Long,
     measureUsage: (EntityCatalogStore) -> DatabaseUsage,
-) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
-    constructor(context: Context) : this(context, Cached.MONOTONIC_MS, { it.measureDatabaseUsage() })
+    private val savesSettings: Boolean = false,
+) : SQLiteOpenHelper(
+    context,
+    DATABASE_NAME,
+    null,
+    VERSION,
+    // Without a handler, Android deletes the database when a query meets damage.
+    DatabaseErrorHandler { EntityCatalogStorePreOpen.keepDamageForNextStart(context.applicationContext ?: context) },
+) {
+    constructor(context: Context, savesSettings: Boolean = false) :
+        this(context, Cached.MONOTONIC_MS, { it.measureDatabaseUsage() }, savesSettings)
 
     /** Held for the config vault: a freshly created database may need configuration restored into it. */
     internal val appContext: Context = context.applicationContext ?: context
@@ -165,6 +175,9 @@ class EntityCatalogStore internal constructor(
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
+        // Newer Android versions sync a WAL commit later by default, so a power cut could lose a saved setting.
+        // The mode belongs to the connection; every write of this pool uses the one configured here.
+        if (savesSettings) db.execSQL("PRAGMA synchronous=FULL")
     }
 
     override fun onCreate(db: SQLiteDatabase) = observedSchemaWrite("database-create") {

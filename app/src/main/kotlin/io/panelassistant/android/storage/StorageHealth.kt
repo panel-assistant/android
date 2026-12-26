@@ -622,6 +622,7 @@ internal val KNOWN_DATABASE_OPERATIONS = setOf(
     "dashboard-performance-history",
     "database-checkpoint",
     "database-create",
+    "database-damaged",
     "database-vacuum",
     "database-downgrade-tripwire",
     "database-preopen-reconcile",

@@ -117,7 +117,13 @@ internal class InteractiveController(
     /** Whether a screenshot route is available on this panel: root, the helper, accessibility capture,
      *  or stable in-app dashboard snapshot support (actual PixelCopy capture stays foreground-gated). */
     fun canView(builtinDashboard: Boolean): Boolean =
-        (suAllowed() && root.observedUsable()) || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canOffer(builtinDashboard)
+        displayCaptureReady() || dashboardSnapshot.canOffer(builtinDashboard)
+
+    /** [canView] as of now: a panel that can only copy its own dashboard window needs that window in front. */
+    fun canCapture(): Boolean = displayCaptureReady() || dashboardSnapshot.canCapture()
+
+    private fun displayCaptureReady(): Boolean =
+        (suAllowed() && root.observedUsable()) || accessibility.canScreenshot() || daemon.available()
 
     /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
     fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()

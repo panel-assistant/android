@@ -105,6 +105,8 @@ data class Capabilities(
     val zigbeePresent: Boolean = false,
     val cpuGovernors: Boolean = false,
     val networkAdb: Boolean = false,
+    /** Android declares a Bluetooth Low Energy radio, so the Bluetooth proxy can run here. */
+    val hasBluetoothLe: Boolean = false,
     /** Meta Portal profile with `WRITE_SECURE_SETTINGS` granted, able to restore `adb_enabled=1`. */
     val canPersistUsbAdb: Boolean = false,
     val relays: Int = 0,

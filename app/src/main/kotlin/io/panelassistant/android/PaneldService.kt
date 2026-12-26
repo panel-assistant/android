@@ -33,6 +33,7 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.LedFactory
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.http.PaneldServer
@@ -280,6 +281,7 @@ class PaneldService internal constructor(
     private lateinit var webViewRebindRestart: ProfileRestartCoordinator
     private lateinit var activeProfileIdentity: String
     private var profileActivationGeneration: Long? = null
+    @Volatile private var pendingLaunchOptionsForBoundary: io.panelassistant.android.device.profile.StagedWebViewLaunchOptions? = null
     // One-time-start guard for onStartCommand (see there for why). Reset in onDestroy.
     @Volatile private var started = false
     // This generation was created inside a process that had already committed to exiting, so it owns
@@ -343,7 +345,7 @@ class PaneldService internal constructor(
     // The service's gesture primitives, registered while the runtime runs.
     private val gestures = ServiceGestures(
         teardownBoundary, { config }, { core }, { displayPower.screen }, { controls },
-        { runtime.current().commands }, { voiceAudio.voice },
+        { runtime.current().commands }, { voiceAudio.voice }, { voiceAudio.media }, { diagnostics.sensors.hasProximity() },
     )
     private val vendorSoftware = ServiceVendorSoftware(
         this, scope, teardownBoundary, { profile }, { controls.system }, { config },
@@ -461,11 +463,21 @@ class PaneldService internal constructor(
                 TAG, "root helper check: ${BundledHelperInstaller.diagnostics.summary()}",
             )
         }
+        var restartAfterLaunchRollback = false
         if (GuardDbProcessAdmission.ordinaryMutationsAllowed() && !teardownBoundary.isStopping) {
             PanelPermissionRepair.repair(
                 this@PaneldService, voiceAudio.microphonePresence(resolvedProfile.profile).offered,
                 camera.reason(resolvedProfile.profile),
             )
+            val launchResult = io.panelassistant.android.util.WebViewLaunchOptions.reconcile(
+                this@PaneldService,
+                resolvedProfile.profile.webViewPolicy.launchOptions,
+            )
+            if (launchResult.failed) {
+                Log.w(TAG, "webview launch options reconcile failed (state=${launchResult.state.wire})")
+            }
+            restartAfterLaunchRollback = (launchResult.changed || launchResult.failed) &&
+                resolvedProfile.issues.any { it.presentation?.code == "activation-unhealthy-rollback-complete" }
         }
         if (teardownBoundary.isStopping) return
         // Strip selection opens and configures the driver. Keep it on the startup IO lane.
@@ -478,6 +490,7 @@ class PaneldService internal constructor(
                 profileRegistry = preparedProfiles
                 initializeRuntimeAfterDatabase(resolvedProfile, wifiStore, preparedEntityLearning, preparedLed)
                 if (pendingStart) startInitializedRuntime()
+                if (restartAfterLaunchRollback) recoveryRestart.request()
             }
         } finally {
             if (!::runtime.isInitialized) preparedLed.close()
@@ -569,6 +582,7 @@ class PaneldService internal constructor(
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = diagnostics.panelAssistantLogs(),
             panelAssistantBluetooth = bluetoothProxy?.sender,
+            bluetoothConnections = bluetoothProxy?.connections,
             wakeClips = voiceAudio.wakeClips,
             filterRuntimeFactory = filterRuntimeFactory?.let { create ->
                 { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
@@ -669,7 +683,9 @@ class PaneldService internal constructor(
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
         )
-        storageHealth.subscribe(::onStorageHealthSnapshot)
+        storageHealth.subscribe(::onStorageHealthSnapshot, ::restartForDamagedDatabase)
+        // For a mark whose failure is no longer reported: one from an earlier process or an earlier service in this one.
+        restartForDamagedDatabase()
         diagnostics.watchSensorAvailability()
     }
 
@@ -687,6 +703,7 @@ class PaneldService internal constructor(
         audio = voiceAudio.stateInputs(),
         hasCamera = camera::settledPresence,
         canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
+        canCapture = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canCapture,
         softwareUpdateSources = componentOperations::softwareUpdateSources,
         storageHealth = StorageHealthRuntime::snapshot,
         bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
@@ -1287,6 +1304,9 @@ class PaneldService internal constructor(
         Thread {
             var shutdownFreeze: StateQuiescence? = null
             try {
+                pendingLaunchOptionsForBoundary = if (restartAfterInternalBoundary.get() && ::profileRegistry.isInitialized) {
+                    runCatching { profileRegistry.stagedWebViewLaunchOptions() }.getOrNull()
+                } else null
                 var rendererDrained = rendererAlreadyDrained
                 while (!rendererDrained) {
                     val waitMs = minOf(finalizerDeadline.remainingMs(), ASYNC_TEARDOWN_WAIT_MS)
@@ -1495,6 +1515,20 @@ class PaneldService internal constructor(
         return true
     }
 
+    /** The next start puts a damaged database aside and fills a new one with its settings. */
+    private fun restartForDamagedDatabase() {
+        val processAgeMs = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        val delayMs = EntityCatalogStorePreOpen.damageRestartDelay(this, processAgeMs) ?: return
+        if (delayMs > 0) {
+            mainHandler.removeCallbacks(damageRestart)
+            mainHandler.postDelayed(damageRestart, delayMs)
+        } else if (recoveryRestart.request()) {
+            Log.e(TAG, "the settings database is damaged; restarting to restore the settings")
+        }
+    }
+
+    private val damageRestart = Runnable(::restartForDamagedDatabase)
+
     private fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {
         if (::haLinks.isInitialized) haLinks.announcePanelAssistantRestart(scope, reason, expectedBackMs)
     }
@@ -1524,7 +1558,14 @@ class PaneldService internal constructor(
         runServiceBoundary(
             boundary = teardownBoundary,
             completed = completed,
-            prepare = { controls.prepareExternalBoundary() },
+            prepare = {
+                if (restartAfterInternalBoundary.get() && GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
+                    pendingLaunchOptionsForBoundary?.let { staged ->
+                        io.panelassistant.android.util.WebViewLaunchOptions.reconcile(this, staged.options)
+                    }
+                }
+                controls.prepareExternalBoundary()
+            },
             prove = { attempt ->
                 val kioskSafe = controls.proveKioskSafe()
                 val navbarSafe = controls.proveNavbarSafe()
@@ -1586,6 +1627,7 @@ class PaneldService internal constructor(
                         restartLease::completeTeardown,
                         "shutdown_not_clean",
                     )
+                    EntityCatalogStorePreOpen.keepLastSettings(this)
                     Log.i(TAG, "$reason; entering a clean process boundary")
                     kotlin.system.exitProcess(0)
                 } else {

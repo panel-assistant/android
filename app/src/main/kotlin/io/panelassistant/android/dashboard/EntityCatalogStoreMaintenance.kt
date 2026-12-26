@@ -588,13 +588,12 @@ private fun EntityCatalogStore.readStorageHealthObservation(
         if (cursor.moveToFirst()) cursor.getLong(0).coerceAtLeast(0L) else 0L
     }
 
-    val quickCheck = db.rawQuery("PRAGMA quick_check(1)", null, cancellationSignal).use { cursor ->
-        if (cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)) {
-            StorageQuickCheck.OK
-        } else {
-            StorageQuickCheck.FAILED
-        }
+    fun checkPasses() = db.rawQuery("PRAGMA quick_check(1)", null, cancellationSignal).use { cursor ->
+        cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)
     }
+    // As at start: a failed check runs again. It lists the damage instead of throwing, so SQLite calls no error handler.
+    val quickCheck = if (checkPasses() || checkPasses()) StorageQuickCheck.OK else StorageQuickCheck.FAILED
+    if (quickCheck == StorageQuickCheck.FAILED) EntityCatalogStorePreOpen.keepDamageForNextStart(appContext)
     val blockSize = statFs?.blockSizeLong?.coerceAtLeast(0L) ?: 0L
     return StorageHealthObservation(
         checkedAtMillis = checkedAtMillis,

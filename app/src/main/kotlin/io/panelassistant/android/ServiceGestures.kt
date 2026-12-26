@@ -8,6 +8,7 @@ import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.WakeOutcome
 import io.panelassistant.android.gesture.PanelGestureDispatcher
 import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.media.PanelMediaPlayer
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.SingleFlightExecutor
 
@@ -25,6 +26,8 @@ internal class ServiceGestures(
     private val controls: () -> ServiceSystemControls,
     private val commands: () -> PanelCommandDispatcher,
     private val voice: () -> VoiceAssistantCoordinator,
+    private val media: () -> PanelMediaPlayer,
+    private val waveDetected: () -> Boolean,
 ) : PanelGestureDispatcher.Service {
     private val worker = SingleFlightExecutor("ha-paneld-gesture")
 
@@ -80,6 +83,12 @@ internal class ServiceGestures(
         val result = voice().trigger()
         if (result != VoiceTestTrigger.Result.Accepted) Log.i(TAG, "gesture Assist not started: $result")
     }
+
+    override fun assistStop() = run("assist_stop") { voice().stopAssist() }
+
+    override fun playPause() = run("play_pause") { media().playPause() }
+
+    override fun detectsWave() = waveDetected()
 
     override fun report(trigger: String, action: String) = core().publishGesture(trigger, action)
 

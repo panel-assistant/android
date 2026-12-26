@@ -179,8 +179,10 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "39f1590b08ea4602467f40d50066dce9fc26faa4d7d84dca48dbc488b363a940",
+        "assist_central": 1,
+        "contract_digest": "903667dfb8eb5445c581c87c7b57b744e2072b2d7b56b47ae0675e0c00f7d6b1",
         "managed_profiles": {"version": 1},
+        "bluetooth_central": 1,
         "id": 1,
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "voice_central": 1
@@ -250,7 +252,7 @@
       }
     }
   ],
-  "sourceRevision": "38886a9514e3a9f9a1b141afd26890845dcb906d",
+  "sourceRevision": "58e86a3c7551cf3c11f2e3500f96d6adf82e8109",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -619,6 +621,24 @@
       ],
       "device_class": null,
       "translation_key": "cpu_governor",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "current_route",
+      "max": null,
+      "channel": "current_route",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "current_route",
       "step": null,
       "enabled_default": false,
       "state_class": null,
@@ -1483,6 +1503,24 @@
       "device_class": null,
       "translation_key": "screen_off_timeout",
       "step": 1,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "screenshot",
+      "max": null,
+      "channel": "screenshot",
+      "index": null,
+      "platform": "camera",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "screenshot",
+      "step": null,
       "enabled_default": false,
       "state_class": null,
       "family": null,

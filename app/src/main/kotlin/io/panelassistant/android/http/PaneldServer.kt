@@ -433,6 +433,10 @@ class PaneldServer internal constructor(
                     profileKnownPackages = { tameProfileCandidates.mapTo(hashSetOf()) { it.pkg } },
                     setHome = { system.setHomeActivity(it, restoringHome = true) },
                     ownPackage = { appContext.packageName },
+                    clearWebViewLaunchOptions = {
+                        io.panelassistant.android.util.WebViewLaunchOptions.clearIfManaged(appContext) !=
+                            io.panelassistant.android.util.WebViewLaunchOptionsCleanup.FAILED
+                    },
                 ))
                 controlPlaneRoutes(controlPlane())
                 guardDbBootstrapRoutes(
@@ -938,6 +942,12 @@ class PaneldServer internal constructor(
             return PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject(body))
         }
         if (op == PanelAssistantTransportProtocol.MANAGE_BUNDLE) return uploadUiBundle(args, PanelAssistantBlobs(auth), bundleAssets, buildToken(), cacheDir)
+        if (op == "screenshot") {
+            // No arguments: a cached picture is never asked for here. The picture moves as the relay's own do.
+            return manageThroughDispatcher(op, JSONObject(), blobs = io.panelassistant.android.panelassistant.PanelAssistantRelayBlobs(
+                PanelAssistantBlobs(auth), PanelAssistantBlobs.validToken(args.opt("blob_token")),
+            ))
+        }
         return ControlPlaneSessionOps.request(op, args, controlPlane(), PanelAssistantBlobs(auth))
             ?: manageThroughDispatcher(op, args)
     }
@@ -953,7 +963,12 @@ class PaneldServer internal constructor(
         return manageThroughDispatcher(op, args, admit)
     }
 
-    private suspend fun manageThroughDispatcher(op: String, args: JSONObject, managedAdmission: (() -> Boolean)? = null): PanelAssistantManageReply? {
+    private suspend fun manageThroughDispatcher(
+        op: String,
+        args: JSONObject,
+        managedAdmission: (() -> Boolean)? = null,
+        blobs: io.panelassistant.android.ManageBlobs? = null,
+    ): PanelAssistantManageReply? {
         val kind = manageTable[op]?.kind ?: return null
         // Panel Assistant changes this panel only through its own operations above and the settings allowlist
         // (protocol section 20.2); through this fall-through it may read, never command, except hand HOME back
@@ -972,7 +987,7 @@ class PaneldServer internal constructor(
             dispatcher.manage(
                 java.util.UUID.randomUUID().toString(), op, args, io.panelassistant.android.CommandOrigin.panelAssistant()
                     .withManagedProfileAdmission(managedAdmission ?: { false }),
-                blobs = null,
+                blobs = blobs,
             ) { answer -> if (waiting.isActive) waiting.resume(answer) {} }
         }
         if (reply.outcome == PanelAssistantTransportProtocol.OUTCOME_REFUSED &&
@@ -1193,6 +1208,12 @@ class PaneldServer internal constructor(
         powerSafetyJson = { PowerSafetyPresentation.json(pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety)) },
         haAreaCatalogJson = { haArea.haAreaCatalogJson() },
         networkAdbExternal = managementObservations::networkAdbExternal,
+        gestureActions = {
+            val caps = managementObservations.snapStaleOk().caps
+            io.panelassistant.android.gesture.PanelGestures.performedActions(
+                ownDashboard = effectiveDashboardIsBuiltin(), speaker = caps.hasSpeaker, microphone = caps.microphone.offered,
+            )
+        },
     )
 
 

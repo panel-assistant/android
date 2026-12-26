@@ -70,6 +70,8 @@ internal data class PanelAssistantSession(
     val notificationAudio: Boolean = false,
     /** Panel Assistant granted `managed_profiles` at version 1, so it manages this panel's profiles centrally. */
     val managedProfiles: Boolean = false,
+    /** The `bluetooth` grant also carried `gatt`, so Panel Assistant may ask this panel to connect to devices. */
+    val bluetoothConnections: Boolean = false,
     /** Panel Assistant granted `support_report`, so it uploads this panel's support reports. */
     val supportReport: Boolean = false,
     /** Panel Assistant answered the hello's `wake_clips` offer (section 29), so `report_wake_clip` may be sent. */
@@ -87,7 +89,13 @@ internal data class PanelAssistantSession(
  * server's public key the panel must find over the session, and the long-term pairing key the two share.
  * The key is a secret: never logged.
  */
-internal class PanelAssistantVoiceStreamGrant(val serverId: String, psk: ByteArray, val speakerReady: Boolean = false) {
+internal class PanelAssistantVoiceStreamGrant(
+    val serverId: String,
+    psk: ByteArray,
+    val speakerReady: Boolean = false,
+    /** Panel Assistant takes `voice_stream_result`; an older one must not be sent it. */
+    val playbackReceipt: Boolean = false,
+) {
     private val psk = psk.copyOf()
 
     fun psk(): ByteArray = psk.copyOf()
@@ -403,6 +411,7 @@ internal object PanelAssistantTransportProtocol {
         COMMAND_FILTER_CONTEXT,
         COMMAND_FILTER_REPORT,
         PanelBleWire.COMMAND,
+        PanelBleWire.COMMAND_GATT,
         PanelAssistantVoice.COMMAND_VOICE_CONFIGURATION,
         PanelAssistantVoice.COMMAND_VOICE_RUN,
         PanelAssistantVoice.COMMAND_VOICE_PLAYED,
@@ -410,6 +419,7 @@ internal object PanelAssistantTransportProtocol {
         PanelAssistantVoiceStream.COMMAND_READY,
         PanelAssistantVoiceStream.COMMAND_STOP,
         PanelAssistantVoiceStream.COMMAND_RESET,
+        PanelAssistantVoiceStream.COMMAND_RESULT,
     )
 
     /**
@@ -485,7 +495,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (sharedSettings != null && CAPABILITY_MANAGEMENT in capabilities) put("shared_settings", sharedSettings) }
         .apply { if (CAPABILITY_MANAGEMENT in capabilities) put("managed_profiles", JSONObject().put("version", 1)) }
         // This panel follows each central group's settings in `shared_settings.apply`: `renderer_central`,
-        // `system_central` and central voice (released Panel Assistant refuses more than sixteen capabilities).
+        // `system_central`, `bluetooth_central` and central voice (released Panel Assistant refuses more than sixteen capabilities).
         .apply {
             if (CAPABILITY_MANAGEMENT in capabilities) {
                 CentralGroup.ALL.forEach { put(it.STATUS, 1) }
@@ -506,7 +516,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (unsupported.isNotEmpty()) put("unsupported", JSONArray(unsupported)) }
         .apply {
             if (voiceStreamClientId != null && CAPABILITY_VOICE_STREAM_SESSION in capabilities) {
-                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId).put("speaker_ready", true))
+                put("voice_stream_session", JSONObject().put("client_id", voiceStreamClientId).put("speaker_ready", true).put("playback_receipt", true))
             }
         }
         .toString()
@@ -705,6 +715,7 @@ internal object PanelAssistantTransportProtocol {
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
                 restApiFallbackKey = restApiFallbackKey,
+                bluetoothConnections = PanelBleWire.connectionsGranted(result),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&
                     CAPABILITY_NOTIFICATION_RICH in capabilities,
                 managedProfiles = result.optJSONObject("managed_profiles")?.opt("version") == 1,
@@ -736,7 +747,11 @@ internal object PanelAssistantTransportProtocol {
         // Forty-three base64url characters are exactly 32 bytes, as a Sendspin key and PSK are.
         val bytes = runCatching { java.util.Base64.getUrlDecoder().decode(psk) }.getOrNull() ?: return null
         if (runCatching { java.util.Base64.getUrlDecoder().decode(serverId) }.isFailure) return null
-        return PanelAssistantVoiceStreamGrant(serverId, bytes, speakerReady = grant.opt("speaker_ready") == true)
+        return PanelAssistantVoiceStreamGrant(
+            serverId, bytes,
+            speakerReady = grant.opt("speaker_ready") == true,
+            playbackReceipt = grant.opt("playback_receipt") == true,
+        )
     }
 
     /** Interpret an event on the `hello` subscription [helloId]; null for any other frame. */

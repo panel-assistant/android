@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.screenOffTimeoutSeconds
 import io.panelassistant.android.sensors.BatteryTelemetry
@@ -66,6 +67,8 @@ internal class PanelStateCore(
     private val hasCamera: () -> Boolean? = { false },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
+    // Whether the panel can capture its screen now (InteractiveController.canCapture).
+    private val canCapture: () -> Boolean = { false },
     // Inputs for the update channels: installed versions, same-policy catalog targets, install-lane
     // ownership and Panel Assistant ownership. Null registers no update channels.
     private val softwareUpdateSources: (() -> SoftwareUpdateSources)? = null,
@@ -192,7 +195,7 @@ internal class PanelStateCore(
             }
         }
         channel("screen") {
-            when (screen.observedDark()) {
+            when (screen.observedDark() ?: if (screen.isConfirmedDark()) true else null) {
                 true -> {
                     lastScreenBrightness = -1
                     screenEffectiveBaseline = -1
@@ -217,6 +220,13 @@ internal class PanelStateCore(
         }
         channel("navigate") { known(config.lastNavigate.ifEmpty { "/" }) }
         channel("home_dashboard") { known(config.homeDashboard) }
+        // The page on screen, which touches move too; only the built-in dashboard can say.
+        channel("current_route") {
+            BuiltinDashboard.shownRoute?.takeIf { system.isBuiltinDashboardTarget(config.dashboardPackage) }?.let(known)
+                ?: noReading(NoReadingReason.NOT_READABLE)
+        }
+        // Whether a picture can be asked for; the picture itself is captured on request and never kept as state.
+        channel("screenshot") { if (canCapture()) known("ON") else Observation.Unavailable }
         // Commandable controls report independently of old exposure preferences; Home Assistant owns their visibility.
         channel("volume") {
             known(volume.getPercent().toString())
@@ -494,6 +504,7 @@ internal class PanelStateCore(
             if (buttonSubscription == null) {
                 buttonSubscription = ButtonBus.subscribe { event -> publishButton(event) }
             }
+            BuiltinDashboard.setShownListener(::publishShown)
         }
     }
 
@@ -630,6 +641,14 @@ internal class PanelStateCore(
             }
         }.distinct()
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
+    }
+
+    /** The dashboard went to another page, or came to or left the front. */
+    fun publishShown() {
+        dispatchStateWork {
+            reconcile("current_route")
+            reconcile("screenshot")
+        }
     }
 
     fun publishBluetoothProxyState() {
@@ -869,10 +888,14 @@ internal class PanelStateCore(
                 publishScreenBrightness(level)
             }
         }
+        if (physicallyDark == false && !screen.isConfirmedDark()) screen.ensureDashboardAwake()
 
         // Channel: commanded brightness (Android setting — the scale HA commands in). Catches
-        // auto-brightness and any local actor. Skipped while the screen is deliberately off.
-        if (!becameOff && !screen.isIntendedOff() && lastScreenBrightness >= 0
+        // auto-brightness and any local actor. Skipped while the screen is confirmed off, but kept
+        // active when a refused off left the panel visibly lit.
+        if (
+            !becameOff && (!screen.isIntendedOff() || (!screen.isConfirmedDark() && physicallyDark == false)) &&
+            lastScreenBrightness >= 0
         ) {
             val cur = brightness.getCommanded()
             if (settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)) {
@@ -883,10 +906,12 @@ internal class PanelStateCore(
             prevTickBrightness = cur
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
-            // setting hasn't moved (else the channel above owns it). Catches firmware node-dims. On a
-            // panel whose framework maps the setting through its own curve the node scale differs, so
-            // drift is back-mapped proportionally; a profile curve already reads back on the HA scale.
-            if (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3) {
+            // setting is positive and hasn't moved (else the channel above owns it, and a raw 0
+            // setting coerced to 1 for HA has no valid proportional ratio to a clamped node minimum).
+            // Catches firmware node-dims. On a panel whose framework maps the setting through its
+            // own curve the node scale differs, so drift is back-mapped proportionally; a profile
+            // curve already reads back on the HA scale.
+            if (cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)) {
                 val eff = brightness.getBrightness()
                 if (eff >= 0) {
                     val base = screenEffectiveBaseline
@@ -979,6 +1004,7 @@ internal class PanelStateCore(
 
     /** Close admission, then drain every observer within [deadline]. */
     fun stop(deadline: MonotonicDeadline): Boolean {
+        BuiltinDashboard.setShownListener(null)
         lifecycle.closeAdmission()
         converger.close()
         val lifecycleDrained = lifecycle.awaitDrained(deadline)

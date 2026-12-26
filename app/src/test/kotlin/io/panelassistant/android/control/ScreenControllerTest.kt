@@ -1293,11 +1293,13 @@ class ScreenControllerTest {
         assertEquals(listOf("back"), accessibility.events)
     }
 
-    @Test fun plainWakeStillRestoresTheStaleLevelWhichIsWhyTheGuardExists() {
+    @Test fun plainWakeWithNoOffInForceUsesCurrentPositiveSettingInsteadOfStaleLevel() {
+        // Previously pinned stale savedLevel ("set:10") when waking without an off in force;
+        // with no off in force, wake now uses Android's current positive setting (200).
         val sc = brightnessZero()
         cycleOffOnLeavingStaleSavedLevel(sc, staleLevel = 5)
         sc.wake()
-        assertEquals(listOf("set:10"), backlight.calls)
+        assertEquals(listOf("set:200"), backlight.calls)
     }
 
     @Test fun ensureOnAfterATrueOffRestoresAndPulsesLikeWake() {
@@ -2892,5 +2894,207 @@ class ScreenControllerTest {
         assertEquals(0, blPower)
         assertEquals(80, localBacklight.setting)
         assertEquals(80, localBacklight.node)
+    }
+
+    @Test fun brightnessZeroWakeWithNoOffInForceUsesLatestSettingAfterAndroidSleepAndUnexpectedDark() {
+        val localBacklight = object : Backlight {
+            var setting = 150
+            var node = 150
+            override fun getBrightness() = node
+            override fun getCommanded() = setting
+            override fun setBrightness(level: Int) {
+                setting = level.coerceIn(1, 255)
+                node = setting
+            }
+            override fun setBrightnessRaw(level: Int) {
+                setting = level.coerceIn(0, 255)
+                node = setting
+            }
+        }
+        val localPower = FakeScreenPower(interactive = true)
+        val sc = ScreenController(
+            localBacklight, wakingPower(localPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), FakeWakeTap(), ScreenOff.BRIGHTNESS_ZERO, nap = {},
+        )
+
+        // 1. On remembers 150, slider moves to 60, Android sleeps, On wakes at 60 (not 150).
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        localPower.interactive = false
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, localBacklight.node)
+
+        // 2. On remembers 150, slider moves to 60, firmware zeroes backlight node, dark check relights at 60.
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        localBacklight.node = 0
+        assertTrue(sc.recoverUnexpectedDark())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, localBacklight.node)
+    }
+
+    @Test fun vendorRpcWakeWithNoOffInForceAndOffWhileAsleepUseLatestSetting() {
+        val localPower = FakeScreenPower(interactive = true)
+        var vendorReachable = false
+        var vendorNode = 150
+        val localBacklight = object : Backlight {
+            var setting = 150
+            var cachedEffective: Int? = null
+            override fun getBrightness() = cachedEffective ?: getFreshBrightness()
+            override fun getFreshBrightness(): Int {
+                val live = if (localPower.interactive) vendorNode else 0
+                cachedEffective = live
+                return live
+            }
+            override fun getCommanded() = setting
+            override fun setBrightness(level: Int) {
+                setting = level.coerceIn(1, 255)
+                if (localPower.interactive) vendorNode = setting
+                cachedEffective = null
+            }
+            override fun setBrightnessRaw(level: Int) {
+                setting = level.coerceIn(0, 255)
+                if (localPower.interactive) vendorNode = setting
+                cachedEffective = null
+            }
+        }
+        val vendor = object : io.panelassistant.android.platform.VendorScreen {
+            override fun set(on: Boolean): Boolean {
+                if (!vendorReachable) return false
+                vendorNode = if (on) localBacklight.setting else 0
+                return true
+            }
+            override fun reachable() = vendorReachable
+            override fun lit() = vendorNode > 0
+            override fun level() = vendorNode
+            override fun relight(level: Int): Boolean {
+                if (!vendorReachable) return false
+                vendorNode = level
+                return true
+            }
+            override fun holdBrightness() = true
+            override fun vendorDimmerActive() = false
+        }
+        val sc = ScreenController(
+            localBacklight, wakingPower(localPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), FakeWakeTap(), ScreenOff.VENDOR_RPC, vendor = vendor, nap = {},
+        )
+
+        // 1. Vendor gone + backlight zeroed while no off is in force: dark check relights at slider's 60.
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        vendorNode = 0
+        assertTrue(sc.recoverUnexpectedDark())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 2. Android sleeps while no off is in force: ensureOn wakes at slider's 60.
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        localPower.interactive = false
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 3. Off while Android is asleep (node reads 0, setting is 60) must save 60, not stale 150.
+        vendorReachable = true
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        localPower.interactive = false
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 4. Fresh vendor OFF within 5 s of a cached 150 read after an external setting move to 60
+        //    and backlight node drop to 0 must bypass the warm cache via getFreshBrightness(), save 60,
+        //    and restore 60 on wake (not stale cached 150).
+        sc.noteObservedLevel(150)
+        localBacklight.cachedEffective = 150
+        localBacklight.setting = 60
+        vendorNode = 0
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 5. Restart over inherited off (150), panel already lit from vendor restart, slider to 60,
+        //    Android sleeps: ensureOn dismisses any vendor off and wakes at 60.
+        val store = InMemoryDisplacedScreenTimeout(displacedOnLevel = 150)
+        vendorNode = 60
+        localBacklight.setting = 60
+        localPower.interactive = false
+        val replaced = ScreenController(
+            localBacklight, wakingPower(localPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), FakeWakeTap(), ScreenOff.VENDOR_RPC, vendor = vendor, displacedTimeout = store, nap = {},
+        )
+        assertEquals(WakeOutcome.WOKEN, replaced.ensureOn())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 6. Seed 1734: after an inherited fade is cleared and AutoLevel sets 60, if a late vendor
+        //    tick zeroes both node and setting, recoverUnexpectedDark relights at 60 (not stale 150).
+        replaced.noteObservedLevel(150)
+        assertTrue(replaced.actuateBrightnessIfOn { localBacklight.setBrightness(60) })
+        localBacklight.setting = 0
+        vendorNode = 0
+        assertTrue(replaced.recoverUnexpectedDark())
+        assertEquals(60, localBacklight.setting)
+        assertEquals(60, vendorNode)
+
+        // 7. Repeat OFF before recovery on an inherited dark vendor panel (displacedOnLevel=130,
+        //    node=0, stale setting=90) must preserve saved 130 instead of adopting setting 90.
+        val inheritedDarkStore = InMemoryDisplacedScreenTimeout(displacedOnLevel = 130)
+        vendorReachable = true
+        vendorNode = 0
+        localBacklight.setting = 90
+        localPower.interactive = true
+        val inheritedDark = ScreenController(
+            localBacklight, wakingPower(localPower), FakeRootShell(available = false, runResult = false),
+            FakeDaemon(), FakeWakeTap(), ScreenOff.VENDOR_RPC, vendor = vendor,
+            displacedTimeout = inheritedDarkStore, nap = {},
+        )
+        assertEquals(SleepOutcome.APPLIED, inheritedDark.sleep())
+        assertEquals(130, inheritedDarkStore.displacedOnLevel)
+        assertEquals(WakeOutcome.WOKEN, inheritedDark.ensureOn())
+        assertEquals(130, localBacklight.setting)
+        assertEquals(130, vendorNode)
+    }
+
+    @Test fun daemonBlPowerFallbackWakeWithNoOffInForceUsesLatestSettingWhenHelperRefusesOrAbsent() {
+        var helperMode = "REFUSES_WRITES"
+        val localPower = FakeScreenPower(interactive = true)
+        val localBacklight = FakeBacklight(level = 150)
+        val daemon = object : Daemon {
+            override fun available() = helperMode != "GONE"
+            override fun send(cmd: String): String? = when (helperMode) {
+                "GONE" -> null
+                "REFUSES_WRITES" -> if (cmd == "BLPOWER") "0" else "ERR"
+                else -> if (cmd == "BLPOWER") "0" else "OK"
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val sc = ScreenController(
+            localBacklight, wakingPower(localPower), FakeRootShell(available = false, runResult = false),
+            daemon, FakeWakeTap(), ScreenOff.DAEMON_BLPOWER, nap = {},
+        )
+
+        // 1. On remembers 150, slider moves to 60, Android sleeps, helper refuses SCREEN ON (BLPOWER=0):
+        //    fallback wake must use current positive setting 60, not stale 150.
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        localPower.interactive = false
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals(60, localBacklight.level)
+
+        // 2. On remembers 150, slider moves to 60, helper vanishes while lit, On falls through to
+        //    brightness fallback and must not overwrite setting 60 with stale 150.
+        sc.noteObservedLevel(150)
+        localBacklight.setBrightness(60)
+        helperMode = "GONE"
+        assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
+        assertEquals(60, localBacklight.level)
     }
 }

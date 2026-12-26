@@ -19,9 +19,13 @@ import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteOutOfMemoryException
 import android.database.sqlite.SQLiteTableLockedException
+import android.util.Log
+import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.ConfigVault
+import io.panelassistant.android.persistence.SettingsInMemory
 import io.panelassistant.android.persistence.StateBackupPolicy
 import io.panelassistant.android.persistence.decodeStateValue
+import io.panelassistant.android.persistence.name
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.util.DeviceFiles
@@ -259,6 +263,7 @@ internal fun <T> readLiveCatalog(context: Context, read: (SQLiteDatabase) -> T):
         read,
     )
 } catch (failure: SQLiteDatabaseCorruptException) {
+    EntityCatalogStorePreOpen.keepDamageForNextStart(context)
     StorageHealthRuntime.recordDatabaseFailure("backup-read", failure)
     throw failure
 }
@@ -278,6 +283,8 @@ internal object EntityCatalogStorePreOpen {
 
     /** SQLite needs a few pages for the log's index; with this much free, an I/O error is not for lack of space. */
     private const val LOG_INDEX_BYTES = 1L * 1024 * 1024
+
+    private const val REPEATED_DAMAGE_RESTART_MS = 10 * 60 * 1000L
 
     // ---- Schema downgrade safety net (Tier-2). See reconcilePreOpen() below. ----
     internal val DATABASE_RESTORE_OPEN_LEASE = DatabaseRestoreOpenLease()
@@ -334,6 +341,7 @@ internal object EntityCatalogStorePreOpen {
             )
             (observation.primary as? PrimaryDatabaseObservation.Unreadable)?.let { unreadable ->
                 val failure = SQLException(unreadable.detail ?: "database observation unreadable")
+                if (unreadable.reportedCorrupt && target.path in clearedToOpen) keepDamageForNextStart(context)
                 retainDatabaseFailure("database-version-read", failure)
             }
             val outcome = reconcilePreOpen(
@@ -355,9 +363,60 @@ internal object EntityCatalogStorePreOpen {
         }
     }
 
+    /**
+     * The running app met damage. Its connections go on saving into the file, so only a start may put it aside: this
+     * marks the file for the next one, and the service restarts for that ([damageRestartDelay]). While Guard or a
+     * restore may be working on the file, a start leaves it alone, so it gets no mark.
+     */
+    internal fun keepDamageForNextStart(context: Context) {
+        synchronized(damageLock) {
+            val damaged = damagedFiles(context)
+            val restore = DatabaseRestoreTransaction(context.getDatabasePath(EntityCatalogStore.DATABASE_NAME))
+            if (damaged.marked() || guardDbSessionPresent(context) || restore.hasRestoreEvidence()) return
+            markedByThisProcess = mark(context, damaged)
+        }
+        StorageHealthRuntime.recordDatabaseFailure("database-damaged", SQLiteDatabaseCorruptException())
+    }
+
+    /** Saves may fail from the mark on, or be lost with the file, so every change after it is copied too. */
+    internal fun keepLastSettings(context: Context) {
+        synchronized(damageLock) {
+            val damaged = damagedFiles(context)
+            if (damaged.marked()) mark(context, damaged)
+        }
+    }
+
+    /** Failing to copy the memory is no reason to stay on a damaged file; failing to mark it is. */
+    private fun mark(context: Context, damaged: DamagedDatabaseFiles): Boolean {
+        fun <T> logged(step: () -> T) = runCatching(step).onFailure { Log.e("EntityCatalogStore", "damaged database", it) }
+        val settings = logged { AppState.inMemory(context, damaged.markedSettings()?.let(SettingsInMemory::decode)).encode() }
+        return listOfNotNull(settings.getOrNull(), "".takeUnless { damaged.marked() }).any { logged { damaged.mark(it) }.isSuccess }
+    }
+
+    private val damageLock = Any()
+
+    @Volatile
+    internal var markedByThisProcess = false
+
+    /**
+     * How long to wait before a restart restores the settings of a damaged database, or null when none is marked. Two
+     * cases mean that the storage is failing, and wait until the process has run for a while, so that the panel does
+     * not spend its time restarting: this start found the mark but could not put the file aside, or the database is
+     * damaged that replaced a damaged one and has not been through a second start.
+     */
+    internal fun damageRestartDelay(context: Context, processAgeMs: Long): Long? = damagedFiles(context).let {
+        when {
+            !it.marked() -> null
+            // The next start would leave the file alone.
+            guardDbSessionPresent(context) -> REPEATED_DAMAGE_RESTART_MS
+            markedByThisProcess && !it.present() -> 0
+            else -> (REPEATED_DAMAGE_RESTART_MS - processAgeMs).coerceAtLeast(0)
+        }
+    }
+
     private fun damagedFiles(context: Context) = DamagedDatabaseFiles(
         context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
-        saveSettings = { file -> saveSettingsOf(file, context.filesDir) },
+        saveSettings = { file, marked -> saveSettingsOf(file, context.filesDir, memory = marked?.let(SettingsInMemory::decode)) },
         copyReadable = { ConfigVault.newest(File(context.filesDir, ConfigVault.VAULT_DIRECTORY)) != null },
         checkpoint = ::checkpointDatabaseFile,
         clearCache = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } },
@@ -430,11 +489,16 @@ internal object EntityCatalogStorePreOpen {
         damaged: File,
         filesDir: File,
         freeSpace: Long = damaged.usableSpace,
+        memory: SettingsInMemory? = null,
         read: (File, (Throwable) -> Boolean) -> DamagedSettings = ::readDamagedSettings,
     ): Boolean {
         val passing = { failure: Throwable -> mayPass(failure, freeSpace) }
-        val settings = runCatching { read(damaged, passing) }.getOrElse { if (passing(it)) throw it else return false }
-        return saveDamagedSettings(filesDir, settings.rows, System.currentTimeMillis(), lost = settings.lost)
+        val settings = runCatching { read(damaged, passing) }.getOrElse {
+            if (passing(it)) throw it
+            if (memory == null) return false
+            DamagedSettings(emptyList(), lost = null)
+        }
+        return saveDamagedSettings(filesDir, settings.rows, System.currentTimeMillis(), lost = settings.lost, memory = memory)
     }
 
     /**
@@ -482,6 +546,8 @@ internal object EntityCatalogStorePreOpen {
      * Makes the rows of a damaged database the newest vault generation, which fills the new database. A value that does
      * not parse would stop the panel from reading its whole group, so it counts as lost, and a lost setting takes its
      * value from the last generation. When [lost] is null, every setting of that generation that [rows] lacks does.
+     *
+     * The [memory] of the app that met the damage wins over the file, where saves failed or were lost.
      * False when nothing is left, or when only the last generation names a Home Assistant. Throws when the storage
      * refuses the copy, because a database created now would be filled with older settings.
      */
@@ -491,17 +557,27 @@ internal object EntityCatalogStorePreOpen {
         now: Long,
         files: DurableFiles = DeviceFiles,
         lost: Set<Pair<String, String>>? = emptySet(),
+        memory: SettingsInMemory? = null,
     ): Boolean {
-        val (usable, garbled) = rows.partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
         val vaultDir = File(filesDir, ConfigVault.VAULT_DIRECTORY)
         val newest = ConfigVault.newestValid(vaultDir)
-        val inOlder = newest?.rows.orEmpty().map { it.namespace to it.key }
-        val missing = (lost ?: inOlder) + garbled.map { it.namespace to it.key } - usable.map { it.namespace to it.key }.toSet()
-        val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.namespace to it.key in missing }
+        val held = memory?.values.orEmpty()
+        val removed = memory?.removed.orEmpty()
+        val (decoded, garbled) = rows.filter { it.name !in removed }
+            .partition { runCatching { decodeStateValue(it.type, it.valueText) }.isSuccess }
+        // With a damaged index a save can add a second row for a setting. The later one is the newer.
+        val usable = (held + decoded.asReversed()).distinctBy { it.name }
+        // The app read the groups it holds, so what an older copy has beside them was removed long ago.
+        val heldGroups = held.map { it.namespace }.toSet()
+        val inOlder = newest?.rows.orEmpty().filter { it.namespace !in heldGroups }.map { it.name }
+        val missing = (lost ?: inOlder) + garbled.map { it.name } - usable.map { it.name }.toSet() - removed
+        val older = newest?.rows.orEmpty().filter { usable.isNotEmpty() && it.name in missing }
         val lasting = lasting(usable + older)
         fun connected(settings: List<ConfigVault.StateRow>) =
             settings.any { it.namespace == "config" && it.key == "ha_url" && !it.valueText.isNullOrBlank() }
-        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty()))) return false
+        // An address the owner cleared is an empty setting that memory holds, not one that is missing.
+        val known = removed + held.map { it.name }
+        if (lasting.isEmpty() || (!connected(lasting) && connected(newest?.rows.orEmpty().filter { it.name !in known }))) return false
         // The same storage may refuse to read a profile. The files stay where they are, so the last copy will do.
         val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
             .getOrElse { newest?.profiles.orEmpty() }
@@ -814,6 +890,7 @@ internal object EntityCatalogStorePreOpen {
                     null,
                     SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS or
                         SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+                    DatabaseErrorHandler { },
                 ).use { opened ->
                     opened.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
                         cursor.moveToFirst() && cursor.columnCount == 3 &&

@@ -42,6 +42,7 @@ args = {
     'FONTSCALE': '1.15', 'BOOTCHIME': 'RESTORE 1 1 1 7 7', 'GOV': 'schedutil',
     'GOVREAD': 'CURRENT', 'RELAYREAD': 'RELAY COUNT',
     'GPIOREAD': '0', 'GFXINFO': 'SELF', 'COMPILE': 'SELF',
+    'WEBVIEWFLAGS': 'gpu_memory_mb=128 gpu_program_cache_kb=16384',
     'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
@@ -56,6 +57,7 @@ variants = {
     'KEYEVENT': ['WAKEUP'], 'SCREEN': ['OFF'], 'DENSITY': ['', 'reset'],
     'FONTSCALE': ['', 'reset'], 'GOVREAD': ['AVAILABLE'], 'REBOOT': ['RECOVERY'],
     'BOOTCHIME': ['SILENCE'], 'OVERLAY': ['com.example.app allow', 'com.example.app default'],
+    'WEBVIEWFLAGS': ['CLEAR', 'raster_mode=cpu raster_threads=2', 'raster_mode=auto'],
     'GRANT': ['io.panelassistant.android ' + capability for capability in
               ('NOTIFICATIONS', 'MICROPHONE', 'CAMERA', 'OVERLAY', 'BATTERY', 'ACCESSIBILITY')],
     'COMPANIONRESTORE': [f'{pkg} 3 0 0 EXPECT {h} -'],

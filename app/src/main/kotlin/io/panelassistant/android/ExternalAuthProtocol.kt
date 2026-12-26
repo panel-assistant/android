@@ -57,7 +57,7 @@ object ExternalAuthProtocol {
         val body = InjectionScript.readThemeStoreJs(key) +
             (if (onlyIfAbsent) "if(r)return;" else "") +
             InjectionScript.RECOVER_THEME_STORE +
-            InjectionScript.writeThemeDarkJs(key, dark)
+            InjectionScript.writeThemeDarkJs(key, "$dark")
         return "(()=>{${InjectionScript.TOP_FRAME_GUARD}try{$body}catch(e){}})();"
     }
 
@@ -83,7 +83,8 @@ object ExternalAuthProtocol {
      *     panels, where ha-paneld's own `dark_mode` seed has already planted an explicit `dark` there.
      *
      * An explicit theme saved on the Home Assistant user arrives over the socket after connect and
-     * replaces both; [dashboardThemeSocketJs] is the third layer that handles it. None of the three
+     * replaces both; [dashboardThemeSocketJs] is the third layer that handles it, and the one that flips
+     * a page already shown between Dark and Light ([flipDashboardThemeJs]). None of the three
      * ever writes Home Assistant's server-side per-user preference, which may be shared with other
      * panels or be a person's own.
      */
@@ -123,12 +124,13 @@ object ExternalAuthProtocol {
               ${InjectionScript.TOP_FRAME_GUARD}
               const Parent=window.WebSocket;
               if(!Parent||Parent.__haPaneldThemeSocket)return;
-              const targetWsOrigins=$targetWsOrigins,targetWsPath=$targetWsPath,forced=$dark;
-              let serverDark;
+              const targetWsOrigins=$targetWsOrigins,targetWsPath=$targetWsPath;
+              let forced=${forcedSchemeJs(dark)},serverDark,lastValue=null,subscribed=null;
               const themeCommand=(m,type)=>m&&m.type===type&&m.key==='theme';
               function force(m,ids){
                 if(!m||m.type!=='event'||!ids.has(m.id)||!m.event)return false;
                 const v=m.event.value;
+                lastValue=v?JSON.stringify(v):null;
                 if(!v||typeof v!=='object'||Array.isArray(v))return false;
                 serverDark=typeof v.dark==='boolean'?v.dark:undefined;
                 v.dark=forced;
@@ -144,7 +146,7 @@ object ExternalAuthProtocol {
                       let outgoing=data;
                       if(typeof data==='string'&&data.indexOf('"theme"')>=0)try{
                         const m=JSON.parse(data);
-                        if(themeCommand(m,'frontend/subscribe_user_data'))ids.add(m.id);
+                        if(themeCommand(m,'frontend/subscribe_user_data')){ids.add(m.id);subscribed={socket,id:m.id}}
                         else if(themeCommand(m,'frontend/set_user_data')&&m.value&&typeof m.value==='object'){
                           if(serverDark===undefined)delete m.value.dark;else m.value.dark=serverDark;
                           outgoing=JSON.stringify(m);
@@ -164,6 +166,20 @@ object ExternalAuthProtocol {
                 }catch(e){}
                 return socket;
               }
+              // Hand the page its user's saved theme again with the new scheme, as if Home Assistant had just
+              // sent it: the frontend applies it in place and saves nothing. True once the frontend has taken it.
+              window.$FLIP_THEME=dark=>{
+                if(!subscribed)return false;
+                sessionStorage.setItem('$SCHEME_KEY',dark?'dark':'light');
+                forced=dark;
+                if(window.$SET_SCHEME)window.$SET_SCHEME(dark);
+                let value=JSON.parse(lastValue||localStorage.getItem('${InjectionScript.SELECTED_THEME_KEY}')||'{}');
+                if(!lastValue)delete value.dark;
+                subscribed.socket.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(
+                  {id:subscribed.id,type:'event',event:{value}})}));
+                const page=document.querySelector('home-assistant');
+                return page.hass.selectedTheme.dark===dark;
+              };
               Object.setPrototypeOf(ThemeWebSocket,Parent);
               ThemeWebSocket.prototype=Parent.prototype;
               for(const k of ['CONNECTING','OPEN','CLOSING','CLOSED'])Object.defineProperty(ThemeWebSocket,k,{value:Parent[k]});
@@ -173,29 +189,48 @@ object ExternalAuthProtocol {
         """.trimIndent()
     }
 
+    private const val SCHEME_KEY = "haPaneldScheme"
+    private const val SET_SCHEME = "__haPaneldSetScheme"
+    private const val FLIP_THEME = "__haPaneldFlipTheme"
+
+    /** The scheme to force: [baked], or the one this WebView's page was since flipped to. Session storage lives
+     *  exactly as long as the WebView whose document-start scripts carry [baked], so a reload keeps the flip. */
+    private fun forcedSchemeJs(baked: Boolean): String =
+        "(()=>{try{const s=sessionStorage.getItem('$SCHEME_KEY');if(s)return s==='dark'}catch(e){}return $baked})()"
+
+    /** Flip a connected page that already forces a scheme to the other one, without a reload. Evaluates to true
+     *  only when the frontend has taken it; anything else leaves the page to be rebuilt. */
+    fun flipDashboardThemeJs(dark: Boolean): String =
+        "(()=>{try{return window.$FLIP_THEME($dark)===true}catch(e){return false}})()"
+
     /** Take ownership of the `dark` field, recording what it held so it can be handed back exactly. */
     private fun forceThemeJs(dark: Boolean, key: String, marker: String): String = (
         // The shim answers a `dark` query with the policy and a `light` query with its negation, so a
         // frontend asking either way gets one coherent answer. `no-preference` stays false, which is
         // what a real browser reports once a preference is stated.
-        "var n=window.matchMedia&&window.matchMedia.bind(window);" +
+        "var d=${forcedSchemeJs(dark)},l=[];" +
+            // A flip tells whoever listens for the scheme, as a browser does when its preference changes.
+            "window.$SET_SCHEME=function(v){if(v===d)return;d=v;l.slice().forEach(function(e){" +
+            "try{e.f.call(e.q,{type:'change',media:e.q.media,matches:e.q.matches})}catch(x){}})};" +
+            "var n=window.matchMedia&&window.matchMedia.bind(window);" +
             "if(n){window.matchMedia=function(q){var s=String(q);" +
             "var c=/^\\s*\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)\\s*$/i.exec(s);" +
             "if(!c)return n(s);" +
-            "var m=c[1].toLowerCase()==='dark'?$dark:${!dark};" +
-            "return{media:s,matches:m,onchange:null," +
-            // themes-mixin uses the DEPRECATED addListener, so both spellings must exist. They are
-            // no-ops on purpose: a policy change rebuilds the WebView, so there is no change to emit.
-            "addListener:function(){},removeListener:function(){}," +
-            "addEventListener:function(){},removeEventListener:function(){}," +
-            "dispatchEvent:function(){return false}}};}" +
+            "var w=c[1].toLowerCase()==='dark';" +
+            "var q={media:s,get matches(){return d===w},onchange:null," +
+            // Older frontends use the deprecated addListener, so both spellings must exist.
+            "addListener:function(f){if(typeof f==='function'&&!l.some(function(e){return e.q===q&&e.f===f}))l.push({q:q,f:f})}," +
+            "removeListener:function(f){l=l.filter(function(e){return e.q!==q||e.f!==f})}," +
+            "addEventListener:function(t,f){if(t==='change')q.addListener(f)}," +
+            "removeEventListener:function(t,f){if(t==='change')q.removeListener(f)}," +
+            "dispatchEvent:function(){return false}};return q};}" +
             InjectionScript.readThemeStoreJs(key) +
             InjectionScript.RECOVER_THEME_STORE +
             // Snapshot once, on the first load under this policy. A later load must not re-snapshot, or
             // the recorded original would become the value this script itself wrote.
             "if(localStorage.getItem($marker)===null){" +
             "localStorage.setItem($marker,JSON.stringify({a:r===null,d:typeof o.dark==='boolean'?o.dark:null}))}" +
-            InjectionScript.writeThemeDarkJs(key, dark)
+            InjectionScript.writeThemeDarkJs(key, "d")
         )
 
     /** Give the `dark` field back, and only that field; every other key in the object is the user's. */

@@ -844,7 +844,7 @@ class EntityEvidenceManagerRoutesTest {
                 public static int constructorCalls;
                 public static int openCalls;
                 public static int closeCalls;
-                public SQLiteOpenHelper(Context context, String name, SQLiteDatabase.CursorFactory factory, int version) {
+                public SQLiteOpenHelper(Context context, String name, SQLiteDatabase.CursorFactory factory, int version, android.database.DatabaseErrorHandler handler) {
                     constructorCalls++;
                     throw new AssertionError("unexpected database helper construction");
                 }

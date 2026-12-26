@@ -50,8 +50,11 @@ internal class ServiceVoiceAudio(
     /** Panel Assistant's synchronised voice stream, offered whenever the library loads. */
     val voiceStream by lazy {
         io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
-            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME),
+            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME) {
+                streamLevel(AudioManager.STREAM_MUSIC) > 0 && io.panelassistant.android.audio.SpeechGain.forStream() > 0
+            },
             requireAcceptance = true,
+            onSpeaker = { io.panelassistant.android.assist.VoiceAttention.broadcastFrom = it },
             log = { Log.i(TAG, it) },
         )
     }
@@ -221,6 +224,14 @@ internal class ServiceVoiceAudio(
         )
     }
 
+    /** The volume of [stream], 0..1; 0 while it is muted. */
+    private fun streamLevel(stream: Int): Double {
+        val audioManager = service.getSystemService(AudioManager::class.java)
+        if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
+        val max = audioManager.getStreamMaxVolume(stream)
+        return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
+    }
+
     /** The media player, the announcement lane and the voice-assistant coordinator. */
     fun buildPlayback() {
         // Home Assistant's media player. Announcements (speech, with the silent tail that keeps the last
@@ -241,13 +252,7 @@ internal class ServiceVoiceAudio(
             playbackActivity.set("media", media.sounding)
             runCatching { runtime().current().core.mediaChanged() }
         }
-        val audioManager = service.getSystemService(AudioManager::class.java)
         val notificationManager = service.getSystemService(NotificationManager::class.java)
-        fun streamLevel(stream: Int): Double {
-            if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
-            val max = audioManager.getStreamMaxVolume(stream)
-            return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
-        }
         val notificationAudioPolicy = NotificationAudioPolicy(
             interruptionAllowed = {
                 notificationManager?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
@@ -332,8 +337,22 @@ internal class ServiceVoiceAudio(
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
         io.panelassistant.android.assist.DashboardAssist.serveWith(
             whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
-            start = voice::triggerDashboardAssist,
+            hasMicrophone = { microphonePresence().offered },
+            start = object : io.panelassistant.android.assist.DashboardAssist.Starter {
+                override fun start(pipelineId: String?) = voice.triggerDashboardAssist(pipelineId)
+                // Off the main thread: the coordinator can be loading a wake-word model under its lock.
+                override fun end() {
+                    val stop = voice.endTurn()
+                    scope.launch { stop() }
+                }
+            },
         )
+        io.panelassistant.android.assist.VoiceAttention.conversation.waitingChanged = io.panelassistant.android.assist.ThinkingSound(
+            wanted = { config().voiceThinkingSound && !volume().isMuted() },
+            play = io.panelassistant.android.assist.VoiceAttention::playThinking,
+            stop = io.panelassistant.android.assist.VoiceAttention::stopThinking,
+            onSounding = { playbackActivity.set("thinking", it) },
+        )::waiting
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()
             io.panelassistant.android.assist.VoiceAttention.phase(state)
@@ -418,6 +437,9 @@ internal class ServiceVoiceAudio(
             io.panelassistant.android.audio.SpeechGain.current = { 1f }
             if (::roomNoise.isInitialized) roomNoise.release()
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
+            // A turn that did not end in time must not leave its sound repeating.
+            io.panelassistant.android.assist.VoiceAttention.conversation.waitingChanged = null
+            io.panelassistant.android.assist.VoiceAttention.stopThinking()
         }
     }
 
@@ -488,7 +510,8 @@ internal fun serviceConfigurationListener(
         if (key == "voice_wake_clips_until") wakeClipsChanged()
         // The owner's mute closes capture at once; it is not a voice setting and never restarts the listener.
         if (key == "microphone_mute") microphoneMuteChanged()
-        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
+        // The thinking sound is read as each wait starts, so it never restarts the listener either.
+        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until" && key != "voice_thinking_sound") voiceSettingsChanged()
         // Panel Assistant's central voice record replaces three of them.
         if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()
     }

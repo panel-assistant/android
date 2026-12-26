@@ -751,6 +751,8 @@ data class ProfileWebViewProvisioning(
     val providers: List<String> = emptyList(),
     /** Maximum Chromium major version supported on this panel's OS/API level (e.g. 138 on API 27). */
     val maxMajor: Int? = null,
+    /** Typed Chromium WebView command-line launch options; never accepts free-text flags. */
+    val launchOptions: ProfileWebViewLaunchOptions? = null,
 ) {
     internal companion object : ProfileObject<ProfileWebViewProvisioning>(ProfileWebViewProvisioning()) {
         private val KNOWN_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
@@ -769,6 +771,42 @@ data class ProfileWebViewProvisioning(
             value("max_major", INTEGER, ProfileWebViewProvisioning::maxMajor, { copy(maxMajor = it) },
                 "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27).",
                 rule = within(1..9999, "Maximum Chromium major must be between 1 and 9999."))
+            optional("launch_options", ProfileWebViewLaunchOptions, ProfileWebViewProvisioning::launchOptions, { copy(launchOptions = it) })
+        }
+    }
+}
+
+data class ProfileWebViewLaunchOptions(
+    /** Override Chromium visible GPU tile memory ceiling in MiB (`--force-gpu-mem-available-mb`). */
+    val gpuMemoryMb: Int? = null,
+    /** Override Chromium in-memory GL shader program cache cap in KiB (`--gpu-program-cache-size-kb`). */
+    val gpuProgramCacheKb: Int? = null,
+    /** Tile rasterization mode: `auto` (Chromium default) or `cpu` (`--disable-gpu-rasterization`). */
+    val rasterMode: String? = null,
+    /** Renderer raster thread count: `1` (Android default) or `2` (`--num-raster-threads=2`). */
+    val rasterThreads: Int? = null,
+) {
+    val isEmpty: Boolean
+        get() = gpuMemoryMb == null && gpuProgramCacheKb == null && rasterMode == null && rasterThreads == null
+
+    internal companion object : ProfileObject<ProfileWebViewLaunchOptions>(ProfileWebViewLaunchOptions()) {
+        val KNOWN_RASTER_MODES: List<String> = listOf("auto", "cpu")
+
+        init {
+            value("gpu_memory_mb", INTEGER, ProfileWebViewLaunchOptions::gpuMemoryMb, { copy(gpuMemoryMb = it) },
+                "Override Chromium visible GPU tile memory ceiling in MiB on rooted userdebug/eng WebView builds.",
+                rule = within(64..256, "GPU memory limit must be between 64 and 256 MiB."))
+            value("gpu_program_cache_kb", INTEGER, ProfileWebViewLaunchOptions::gpuProgramCacheKb, { copy(gpuProgramCacheKb = it) },
+                "Override Chromium in-memory GL shader program cache size in KiB on rooted userdebug/eng WebView builds.",
+                rule = within(4096..32768, "GPU program cache size must be between 4096 and 32768 KiB."))
+            value("raster_mode", TEXT, ProfileWebViewLaunchOptions::rasterMode, { copy(rasterMode = it) },
+                "Tile rasterization mode on rooted userdebug/eng WebView builds: auto (Chromium default) or cpu.",
+                rule = oneOf(KNOWN_RASTER_MODES) {
+                    "Unknown raster_mode '$it'; expected one of ${KNOWN_RASTER_MODES.joinToString()}."
+                })
+            value("raster_threads", INTEGER, ProfileWebViewLaunchOptions::rasterThreads, { copy(rasterThreads = it) },
+                "Renderer raster thread count on rooted userdebug/eng WebView builds: 1 (Android default) or 2.",
+                rule = within(1..2, "Raster threads must be 1 or 2."))
         }
     }
 }

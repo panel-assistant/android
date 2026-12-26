@@ -152,7 +152,7 @@ class ZigbeeController(
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
             ZigbeeGatewayLayout.VENDOR_NATIVE -> root.runSingleAttempt("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
-            // Its console output is the only record of what the radio does: keep it in a fresh root-owned file,
+            // Its console output is the only record of what the radio does: keep it in a bounded file in memory,
             // appended so it can be cut, and start the gateway without it when that file cannot be made.
             ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt(startCommand(dir), 12_000L)
             ZigbeeGatewayLayout.UNKNOWN -> false
@@ -325,6 +325,14 @@ class ZigbeeController(
     }
 
     /**
+     * Remove the output an earlier build kept on flash, unless a process still writes there. An OFF leaves the
+     * broker writing it, so the app's next start after a reboot, or the next gateway start, takes it away.
+     */
+    fun removeOldOutput() {
+        if (dir != null) root.run(removeOldOutputCommand())
+    }
+
+    /**
      * Drive the gateway to [desiredOn], whoever started it. Vendor firmware boot-starts the gateway
      * independently, so persisting an explicit "off" means actively stopping it; "on" starts it if down.
      * Caller gates this on the user having EXPLICITLY configured the switch — we must never disable a
@@ -410,19 +418,30 @@ class ZigbeeController(
             "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
 
     /**
-     * run.sh with its output kept in a fresh directory only root can enter (`/data/local/tmp` is the shell
-     * user's, so a file there could be swapped), or without it when that directory cannot be made.
+     * run.sh with its output kept in memory, or without it when that cannot be set up. The file is on a tmpfs
+     * of its own whose size limit is the bound: once it is full the gateway's writes fail until a search cuts
+     * it. The tmpfs is mounted on a fresh directory only root can enter and detached as soon as the file is
+     * open, so nothing else can reach it by path and the kernel frees it when the gateway and its broker end.
      */
-    internal fun startCommand(dir: String, outputDir: String = GATEWAY_OUTPUT_DIR): String =
-        "d=$outputDir; f=\$d/$OUTPUT_NAME; rm -rf \$d; if (umask 077; mkdir \$d && : > \$f) 2>/dev/null; " +
-            "then sh $dir/run.sh >> \$f 2>&1; else rm -rf \$d; sh $dir/run.sh >/dev/null 2>&1; fi"
+    internal fun startCommand(dir: String, mountPoint: String = OUTPUT_MOUNT_POINT, oldDir: String = OLD_OUTPUT_DIR): String =
+        "d=$mountPoint; f=\$d$GATEWAY_OUTPUT; clean() { umount -l \$d 2>/dev/null; rm -rf \$d; }; clean; rm -rf $oldDir; " +
+            "if (umask 077; mkdir \$d && mount -t tmpfs -o size=$OUTPUT_LIMIT_BYTES,mode=700 tmpfs \$d && : > \$f) 2>/dev/null; " +
+            "then { clean; sh $dir/run.sh; } >> \$f 2>&1; else clean; sh $dir/run.sh >/dev/null 2>&1; fi"
+
+    internal fun removeOldOutputCommand(oldDir: String = OLD_OUTPUT_DIR): String =
+        "[ ! -e $oldDir ] || ls -l /proc/[0-9]*/fd/1 2>/dev/null | grep -q -F -e '-> $oldDir/' || rm -rf $oldDir"
 
     /**
      * The raw output since the capture's offset, only while the gateways writing the file are still the ones
      * that wrote it at the send and it has not been cut below that offset; the exit status is tail's.
      */
-    internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
-        "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && " +
+    internal fun outputSince(
+        capture: Capture,
+        output: String = GATEWAY_OUTPUT,
+        process: String = GATEWAY_PROCESS,
+        oldOutput: String = OLD_OUTPUT,
+    ): String =
+        "${ours(output, process, oldOutput)} [ -n \"\$f\" ] && [ \"\$ids\" = '${capture.gateways}' ] && " +
             "[ \$(wc -c < \$f) -ge ${capture.offset} ] || exit 3; tail -c +${capture.offset + 1} \$f"
 
     companion object {
@@ -445,17 +464,23 @@ class ZigbeeController(
         private const val TAG = "ha-paneld/zigbee"
         /** The 4.x gateway's own log (its retained `log/information` names this path). */
         internal const val GATEWAY_LOG = "/data/vendor/siliconlabs_host/zgateway.log"
+        /** Where the memory file system for the gateway's output is mounted for the moment it takes to open the file. */
+        private const val OUTPUT_MOUNT_POINT = "/dev/hapaneld-zgateway"
         /**
-         * The 4.x gateway's console output, kept from the start this app makes. A joined 2.8.0 gateway wrote
-         * 14 KB in its first 30 minutes (2026-12-15); a search cuts it back once it passes 1 MiB.
+         * The 4.x gateway's console output, kept from the start this app makes: the path the kernel gives a file
+         * whose file system is detached, so it is read and cut through the gateway's own `/proc/<pid>/fd/1`.
          */
-        internal const val GATEWAY_OUTPUT_DIR = "/data/local/hapaneld-zgateway"
-        private const val OUTPUT_NAME = "output.txt"
-        internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
-        private const val OUTPUT_MAX_BYTES = 1_048_576L
+        internal const val GATEWAY_OUTPUT = "/hapaneld-zgateway.txt"
+        /**
+         * Builds from 1.0.10 to the first 1.1.0 release candidates kept the output here, on flash. A gateway one of
+         * them started still writes it, so a search still reads it. Drop both once updating straight from one of
+         * them is no longer supported.
+         */
+        private const val OLD_OUTPUT_DIR = "/data/local/hapaneld-zgateway"
+        private const val OLD_OUTPUT = "$OLD_OUTPUT_DIR/output.txt"
         /**
          * The log's size, then the output's [Capture], or `-` unless every running [process] writes its console
-         * output to that file: an output left from an earlier gateway proves nothing. The size is taken before the
+         * output to one such file: an output left from an earlier gateway proves nothing. The size is taken before the
          * search for the silent-radio line, so a line printed in between is in the window if the search missed it.
          * A too-large output is emptied and that line written back, since the gateway prints it only at start-up;
          * a grep that fails prints -1, which [Capture.parse] refuses.
@@ -464,15 +489,20 @@ class ZigbeeController(
             output: String = GATEWAY_OUTPUT,
             process: String = GATEWAY_PROCESS,
             maxBytes: Long = OUTPUT_MAX_BYTES,
+            oldOutput: String = OLD_OUTPUT,
         ): String =
-            "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
-                "if [ -n \"\$ours\" ]; then o=\$(wc -c < \$f); grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
+            "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; ${ours(output, process, oldOutput)} " +
+                "if [ -n \"\$f\" ]; then o=\$(wc -c < \$f); grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
                 "if [ \$o -gt $maxBytes ]; then : > \$f; [ \$d -ne 0 ] || echo '${ZigbeeGatewayOutput.DEAD}' >> \$f; o=\$(wc -c < \$f); fi; " +
                 "echo \"\$o \$ids \$((1 - d))\"; else echo -; fi; true"
 
-        /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
-        private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
-            "[ \"\$(readlink /proc/\$p/fd/1)\" = \"\$f\" ] && { ours=1; ids=\"\$ids\$p,\"; } || { ours=; break; }; done;"
+        /**
+         * Sets `f` to the console output of [process] when it runs and every instance writes that one file, which
+         * is [output] or [oldOutput], and `ids` to their pids; otherwise `f` is empty.
+         */
+        private fun ours(output: String, process: String, oldOutput: String) =
+            "f=; ids=; for p in \$(pidof $process); do g=/proc/\$p/fd/1; f=\${f:-\$g}; ids=\"\$ids\$p,\"; " +
+                "case \"\$(readlink \$g)\" in '$output'|'$oldOutput') [ \$g -ef \$f ];; *) false;; esac || { f=; break; }; done;"
         private const val GATEWAY_PROCESS = "zgateway"
         /** A started gateway answered in the same second; a starting one answers when it starts, which took
          *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
@@ -486,6 +516,13 @@ class ZigbeeController(
         /** The search window's raw output: a stock 4.x gateway and its broker wrote 921 bytes in a search's
          *  first 30 s (2026-12-15); past this cap the read fails and the search is not captured, never read in part. */
         private const val WINDOW_MAX_BYTES = 262_144L
+        /**
+         * The most memory the output can take, and the size past which a search cuts it first. A search then
+         * always has room for more than the window it may read, so a full file never passes for a whole window.
+         * A joined 2.8.0 gateway wrote 14 KB in its first 30 minutes (2026-12-15).
+         */
+        internal const val OUTPUT_LIMIT_BYTES = 2 * WINDOW_MAX_BYTES
+        private const val OUTPUT_MAX_BYTES = WINDOW_MAX_BYTES / 2
         private const val READ_TIMEOUT_MS = 5_000L
 
         internal fun observation(state: HelperZigbeeState, role: String? = null): ZigbeeObservation {

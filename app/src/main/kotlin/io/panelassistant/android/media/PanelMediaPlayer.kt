@@ -5,8 +5,11 @@ import java.net.URI
 
 /** One `media` channel command (protocol section 18). */
 internal sealed interface PanelMediaCommand {
-    /** [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url]. */
-    data class Play(val url: String, val announce: Boolean, val stream: String? = null) : PanelMediaCommand
+    /**
+     * [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url].
+     * [sender]: who is speaking on that stream, when it is a person's broadcast.
+     */
+    data class Play(val url: String, val announce: Boolean, val stream: String? = null, val sender: String? = null) : PanelMediaCommand
     data object Pause : PanelMediaCommand
     data object Resume : PanelMediaCommand
     data object Stop : PanelMediaCommand
@@ -15,6 +18,7 @@ internal sealed interface PanelMediaCommand {
     companion object {
         private val CONTROL = Regex("[\\x00-\\x20\\x7f]")
         private const val MAX_URL_CHARS = 16 * 1024
+        private const val MAX_SENDER_CHARS = 64
 
         /** The command [value] carries, or null when it is malformed. */
         fun parse(value: Any?): PanelMediaCommand? {
@@ -28,7 +32,8 @@ internal sealed interface PanelMediaCommand {
                         else -> return null
                     }
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
-                    Play(url, announce, if (announce) streamedId(json) else null)
+                    val stream = if (announce) streamedId(json) else null
+                    Play(url, announce, stream, if (stream != null) senderOf(json.opt("sender")) else null)
                 }
                 "pause" -> Pause
                 "resume" -> Resume
@@ -37,6 +42,10 @@ internal sealed interface PanelMediaCommand {
                 else -> null
             }
         }
+
+        /** A name to show, or null when there is none that fits: a bad name never costs the sound. */
+        private fun senderOf(raw: Any?): String? =
+            (raw as? String)?.takeIf { it.isNotBlank() && it.codePointCount(0, it.length) <= MAX_SENDER_CHARS }
 
         private fun absoluteHttp(url: String): Boolean {
             if (url.length > MAX_URL_CHARS || CONTROL.containsMatchIn(url)) return false
@@ -139,6 +148,9 @@ internal class PanelMediaPlayer(
         }
         return true
     }
+
+    /** Pause the current media, or carry on with it once paused; nothing without any. */
+    fun playPause() = owner { if (userPaused) resume() else pause() }
 
     /** End media and the current announcement for a teardown, which is no owner's Stop. */
     fun halt() {

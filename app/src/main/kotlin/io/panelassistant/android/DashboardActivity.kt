@@ -51,9 +51,11 @@ import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.RendererEntityHold
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
+import io.panelassistant.android.gesture.GestureGuide
 import io.panelassistant.android.gesture.PanelGestureDispatcher
 import io.panelassistant.android.gesture.PanelGestureRuntime
 import io.panelassistant.android.gesture.PanelGestures
+import io.panelassistant.android.gesture.QuickSearch
 import io.panelassistant.android.logship.DashboardConsoleLog
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
@@ -185,8 +187,8 @@ class DashboardActivity private constructor(
         val owned = home.held(activityConfig)
         substituteChip?.update(owned?.owner?.configuredPath.orEmpty(), owned?.resolution)
     }
-    // The colour-scheme policy baked into the live WebView's document-start script. Document-start
-    // scripts cannot be replaced in an existing WebView, so a policy change rebuilds it (below).
+    // The colour-scheme policy the live WebView carries: baked into its document-start script, then flipped
+    // between Dark and Light in place ([flipTheme]). Any other change rebuilds it (below).
     private var dashboardThemeSignature = DashboardTheme.DEFAULT
     private var dashboardThemePolicy: String? = null
     // Whether the live page was told the panel hosts its Assist button: the frontend asks once per load.
@@ -257,14 +259,16 @@ class DashboardActivity private constructor(
                 (position[1] + (bounds.first * view.height).toInt())..(position[1] + (bounds.second * view.height).toInt()) else null
             CompactNotice.clearBottomActions(window.decorView, band)
         }
-        override fun onNotificationLive(live: Boolean) {
-            notificationLive = live
+        override fun onCameraWatched(watched: Boolean) {
+            cameraWatched = watched
             applyRendererScreenPolicy()
         }
         override fun screenAwake() = pacer.screenAwake
-        override fun openConfigScreen() {
-            startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", "/configure"))
-        }
+        override fun openConfigScreen() = openConfigure("/configure")
+        override fun hasVoiceSettings() = io.panelassistant.android.assist.DashboardAssist.hasMicrophone()
+        override fun openVoiceSettings() = openConfigure("/configure#cfg-voice_enabled")
+        private fun openConfigure(path: String) =
+            startActivity(Intent(this@DashboardActivity, ConfigActivity::class.java).putExtra("path", path))
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
@@ -345,8 +349,8 @@ class DashboardActivity private constructor(
     // Stored so onDestroy can clear it by identity — an old instance destroyed after a new one's onCreate
     // must not wipe the new instance's registration (see BuiltinDashboard.clearScreenListener).
     private val screenListener: (Boolean) -> Unit = { awake -> runOnUiThread { pacer.onScreenChanged(awake) } }
-    private var notificationLive = false
-    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || notificationLive }) { Log.i(TAG, it) }
+    private var cameraWatched = false
+    private val rendererScreenHold = windowRendererScreenHold(this, { activityConfig.preventIdleDim || cameraWatched }) { Log.i(TAG, it) }
     private var themeObservationEpoch = 0L
 
     /**
@@ -816,8 +820,8 @@ class DashboardActivity private constructor(
             }
             return
         }
-        // Document-start scripts cannot be replaced in an existing WebView, so a filter-set, learning-mode or
-        // theme-policy change rebuilds only the WebView, keeping the service and the process alive. Before a
+        // Document-start scripts are baked into the WebView, so a filter-set, learning-mode or theme-policy
+        // change rebuilds only the WebView, keeping the service and the process alive. Before a
         // dashboard WebView exists, the build to come bakes whatever is configured then.
         val dashboardBuilt = page.surface != null && page.phase != RendererPhase.SIGN_IN
         val causes = rendererRebuildCauses(
@@ -992,6 +996,15 @@ class DashboardActivity private constructor(
             pacer.reload("native Assist available")
             return
         }
+        // The room's light moved an Ambient panel between Dark and Light: the page on screen takes that in place.
+        val flipTo = DashboardTheme.forcedDark(config.dashboardThemeEffective)
+        if (!explicitReload && !explicitNavigate && page.phase == RendererPhase.CONNECTED &&
+            causes.singleOrNull() == RendererRebuildCause.THEME &&
+            flipTo != null && DashboardTheme.forcedDark(dashboardThemeSignature) != null
+        ) {
+            flipTheme(config.dashboardThemeEffective, flipTo)
+            return
+        }
         Log.i(TAG, "renderer no longer embodies its configuration (${causes.joinToString { it.name.lowercase() }}) — rebuilding")
         val superseded = BuiltinDashboard.consumeSupersededReload()
         when {
@@ -1004,7 +1017,7 @@ class DashboardActivity private constructor(
             // The fresh theme script runs the hand-back transaction before Home Assistant's own bootstrap
             // reads the store, so the restored value is the one the frontend boots with.
             RendererRebuildCause.THEME in causes || RendererRebuildCause.THEME_POLICY in causes ->
-                statusScreens.announceDeliberateRestart(getString(R.string.applying_dashboard_theme))
+                statusScreens.announceDeliberateRestart(THEME_RELOAD_REASON)
         }
         if (causes.any { it.readmit }) {
             compatibilityJob?.cancel()
@@ -1026,6 +1039,26 @@ class DashboardActivity private constructor(
         teardownWeb()
         entityGate.configureEntityFilter(config, prepared)
         buildAndLoad(config)
+    }
+
+    private fun flipTheme(signature: String, dark: Boolean) {
+        val surface = page.surface ?: return
+        val generation = page.generation
+        surface.evaluate(ExternalAuthProtocol.flipDashboardThemeJs(dark)) { result ->
+            if (!page.current(generation, surface)) return@evaluate
+            if (result != "true") {
+                Log.i(TAG, "the page did not take the $signature theme in place — rebuilding")
+                dashboardThemeSignature = "" // nothing is known to be carried, so the reconcile below rebuilds
+                reconcileConfiguration()
+                return@evaluate
+            }
+            Log.i(TAG, "dashboard theme is now $signature, in place")
+            surface.view.setBackgroundColor(dashboardBackground(dark))
+            surface.asWebView?.let { applyDashboardForceDark(it, dark) }
+            dashboardThemeSignature = signature
+            BuiltinDashboard.setAppliedThemeSignature(page.owner, signature)
+            reconcileConfiguration() // the room may have changed again while the page answered
+        }
     }
 
     // --- frontend-handshake watchdog + reconnect ---
@@ -1109,7 +1142,16 @@ class DashboardActivity private constructor(
             if (!pacer.screenAwake) pacer.scheduleDarkSettle()
             return
         }
-        if (page.connected || !pacer.screenAwake) return // frozen page reconnects itself on wake
+        if (!pacer.screenAwake) return // frozen page reconnects itself on wake
+        if (page.connected) {
+            // The network went and came back before the frontend noticed, so its socket may be dead: left alone it
+            // finds out from a ping, up to 45 seconds later. It counts as disconnected from here, so a page too stuck
+            // to answer meets the usual reload deadline.
+            Log.i(TAG, "network regained — asking the frontend to reconnect")
+            bridge.reconnect()
+            bridge.session?.let { loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.DISCONNECTED, page.generation, it) }
+            return
+        }
         if (page.phase != RendererPhase.RECONNECTING) {
             // A route returning is not HA's websocket reconnecting. Keep the live document and its
             // existing watchdog deadline while the frontend retries its own connection in place.
@@ -1165,6 +1207,34 @@ class DashboardActivity private constructor(
                 }
             }
         }
+        override fun search() = askPage("search", QuickSearch.OPEN_JS)
+        override fun guide(detectsWave: Boolean) {
+            whenTextReady {
+                val rows = GestureGuide.rows(detectsWave, activityConfig.kioskLock, BuiltinDashboard.navbarSwipeEnabled, ::gestureAction)
+                GestureGuide.show(this@DashboardActivity, activityConfig, rows)
+            }
+        }
+        override fun camera(entityId: String) = askPage(
+            "camera", "!!(window.__panelNotifications&&window.__panelNotifications.camera(${org.json.JSONObject.quote(entityId)}))",
+        )
+    }
+
+    /**
+     * Runs [script] in the page until it answers true. After a wave lights the screen the page reconnects to
+     * Home Assistant, and may reload, before it can; past [GESTURE_PAGE_WAIT_MS] nobody is waiting for it.
+     */
+    private fun askPage(action: String, script: String) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + GESTURE_PAGE_WAIT_MS
+        fun ask() {
+            if (page.destroyed) return
+            fun again() {
+                if (android.os.SystemClock.elapsedRealtime() < deadline) main.postDelayed(::ask, GESTURE_PAGE_RETRY_MS)
+                else Log.i(TAG, "gesture $action skipped — the dashboard is not ready")
+            }
+            val w = page.surface?.takeIf { page.connected && page.current(page.generation, it) }
+            if (w == null) again() else w.evaluate(script) { answer -> if (answer != "true") again() }
+        }
+        main.post(::ask)
     }
 
     /** A gesture's dashboard: a frontend navigate that adds history, as a Home Assistant navigate does. */
@@ -1851,7 +1921,7 @@ class DashboardActivity private constructor(
                     loader.pageShown(view as DashboardSurface, config, generation, url)
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
-                    loader.historyChanged(view as DashboardSurface, generation, url)
+                    loader.historyChanged(view as DashboardSurface, config, generation, url)
 
                 override fun onPageFinished(view: WebView, url: String) =
                     loader.pageFinished(view as DashboardSurface, generation)
@@ -1897,7 +1967,7 @@ class DashboardActivity private constructor(
             loader.loadAllowed(surface, config, generation, url, mainFrame)
         override fun pageStarted(surface: DashboardSurface, url: String) = loader.pageStarted(surface, config, generation, url)
         override fun pageShown(surface: DashboardSurface, url: String) = loader.pageShown(surface, config, generation, url)
-        override fun historyChanged(surface: DashboardSurface, url: String) = loader.historyChanged(surface, generation, url)
+        override fun historyChanged(surface: DashboardSurface, url: String) = loader.historyChanged(surface, config, generation, url)
         override fun pageFinished(surface: DashboardSurface) = loader.pageFinished(surface, generation)
         override fun loadFailed(surface: DashboardSurface, description: String) = loader.loadFailed(surface, generation, description)
         override fun fileArrived(surface: DashboardSurface) = loader.fileArrived(surface, generation)
@@ -2037,6 +2107,8 @@ class DashboardActivity private constructor(
          *  setting turns on. Distinct from any other request code — this activity had none before. */
         private const val REQUEST_CAMERA_PERMISSION = 4801
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
+        private const val GESTURE_PAGE_WAIT_MS = 10_000L
+        private const val GESTURE_PAGE_RETRY_MS = 250L
         private const val FIRST_FRAME_HOLD_MS = 5_000L          // a config store still opening may not hide the app for longer
     }
 }

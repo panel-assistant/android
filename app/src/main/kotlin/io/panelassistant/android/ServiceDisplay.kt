@@ -582,9 +582,8 @@ internal class ServiceDisplay(
     private val ambientRebuildLock = Any()
 
     /**
-     * Take an Ambient panel's dashboard to the theme its room now resolves to, through the same
-     * rebuild a Dashboard theme change uses: the renderer compares signatures on the relaunch and
-     * bakes the matching document-start script.
+     * Take an Ambient panel's dashboard to the theme its room now resolves to: the renderer compares
+     * signatures on the relaunch, then flips the page in place or, where it cannot, rebuilds it.
      */
     private fun reconcileAmbientTheme(): Unit = synchronized(ambientRebuildLock) {
         if (teardownBoundary.isStopping) return
@@ -602,7 +601,7 @@ internal class ServiceDisplay(
             )
         ) return
         ambientRebuildRequestedFor = effective
-        Log.i(TAG, "Ambient theme now resolves to $effective — rebuilding the dashboard")
+        Log.i(TAG, "Ambient theme now resolves to $effective — updating the dashboard")
         runCatching { system.launchHome(SystemController.BUILTIN_DASHBOARD) }
             .onFailure { Log.w(TAG, "Ambient theme rebuild failed", it) }
     }

@@ -13,7 +13,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#ifdef HAPANELD_TEST
+#include "test_tmp.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -440,6 +444,164 @@ void cmd_compile(conn_ctx *ctx, const char *args) {
     const char *const argv[] = { "cmd", "package", "compile", "-m", "speed-profile", entry->package, NULL };
     int status = sysexec_run_argv_timeout("/system/bin/cmd", argv, 1, COMPILE_TIMEOUT_MS, NULL);
     reply(ctx->fd, command_ok(status) ? "OK\n" : "ERR\n");
+}
+
+#ifdef HAPANELD_TEST
+static const char *webviewflags_dir(void) {
+    const char *override = getenv("HAPANELD_TEST_WEBVIEW_DIR");
+    return (override && *override) ? override : HAPANELD_TEST_TMP;
+}
+#else
+static const char *webviewflags_dir(void) { return "/data/local/tmp"; }
+#endif
+#define WEBVIEW_FLAGS_FILE "webview-command-line"
+
+static int webviewflags_target_safe(int dirfd) {
+    struct stat st;
+    if (fstatat(dirfd, WEBVIEW_FLAGS_FILE, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        return S_ISREG(st.st_mode) ? 0 : -1;
+    }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int webviewflags_clear(int dirfd) {
+    if (webviewflags_target_safe(dirfd) != 0) return -1;
+    if (unlinkat(dirfd, WEBVIEW_FLAGS_FILE, 0) != 0 && errno != ENOENT) return -1;
+    (void)fsync(dirfd);
+    return 0;
+}
+
+// Strict typed writer for /data/local/tmp/webview-command-line (protocol 1.25).
+// Never accepts raw flag strings: every Chromium switch is constructed from compile-time
+// literals and bounded canonical integers validated in C.
+void cmd_webviewflags(conn_ctx *ctx, const char *args) {
+    if (!helper_app_package_for(ctx->caller) || !args || !*args) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+
+    int clear_only = (strcmp(args, "CLEAR") == 0);
+    unsigned seen = 0;
+    uint32_t gpu_mem = 0, gpu_cache = 0, raster_threads = 1;
+    int raster_cpu = 0;
+
+    if (!clear_only) {
+        const char *p = args;
+        int tokens = 0;
+        while (*p) {
+            if (tokens >= 4) { reply(ctx->fd, "ERR\n"); return; }
+            const char *end = strchr(p, ' ');
+            size_t len = end ? (size_t)(end - p) : strlen(p);
+            if (len == 0 || len >= 64) { reply(ctx->fd, "ERR\n"); return; }
+            char tok[64];
+            memcpy(tok, p, len);
+            tok[len] = '\0';
+            if (strncmp(tok, "gpu_memory_mb=", 14) == 0) {
+                if ((seen & 1u) || parse_u32(tok + 14, 64u, 256u, &gpu_mem) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 1u;
+            } else if (strncmp(tok, "gpu_program_cache_kb=", 21) == 0) {
+                if ((seen & 2u) || parse_u32(tok + 21, 4096u, 32768u, &gpu_cache) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 2u;
+            } else if (strncmp(tok, "raster_mode=", 12) == 0) {
+                if (seen & 4u) { reply(ctx->fd, "ERR\n"); return; }
+                if (strcmp(tok + 12, "cpu") == 0) raster_cpu = 1;
+                else if (strcmp(tok + 12, "auto") == 0) raster_cpu = 0;
+                else { reply(ctx->fd, "ERR\n"); return; }
+                seen |= 4u;
+            } else if (strncmp(tok, "raster_threads=", 15) == 0) {
+                if ((seen & 8u) || parse_u32(tok + 15, 1u, 2u, &raster_threads) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 8u;
+            } else {
+                reply(ctx->fd, "ERR\n");
+                return;
+            }
+            tokens++;
+            if (!end) break;
+            p = end + 1;
+            if (!*p) { reply(ctx->fd, "ERR\n"); return; } // reject trailing space
+        }
+        if (tokens == 0) { reply(ctx->fd, "ERR\n"); return; }
+    }
+
+    int dirfd = open(webviewflags_dir(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dirfd < 0) { reply(ctx->fd, "ERR\n"); return; }
+
+    char buf[256];
+    size_t pos = 0;
+    int any = 0;
+    if (!clear_only) {
+        int n = snprintf(buf, sizeof buf, "_");
+        if (n < 0 || (size_t)n >= sizeof buf) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+        pos = (size_t)n;
+        if (seen & 1u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --force-gpu-mem-available-mb=%u", gpu_mem);
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (seen & 2u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --gpu-program-cache-size-kb=%u", gpu_cache);
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (raster_cpu) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --disable-gpu-rasterization");
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if ((seen & 8u) && raster_threads == 2u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --num-raster-threads=2");
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (pos + 1 >= sizeof buf) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+        buf[pos++] = '\n';
+    }
+
+    if (clear_only || !any) {
+        int ok = (webviewflags_clear(dirfd) == 0);
+        close(dirfd);
+        reply(ctx->fd, ok ? "OK\n" : "ERR\n");
+        return;
+    }
+
+    if (webviewflags_target_safe(dirfd) != 0) {
+        close(dirfd);
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+
+    static _Atomic unsigned seq = 0;
+    unsigned id = atomic_fetch_add(&seq, 1u) + 1u;
+    char tmp[96];
+    snprintf(tmp, sizeof tmp, ".webview-command-line.tmp.%ld.%u", (long)getpid(), id);
+    int fd = openat(dirfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        close(dirfd);
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    int ok = (fchmod(fd, 0644) == 0 &&
+              write_complete(fd, buf, pos) == 0 &&
+              fsync(fd) == 0);
+    if (close(fd) != 0) ok = 0;
+    if (ok) {
+        if (webviewflags_target_safe(dirfd) != 0) ok = 0;
+        else if (renameat(dirfd, tmp, dirfd, WEBVIEW_FLAGS_FILE) != 0) ok = 0;
+        else (void)fsync(dirfd);
+    }
+    if (!ok) (void)unlinkat(dirfd, tmp, 0);
+    close(dirfd);
+    reply(ctx->fd, ok ? "OK\n" : "ERR\n");
 }
 
 /*

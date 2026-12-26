@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import androidx.annotation.StringRes
 import io.panelassistant.android.DashboardActivity.Companion.TAG
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.util.DashboardPath
 
 /**
  * How the dashboard's page loads and recovers: every load the app starts in the page it holds, what the page's
@@ -221,6 +222,7 @@ internal class DashboardLoader(
         if (!page.current(generation, surface)) return
         linkOpening = false
         page.shown.onCommitVisible(url)
+        reportRoute(config, url)
         // The bus session is suspended for any other document (the reconnecting page, by the cover that shows
         // it), so only a Home Assistant document can commit here.
         bridge.commitDocument(generation)
@@ -233,10 +235,17 @@ internal class DashboardLoader(
      * only the app's own dispatch sites: a user who walks away from the provisional dashboard while the
      * background answer is still pending would otherwise be yanked back by the delayed correction.
      */
-    fun historyChanged(surface: DashboardSurface, generation: Long, url: String) {
+    fun historyChanged(surface: DashboardSurface, config: Config, generation: Long, url: String) {
         if (!page.current(generation, surface)) return
         home.pageHistory(url)
+        reportRoute(config, url)
     }
+
+    private fun reportRoute(config: Config, url: String) = BuiltinDashboard.setShownRoute(
+        page.owner,
+        url.takeIf { dashboardNavigationAllowed(config.haEffectiveUrl, it, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config)) }
+            ?.let { DashboardPath.shareable(android.net.Uri.parse(it).path) },
+    )
 
     /** Stop the pull-to-refresh spinner once the (main-frame) load settles, success or error, so it never
      *  spins forever on a hung reload. */

@@ -26,6 +26,8 @@ class DashboardNetworkBlipTest {
         }),
     )
     private val page = RecordingWebView("$HA/lovelace/0")
+    private var sent = emptyList<String>()
+    private val restarts get() = sent.count { "\"command\":\"restart\"" in it }
     private lateinit var session: ExternalBusController.Session
     private val generation get() = rig.generation
     private val network = NetworkRecoveryGate(initiallyAvailable = true)
@@ -62,6 +64,11 @@ class DashboardNetworkBlipTest {
         network.onLost()
         event(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
     }
+    /** The page connects over a bus whose commands are kept. */
+    private fun connectedOverBus() {
+        sent = rig.liveBus()
+        rig.connected()
+    }
     private fun regain() = rig.call("onNetworkAvailable")
 
     @Test fun aTwoSecondDropLetsTheFrontendReconnectInTheSameDocument() {
@@ -74,6 +81,47 @@ class DashboardNetworkBlipTest {
         assertEquals("the reconnect cancelled recovery", emptyList<String>(), navigation)
         assertEquals(RendererPhase.CONNECTED, rig.phase)
         assertEquals("no fallback notice for an in-place reconnect", emptyList<String>(), rig.reloadNotices)
+    }
+
+    @Test fun aNetworkThatReturnsBeforeTheFrontendNoticesHasItReconnectInTheSameDocument() {
+        connectedOverBus()
+        network.onLost()
+        SystemClock.advanceSensorTest(2_000)
+        regain()
+        assertEquals(1, restarts)
+        regain()
+        assertEquals("a network that never went is not a reason to reconnect", 1, restarts)
+        rig.pageSays(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
+        SystemClock.advanceSensorTest(1_000)
+        rig.connected()
+        SystemClock.advanceSensorTest(120_000)
+        assertEquals("the page is kept", emptyList<String>(), navigation)
+        assertEquals(RendererPhase.CONNECTED, rig.phase)
+    }
+
+    @Test fun aPageThatNeverAnswersTheReconnectIsReloadedOnceAfterTheGrace() {
+        network.onLost()
+        regain()
+        SystemClock.advanceSensorTest(89_000)
+        assertEquals(emptyList<String>(), navigation)
+        SystemClock.advanceSensorTest(1_100)
+        assertEquals(listOf("reload"), navigation)
+    }
+
+    @Test fun aFrontendThatKnowsItIsDisconnectedIsLeftToItsOwnRetries() {
+        connectedOverBus()
+        network.onLost()
+        rig.pageSays(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
+        regain()
+        assertEquals(0, restarts)
+    }
+
+    @Test fun aPageFrozenInTheDarkIsNotAskedToReconnect() {
+        connectedOverBus()
+        rig.setPaced("screenAwake", false)
+        network.onLost()
+        regain()
+        assertEquals(0, restarts)
     }
 
     @Test fun aReturningNetworkWithoutAFrontendReconnectRecoversOnceAfterTheGrace() {

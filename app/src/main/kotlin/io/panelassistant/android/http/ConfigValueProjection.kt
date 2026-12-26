@@ -36,10 +36,13 @@ internal class ConfigValueProjection(
     // The Network ADB switch's state under the lease sample given: su-free, ADB only (no CPU or other probe).
     private val networkAdbPersisted: (managed: Boolean) -> Boolean =
         { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
+    // The gesture actions this panel can run.
+    private val gestureActions: () -> List<String> =
+        { PanelGestures.performedActions(ownDashboard = true, speaker = true, microphone = true) },
 ) {
     /**
-     * Every central group's status block (`renderer_central`, `system_central`), each followed by a comma, judged on
-     * the capabilities the server last observed.
+     * Every central group's status block (`renderer_central`, `system_central`, `bluetooth_central`), each followed by
+     * a comma, judged on the capabilities the server last observed.
      */
     private fun centralStatusJson(): String =
         io.panelassistant.android.panelassistant.CentralGroup.ALL.joinToString("") { group ->
@@ -126,7 +129,7 @@ internal class ConfigValueProjection(
         val adb = adbState()
         val live = configLiveValues()
         return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
-            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
+            "\"gesture_actions\":${jarr(gestureActions())}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
@@ -231,7 +234,7 @@ internal class ConfigValueProjection(
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
-            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
+            "\"gesture_actions\":${jarr(gestureActions())}," +
             "\"ha_expose\":${haExposeJson()}," +
             centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +

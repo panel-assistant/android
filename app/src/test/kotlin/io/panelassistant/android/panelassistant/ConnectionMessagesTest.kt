@@ -19,6 +19,11 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.device.profile.ProfileAdmin
+import io.panelassistant.android.bluetooth.PanelGattEvents
+import io.panelassistant.android.bluetooth.PanelGattHub
+import io.panelassistant.android.bluetooth.PanelGattLink
+import io.panelassistant.android.bluetooth.PanelGattReply
+import io.panelassistant.android.bluetooth.PanelGattStep
 import io.panelassistant.android.http.MAX_RESTORE_BYTES
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.http.ProfileRouteDependencies
@@ -111,6 +116,10 @@ class ConnectionMessagesTest {
                 "bluetooth_adverts" to PanelBleWire.MAX_ADVERTS.toLong(),
                 "bluetooth_advert_bytes" to PanelBleWire.MAX_RAW_BYTES.toLong(),
                 "bluetooth_advert_age_ms" to PanelBleWire.MAX_AGE_MS,
+                "bluetooth_connection_events" to PanelGattHub.MAX_EVENTS.toLong(),
+                "bluetooth_connect_ms" to PanelGattHub.MAX_CONNECT_MS.toLong(),
+                "bluetooth_operation_ms" to PanelGattHub.OPERATION_MS,
+                "bluetooth_value_bytes" to PanelGattHub.MAX_VALUE.toLong(),
                 "log_batch_records" to PanelAssistantLogs.BATCH_RECORDS.toLong(),
                 "log_batch_bytes" to PanelAssistantLogs.BATCH_BYTES.toLong(),
                 "log_message_bytes" to PanelAssistantLogs.MESSAGE_BYTES.toLong(),
@@ -144,6 +153,7 @@ class ConnectionMessagesTest {
         voice(::add)
         voiceStream(::add)
         requests(::add)
+        bluetoothConnections(::add)
         logs(::add)
         wakeClip(::add)
         filter(::add)
@@ -228,6 +238,7 @@ class ConnectionMessagesTest {
                 stated("voice_stream_session", session.voiceStream)
                 stated("logs", session.logs)
                 stated("bluetooth", session.bluetooth)
+                assertEquals("$name: bluetooth.gatt", raw.optJSONObject("bluetooth")?.has("gatt") == true, session.bluetoothConnections)
                 stated("voice_run_pipeline", session.voiceRunPipeline)
                 stated("rest_api_fallback_key", session.restApiFallbackKey)
                 stated("ha_certificate_recovery", session.haCertificateRecovery)
@@ -247,6 +258,10 @@ class ConnectionMessagesTest {
                 assertTrue(name, manage.op.isNotEmpty() && manage.session != null && manage.deadlineMs != null && manage.origin?.valid != false)
                 assertEquals(name, raw.has("args"), manage.args != null)
                 assertEquals(name, raw.has("settings"), manage.settings != null)
+                if (manage.op in PanelBleWire.GATT_OPERATIONS) {
+                    val connections = PanelGattHub({ _, _ -> null }, { 1 }).open {}
+                    assertNotNull("$name: arguments", runBlocking { connections.request(manage.op, manage.args!!) })
+                }
             }
             "notification" -> {
                 val arrival = PanelAssistantTransportProtocol.sessionEvent(event, 1) as PanelAssistantSessionEvent.Notification
@@ -523,6 +538,16 @@ class ConnectionMessagesTest {
         add("voice_stream_stop", stream.next(24))
         player.closed()
         add("voice_stream_reset", stream.next(25))
+        listOf("voice_stream_result" to {}, "voice_stream_result, silent" to { player.silent = true }, "voice_stream_result, failed" to { player.declined = true })
+            .forEachIndexed { index, (name, speaker) ->
+                speaker()
+                stream.open(SESSION, PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32), playbackReceipt = true))
+                val streamId = STREAM.replaceFirst('0', 'a' + index)
+                stream.accept(streamId)
+                scope.launch { stream.play(streamId) }
+                stream.onFrame(JSONObject("""{"id":1,"type":"event","event":{"kind":"voice_stream_end","stream_id":"$streamId","outcome":"played"}}"""), 1)
+                add(name, stream.next(43L + index)?.replace(streamId, STREAM))
+            }
     }
 
     private fun requests(add: (String, String?) -> Unit) {
@@ -560,6 +585,41 @@ class ConnectionMessagesTest {
         bluetooth.record("AA:BB:CC:DD:EE:01", -50, byteArrayOf(2, 1, 6), nanos)
         now += 2_000_000_000L
         add("report_ble", bluetooth.next(36, 0, SESSION)?.toString())
+    }
+
+    /** One device is connected, sends a value and leaves; each report is taken once the panel has it to send. */
+    private fun bluetoothConnections(add: (String, String?) -> Unit) {
+        var device: PanelGattEvents? = null
+        val answering = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PanelGattLink::class.java)) { _, method, _ ->
+            when (method.name) {
+                "requestMtu" -> true.also { device!!.replied(PanelGattReply(PanelGattStep.MTU, 0, mtu = 247)) }
+                "discover" -> true.also { device!!.replied(PanelGattReply(PanelGattStep.DISCOVER, 0)) }
+                "services" -> JSONArray("""[{"uuid": "0000180f-0000-1000-8000-00805f9b34fb", "handle": 1, "characteristics": [
+                    {"uuid": "00002a19-0000-1000-8000-00805f9b34fb", "handle": 2, "properties": 18, "descriptors": [
+                    {"uuid": "00002902-0000-1000-8000-00805f9b34fb", "handle": 3},
+                    {"uuid": "00002901-0000-1000-8000-00805f9b34fb", "handle": 4}]}]}]""")
+                else -> null
+            }
+        } as PanelGattLink
+        val hub = PanelGattHub({ _, events ->
+            device = events
+            events.replied(PanelGattReply(PanelGattStep.CONNECT, 0))
+            answering
+        }, { 2 })
+        val session = PanelAssistantSession(5, SESSION, listOf("management"), "1", bluetoothConnections = true)
+        val requests = PanelAssistantManagementRequests(
+            scope, PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, bluetoothConnections = hub), session, { 0 },
+        )
+        requests.next(41)
+        val args = JSONObject().put("conn", "0123456789abcdef").put("address", "AA:BB:CC:DD:EE:02").put("timeout_ms", 20_000)
+        requests.onRequest(PanelAssistantSessionEvent.Manage("command", SESSION, PanelBleWire.CONNECT, null, 10_000, args))
+        requests.next(41)
+        add("command_result, Bluetooth connected", requests.next(42))
+        device!!.notified(2, byteArrayOf(98))
+        add("report_gatt", requests.next(43))
+        device!!.lost(19)
+        add("report_gatt, device gone", requests.next(44))
+        requests.close()
     }
 
     private fun logs(add: (String, String?) -> Unit) {
@@ -654,6 +714,10 @@ class ConnectionMessagesTest {
         lateinit var send: (ByteArray, Boolean) -> Unit
         lateinit var closed: () -> Unit
         var received = 0
+        var silent = false
+        var declined = false
+        override fun outputSilent(streamId: String) = silent
+        override fun outputDeclined(streamId: String) = declined
         override fun clientId() = null
         override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
             this.closed = closed
@@ -692,7 +756,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "4c5cdb4da7cd936b41cf9d9b9deced085b4e63095918fc36381fad8300fd6a04"
+        const val SHA256 = "979730720955dd07a9f0c9b2214502a09b80955baf1dd517c48b043d91363ed9"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

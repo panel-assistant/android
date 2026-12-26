@@ -57,6 +57,14 @@ internal class VoiceConversation(
     @Volatile
     var changed: (() -> Unit)? = null
 
+    /** Home Assistant has said the command ended; a listen given up on, or a wake it turned down, never gets here. */
+    private var commandEnded = false
+    private var waiting = false
+
+    /** Told when the wait between the end of a command and its answer starts and ends, card shown or not. */
+    @Volatile
+    var waitingChanged: ((Boolean) -> Unit)? = null
+
     /** What the card shows now, or null when it is closed or has left. */
     val card: Card? get() = shown?.takeIf { it.leaveAtMs == null || now() < it.leaveAtMs }
 
@@ -69,6 +77,7 @@ internal class VoiceConversation(
     fun begin() {
         failure = null
         replied = false
+        commandEnded = false
         val previous = shown?.takeIf { it.live }
         carried = previous != null
         publish(Card(Phase.LISTENING, heard = previous?.heard, reply = previous?.reply))
@@ -94,6 +103,7 @@ internal class VoiceConversation(
 
     @Synchronized
     fun event(event: VoiceTurnEvent) {
+        if (event is VoiceTurnEvent.ListenEnd || event is VoiceTurnEvent.Transcript) commandEnded = true
         val card = shown?.takeIf { it.live } ?: return
         when (event) {
             is VoiceTurnEvent.Transcript -> publish(
@@ -115,11 +125,16 @@ internal class VoiceConversation(
             VoiceTurnEvent.ListenEnd -> Unit
         }
         if (event is VoiceTurnEvent.Transcript) carried = false
+        updateWait()
     }
 
-    /** Someone tapped the card. */
+    /** Someone tapped the card: it goes. True when its exchange was still under way, which the tap ends too. */
     @Synchronized
-    fun close() = publish(null)
+    fun close(): Boolean {
+        val live = shown?.live == true
+        publish(null)
+        return live
+    }
 
     private fun end(card: Card) = publish(card.copy(live = false, leaveAtMs = now() +
         if (card.unanswered) FAILED_HINT_MS else leaveAfterMs(card.reply)))
@@ -127,6 +142,17 @@ internal class VoiceConversation(
     private fun publish(card: Card?) {
         shown = card
         changed?.invoke()
+        updateWait()
+    }
+
+    /** Decided after every event too: the end of a command can come after the phase it belongs to, and the end of a failed turn late. */
+    private fun updateWait() {
+        val card = shown
+        val now = commandEnded && failure == null && card?.live == true && card.phase == Phase.THINKING
+        if (now != waiting) {
+            waiting = now
+            waitingChanged?.invoke(now)
+        }
     }
 
     companion object {
