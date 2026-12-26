@@ -244,6 +244,17 @@ class WebViewUpdateTest {
         }
     }
 
+    @Test fun `a refused signer is reported with the installed provider's own version and signer`() = runBlocking {
+        val fixture = Fixture()
+        val installed = "b".repeat(64)
+        fixture.observed = fixture.observed.copy(signers = setOf(installed))
+        val status = fixture.owner(this).observe()
+        assertEquals("signer_mismatch", status.getString("reason"))
+        val provider = status.getJSONObject("provider")
+        assertEquals("107.0.5304.105", provider.getString("version_name"))
+        assertEquals(listOf(installed), provider.getJSONArray("signer_sha256").let { all -> List(all.length(), all::getString) })
+    }
+
     @Test fun `too little free storage for the stage session copy and installed provider refuses before download`() = runBlocking {
         // A 4-byte pin on a 1000-byte filesystem: reserve 100, stage 4, session copy plus installed APK and libraries 12.
         fun reason(available: Long?, total: Long? = 1000L, stage: Int? = null, change: (WebViewObservation) -> WebViewObservation = { it }): Any? {
