@@ -170,7 +170,10 @@ async function startHarness({
   const state = { current: initialJourney, requests: [] };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://panel.test');
-    state.requests.push({ method: request.method, path: url.pathname, search: url.search, body: request.method === 'POST' ? await requestBody(request) : '' });
+    let body = '';
+    // A page that closes part-way through sending has made no request, and nobody is left to answer.
+    try { if (request.method === 'POST') body = await requestBody(request); } catch { return; }
+    state.requests.push({ method: request.method, path: url.pathname, search: url.search, body });
     let result;
     if (url.pathname === '/') result = { body: fixture(translations, locale, withHelper, withStyles), headers: { 'content-type': 'text/html; charset=utf-8' } };
     else if (url.pathname === '/setup.js') result = { body: source, headers: { 'content-type': 'application/javascript; charset=utf-8' } };
