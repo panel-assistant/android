@@ -1260,7 +1260,15 @@ class RuntimeProfileRegistryTest {
             requires = ProfileRequirements(
                 drivers = setOfNotNull("screen.brightness-zero", "led.$mechanism".takeIf { mechanism != "none" }),
             ),
-            hardware = ProfileHardware(ProfileLed(mechanism), "brightness-zero"),
+            hardware = ProfileHardware(
+                ProfileLed(
+                    mechanism = mechanism,
+                    sysfs = if (mechanism == LedMechanism.SYSFS.yamlName) {
+                        ProfileLedSysfs(node = "/sys/class/leds/status/brightness")
+                    } else null,
+                ),
+                "brightness-zero",
+            ),
         )
 
     private fun Iterable<ProfileIssue>.namesLedTypo() =

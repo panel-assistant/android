@@ -30,6 +30,7 @@ object ProfileMetadata {
         ProfileDriverDescriptor("led.autodetect", ProfileDriverKind.LED, "Probe /dev/ledjni, then /dev/ws2812_pwm, then the helper", true, ProfileHelperAuthorityDemand.SANDBOX_FALLBACK),
         ProfileDriverDescriptor("led.rk3576-ioctl", ProfileDriverKind.LED, "Built-in /dev/ledjni ioctl with WS2812 strip and helper fallback", true, ProfileHelperAuthorityDemand.SANDBOX_FALLBACK),
         ProfileDriverDescriptor("led.rk3576-ioctl-daemon", ProfileDriverKind.LED, "Helper-backed /dev/ledjni ioctl protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
+        ProfileDriverDescriptor("led.sysfs", ProfileDriverKind.LED, "App-direct profile-described /sys/class/leds LED", false, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("led.sysfs-daemon", ProfileDriverKind.LED, "Helper-backed supported RGB sysfs protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("led.ws2812-pwm", ProfileDriverKind.LED, "App-direct /dev/ws2812_pwm RGB strip, probed by autodetect and rk3576-ioctl", false, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("radio.ezsp-daemon", ProfileDriverKind.RADIO, "Helper-backed zero-flash ASHv2/EZSP Zigbee router on /dev/ttyS5", true, ProfileHelperAuthorityDemand.REQUIRED),

@@ -189,6 +189,9 @@ interface DeviceProfile {
     /** Frame length to send when the selected backend is a WS2812 strip. Null uses the backend default. */
     val ledCount: Int? get() = hardware.led.count
 
+    /** Profile-described `/sys/class/leds/` nodes and format; null when using a built-in LED backend. */
+    val ledSysfs: io.panelassistant.android.device.profile.ProfileLedSysfs? get() = hardware.led.sysfs
+
     /** Transfer curve from Home Assistant's 0..255 brightness to the backlight, with its inverse for the
      *  effective read-back; [backlightRoute] says where it is applied. Default = the historic linear scaling. */
     val backlightTransfer: io.panelassistant.android.hardware.TransferCurve
@@ -458,6 +461,7 @@ enum class LedMechanism(val yamlName: String) {
     AUTODETECT("autodetect"),
     RK3576_IOCTL("rk3576-ioctl"),
     RK3576_IOCTL_DAEMON("rk3576-ioctl-daemon"),
+    SYSFS("sysfs"),
     SYSFS_DAEMON("sysfs-daemon"),
     ;
 

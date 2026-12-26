@@ -132,8 +132,46 @@ internal object ProfileValidator {
             }
         }
         val led = document.hardware.led
-        if (led.count != null && LedMechanism.ofYaml(led.mechanism) !in setOf(LedMechanism.AUTODETECT, LedMechanism.RK3576_IOCTL)) {
+        val ledMechanism = LedMechanism.ofYaml(led.mechanism)
+        if (led.count != null && ledMechanism !in setOf(LedMechanism.AUTODETECT, LedMechanism.RK3576_IOCTL)) {
             reject("hardware.led.count", "WS2812 LED count requires the autodetect or rk3576-ioctl mechanism.")
+        }
+        if (ledMechanism == LedMechanism.SYSFS) {
+            if (led.sysfs == null) {
+                reject("hardware.led.sysfs", "The sysfs LED mechanism requires hardware.led.sysfs.")
+            }
+            if (led.transfer == LedTransfer.RK3576_FOUR_BIT) {
+                reject("hardware.led.transfer", "The rk3576-four-bit transfer applies only to rk3576 ioctl LEDs.")
+            }
+        } else if (led.sysfs != null) {
+            reject("hardware.led.sysfs", "hardware.led.sysfs requires the sysfs LED mechanism.")
+        }
+        led.sysfs?.let { sysfs ->
+            val hasNode = sysfs.node != null
+            val rgbPaths = listOfNotNull(sysfs.red, sysfs.green, sysfs.blue)
+            when {
+                hasNode && rgbPaths.isNotEmpty() ->
+                    reject("hardware.led.sysfs", "Declare either node (monochrome) or red, green and blue (RGB), not both.")
+                !hasNode && rgbPaths.size != 3 ->
+                    reject("hardware.led.sysfs", "Declare either node (monochrome) or all three of red, green and blue (RGB).")
+                rgbPaths.size == 3 && rgbPaths.toSet().size != 3 ->
+                    reject("hardware.led.sysfs", "Red, green and blue LED paths must be distinct.")
+            }
+            val hasOn = sysfs.on != null
+            val hasOff = sysfs.off != null
+            if (hasOn != hasOff) {
+                reject("hardware.led.sysfs", "Declare both on and off payloads together for an on/off LED.")
+            } else if (hasOn && hasOff) {
+                if (sysfs.on == sysfs.off) {
+                    reject("hardware.led.sysfs", "LED on and off payloads must be different.")
+                }
+                if (sysfs.max != null) {
+                    reject("hardware.led.sysfs.max", "max cannot be combined with on and off payloads.")
+                }
+                if (led.transfer != "identity" || led.gamma != null || led.points != null || led.floor != null) {
+                    reject("hardware.led.transfer", "An on/off LED does not support brightness transfer curves.")
+                }
+            }
         }
         if (led.transfer == LedTransfer.RK3576_FOUR_BIT) {
             if (led.gamma != null || led.points != null || led.floor != null) {

@@ -4,6 +4,7 @@ import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.hardware.LedFactory
 import io.panelassistant.android.hardware.NoOpLedController
 import io.panelassistant.android.hardware.SocketLedController
+import io.panelassistant.android.hardware.SysfsLedController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,6 +160,7 @@ class DeviceProfileCapabilityTest {
         all.forEach { profile ->
             when (profile.ledMechanism) {
                 LedMechanism.NONE -> assertTrue("NONE should be no-op on ${profile.id}", LedFactory.detect(profile) is NoOpLedController)
+                LedMechanism.SYSFS -> assertTrue("sysfs LED should use SysfsLedController on ${profile.id}", LedFactory.detect(profile) is SysfsLedController)
                 LedMechanism.SYSFS_DAEMON,
                 LedMechanism.RK3576_IOCTL_DAEMON,
                 -> assertTrue("daemon LED should use socket on ${profile.id}", LedFactory.detect(profile) is SocketLedController)

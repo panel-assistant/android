@@ -10,7 +10,7 @@ import org.snakeyaml.engine.v2.schema.JsonSchema
 /** The schema's `required` tells an author what the app will refuse, so it is checked against refusals. */
 class ProfileRequiredFieldsTest {
     @Test fun aFieldIsRequiredExactlyWhenItsBlockIsRefusedWithoutIt() {
-        val profiles = listOf(plain, full).map { it.toYamlMap() }
+        val profiles = listOf(plain, full, rgbSysfs).map { it.toYamlMap() }
         profiles.forEach { assertEquals(emptyList<ProfileIssue>(), errors(it)) }
 
         val fields = ProfileMetadata.schema.fields
@@ -77,10 +77,29 @@ class ProfileRequiredFieldsTest {
 
     /** The two blocks that are only valid beside another key. */
     private val full = plain.copy(
-        requires = plain.requires.copy(drivers = plain.requires.drivers + "input.button-backlight"),
-        hardware = plain.hardware.copy(hasButtonBacklight = true, buttonBacklight = ProfileLightCurve()),
+        requires = plain.requires.copy(drivers = plain.requires.drivers + setOf("input.button-backlight", "led.sysfs")),
+        hardware = plain.hardware.copy(
+            led = ProfileLed("sysfs", sysfs = ProfileLedSysfs(node = "/sys/class/leds/status/brightness")),
+            hasButtonBacklight = true,
+            buttonBacklight = ProfileLightCurve(),
+        ),
         sensors = ProfileSensors(
             proximityCalibration = plain.sensors.proximityCalibration!!.copy(formatVersion = 2, wave = ProfileWaveCalibration("single", 0f, 100f)),
+        ),
+    )
+
+    /** RGB variant of `hardware.led.sysfs`, proving neither `node` nor `red`/`green`/`blue` is individually required. */
+    private val rgbSysfs = plain.copy(
+        requires = plain.requires.copy(drivers = plain.requires.drivers + "led.sysfs"),
+        hardware = plain.hardware.copy(
+            led = ProfileLed(
+                "sysfs",
+                sysfs = ProfileLedSysfs(
+                    red = "/sys/class/leds/led_r/brightness",
+                    green = "/sys/class/leds/led_g/brightness",
+                    blue = "/sys/class/leds/led_b/brightness",
+                ),
+            ),
         ),
     )
 

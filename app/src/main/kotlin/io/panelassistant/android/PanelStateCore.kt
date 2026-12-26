@@ -215,9 +215,11 @@ internal class PanelStateCore(
         }
         channel("led") {
             LedCommandPolicy.statePayload(
-                LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+                storedLed(),
                 ledActuationKnown,
                 ledEffect.status(),
+                led.colorCapable(),
+                led.brightnessCapable(),
             )?.let(known) ?: Observation.Unavailable
         }
         channel("navigate") { known(config.lastNavigate.ifEmpty { "/" }) }
@@ -517,12 +519,18 @@ internal class PanelStateCore(
         }
     }
 
+    val ledColorCapable: Boolean get() = led.colorCapable()
+    val ledBrightnessCapable: Boolean get() = led.brightnessCapable()
+
+    private fun storedLed(): LedCommandPolicy.Desired =
+        LedCommandPolicy.stored(config.lastLed, config.lastLedEffect, led.colorCapable(), led.brightnessCapable())
+
     /** Restore persisted LED intent through acknowledged actuation after startup, reconnect or a camera hold.
      * Persisted intent includes commands refused while the camera owned the output. */
-    fun reapplyStoredLed() = actuateLed { LedCommandPolicy.stored(config.lastLed, config.lastLedEffect) }
+    fun reapplyStoredLed() = actuateLed(::storedLed)
 
     /** The persisted LED state as one frame, without taking the actuation lock (for the LED's terminal close). */
-    fun storedLedFrame() = LedCommandPolicy.restingFrame(LedCommandPolicy.stored(config.lastLed, config.lastLedEffect))
+    fun storedLedFrame() = LedCommandPolicy.restingFrame(storedLed(), led.brightnessCapable())
 
     /**
      * Drive the LED to [desired] and report it. Observation authority is cleared before [desired] runs, so
@@ -533,13 +541,14 @@ internal class PanelStateCore(
     fun actuateLed(desired: () -> LedCommandPolicy.Desired): Boolean = synchronized(ledActuationLock) {
         ledActuationKnown = false
         val target = desired()
+        val level = if (led.brightnessCapable()) target.brightness else 255
         ledActuationKnown = if (target.on && target.effect != null) {
-            ledEffect.start(target.effect, target.red, target.green, target.blue, target.brightness)
+            ledEffect.start(target.effect, target.red, target.green, target.blue, level)
         } else if (target.on) {
             ledEffect.setSolid(
-                target.red * target.brightness / 255,
-                target.green * target.brightness / 255,
-                target.blue * target.brightness / 255,
+                target.red * level / 255,
+                target.green * level / 255,
+                target.blue * level / 255,
             )
         } else {
             // Force the hardware off too — the LED can power up to a default on reboot, so reporting OFF

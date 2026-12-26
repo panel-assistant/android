@@ -697,6 +697,7 @@ class ProfileYamlSecurityTest {
             "led.autodetect" to ProfileHelperAuthorityDemand.SANDBOX_FALLBACK,
             "led.rk3576-ioctl" to ProfileHelperAuthorityDemand.SANDBOX_FALLBACK,
             "led.rk3576-ioctl-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
+            "led.sysfs" to ProfileHelperAuthorityDemand.NONE,
             "led.sysfs-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
             "led.ws2812-pwm" to ProfileHelperAuthorityDemand.NONE,
             "radio.ezsp-daemon" to ProfileHelperAuthorityDemand.REQUIRED,

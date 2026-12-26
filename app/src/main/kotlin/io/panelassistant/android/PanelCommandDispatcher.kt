@@ -419,7 +419,14 @@ internal class PanelCommandDispatcher(
     private fun handleLed(light: CommandValue.Light) {
         val desired = LedCommandPolicy.command(
             light,
-            LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+            LedCommandPolicy.stored(
+                config.lastLed,
+                config.lastLedEffect,
+                colorCapable = core.ledColorCapable,
+                brightnessCapable = core.ledBrightnessCapable,
+            ),
+            colorCapable = core.ledColorCapable,
+            brightnessCapable = core.ledBrightnessCapable,
         )
         // Persist user intent even when hardware is temporarily unreachable so reconnect can retry it,
         // but clear observation authority before exposing the new desired state.
