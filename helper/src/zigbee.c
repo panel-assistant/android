@@ -174,29 +174,33 @@ static int same_executable(const char *exe, const char *target) {
     if (b >= 0) close(b);
     return result;
 }
-static int scan_processes(observation *out) {
+static const char *scan_processes(observation *out) {
     DIR *dir = opendir(ZIGBEE_PROC);
-    if (!dir) return -1;
-    int ok = 1;
+    if (!dir) return "PROC_DIRECTORY";
+    const char *failure = NULL;
     unsigned count = 0;
     for (;;) {
         errno = 0;
         struct dirent *entry = readdir(dir);
-        if (!entry) { if (errno) ok = 0; break; }
+        if (!entry) { if (errno) failure = "PROC_DIRECTORY"; break; }
         unsigned long long pid;
         if (number(entry->d_name, strlen(entry->d_name), &pid)) continue;
-        if (!pid || pid > INT_MAX || ++count > ZIGBEE_SCAN_LIMIT) { ok = 0; break; }
+        if (!pid || pid > INT_MAX || ++count > ZIGBEE_SCAN_LIMIT) { failure = "PROC_LIMIT"; break; }
         char path[PATH_MAX]; process sample; char state; unsigned long long flags = 0;
         snprintf(path, sizeof path, "%s/%s/stat", ZIGBEE_PROC, entry->d_name);
         if (process_stat(path, (unsigned)pid, &sample, &state, &flags)) {
             if (vanished()) continue;
-            ok = 0; break;
+            failure = "PROC_STAT"; break;
         }
         if (state == 'Z' || state == 'X' || (flags & KTHREAD_FLAG)) continue;
         unsigned char raw[ZIGBEE_RAW_LIMIT + 1]; size_t used;
         snprintf(path, sizeof path, "%s/%s/cmdline", ZIGBEE_PROC, entry->d_name);
-        if (read_file(path, raw, sizeof raw, &used)) { if (vanished()) continue; ok = 0; break; }
-        if (!used || raw[used-1] != 0) { ok = 0; break; }
+        if (read_file(path, raw, sizeof raw, &used)) {
+            if (vanished()) continue;
+            failure = errno == EOVERFLOW ? "CMDLINE_LIMIT" : "CMDLINE_READ";
+            break;
+        }
+        if (!used || raw[used-1] != 0) { failure = "CMDLINE_FORMAT"; break; }
         // Admission reads argv[0] and argv[1] only. Zygote children rewrite their title over the
         // original argv and leave the rest NUL-padded (about 90 empty arguments), so the count is
         // kept, never capped: a cap failed every scan on every Android panel.
@@ -211,21 +215,21 @@ static int scan_processes(observation *out) {
             !strcmp(argv[1], ZIGBEE_DIR "/guard_process.sh");
         if (!gateway && !guard) continue;
         snprintf(path, sizeof path, "%s/%s/exe", ZIGBEE_PROC, entry->d_name);
-        if (!same_executable(path, gateway ? ZIGBEE_DIR "/zgateway" : ZIGBEE_SH)) { ok = 0; break; }
+        if (!same_executable(path, gateway ? ZIGBEE_DIR "/zgateway" : ZIGBEE_SH)) { failure = "PROC_EXECUTABLE"; break; }
         process again; unsigned long long later_flags = 0; char later_state;
         snprintf(path, sizeof path, "%s/%s/stat", ZIGBEE_PROC, entry->d_name);
         if (process_stat(path, (unsigned)pid, &again, &later_state, &later_flags)) {
             if (vanished()) continue;
-            ok = 0; break;
+            failure = "PROC_STAT"; break;
         }
-        if (again.start != sample.start) { ok = 0; break; }
+        if (again.start != sample.start) { failure = "PROC_CHANGED"; break; }
         if (later_state == 'Z' || later_state == 'X') continue;
         process *slot = gateway ? &out->gateway : &out->guard;
-        if (slot->pid) { ok = 0; break; }
+        if (slot->pid) { failure = "PROC_DUPLICATE"; break; }
         *slot = again;
     }
-    if (closedir(dir) != 0) ok = 0;
-    return ok ? 0 : -1;
+    if (closedir(dir) != 0 && !failure) failure = "PROC_DIRECTORY";
+    return failure;
 }
 static int cpu_total(unsigned long long *total) {
     int fd = open(ZIGBEE_PROC "/stat", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -333,10 +337,19 @@ static int process_frame(char *frame, size_t capacity, const char *name, const p
         name, p->pid, name, p->start, name, p->jiffies);
     return snprintf(frame, capacity, "%s_pid=-\n%s_start=-\n%s_jiffies=-\n", name, name, name);
 }
+// Explain health failures using fixed labels. Optional network evidence cannot cause ERR.
+static const char *observation_failure(observation *out, int health) {
+    if (footprint(out)) return "FOOTPRINT";
+    const char *failure = scan_processes(out);
+    if (failure || !health) return failure;
+    if (cpu_total(&out->total)) return "CPU_TOTAL";
+    if (recursive_guard(out)) return "GUARD_READ";
+    return NULL;
+}
 static void observe(conn_ctx *ctx, const char *args, int health) {
     if (*args) { reply(ctx->fd, "ERR\n"); return; }
     observation o = {0};
-    if (footprint(&o) || scan_processes(&o) || (health && (cpu_total(&o.total) || recursive_guard(&o)))) {
+    if (observation_failure(&o, health)) {
         reply(ctx->fd, "ERR\n"); return;
     }
     char frame[9217];
@@ -356,6 +369,14 @@ static void observe(conn_ctx *ctx, const char *args, int health) {
 }
 void cmd_zigbeestate(conn_ctx *ctx, const char *args) { observe(ctx, args, 0); }
 void cmd_zigbeehealth(conn_ctx *ctx, const char *args) { observe(ctx, args, 1); }
+void cmd_zigbeeprobe(conn_ctx *ctx, const char *args) {
+    if (*args || ctx->caller != HELPER_CALLER_ROOT) { reply(ctx->fd, "ERR\n"); return; }
+    observation o = {0};
+    const char *failure = observation_failure(&o, 1);
+    char frame[48];
+    snprintf(frame, sizeof frame, "ZIGBEEPROBE 1 %s\n", failure ? failure : "OK");
+    reply(ctx->fd, frame);
+}
 void cmd_zigbeerole(conn_ctx *ctx, const char *args) {
     if (*args) { reply(ctx->fd, "ERR\n"); return; }
     struct stat dir, client;

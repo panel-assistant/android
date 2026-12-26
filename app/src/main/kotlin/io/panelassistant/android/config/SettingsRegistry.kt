@@ -90,6 +90,7 @@ object SettingsRegistry {
     const val ADDRESS_FAMILY_KEY = "network_address_family"
     internal const val HA_TIME_SYNC_KEY = "ha_time_sync"
     internal const val STOP_FIRMWARE_LOG_RECORDER_KEY = "stop_firmware_log_recorder"
+    internal const val ZIGBEE_SUPERVISION_KEY = "zigbee_supervision"
     internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
@@ -677,6 +678,15 @@ object SettingsRegistry {
             label = "Zigbee router", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             availableWhen = { it.zigbeePresent },
+        ),
+        SettingSpec(
+            key = ZIGBEE_SUPERVISION_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED,
+            summary = "Replace the firmware's Zigbee keep-alive loop with Panel Assistant's helper.",
+            label = "Supervise Zigbee gateway", default = "false", scope = Scope.DEVICE,
+            help = "Off by default. Pauses the vendor firmware's shell keep-alive loop while the Zigbee router is on, and supervises the local Zigbee broker and gateway from Panel Assistant's helper instead.\n\nNo vendor files are changed. Turning this off or removing Panel Assistant resumes the firmware's own keep-alive loop; turning the Zigbee router off stops both supervision and the gateway.",
+            liveApply = true,
+            availableWhen = { it.zigbeeSupervision },
         ),
         SettingSpec(
             key = "prevent_idle_dim", type = SettingType.BOOL, group = "Behaviour",

@@ -41,19 +41,21 @@ args = {
     'WATCH': '/dev/input/event0 1', 'GPIOWATCH': '0', 'DENSITY': '240',
     'FONTSCALE': '1.15', 'BOOTCHIME': 'RESTORE 1 1 1 7 7', 'GOV': 'schedutil',
     'GOVREAD': 'CURRENT', 'RELAYREAD': 'RELAY COUNT',
+    'ZIGBEESUPERVISE': 'STATUS',
     'GPIOREAD': '0', 'GFXINFO': 'SELF', 'COMPILE': 'SELF',
     'WEBVIEWFLAGS': 'gpu_memory_mb=128 gpu_program_cache_kb=16384',
     'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
 }
-noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEECRASHES ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X STKI2C EMMCSTAT VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPSTOP EZSPSTATUS'.split())
+noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEECRASHES ZIGBEEPROBE ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X STKI2C EMMCSTAT VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPSTOP EZSPSTATUS'.split())
 assert set(verbs) == set(args) | noargs, 'Add a reviewed argument seed/no-argument declaration for new verbs'
 
 def put(name, value):
     (out / name).write_bytes(value if isinstance(value, bytes) else value.encode())
 
 variants = {
+    'ZIGBEESUPERVISE': ['RENEW', 'RELEASE', 'OFF'],
     'KEYEVENT': ['WAKEUP'], 'SCREEN': ['OFF'], 'DENSITY': ['', 'reset'],
     'FONTSCALE': ['', 'reset'], 'GOVREAD': ['AVAILABLE'], 'REBOOT': ['RECOVERY'],
     'BOOTCHIME': ['SILENCE'], 'OVERLAY': ['com.example.app allow', 'com.example.app default'],
@@ -133,6 +135,6 @@ put('interactive-zigbeecontain-extra-arg', b'\x01\x02\x10extra')
 # libFuzzer's dictionary keeps structured tokens reachable while mutation optimizes branches.
 with (out.parent / 'commands.dict').open('w') as dictionary:
     for token in verbs + ['SELF', 'CURRENT', 'AVAILABLE', 'CAPTURE_BASELINE', 'FINALIZE',
-                           'EXPECT', 'TERMINAL', 'RESTORED', 'WRITE_SETTINGS', 'WRITESETTINGS', pkg, h, boot]:
+                           'EXPECT', 'TERMINAL', 'RESTORED', 'RELEASE', 'WRITE_SETTINGS', 'WRITESETTINGS', pkg, h, boot]:
         dictionary.write('"' + token + '"\n')
 print(f'Corpus: {len(verbs)} verbs, {sum(1 for _ in out.iterdir())} seeds; {out.parent / "corpus-summary.tsv"}')

@@ -103,6 +103,8 @@ data class Capabilities(
     val ledAvailable: Boolean = false,
     val ledColorCapable: Boolean = false,
     val zigbeePresent: Boolean = false,
+    /** The helper confirms a verified Zigbee supervisor and stock handback route. */
+    val zigbeeSupervision: Boolean = false,
     val cpuGovernors: Boolean = false,
     val networkAdb: Boolean = false,
     /** Android declares a Bluetooth Low Energy radio, so the Bluetooth proxy can run here. */

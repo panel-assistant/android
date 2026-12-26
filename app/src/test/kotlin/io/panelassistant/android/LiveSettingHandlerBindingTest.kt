@@ -31,6 +31,7 @@ class LiveSettingHandlerBindingTest {
         override fun handleAdbKeepOff(on: Boolean, previousValue: String?) = record("handleAdbKeepOff", on)
         override fun handleUsbAdbPersist(on: Boolean) = record("handleUsbAdbPersist", on)
         override fun handleZigbee(on: Boolean) = record("handleZigbee", on)
+        override fun handleZigbeeSupervision(on: Boolean) = record("handleZigbeeSupervision", on)
         override fun handleAutoBrightnessMaximum(percent: Int) = record("handleAutoBrightnessMaximum", percent)
         override fun handleAutoBrightnessMinimum(percent: Int) = record("handleAutoBrightnessMinimum", percent)
         override fun handleAutoBrightnessSensitivity(percent: Int) =
@@ -91,6 +92,7 @@ class LiveSettingHandlerBindingTest {
             Case("adb_keep_off", "true", expected = invocation("handleAdbKeepOff", true)),
             Case("usb_adb_persist", "true", expected = invocation("handleUsbAdbPersist", true)),
             Case("zigbee_router", "true", expected = invocation("handleZigbee", true)),
+            Case("zigbee_supervision", "true", expected = invocation("handleZigbeeSupervision", true)),
             Case("bluetooth_proxy", "true", expected = invocation("handleBluetoothProxy", true)),
             Case(
                 "auto_brightness_minimum_percent",
@@ -235,6 +237,7 @@ class LiveSettingHandlerBindingTest {
             "ha_area",
             "ha_time_sync",
             "stop_firmware_log_recorder",
+            "zigbee_supervision",
         )
 
         assertEquals(expectedRejected, rejected)

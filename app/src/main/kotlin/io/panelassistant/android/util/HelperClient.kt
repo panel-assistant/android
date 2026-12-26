@@ -26,6 +26,8 @@ import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.HelperZigbeeProcess
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
+import io.panelassistant.android.platform.HelperZigbeeSupervisionCommand
+import io.panelassistant.android.platform.HelperZigbeeSupervisionState
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -102,6 +104,7 @@ private fun classifyHelperIdentity(reply: String): HelperIdentityStatus {
 private const val GOVREAD_PROTOCOL_MINOR = 5
 // ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
 private const val ZIGBEE_PROTOCOL_MINOR = 8
+private const val ZIGBEE_SUPERVISION_PROTOCOL_MINOR = 25
 // Protocol 1.21 adds passive EZSPSTATUS + join_seq, EZSPJOIN seq, and fail-closed /proc holder guards.
 // EZSPSTOP wire format ("OK\n") is unchanged since protocol 1.20 so a retained 1.20 helper can still be stopped.
 private const val EZSP_PROTOCOL_MINOR = 21
@@ -538,6 +541,19 @@ internal class IdentityAdmittingHelperClient(
                 ?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) }
         }.getOrNull()
     }
+
+    override fun zigbeeSupervision(command: HelperZigbeeSupervisionCommand): HelperZigbeeSupervisionState? =
+        when (val read = readVersionedOutcome("ZIGBEESUPERVISE ${command.name}", ZIGBEE_SUPERVISION_PROTOCOL_MINOR, 32, 1_500L)) {
+            VersionedRead.NoHelper -> null
+            is VersionedRead.TooOld -> HelperZigbeeSupervisionState.UNSUPPORTED
+            is VersionedRead.Replied -> read.bytes?.let { bytes ->
+                val reply = String(bytes, StandardCharsets.US_ASCII)
+                when (reply) {
+                    "ERR\n" -> HelperZigbeeSupervisionState.UNSUPPORTED
+                    else -> HelperZigbeeSupervisionState.entries.firstOrNull { reply == "ZIGBEESUPERVISE ${it.name}\n" }
+                }
+            }
+        }
 
     override fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = parseEzspStatusReply(
         readVersioned("EZSPPROBE ${mode.wireValue}", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 6_000L),

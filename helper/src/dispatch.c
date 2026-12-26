@@ -20,6 +20,7 @@
 #include "version.h"
 #include "logcat.h"
 #include "zigbee.h"
+#include "zigbee_supervisor.h"
 #include "ezsp.h"
 #include "wifi.h"
 #include "adb_state.h"

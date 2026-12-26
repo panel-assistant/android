@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 #include "dispatch.h"
 #include "sysexec_stub.h"
+#include "zigbee_supervisor.h"
 
 static int failures;
 #define CHECK(c, text) do { if (!(c)) { printf("FAIL: %s (%s:%d)\n", text, __FILE__, __LINE__); failures++; } } while (0)
@@ -41,9 +43,9 @@ static void setup(void) {
     text(ZIGBEE_PROC "/stat", "cpu 100 2 30 400 5 6 7 8 20 1\ncpu0 50 1 15 200\n", 0600);
     sysexec_stub_reset();
 }
-static void command(const char *line, char *out, size_t capacity) {
+static void command_as(const char *line, char *out, size_t capacity, enum helper_caller caller) {
     int pair[2]; CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "Zigbee dispatch socket opens");
-    conn_ctx ctx = { .fd = pair[0] }; char input[256]; snprintf(input, sizeof input, "%s", line);
+    conn_ctx ctx = { .fd = pair[0], .caller = caller }; char input[256]; snprintf(input, sizeof input, "%s", line);
     dispatch(&ctx, input); shutdown(pair[0], SHUT_WR);
     size_t used = 0;
     while (used + 1 < capacity) {
@@ -52,6 +54,9 @@ static void command(const char *line, char *out, size_t capacity) {
         used += (size_t)n;
     }
     out[used] = 0; close(pair[0]); close(pair[1]);
+}
+static void command(const char *line, char *out, size_t capacity) {
+    command_as(line, out, capacity, HELPER_CALLER_ROOT);
 }
 static void proc_stat(unsigned pid, unsigned long long start, unsigned long long flags, char state) {
     char path[1024], data[1024];
@@ -599,4 +604,76 @@ static void contain_layouts_ordering_and_idempotence(void) {
               "Zigbee TPA10 refuses symlinked zigbee_rst marker with zero am force-stop calls");
     }
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();crashes();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+static void diagnostic(void) {
+    setup();
+    layout();
+    process(71, 0, 100);
+    char out[10000];
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 OK\n"), "Zigbee probe accepts a complete health observation");
+    command_as("ZIGBEEPROBE", out, sizeof out, HELPER_CALLER_SUCCESSOR);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee probe is root only");
+    command("ZIGBEEPROBE /proc", out, sizeof out);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee probe rejects caller paths");
+
+    char oversized[4097];
+    memset(oversized, 'x', sizeof oversized);
+    oversized[sizeof oversized - 1] = 0;
+    bytes(ZIGBEE_PROC "/71/cmdline", oversized, sizeof oversized, 0600);
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 CMDLINE_LIMIT\n"), "Zigbee probe explains oversized cmdline");
+    command("ZIGBEEHEALTH", out, sizeof out);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee health still fails closed on oversized cmdline");
+
+    setup();
+    layout();
+    text(ZIGBEE_PROC "/stat", "cpu malformed\n", 0600);
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 CPU_TOTAL\n"), "Zigbee probe distinguishes invalid CPU data");
+    CHECK(sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
+        "Zigbee probe never executes subprocesses");
+}
+struct lock_holder_args {
+    int ready_fd;
+    unsigned hold_ms;
+};
+static void *hold_supervision_lock(void *raw) {
+    struct lock_holder_args *a = raw;
+    unsigned budget = 8500;
+    char token = 'F';
+    if (zigbee_supervisor_containment_begin(&budget)) {
+        token = 'L';
+        if (write(a->ready_fd, &token, 1) == 1) {
+            struct timespec req = { .tv_sec = a->hold_ms / 1000, .tv_nsec = (long)(a->hold_ms % 1000) * 1000000L };
+            while (nanosleep(&req, &req) < 0 && errno == EINTR) {}
+        }
+        zigbee_supervisor_containment_end();
+    } else {
+        ssize_t ignored = write(a->ready_fd, &token, 1);
+        (void)ignored;
+    }
+    return NULL;
+}
+static void contain_serializes_behind_supervision_lock(void) {
+    setup();
+    int sync_pipe[2];
+    CHECK(pipe(sync_pipe) == 0, "Zigbee containment lock-serialization pipe created");
+    struct lock_holder_args args = { .ready_fd = sync_pipe[1], .hold_ms = 80 };
+    pthread_t holder;
+    CHECK(pthread_create(&holder, NULL, hold_supervision_lock, &args) == 0,
+          "Zigbee containment lock-holder thread created");
+    char token = 0;
+    CHECK(read(sync_pipe[0], &token, 1) == 1 && token == 'L',
+          "Zigbee lock holder acquired request_lock before containment");
+    char out[64];
+    command("ZIGBEECONTAIN", out, sizeof out);
+    CHECK(pthread_join(holder, NULL) == 0, "Zigbee containment lock-holder thread joined");
+    close(sync_pipe[0]);
+    close(sync_pipe[1]);
+    CHECK(!strcmp(out, "OK\n"),
+          "Zigbee containment serializes behind an in-flight supervision lock within budget");
+    CHECK(sysexec_stub_count_deadline_calls() == 1 &&
+          sysexec_stub_deadline_ms(0) < 8500 && sysexec_stub_deadline_ms(0) >= 6000,
+          "Zigbee containment deducts lock wait time from its shared 8500ms budget");
+}
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();diagnostic();crashes();roles();contain_layouts_ordering_and_idempotence();contain_serializes_behind_supervision_lock();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

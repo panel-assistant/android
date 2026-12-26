@@ -149,6 +149,14 @@ data class HelperZigbeeState(
     val present: Boolean get() = files.isNotEmpty() || running || guardRunning
 }
 
+enum class HelperZigbeeSupervisionCommand { STATUS, RENEW, RELEASE, OFF }
+
+enum class HelperZigbeeSupervisionState {
+    UNSUPPORTED, READY, ACTIVE, IDLE, ERROR;
+
+    val eligible: Boolean get() = this == READY || this == ACTIVE
+}
+
 /**
  * One ZIGBEESTATE read, with why it failed when the helper could say: [Reason.HelperTooOld] when its protocol
  * predates the verb, [Reason.Refused] when it answered ERR. A null reason is no helper reply.

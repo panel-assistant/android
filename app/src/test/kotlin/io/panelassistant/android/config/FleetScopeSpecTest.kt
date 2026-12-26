@@ -71,6 +71,7 @@ class FleetScopeSpecTest {
             "launcher_package",
             "tame_vendor_packages",
             "room_temp_offset",
+            SettingsRegistry.ZIGBEE_SUPERVISION_KEY,
         )
 
         deviceLocal.forEach { key ->

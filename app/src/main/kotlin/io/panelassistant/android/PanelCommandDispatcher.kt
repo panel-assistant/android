@@ -100,6 +100,7 @@ internal class PanelCommandDispatcher(
     private val kioskApply = controls.kioskApply
     private val kioskRecover = controls.kioskRecover
     private val onZigbeeExplicitRetry = controls.onZigbeeExplicitRetry
+    private val onZigbeeSupervisionChanged = controls.onZigbeeSupervisionChanged
     private val applyUsbAdbPersist = controls.applyUsbAdbPersist
     private val hasMicrophone = audio.hasMicrophone
     private val media = audio.media
@@ -657,6 +658,13 @@ internal class PanelCommandDispatcher(
         }
     }
 
+    override fun handleZigbeeSupervision(on: Boolean) {
+        check(config.commitRaw(config.specOf(SettingsRegistry.ZIGBEE_SUPERVISION_KEY), on.toString())) {
+            "zigbee_supervision intent could not be persisted"
+        }
+        onZigbeeSupervisionChanged()
+    }
+
     /** User-initiated join retry from the local HTML UI. The persisted switch must already be ON;
      *  this reasserts Repeater mode through the same serialized actuator without spawning another guard. */
     fun requestZigbeeJoin(): Boolean {
@@ -682,12 +690,19 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
-        // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
+        var state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
+        val status = zigbee.supervisionBootStatus(state)
+        // If native SHUT_DOWN finished between ZIGBEESTATE and STATUS, guard_process.sh may now be gone.
+        if (state.running && state.guardRunning &&
+            (status == io.panelassistant.android.platform.HelperZigbeeSupervisionState.UNSUPPORTED ||
+                status == io.panelassistant.android.platform.HelperZigbeeSupervisionState.IDLE)
+        ) {
+            state = zigbee.state() ?: return
+        }
+        // Read the intent after the slow reads, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (want && state.running) return
-            if (!want && !state.running && !state.guardRunning) return
+            if (!zigbee.bootNeedsReconcile(want, state, status)) return
             admitZigbee(ZigbeeWant(want))
         }
     }
@@ -720,6 +735,9 @@ internal class PanelCommandDispatcher(
                     joinStillWanted = {
                         lifecycle.isOpen() && zigbeeActuation.isCurrent(zigbeeLease) && config.zigbeeRouterEnabled
                     },
+                    current = {
+                        lifecycle.isOpen() && zigbeeActuation.isCurrent(zigbeeLease) && config.zigbeeRouterEnabled == desired
+                    },
                 )
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
@@ -737,7 +755,10 @@ internal class PanelCommandDispatcher(
             }
             val (reconciled, running) = requireNotNull(execution.value)
             if (!reconciled) cost.outcome(FeatureCostOutcome.FAILURE)
-            if (lifecycle.isOpen()) core.reconcile("zigbee_router")
+            if (lifecycle.isOpen()) {
+                core.reconcile("zigbee_router")
+                if (desired && reconciled) onZigbeeSupervisionChanged()
+            }
             Log.i(TAG, "zigbee reconcile -> ${if (desired) "on" else "off"}; running=$running join=${want.join}")
         } catch (e: InterruptedException) {
             cost.outcome(FeatureCostOutcome.CANCELLED)

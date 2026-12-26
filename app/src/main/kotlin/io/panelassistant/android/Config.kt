@@ -1498,6 +1498,8 @@ class Config private constructor(
     val zigbeeRouterConfigured: Boolean
         get() = prefs.getBoolean("zigbee_router_configured", false) ||
             (!prefs.contains("zigbee_router") && effectiveDefault(specOf("zigbee_router")) == "true")
+    val zigbeeSupervisionEnabled: Boolean
+        get() = boolPref(SettingsRegistry.ZIGBEE_SUPERVISION_KEY)
     fun setZigbeeRouterEnabled(on: Boolean) {
         edit { putBoolean("zigbee_router", on); putBoolean("zigbee_router_configured", true) }
     }
@@ -1731,6 +1733,7 @@ class Config private constructor(
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
+            SettingsRegistry.ZIGBEE_SUPERVISION_KEY -> spec.default
             // A panel whose profile declares a microphone is a voice satellite out of the box.
             "voice_enabled" -> declared ?: if (profile?.microphoneDeclared == true) "true" else spec.default
             // A profile's capture route names its source; an owner's stored choice still wins.

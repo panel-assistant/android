@@ -16,7 +16,7 @@ class PaneldServerConfigWiringTest {
             "microphone_mute",
             "navbar_mode", "network_adb", "presence_mode", "prevent_idle_dim", "room_lights_presence", "silence_boot_chime", "stop_firmware_log_recorder",
             "touch_sound", "usb_adb_persist", "voice_enabled", "wake_on_wave", "watchdog_enabled",
-            "zigbee_router", "room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent",
+            "zigbee_router", "zigbee_supervision", "room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent",
         )
 
         assertEquals(expectedKeys, registryKeys.toSet())

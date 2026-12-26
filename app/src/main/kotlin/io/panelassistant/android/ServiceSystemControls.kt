@@ -26,6 +26,7 @@ import io.panelassistant.android.control.VolumeController
 import io.panelassistant.android.control.WatchdogController
 import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.control.ZigbeeHealthMonitor
+import io.panelassistant.android.control.ZigbeeSupervision
 import io.panelassistant.android.control.settleTouchSoundAtStart
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.defaultBool
@@ -36,6 +37,7 @@ import io.panelassistant.android.http.ServerControlInputs
 import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.OwnedThread
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
@@ -131,6 +133,7 @@ internal class ServiceSystemControls(
         private set
     lateinit var zigbee: ZigbeeController
         private set
+    private lateinit var zigbeeSupervision: ZigbeeSupervision
     lateinit var zigbeeHealth: ZigbeeHealthMonitor
         private set
     lateinit var relay: RelayController
@@ -405,9 +408,19 @@ internal class ServiceSystemControls(
         bootChime = BootChimeController(service, config())
         firmwareLogRecorder = FirmwareLogRecorder { config().stopFirmwareLogRecorder }
         zigbee = ZigbeeController(profile())
+        zigbeeSupervision = ZigbeeSupervision(
+            zigbee,
+            routerOn = ::zigbeeRouterConfiguredOn,
+            optedIn = { config().zigbeeSupervisionEnabled },
+            serviceOpen = { !teardownBoundary.isStopping },
+        )
         zigbeeHealth = ZigbeeHealthMonitor(
-            configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
-            source = AndroidZigbeeGatewayHealthSource(profile().zigbeeGatewayDir, zigbee),
+            configuredOn = ::zigbeeRouterConfiguredOn,
+            source = AndroidZigbeeGatewayHealthSource(
+                profile().zigbeeGatewayDir,
+                zigbee,
+                containmentCurrent = { !teardownBoundary.isStopping && !zigbeeRouterConfiguredOn() },
+            ),
             onContain = {
                 config().setZigbeeRouterEnabled(false)
                 runCatching { core.publishZigbeeRouterState() }
@@ -473,6 +486,9 @@ internal class ServiceSystemControls(
         bootChime.applyPersisted()
     }
 
+    private fun zigbeeRouterConfiguredOn(): Boolean =
+        config().zigbeeRouterConfigured && config().zigbeeRouterEnabled
+
     fun startZigbeeHealth() {
         // On every panel, not only one with a router: an earlier build may have left the helper's native
         // EZSP router holding the radio, and this build never starts or controls it.
@@ -484,7 +500,11 @@ internal class ServiceSystemControls(
             .apply { isDaemon = true }
             .start()
         if (profile().hasZigbeeRadio) zigbeeHealth.start()
+        if (profile().zigbeeGatewayDir != null) zigbeeSupervision.start()
     }
+
+    fun stopZigbeeSupervision(deadline: MonotonicDeadline): Boolean =
+        !::zigbeeSupervision.isInitialized || zigbeeSupervision.stop(deadline)
 
     fun startPolicies(kioskRecoveredAtStartup: Boolean) {
         // Start the app watchdog if enabled (off by default; self-heals a dead/abandoned dashboard).
@@ -685,6 +705,7 @@ internal class ServiceSystemControls(
         kioskApply = kiosk::apply,
         kioskRecover = kiosk::recoverPersistentState,
         onZigbeeExplicitRetry = zigbeeHealth::explicitRetry,
+        onZigbeeSupervisionChanged = { if (::zigbeeSupervision.isInitialized) zigbeeSupervision.reconcileNow() },
         applyUsbAdbPersist = ::applyUsbAdbPersist,
     )
 

@@ -8,9 +8,12 @@ import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
+import io.panelassistant.android.platform.HelperZigbeeSupervisionCommand as SupervisionCommand
+import io.panelassistant.android.platform.HelperZigbeeSupervisionState as SupervisionState
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatusRead
 import io.panelassistant.android.platform.zigbeeContain
+import io.panelassistant.android.util.MonotonicDeadline
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -75,6 +78,127 @@ class ZigbeeController(
 ) {
 
     private val dir: String? = profile.zigbeeGatewayDir
+    private val actuator = Any()
+    // A request can reach the helper even when its reply is lost.
+    private var leaseMayBeActive = false
+    // ZIGBEESUPERVISE OFF commits an irreversible SHUT_DOWN in the helper that stops guard_process.sh
+    // without touching zgateway or mosquitto; track both in-flight drain and post-OFF guard loss.
+    private var supervisionOffInFlight = false
+    private var guardQuiescedByOff = false
+
+    internal fun supervisionAvailable(observation: ZigbeeObservation = observe(includeRole = false)): Boolean =
+        observation.layout.hasGuard() && daemon.zigbeeSupervision(SupervisionCommand.STATUS)?.eligible == true
+
+    internal fun reconcileSupervision(routerOn: () -> Boolean, optedIn: () -> Boolean, open: () -> Boolean) {
+        synchronized(actuator) {
+            if (!open()) return
+            if (!routerOn()) {
+                if (leaseMayBeActive || supervisionOffInFlight || guardQuiescedByOff) {
+                    reconcile(false, current = { open() && !routerOn() })
+                }
+                return
+            }
+            if (supervisionOffInFlight || guardQuiescedByOff) {
+                if (!reconcile(true, current = { open() && routerOn() })) return
+            }
+            if (!optedIn()) {
+                if (leaseMayBeActive) settleSupervision(SupervisionCommand.RELEASE) { open() && routerOn() && !optedIn() }
+                return
+            }
+            if (dir != HELPER_ZIGBEE_DIRECTORY || (!leaseMayBeActive && !supervisionAvailable())) return
+            if (!open() || !routerOn() || !optedIn()) return
+            leaseMayBeActive = true
+            when (daemon.zigbeeSupervision(SupervisionCommand.RENEW)) {
+                SupervisionState.UNSUPPORTED, SupervisionState.IDLE -> leaseMayBeActive = false
+                else -> Unit
+            }
+        }
+    }
+
+    internal fun finishSupervision(routerOn: () -> Boolean, open: () -> Boolean): Boolean = synchronized(actuator) {
+        if (!leaseMayBeActive && !supervisionOffInFlight) return@synchronized true
+        val command = if (routerOn() && !supervisionOffInFlight) SupervisionCommand.RELEASE else SupervisionCommand.OFF
+        settleSupervision(command, open)
+    }
+
+    /** Wait for native recovery to acknowledge its terminal intent before using a legacy stop route. */
+    private fun settleSupervision(command: SupervisionCommand, current: () -> Boolean): Boolean {
+        // Quiescing Sonoff 2.3.0's foreground sleep guard escalates to SIGKILL after 1.5 s.
+        val deadline = MonotonicDeadline(if (command == SupervisionCommand.OFF) 5_000L else 2_000L)
+        while (current() && deadline.remainingMs() > 0L) {
+            when (daemon.zigbeeSupervision(command)) {
+                SupervisionState.IDLE, SupervisionState.UNSUPPORTED -> {
+                    leaseMayBeActive = false
+                    if (command == SupervisionCommand.OFF) supervisionOffInFlight = false
+                    return true
+                }
+                SupervisionState.ACTIVE, SupervisionState.ERROR, null -> {
+                    leaseMayBeActive = true
+                    if (command == SupervisionCommand.OFF) {
+                        supervisionOffInFlight = true
+                        guardQuiescedByOff = true
+                    }
+                    Thread.sleep(100L)
+                }
+                else -> return false
+            }
+        }
+        return false
+    }
+
+    private fun ZigbeeGatewayLayout.hasGuard(): Boolean =
+        this == ZigbeeGatewayLayout.MANAGED || this == ZigbeeGatewayLayout.VENDOR_NATIVE
+
+    private fun mayHaveOrphanBroker(layout: ZigbeeGatewayLayout, files: Set<String>): Boolean =
+        (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) &&
+            "mosquitto" in files
+
+    internal fun supervisionBootStatus(state: HelperZigbeeState): SupervisionState? {
+        if (dir != HELPER_ZIGBEE_DIRECTORY) return null
+        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
+        return if (layout.hasGuard()) daemon.zigbeeSupervision(SupervisionCommand.STATUS) else null
+    }
+
+    internal fun bootNeedsReconcile(
+        want: Boolean,
+        state: HelperZigbeeState,
+        supervisionStatus: SupervisionState? = null,
+    ): Boolean {
+        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
+        if (want) {
+            if (!state.running || supervisionStatus == SupervisionState.ERROR) return true
+            return layout.hasGuard() && !state.guardRunning &&
+                (guardQuiescedByOff ||
+                    supervisionStatus == SupervisionState.UNSUPPORTED ||
+                    supervisionStatus == SupervisionState.IDLE)
+        }
+        return state.running || state.guardRunning ||
+            guardQuiescedByOff || leaseMayBeActive || supervisionOffInFlight ||
+            mayHaveOrphanBroker(layout, state.files) ||
+            supervisionStatus == SupervisionState.ACTIVE || supervisionStatus == SupervisionState.ERROR
+    }
+
+    /** Wait for a previous app process's in-flight custody transition (ERROR/RECOVERING) to settle. */
+    private fun waitForCustodySettled(
+        initialStatus: SupervisionState?,
+        current: () -> Boolean,
+    ): SupervisionState? {
+        var status = initialStatus
+        if (status != SupervisionState.ERROR) return status
+        val deadline = MonotonicDeadline(5_000L)
+        while (current() && deadline.remainingMs() > 0L && status == SupervisionState.ERROR) {
+            Thread.sleep(100L)
+            status = daemon.zigbeeSupervision(SupervisionCommand.STATUS)
+        }
+        return status
+    }
+
+    private fun disarmSupervision(layout: ZigbeeGatewayLayout, current: () -> Boolean): Boolean {
+        if (!leaseMayBeActive && !layout.hasGuard()) return true
+        // Include leases created by the previous app process, and keep retrying an unacknowledged OFF.
+        leaseMayBeActive = true
+        return settleSupervision(SupervisionCommand.OFF, current)
+    }
 
     /** The last explicit Request join on a stock 4.x gateway, for the diagnostics line and the Radio page. */
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null
@@ -138,17 +262,34 @@ class ZigbeeController(
      * NSPPT-managed: `run_guard_process.sh`. Vendor-native: launch `guard_process.sh` DETACHED (it's a
      * while-true watchdog — must not block the su call). Then best-effort nudge the role to Repeater.
      */
-    fun enable(): Boolean = state()?.let { enable(it, join = null) { true } } ?: false
+    fun enable(): Boolean = synchronized(actuator) { state()?.let { enable(it, join = null) { true } } ?: false }
 
-    private fun enable(state: HelperZigbeeState, join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
+    private fun enable(
+        state: HelperZigbeeState,
+        join: JoinRun?,
+        supervisionStatus: SupervisionState? = null,
+        joinStillWanted: () -> Boolean,
+    ): Boolean {
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
         val alreadyRunning = state.running
+        // The native supervisor owns child recovery while a lease may be live.
+        if (!alreadyRunning && leaseMayBeActive) {
+            when (supervisionStatus ?: daemon.zigbeeSupervision(SupervisionCommand.STATUS)) {
+                SupervisionState.IDLE, SupervisionState.UNSUPPORTED -> leaseMayBeActive = false
+                else -> return true
+            }
+        }
+        val needGuard = layout.hasGuard() && !state.guardRunning &&
+            (guardQuiescedByOff ||
+                supervisionStatus == SupervisionState.UNSUPPORTED ||
+                supervisionStatus == SupervisionState.IDLE)
         if (!alreadyRunning && layout != ZigbeeGatewayLayout.VENDOR_4X && state.guardRunning) {
+            guardQuiescedByOff = false
             return true // startup already in flight — never duplicate it
         }
-        val ok = alreadyRunning || when (layout) {
+        val ok = (alreadyRunning && !needGuard) || when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
             ZigbeeGatewayLayout.VENDOR_NATIVE -> root.runSingleAttempt("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
@@ -161,6 +302,7 @@ class ZigbeeController(
             if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) joinNotSent(join, "the gateway did not start")
             return false
         }
+        guardQuiescedByOff = false
         runCatching {
             val r = role()
             if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
@@ -309,19 +451,23 @@ class ZigbeeController(
      * `run_guard_process.sh stop`. Stock firmware's shell cannot always signal the gateway,
      * so both vendor layouts require confirmed helper containment.
      */
-    fun disable(): Boolean = state()?.let(::disable) ?: false
+    fun disable(): Boolean = synchronized(actuator) {
+        val layout = state()?.let { ZigbeeGatewayLayout.fromFiles(it.files) } ?: return@synchronized false
+        disarmSupervision(layout) { true } && disable(layout)
+    }
 
-    private fun disable(state: HelperZigbeeState): Boolean {
+    private fun disable(layout: ZigbeeGatewayLayout): Boolean {
         val dir = dir ?: return false
-        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
         endJoinLook()
-        return when (layout) {
+        val stopped = when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh stop")
             ZigbeeGatewayLayout.VENDOR_NATIVE,
             ZigbeeGatewayLayout.VENDOR_4X -> daemon.zigbeeContain() == "OK"
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
+        if (stopped) guardQuiescedByOff = false
+        return stopped
     }
 
     /**
@@ -339,20 +485,90 @@ class ZigbeeController(
      * vendor-started gateway a user relies on just because our default is off. [requestJoin] is the
      * owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
-    fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false, joinStillWanted: () -> Boolean = { true }): Boolean {
+    fun reconcile(
+        desiredOn: Boolean,
+        requestJoin: Boolean = false,
+        joinStillWanted: () -> Boolean = { true },
+        current: () -> Boolean = { true },
+    ): Boolean = synchronized(actuator) {
+        if (!desiredOn && !current()) return@synchronized false
         // The vendor gateway cannot open the radio while a native router an earlier build left holds it.
         if (desiredOn) releaseNativeRouter()
         // An accepted join starts its record here, so a run that fails before the search never leaves the
         // previous attempt standing as if it were this one.
         val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
-        val state = state() ?: return false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
-        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
-        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false.also { join?.let { joinNotSent(it, "no gateway layout") } }
-        return when {
-            desiredOn -> enable(state, join, joinStillWanted)
-            state.running || state.guardRunning -> disable(state)
-            else -> true
+        if (desiredOn && supervisionOffInFlight && !settleSupervision(SupervisionCommand.OFF, current)) {
+            return@synchronized false.also { join?.let { joinNotSent(it, "previous Zigbee shutdown did not settle") } }
         }
+        val hadLease = !desiredOn && (leaseMayBeActive || supervisionOffInFlight)
+        if (hadLease && !settleSupervision(SupervisionCommand.OFF, current)) return@synchronized false
+        var state = state() ?: return@synchronized false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
+        var layout = ZigbeeGatewayLayout.fromFiles(state.files)
+        if (layout == ZigbeeGatewayLayout.UNKNOWN || (!desiredOn && !current())) {
+            return@synchronized false.also { join?.let { joinNotSent(it, "no gateway layout") } }
+        }
+        if (desiredOn) {
+            var status: SupervisionState? = null
+            if (dir == HELPER_ZIGBEE_DIRECTORY && layout.hasGuard()) {
+                val initial = daemon.zigbeeSupervision(SupervisionCommand.STATUS)
+                status = waitForCustodySettled(initial, current)
+                if (status == SupervisionState.ERROR) {
+                    return@synchronized false.also { join?.let { joinNotSent(it, "previous Zigbee shutdown did not settle") } }
+                }
+                // If native SHUT_DOWN finished between ZIGBEESTATE and STATUS, guard_process.sh may now be gone.
+                if (initial == SupervisionState.ERROR ||
+                    (state.guardRunning && (status == SupervisionState.UNSUPPORTED || status == SupervisionState.IDLE))
+                ) {
+                    state = state() ?: return@synchronized false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
+                    layout = ZigbeeGatewayLayout.fromFiles(state.files)
+                    if (layout == ZigbeeGatewayLayout.UNKNOWN) {
+                        return@synchronized false.also { join?.let { joinNotSent(it, "no gateway layout") } }
+                    }
+                }
+            }
+            return@synchronized enable(state, join, status, joinStillWanted)
+        }
+        endJoinLook()
+        if (!hadLease && !disarmSupervision(layout, current)) return@synchronized false
+        // The stock guard could have returned just before OFF acquired the native actuator.
+        val stoppedState = if (!hadLease && layout.hasGuard()) state() ?: return@synchronized false else state
+        if (!current()) return@synchronized false
+        val stoppedLayout = ZigbeeGatewayLayout.fromFiles(stoppedState.files)
+        // ZIGBEESTATE reports only gateway and guard, not mosquitto; after supervision OFF or on a
+        // broker-bearing vendor layout, run idempotent containment so an orphan broker is never left on 1883.
+        if (stoppedState.running || stoppedState.guardRunning || guardQuiescedByOff ||
+            (hadLease && stoppedLayout != ZigbeeGatewayLayout.UNKNOWN) ||
+            mayHaveOrphanBroker(stoppedLayout, stoppedState.files)
+        ) {
+            disable(stoppedLayout)
+        } else {
+            true
+        }
+    }
+
+    internal fun contain(layout: ZigbeeGatewayLayout, current: () -> Boolean): ZigbeeContainmentResult = synchronized(actuator) {
+        if (layout == ZigbeeGatewayLayout.UNKNOWN || !current() || !disarmSupervision(layout, current) || !current()) {
+            return@synchronized ZigbeeContainmentResult.FAILED
+        }
+        endJoinLook()
+        val result = when (layout) {
+            ZigbeeGatewayLayout.VENDOR_NATIVE, ZigbeeGatewayLayout.VENDOR_4X -> when (daemon.zigbeeContain()) {
+                "OK" -> ZigbeeContainmentResult.COMPLETE
+                "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
+                else -> ZigbeeContainmentResult.FAILED
+            }
+            ZigbeeGatewayLayout.MANAGED -> {
+                val liveLayout = state()?.let { ZigbeeGatewayLayout.fromFiles(it.files) }
+                if (liveLayout == layout && current() && disable(layout) &&
+                    state()?.let { !it.running && !it.guardRunning } == true
+                ) {
+                    ZigbeeContainmentResult.COMPLETE
+                } else ZigbeeContainmentResult.FAILED
+            }
+            ZigbeeGatewayLayout.UNKNOWN -> ZigbeeContainmentResult.FAILED
+        }
+        if (result == ZigbeeContainmentResult.COMPLETE) guardQuiescedByOff = false
+        result
     }
 
     /**

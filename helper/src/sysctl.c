@@ -1,4 +1,5 @@
 #include "sysctl.h"
+#include "zigbee_supervisor.h"
 #include "companion.h"
 #include "guard_maintenance.h"
 #include "identity.h"
@@ -781,6 +782,12 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         reply(ctx->fd, "ERR\n");
         return;
     }
+    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
+    if (!zigbee_supervisor_containment_begin(&remaining)) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    const char *resp = "ERR\n";
     /*
      * Argument-free by design. Admit either:
      *   (a) Tuya TPA10 (/sys/class/gpio/zigbee_rst/value regular non-symlink; sole vendor UART
@@ -791,14 +798,14 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
      * The entire sequence shares ZIGBEE_CONTAIN_BUDGET_MS below the app's 10 s timeout, failing
      * closed with ERR on failure, timeout, or exhaustion.
      */
-    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
     if (zigbee_tpa10_present()) {
         static const char *const tpa10_pkgs[] = {
             "com.smartos.xinch.hardware",
             "com.tuya.devicetest",
         };
-        reply(ctx->fd, zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0 ? "OK\n" : "ERR\n");
-        return;
+        if (zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0)
+            resp = "OK\n";
+        goto done;
     }
     if (zigbee_stock_termux_present()) {
         static const char *const termux_pkgs[] = {
@@ -806,15 +813,10 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             "com.termux.boot",
             "com.termux",
         };
-        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0) {
-            reply(ctx->fd, "ERR\n");
-            return;
-        }
+        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0)
+            goto done;
     }
-    if (remaining == 0) {
-        reply(ctx->fd, "ERR\n");
-        return;
-    }
+    if (remaining == 0) goto done;
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
         "tb=/vendor/termux_backup.tar.gz; "
@@ -845,7 +847,12 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "[ \"$has_legacy\" -eq 1 ] || [ \"$has_termux\" -eq 1 ] || exit 3; "
         "scan() { "
           "guards=''; rest=''; gateways=''; "
-          "for p in /proc/[0-9]*; do "
+          "for p in $(ls -l /proc/[0-9]*/exe 2>/dev/null | sed -n "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $d/zgateway\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> /system/bin/sh\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $d/mosquitto\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $tu/bin/node\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $tu/bin/mosquitto\\$|\\1|p\"); do "
             "[ -d \"$p\" ] || continue; "
             "pid=${p#/proc/}; exe=$(readlink \"$p/exe\" 2>/dev/null || true); "
             "args=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null | sed 's/ $//'); "
@@ -892,9 +899,11 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "[ -z \"$guards$rest\" ] && exit 0; "
         "demote";
     int status = sysexec_run_constant_deadline(cmd, remaining, NULL);
-    if (command_ok(status)) reply(ctx->fd, "OK\n");
-    else if (command_exited_with(status, 2)) reply(ctx->fd, "PARTIAL\n");
-    else reply(ctx->fd, "ERR\n");
+    if (command_ok(status)) resp = "OK\n";
+    else if (command_exited_with(status, 2)) resp = "PARTIAL\n";
+done:
+    zigbee_supervisor_containment_end();
+    reply(ctx->fd, resp);
 }
 
 void cmd_screencap(conn_ctx *ctx, const char *args) {

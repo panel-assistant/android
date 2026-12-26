@@ -190,7 +190,7 @@ static void check_constant_script(const char *program) {
     hapaneld_sha256_init(&state); hapaneld_sha256_update(&state, program, strlen(program));
     hapaneld_sha256_final(&state, digest); hapaneld_sha256_hex(digest, hex);
     if (strcmp(verb, "ZIGBEECONTAIN") ||
-        strcmp(hex, "b19dad06848ce7bf404a65482266bd329f37f4cec26ea38bee5ada085841ebf4"))
+        strcmp(hex, "e7f2ab28126736f85665f1a988bdae5873a231afcc9a1ee5588345381c64b2a0"))
         violation("caller-shell");
 }
 

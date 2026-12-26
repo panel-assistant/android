@@ -28,7 +28,7 @@ CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
 # sysexec and never run main, so a valid REBOOT/RELOAD/WATCH/GPIOWATCH can't exec or spawn on the build host.
 # The dispatch-only ENSURE fixture and socket/fuzz fixtures additionally wrap its publisher; the
 # real replacement driver separately exercises publication and detached recovery processes.
-CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c ezsp.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c stk_i2c.c version.c companion.c guard_maintenance.c guard_db.c guard_journal.c guard_package.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
+CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c zigbee_supervisor.c zigbee_vendor.c zigbee_mqtt.c ezsp.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c stk_i2c.c version.c companion.c guard_maintenance.c guard_db.c guard_journal.c guard_package.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
 DAEMON_SRCS := $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c
 STUB := test/sysexec_stub.c
 TEST_BUILD_ID := aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -101,6 +101,9 @@ CORPUS_OUT := $(abspath $(BUILD)/corpus-replay)
 CORPUS_RUNS := $(addprefix run-corpus-,$(CORPUS_TARGETS))
 CORPUS_BINARIES := $(patsubst %,$(CORPUS_OUT)/%/fuzz_smoke,$(CORPUS_TARGETS))
 
+ZIGBEE_FIXTURES := zigbee-supervisor-fixture zigbee-supervisor-fixture-no-pidfd zigbee-supervisor-fixture-pause
+ZIGBEE_RUNS := $(addprefix run-,$(ZIGBEE_FIXTURES))
+
 UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s))) $(CORPUS_RUNS) run-adb-recovery run-uninstall-supervisor \
 	run-adb-recovery-retirement $(foreach s,$(REPLACEMENT_SHORT_SHARDS),run-$(call shard_name,$(s))) \
 	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec \
@@ -109,7 +112,7 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stk-i2c-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
-	run-pa-allowlist run-shared-cc run-verb-coverage
+	run-pa-allowlist run-shared-cc run-verb-coverage $(ZIGBEE_RUNS) run-zigbee-mqtt
 
 # The first two assert wall-clock deadlines of a few tens of milliseconds, so they run one at a time after the
 # parallel pool: beside fifteen other test processes on a small runner their margins are gone.
@@ -129,7 +132,7 @@ test-units: replacement-shard-check $(UNIT_RUNS)
 test-timing: $(TIMING_RUNS)
 
 # A binary test: a fresh fixture root, then the binary.
-UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS) $(TIMING_RUNS))
+UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test $(ZIGBEE_RUNS),$(UNIT_RUNS) $(TIMING_RUNS))
 $(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
@@ -183,7 +186,7 @@ $(foreach s,$(REPLACEMENT_SHARDS),$(eval $(call replacement_shard,$(s))))
 test-binaries: $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)) $(CORPUS_BINARIES) $(BUILD)/adb-recovery $(BUILD)/adb-recovery-retirement \
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/hapaneld-helper-old \
 	$(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/adb-recovery-replacement $(BUILD)/pa-allowlist-json \
-	$(REPLACEMENT_OBJS)
+	$(REPLACEMENT_OBJS) $(addprefix $(BUILD)/,$(ZIGBEE_FIXTURES))
 
 replacement-shard-check:
 	@python3 test/replacement_shards.py test/adb_recovery_replacement.py $(REPLACEMENT_SHARDS)
@@ -242,8 +245,10 @@ $(BUILD)/sysexec-platform-wrapper: $(SRC_DIR)/sysexec.c test/sysexec_platform_wr
 # Peer-credential policy is owned by main.c rather than CORE_SRCS. The white-box test includes that
 # production implementation and opens a real listener for credential checks with inert module stubs.
 peer-auth-test: run-peer-auth
-$(BUILD)/peer-auth: test/peer_auth.c $(SRC_DIR)/main.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(LDLIBS) -o $@
+CLI_FIXTURE_SRCS := $(addprefix $(SRC_DIR)/, adb_recovery.c props.c version.c util.c sha256.c zigbee_supervisor.c zigbee_vendor.c zigbee_mqtt.c)
+
+$(BUILD)/peer-auth: test/peer_auth.c $(SRC_DIR)/main.c $(CLI_FIXTURE_SRCS) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(CLI_FIXTURE_SRCS) $(LDLIBS) -o $@
 
 request-timeout-test: run-request-timeout
 
@@ -269,8 +274,8 @@ $(BUILD)/logcat-fixture: test/logcat_fixture.c | $(BUILD)
 	$(CC) $(CFLAGS) test/logcat_fixture.c -o $@
 $(BUILD)/logcat-boundary: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/logcat_boundary.c $(BUILD)/logcat-fixture | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_LOGCAT_PATH='"$(abspath $(BUILD)/logcat-fixture)"' -DLOGCAT_DUMP_DEADLINE_MS=500u -I$(SRC_DIR) $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/logcat_boundary.c $(LDLIBS) -o $@
-$(BUILD)/request-timeout: test/request_timeout.c $(SRC_DIR)/main.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) test/request_timeout.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c $(LDLIBS) -o $@
+$(BUILD)/request-timeout: test/request_timeout.c $(SRC_DIR)/main.c $(SRC_DIR)/identity.c $(CLI_FIXTURE_SRCS) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(SRC_DIR) test/request_timeout.c $(SRC_DIR)/identity.c $(CLI_FIXTURE_SRCS) $(LDLIBS) -o $@
 
 # Start two real daemon binaries on an isolated socket. Their names intentionally share the exact
 # 15-byte Linux comm value used on panels while their executable inodes and BUILDIDs differ.
@@ -441,3 +446,28 @@ $(BUILD)/churn-asan: $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c test/ch
 run-churn-asan: $(BUILD)/churn-asan
 	@$(call fresh_root,churn-asan)
 	$(BUILD)/churn-asan
+
+# Run the retirement cases with pidfds and with pidfd_open returning ENOSYS.
+# Exercise kernel pause separately. Each variant has its own launch paths and socket.
+ZIGBEE_FIXTURE_NAME = $(patsubst run-%,%,$(notdir $@))
+ZIGBEE_FIXTURE_ROOT = $(abspath $(BUILD)/$(ZIGBEE_FIXTURE_NAME)-root)
+ZIGBEE_FIXTURE_SOCKET = $(subst -fixture,,$(ZIGBEE_FIXTURE_NAME))-$(notdir $(UNITS_TMP))
+$(BUILD)/zigbee-supervisor-fixture-no-pidfd: ZIGBEE_FIXTURE_FLAGS := -DZB_TEST_NO_PIDFD
+$(BUILD)/zigbee-supervisor-fixture-pause: ZIGBEE_FIXTURE_FLAGS := -DZB_VENDOR_FIXTURE_PAUSE
+run-zigbee-supervisor-fixture-pause: ZIGBEE_CASES := unknown_layout pause_release pause_lease_expiry \
+	pause_holder_exit pause_custody_exit pause_router_off pause_broker_recovery \
+	pause_app_uninstall pause_gateway_fallback
+$(addprefix $(BUILD)/,$(ZIGBEE_FIXTURES)): Makefile $(DAEMON_SRCS) $(wildcard $(SRC_DIR)/*.h) $(SRC_DIR)/commands.def $(VERIFIER_JAR) | $(BUILD)
+	$(CC) $(CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) $(ZIGBEE_FIXTURE_FLAGS) -DZB_VENDOR_FIXTURE_ROOT='"$(ZIGBEE_FIXTURE_ROOT)"' \
+		-DSOCK_NAME='"$(ZIGBEE_FIXTURE_SOCKET)"' -DAPP_DATA='"$(ZIGBEE_FIXTURE_ROOT)/app"' \
+		-DAPP_USER_DATA='"$(ZIGBEE_FIXTURE_ROOT)/user-app"' -I$(SRC_DIR) $(DAEMON_SRCS) $(LDLIBS) -o $@
+$(ZIGBEE_RUNS): run-%: $(BUILD)/%
+	@$(call fresh_root,$*)
+	ZIGBEE_TEST_LIVE_HELPER='$(UNITS_TMP)/$*/.hapaneld-helper-live-test' \
+		python3 test/zigbee_supervisor.py $(abspath $<) $(ZIGBEE_FIXTURE_ROOT) $(ZIGBEE_FIXTURE_SOCKET) $(ZIGBEE_CASES)
+
+.PHONY: run-zigbee-supervisor
+run-zigbee-supervisor: $(ZIGBEE_RUNS)
+
+$(BUILD)/zigbee-mqtt: $(SRC_DIR)/zigbee_mqtt.c $(SRC_DIR)/zigbee_mqtt.h test/zigbee_mqtt.c | $(BUILD)
+	$(CC) $(CFLAGS) -I$(SRC_DIR) $(SRC_DIR)/zigbee_mqtt.c test/zigbee_mqtt.c -o $@

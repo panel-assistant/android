@@ -1191,6 +1191,7 @@ class PaneldService internal constructor(
                     .onFailure { Log.w(TAG, "HTTP cleanup failed", it) }
                     .getOrDefault(false),
             )
+            closeOwnerResult("Zigbee supervision") { controls.stopZigbeeSupervision(asyncTeardownDeadline) }
             // The physical-wake reconciliation publishes INTO the network runtime, so it must be provably
             // terminal before that runtime is retired. Its receiver is already unregistered, so no new
             // work can be posted; join the worker so a reconciliation already in flight cannot publish
