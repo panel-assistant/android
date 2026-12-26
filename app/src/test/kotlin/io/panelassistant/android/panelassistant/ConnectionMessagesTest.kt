@@ -19,6 +19,11 @@ import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.device.profile.ProfileAdmin
+import io.panelassistant.android.bluetooth.PanelGattEvents
+import io.panelassistant.android.bluetooth.PanelGattHub
+import io.panelassistant.android.bluetooth.PanelGattLink
+import io.panelassistant.android.bluetooth.PanelGattReply
+import io.panelassistant.android.bluetooth.PanelGattStep
 import io.panelassistant.android.http.MAX_RESTORE_BYTES
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.http.ProfileRouteDependencies
@@ -111,6 +116,10 @@ class ConnectionMessagesTest {
                 "bluetooth_adverts" to PanelBleWire.MAX_ADVERTS.toLong(),
                 "bluetooth_advert_bytes" to PanelBleWire.MAX_RAW_BYTES.toLong(),
                 "bluetooth_advert_age_ms" to PanelBleWire.MAX_AGE_MS,
+                "bluetooth_connection_events" to PanelGattHub.MAX_EVENTS.toLong(),
+                "bluetooth_connect_ms" to PanelGattHub.MAX_CONNECT_MS.toLong(),
+                "bluetooth_operation_ms" to PanelGattHub.OPERATION_MS,
+                "bluetooth_value_bytes" to PanelGattHub.MAX_VALUE.toLong(),
                 "log_batch_records" to PanelAssistantLogs.BATCH_RECORDS.toLong(),
                 "log_batch_bytes" to PanelAssistantLogs.BATCH_BYTES.toLong(),
                 "log_message_bytes" to PanelAssistantLogs.MESSAGE_BYTES.toLong(),
@@ -144,6 +153,7 @@ class ConnectionMessagesTest {
         voice(::add)
         voiceStream(::add)
         requests(::add)
+        bluetoothConnections(::add)
         logs(::add)
         wakeClip(::add)
         filter(::add)
@@ -228,6 +238,7 @@ class ConnectionMessagesTest {
                 stated("voice_stream_session", session.voiceStream)
                 stated("logs", session.logs)
                 stated("bluetooth", session.bluetooth)
+                assertEquals("$name: bluetooth.gatt", raw.optJSONObject("bluetooth")?.has("gatt") == true, session.bluetoothConnections)
                 stated("voice_run_pipeline", session.voiceRunPipeline)
                 stated("rest_api_fallback_key", session.restApiFallbackKey)
                 stated("ha_certificate_recovery", session.haCertificateRecovery)
@@ -247,6 +258,10 @@ class ConnectionMessagesTest {
                 assertTrue(name, manage.op.isNotEmpty() && manage.session != null && manage.deadlineMs != null && manage.origin?.valid != false)
                 assertEquals(name, raw.has("args"), manage.args != null)
                 assertEquals(name, raw.has("settings"), manage.settings != null)
+                if (manage.op in PanelBleWire.GATT_OPERATIONS) {
+                    val connections = PanelGattHub({ _, _ -> null }, { 1 }).open {}
+                    assertNotNull("$name: arguments", runBlocking { connections.request(manage.op, manage.args!!) })
+                }
             }
             "notification" -> {
                 val arrival = PanelAssistantTransportProtocol.sessionEvent(event, 1) as PanelAssistantSessionEvent.Notification
@@ -562,6 +577,41 @@ class ConnectionMessagesTest {
         add("report_ble", bluetooth.next(36, 0, SESSION)?.toString())
     }
 
+    /** One device is connected, sends a value and leaves; each report is taken once the panel has it to send. */
+    private fun bluetoothConnections(add: (String, String?) -> Unit) {
+        var device: PanelGattEvents? = null
+        val answering = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PanelGattLink::class.java)) { _, method, _ ->
+            when (method.name) {
+                "requestMtu" -> true.also { device!!.replied(PanelGattReply(PanelGattStep.MTU, 0, mtu = 247)) }
+                "discover" -> true.also { device!!.replied(PanelGattReply(PanelGattStep.DISCOVER, 0)) }
+                "services" -> JSONArray("""[{"uuid": "0000180f-0000-1000-8000-00805f9b34fb", "handle": 1, "characteristics": [
+                    {"uuid": "00002a19-0000-1000-8000-00805f9b34fb", "handle": 2, "properties": 18, "descriptors": [
+                    {"uuid": "00002902-0000-1000-8000-00805f9b34fb", "handle": 3},
+                    {"uuid": "00002901-0000-1000-8000-00805f9b34fb", "handle": 4}]}]}]""")
+                else -> null
+            }
+        } as PanelGattLink
+        val hub = PanelGattHub({ _, events ->
+            device = events
+            events.replied(PanelGattReply(PanelGattStep.CONNECT, 0))
+            answering
+        }, { 2 })
+        val session = PanelAssistantSession(5, SESSION, listOf("management"), "1", bluetoothConnections = true)
+        val requests = PanelAssistantManagementRequests(
+            scope, PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, bluetoothConnections = hub), session, { 0 },
+        )
+        requests.next(41)
+        val args = JSONObject().put("conn", "0123456789abcdef").put("address", "AA:BB:CC:DD:EE:02").put("timeout_ms", 20_000)
+        requests.onRequest(PanelAssistantSessionEvent.Manage("command", SESSION, PanelBleWire.CONNECT, null, 10_000, args))
+        requests.next(41)
+        add("command_result, Bluetooth connected", requests.next(42))
+        device!!.notified(2, byteArrayOf(98))
+        add("report_gatt", requests.next(43))
+        device!!.lost(19)
+        add("report_gatt, device gone", requests.next(44))
+        requests.close()
+    }
+
     private fun logs(add: (String, String?) -> Unit) {
         logBatch(reliable = false) { _, sent -> add("report_log", sent.toString()) }
         logBatch(reliable = true) { _, sent -> add("report_log, reliable", sent.put("stream", STREAM).toString()) }
@@ -692,7 +742,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "4a672793de8c3cc239521e95c88bf4a988b833c738d9d7c5860e678e30d47709"
+        const val SHA256 = "42d7c70eaa3351c1f9b177cb3320bfd459e2c539b101dfacd6a5fa604866a156"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

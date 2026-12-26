@@ -9,7 +9,13 @@ interface Backlight {
     fun getBrightness(): Int
 
     /** Effective backlight, 0–255, bypassing any cached reading so an outside write is judged immediately. */
-    fun getFreshBrightness(): Int = getBrightness()
+    fun getFreshBrightness(): Int {
+        invalidateCache()
+        return getBrightness()
+    }
+
+    /** Drop any cached hardware backlight reading (e.g. after a bl_power transition). */
+    fun invalidateCache() {}
 
     /** Set brightness, floored at a minimum-visible level — a dim command can never blank the panel. */
     fun setBrightness(level: Int)

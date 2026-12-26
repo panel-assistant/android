@@ -33,6 +33,7 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.LedFactory
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.http.PaneldServer
@@ -569,6 +570,7 @@ class PaneldService internal constructor(
             retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
             panelAssistantLogs = diagnostics.panelAssistantLogs(),
             panelAssistantBluetooth = bluetoothProxy?.sender,
+            bluetoothConnections = bluetoothProxy?.connections,
             wakeClips = voiceAudio.wakeClips,
             filterRuntimeFactory = filterRuntimeFactory?.let { create ->
                 { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
@@ -669,7 +671,9 @@ class PaneldService internal constructor(
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
         )
-        storageHealth.subscribe(::onStorageHealthSnapshot)
+        storageHealth.subscribe(::onStorageHealthSnapshot, ::restartForDamagedDatabase)
+        // For a mark whose failure is no longer reported: one from an earlier process or an earlier service in this one.
+        restartForDamagedDatabase()
         diagnostics.watchSensorAvailability()
     }
 
@@ -1496,6 +1500,20 @@ class PaneldService internal constructor(
         return true
     }
 
+    /** The next start puts a damaged database aside and fills a new one with its settings. */
+    private fun restartForDamagedDatabase() {
+        val processAgeMs = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        val delayMs = EntityCatalogStorePreOpen.damageRestartDelay(this, processAgeMs) ?: return
+        if (delayMs > 0) {
+            mainHandler.removeCallbacks(damageRestart)
+            mainHandler.postDelayed(damageRestart, delayMs)
+        } else if (recoveryRestart.request()) {
+            Log.e(TAG, "the settings database is damaged; restarting to restore the settings")
+        }
+    }
+
+    private val damageRestart = Runnable(::restartForDamagedDatabase)
+
     private fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {
         if (::haLinks.isInitialized) haLinks.announcePanelAssistantRestart(scope, reason, expectedBackMs)
     }
@@ -1587,6 +1605,7 @@ class PaneldService internal constructor(
                         restartLease::completeTeardown,
                         "shutdown_not_clean",
                     )
+                    EntityCatalogStorePreOpen.keepLastSettings(this)
                     Log.i(TAG, "$reason; entering a clean process boundary")
                     kotlin.system.exitProcess(0)
                 } else {

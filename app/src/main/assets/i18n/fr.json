@@ -10669,9 +10669,9 @@
       "state": "machine-cross-checked"
     },
     "settings.bluetooth_proxy.summary": {
-      "text": "Transmettre les annonces Bluetooth proches à Home Assistant.",
-      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
-      "state": "machine-cross-checked"
+      "text": "Let Home Assistant hear and connect to nearby Bluetooth devices.",
+      "sourceHash": "94f174607a088a25df2d3f91d2595284c858921a0830f7b43231e76102a23f4a",
+      "state": "english-fallback"
     },
     "configure.network_adb.external": {
       "text": "Le panneau indique qu’ADB est actif sur le réseau, mais pas via « ADB réseau ». Toute personne sur votre réseau pourrait l’utiliser. L’option « Laisser ADB désactivé » ci-dessous peut le fermer.",

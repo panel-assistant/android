@@ -663,7 +663,7 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "bluetooth_proxy", type = SettingType.BOOL, group = "System",
-            tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
+            tier = Tier.ADVANCED, summary = "Let Home Assistant hear and connect to nearby Bluetooth devices.",
             label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             availableWhen = { it.hasBluetoothLe },

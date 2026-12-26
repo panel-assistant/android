@@ -341,6 +341,7 @@ internal class ServiceHaLinks(
     retryPendingAdbReplacement: () -> Unit,
     panelAssistantLogs: PanelAssistantLogs? = null,
     panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
+    bluetoothConnections: io.panelassistant.android.bluetooth.PanelGattHub? = null,
     wakeClips: io.panelassistant.android.assist.WakeClips? = null,
     /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
     filterLoadFactory: ((() -> Long) -> PanelAssistantFilterLoadOwner)? = null,
@@ -453,6 +454,7 @@ internal class ServiceHaLinks(
                     server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
                 },
                 onRendererFleet = { scope.launch { server().reconcileRendererFleet() } },
+                bluetoothConnections = bluetoothConnections,
                 localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
                     scope.launch {
                         if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()

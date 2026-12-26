@@ -1,8 +1,10 @@
 package io.panelassistant.android.dashboard
 
 import android.util.Log
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,7 +14,7 @@ import java.nio.file.LinkOption
 internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
 
 /**
- * Keeps a database that SQLite reports as corrupt, where Android would delete it, until its settings are safe.
+ * Keeps a damaged database, which Android would delete, until its settings are safe.
  *
  * The file becomes `<name>.damaged-<n>`, with its log files beside it. [saveSettings] copies its settings to where a new
  * database is filled from, and the main file then gets `.saved` behind its name. The next start that can read the new
@@ -23,11 +25,16 @@ internal const val NEW_DATABASE_BYTES = 8L * 1024 * 1024
  *
  * `.moving` behind the main file's new name is the only sign of a move that was interrupted. A log without its main
  * file is no such sign: it can belong to a later database, and would spoil the set it was given to.
+ *
+ * The running app has connections, so when it meets damage it only leaves a [mark] for the next start.
  */
 internal class DamagedDatabaseFiles(
     private val target: File,
-    /** False when the file does not give its settings. Throws when the storage refuses the copy. */
-    private val saveSettings: (File) -> Boolean,
+    /**
+     * False when the file does not give its settings. Throws when the storage refuses the copy. The text is what
+     * [mark] was given.
+     */
+    private val saveSettings: (File, String?) -> Boolean,
     /** Whether the copy that [saveSettings] made last can be read back. */
     private val copyReadable: () -> Boolean,
     /** Puts the whole of the new database on storage. */
@@ -39,6 +46,7 @@ internal class DamagedDatabaseFiles(
     private val report: (Throwable) -> Unit = {},
 ) {
     private val directory = checkNotNull(target.absoluteFile.parentFile)
+    private val mark = File(directory, "${target.name}.damaged")
     private val name = Regex("^" + Regex.escape("${target.name}.damaged-") + "(\\d{1,9})(.*)$")
 
     /** One file of a set; [rest] is what follows the number. */
@@ -52,13 +60,18 @@ internal class DamagedDatabaseFiles(
     fun observeKeepingDamage(
         observe: () -> DatabaseCompatibilityObservation,
     ): DatabaseCompatibilityObservation {
-        val settled = attempt { kept().filter { it.rest == MOVING }.forEach(::finish) }
+        val settled = attempt {
+            kept().filter { it.rest == MOVING }.forEach(::finish)
+            // The check below can pass a file that the running app could not read, so it is not asked.
+            if (marked() && exists(target)) setAside()
+        }
+        attempt(::deleteUnfinishedMark)
         var found = observe()
         val corrupt = (found.primary as? PrimaryDatabaseObservation.Unreadable)?.reportedCorrupt == true
         if (settled && corrupt && attempt(::setAside)) found = observe()
         attempt(::deleteOlderSets)
         if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoomToCopy)
-        if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt(::copySettings))) {
+        if (found.primary == PrimaryDatabaseObservation.Missing && !(settled && attempt { copySettings(); unmark() })) {
             return found.copy(primary = PrimaryDatabaseObservation.Unreadable("a damaged database is not put aside yet"))
         }
         if (found.primary == PrimaryDatabaseObservation.Missing) attempt(::makeRoom)
@@ -68,6 +81,31 @@ internal class DamagedDatabaseFiles(
 
     /** Whether a damaged database is what a start without a database is missing. */
     fun present(): Boolean = newestSet() != null
+
+    /**
+     * Makes the next start put the database aside, whatever its own check says of it, and use [settings], which the
+     * file may lack. One write for both, so that neither is there without the other.
+     */
+    fun mark(settings: String) = files.replace(mark, settings.toByteArray())
+
+    /** What the database was last marked with. Throws when a later start may read what this one could not. */
+    fun markedSettings(): String? = if (!marked()) null else runCatching { mark.readText() }
+        .getOrElse { if (ConfigVault.mayPass(it)) throw it else null }
+
+    fun marked(): Boolean = exists(mark)
+
+    /** Before a new database exists: the mark would put that one aside too. */
+    private fun unmark() {
+        if (!marked()) return
+        remove(mark)
+        files.syncDirectory(directory)
+    }
+
+    /** A write of the mark that was cut off leaves this, and it holds every setting. */
+    private fun deleteUnfinishedMark() {
+        val unfinished = File(directory, ".${mark.name}.tmp")
+        if (exists(unfinished)) remove(unfinished)
+    }
 
     /** Whether a new database must be filled from the copy that [saveSettings] made. */
     fun settingsCopied(): Boolean = newestSet()?.rest == SAVED
@@ -108,7 +146,7 @@ internal class DamagedDatabaseFiles(
             files.syncDirectory(directory)
             throw IOException("the settings copied out of ${set.file.name} cannot be read")
         }
-        if (!saveSettings(set.file)) return
+        if (!saveSettings(set.file, markedSettings())) return
         rename(set.file, File(set.file.path + SAVED))
         files.syncDirectory(directory)
         Log.w(TAG, "copied the settings out of ${set.file.name}")
@@ -151,8 +189,12 @@ internal class DamagedDatabaseFiles(
 
     /** The main file goes last: it is what tells the next start to finish an interrupted deletion. */
     private fun delete(unused: List<Kept>) = unused.sortedBy { !it.rest.startsWith("-") }.forEach {
-        if (!files.delete(it.file)) throw IOException("could not delete ${it.file.name}")
+        remove(it.file)
         Log.w(TAG, "deleted ${it.file.name}")
+    }
+
+    private fun remove(file: File) {
+        if (!files.delete(file)) throw IOException("could not delete ${file.name}")
     }
 
     /** The set a missing database went to; none once a new database was read. */
