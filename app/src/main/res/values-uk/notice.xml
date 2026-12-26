@@ -54,4 +54,8 @@
     <string name="voice_heard">«%1$s»</string>
     <string name="network_chip_echoes_lost">Втрачено %1$d із %2$d перевірок мережі до Home Assistant (серій: %3$d)</string>
     <string name="network_chip_echo_time">Перевірки мережі до Home Assistant тривають %1$s на p95</string>
+    <string name="notice_line_checks_need_decision">перш ніж почати фільтрування, потрібно ухвалити рішення щодо перевірок сутностей</string>
+    <string name="notice_checks_explanation">З Home Assistant усе гаразд. Під час зчитування сутностей панель виявила перевірки безпеки, для яких потрібна ваша відповідь, перш ніж почнеться фільтрування. Виберіть варіант на цьому екрані, інакше протягом двох хвилин інформаційна панель відкриється без фільтра.</string>
+    <string name="voice_failed_hint">Панель вас почула, але не отримала відповіді. Перш ніж повторити запит, перевірте, чи виконано команду.</string>
+    <string name="broadcast_from">Оголошення від %1$s</string>
 </resources>

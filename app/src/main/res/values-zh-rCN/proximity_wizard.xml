@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">唤醒手势设置已保存。正常在场检测不可用。</string>
     <string name="proximity_wizard_raw_label">实时原始值</string>
     <string name="proximity_wizard_raw_waiting">等待读数</string>
+    <string name="proximity_wizard_review_nothing_to_save">传感器无法判断您何时站在这里或挥手，因此没有可保存的内容。原有设置保持不变。要重试，请点按“取消”，再从“设置”重新开始。</string>
+    <string name="proximity_wizard_stopped">设置已停止</string>
+    <string name="proximity_wizard_not_finished">无法完成设置</string>
+    <string name="proximity_wizard_run_again_hint">要重新设置，请打开“设置”，找到“在场感应与唤醒”，然后选择“在面板上设置接近传感器”。</string>
+    <string name="proximity_wizard_last_tap_pending">面板仍在处理您上次的点按操作。请稍等片刻，如果没有变化，再点按一次。</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">我无法判断您何时站在这里或挥手，因此没有可保存的内容。原有设置保持不变。要重试，请选择“取消”，然后重新开始设置。</string>
+    <string name="proximity_wizard_speech_stopped">设置已停止。原有的接近感应设置保持不变。</string>
+    <string name="proximity_wizard_speech_took_too_long">设置用时超过五分钟，已停止。原有的接近感应设置保持不变。请选择“重试”重新开始。</string>
+    <string name="proximity_wizard_speech_not_finished">无法完成设置。原有的接近感应设置保持不变。请选择“重试”再试一次。</string>
 </resources>

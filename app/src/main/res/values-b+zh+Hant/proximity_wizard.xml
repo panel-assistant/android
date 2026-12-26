@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">已儲存喚醒手勢設定。無法在日常使用位置偵測在場。</string>
     <string name="proximity_wizard_raw_label">即時原始數值</string>
     <string name="proximity_wizard_raw_waiting">正在等候讀值</string>
+    <string name="proximity_wizard_review_nothing_to_save">感測器無法判斷你何時站在這裡或揮手，因此沒有可儲存的內容。原有設定維持不變。若要重試，請輕觸「取消」，再從「設定」重新開始。</string>
+    <string name="proximity_wizard_stopped">設定已停止</string>
+    <string name="proximity_wizard_not_finished">無法完成設定</string>
+    <string name="proximity_wizard_run_again_hint">若要重新設定，請開啟「設定」，找到「存在偵測與喚醒」，再選取「在面板上設定接近偵測」。</string>
+    <string name="proximity_wizard_last_tap_pending">面板仍在處理你上次輕觸的操作。請稍候，若沒有變化，再輕觸一次。</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">我無法判斷你何時站在這裡或揮手，因此沒有可儲存的內容。原有設定維持不變。若要重試，請選取「取消」，再重新開始設定。</string>
+    <string name="proximity_wizard_speech_stopped">設定已停止。原有的接近偵測設定維持不變。</string>
+    <string name="proximity_wizard_speech_took_too_long">設定時間超過五分鐘，已停止。原有的接近偵測設定維持不變。請選取「重試」重新開始。</string>
+    <string name="proximity_wizard_speech_not_finished">無法完成設定。原有的接近偵測設定維持不變。請選取「重試」再試一次。</string>
 </resources>

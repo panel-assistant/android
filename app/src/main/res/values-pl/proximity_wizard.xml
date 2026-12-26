@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Twoje ustawienia gestu wybudzania zostały zapisane. Zwykłe wykrywanie obecności było niedostępne.</string>
     <string name="proximity_wizard_raw_label">Wartość surowa na żywo</string>
     <string name="proximity_wizard_raw_waiting">oczekiwanie na odczyt</string>
+    <string name="proximity_wizard_review_nothing_to_save">Czujnik nie wykrył Twojej obecności ani machnięcia ręką, więc nie ma czego zapisać. Poprzednie ustawienia pozostają bez zmian. Aby spróbować ponownie, dotknij „Anuluj” i rozpocznij konfigurację od nowa w sekcji „Skonfiguruj”.</string>
+    <string name="proximity_wizard_stopped">Konfiguracja zatrzymana</string>
+    <string name="proximity_wizard_not_finished">Nie udało się ukończyć konfiguracji</string>
+    <string name="proximity_wizard_run_again_hint">Aby ponownie rozpocząć konfigurację, otwórz „Skonfiguruj”, znajdź „Obecność i wybudzanie” i wybierz „Skonfiguruj czujnik zbliżeniowy na panelu”.</string>
+    <string name="proximity_wizard_last_tap_pending">Panel nadal przetwarza ostatnie dotknięcie. Poczekaj chwilę i dotknij ponownie, jeśli nic się nie zmieni.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nie udało mi się wykryć Twojej obecności ani machnięcia ręką, więc nie ma czego zapisać. Poprzednie ustawienia pozostają bez zmian. Aby spróbować ponownie, wybierz „Anuluj” i rozpocznij konfigurację od nowa.</string>
+    <string name="proximity_wizard_speech_stopped">Konfiguracja została zatrzymana. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian.</string>
+    <string name="proximity_wizard_speech_took_too_long">Konfiguracja trwała ponad pięć minut, więc została zatrzymana. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian. Aby zacząć od nowa, wybierz „Spróbuj ponownie”.</string>
+    <string name="proximity_wizard_speech_not_finished">Nie udało się ukończyć konfiguracji. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian. Wybierz „Spróbuj ponownie”, aby powtórzyć konfigurację.</string>
 </resources>

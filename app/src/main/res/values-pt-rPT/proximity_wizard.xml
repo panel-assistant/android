@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">As definições do gesto de ativação foram guardadas. A deteção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">a aguardar uma leitura</string>
+    <string name="proximity_wizard_review_nothing_to_save">O sensor não detetou a sua presença aqui nem o seu aceno, pelo que não há nada a guardar. As definições anteriores mantêm-se. Para tentar novamente, toque em Cancelar e reinicie a configuração em Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuração interrompida</string>
+    <string name="proximity_wizard_not_finished">Não foi possível concluir a configuração</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir a configuração, abra Configurar, procure Presença e ativação do ecrã e selecione Configurar a proximidade no painel.</string>
+    <string name="proximity_wizard_last_tap_pending">O painel ainda está a processar o seu último toque. Aguarde um momento e, se nada mudar, toque novamente.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Não consegui detetar a sua presença aqui nem o seu aceno, pelo que não há nada a guardar. As definições anteriores mantêm-se. Para tentar novamente, selecione Cancelar e reinicie a configuração.</string>
+    <string name="proximity_wizard_speech_stopped">A configuração foi interrompida. As definições de proximidade anteriores mantêm-se.</string>
+    <string name="proximity_wizard_speech_took_too_long">A configuração foi interrompida porque demorou mais de cinco minutos. As definições de proximidade anteriores mantêm-se. Selecione Tentar novamente para recomeçar.</string>
+    <string name="proximity_wizard_speech_not_finished">Não foi possível concluir a configuração. As definições de proximidade anteriores mantêm-se. Selecione Tentar novamente para repetir a configuração.</string>
 </resources>

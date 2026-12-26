@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Inställningarna för väckningsrörelsen har sparats. Närvarodetektering där du brukar stå var inte tillgänglig.</string>
     <string name="proximity_wizard_raw_label">Aktuellt råvärde</string>
     <string name="proximity_wizard_raw_waiting">väntar på ett mätvärde</string>
+    <string name="proximity_wizard_review_nothing_to_save">Sensorn kunde inte avgöra när du stod här eller vinkade, så det finns inget att spara. Dina tidigare inställningar är oförändrade. För att försöka igen, tryck på Avbryt och starta om inställningsguiden från Konfigurera.</string>
+    <string name="proximity_wizard_stopped">Inställningsguiden stoppades</string>
+    <string name="proximity_wizard_not_finished">Inställningsguiden kunde inte slutföras</string>
+    <string name="proximity_wizard_run_again_hint">För att köra guiden igen, öppna Konfigurera, gå till Närvaro och väckning och välj Konfigurera närhetsdetektering på panelen.</string>
+    <string name="proximity_wizard_last_tap_pending">Panelen bearbetar fortfarande din senaste tryckning. Vänta en stund och tryck igen om inget ändras.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Jag kunde inte avgöra när du stod här eller vinkade, så det finns inget att spara. Dina tidigare inställningar är oförändrade. För att försöka igen, välj Avbryt och starta om guiden.</string>
+    <string name="proximity_wizard_speech_stopped">Inställningsguiden stoppades. Dina tidigare inställningar för närhetsdetektering är oförändrade.</string>
+    <string name="proximity_wizard_speech_took_too_long">Inställningsguiden tog mer än fem minuter och stoppades därför. Dina tidigare inställningar för närhetsdetektering är oförändrade. Välj Försök igen för att börja om.</string>
+    <string name="proximity_wizard_speech_not_finished">Inställningsguiden kunde inte slutföras. Dina tidigare inställningar för närhetsdetektering är oförändrade. Välj Försök igen för att göra ett nytt försök.</string>
 </resources>

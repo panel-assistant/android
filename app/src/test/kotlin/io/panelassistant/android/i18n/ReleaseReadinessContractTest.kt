@@ -27,7 +27,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
-        FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash ||
+        (FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash &&
+            (key != "setup.error.managed" || locale in setOf("uk", "zh-Hans", "zh-Hant"))) ||
         key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
     ) {
         // Attended APK upload awaits the next translation pass.
@@ -136,14 +137,15 @@ class ReleaseReadinessContractTest {
         val leadFallback = TargetString(lead.key, lead.text, lead.sourceHash, TranslationState.ENGLISH_FALLBACK)
         assertFalse(releaseReady("da", lead.key, leadFallback))
 
-        val held = source.strings.getValue("setup.dashboard.path.unknown")
+        val held = source.strings.getValue("setup.error.managed")
         val fallback = TargetString(held.key, held.text, held.sourceHash, TranslationState.ENGLISH_FALLBACK)
         val rest = source.strings.getValue("settings.rest_api.label")
         val legacyFallback = TargetString(rest.key, rest.text, rest.sourceHash, TranslationState.ENGLISH_FALLBACK)
 
-        assertTrue(releaseReady("da", held.key, fallback))
-        assertFalse(releaseReady("da", held.key, fallback.copy(sourceHash = rest.sourceHash)))
-        assertFalse(releaseReady("da", held.key, fallback.copy(state = TranslationState.MACHINE_DRAFT)))
+        assertFalse(releaseReady("da", held.key, fallback))
+        assertTrue(releaseReady("zh-Hant", held.key, fallback))
+        assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(sourceHash = rest.sourceHash)))
+        assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(state = TranslationState.MACHINE_DRAFT)))
         assertFalse(releaseReady("da", rest.key, legacyFallback))
         assertTrue(releaseReady("nl", rest.key, legacyFallback))
     }

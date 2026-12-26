@@ -9460,8 +9460,8 @@
     },
     "setup.dashboard.fetch_failed.continue": {
       "sourceHash": "fcb19eb4e77ffd8d950ea636f08627c8890bcbdae1692dc1776c8ac89943a3cc",
-      "state": "english-fallback",
-      "text": "To carry on without the list, choose “Follow the account’s default” below."
+      "state": "machine-cross-checked",
+      "text": "Para continuar sin la lista, elige «Usar el predeterminado de la cuenta» más abajo."
     },
     "setup.dashboard.fetch_failed.explanation": {
       "sourceHash": "f0c4e217c9fae5b20583b49878cbd3abbd5d75bd688dac4d979f4dc4fb8ae8ea",
@@ -9500,8 +9500,8 @@
     },
     "setup.dashboard.none_accessible.explanation": {
       "sourceHash": "a420d4bb171bab1431ec52037dd3cefcd4ec7e6fa03b812ae3e3a39500eb5351",
-      "state": "english-fallback",
-      "text": "In Home Assistant, create a dashboard or give this account access to one, then reload this page."
+      "state": "machine-cross-checked",
+      "text": "En Home Assistant, crea un panel de control o permite que esta cuenta acceda a uno existente. Luego vuelve a cargar esta página."
     },
     "setup.dashboard.none_accessible.title": {
       "sourceHash": "ebfd039978b9ba39ae291eb2cde865e667caca70c22ebc63eefeb788d129e86d",
@@ -9560,8 +9560,8 @@
     },
     "setup.dashboard.path.unknown": {
       "sourceHash": "5dbcba15fca983a68951e784fa43dd67844874c4dd1e9fbff663319ec7c22d48",
-      "state": "english-fallback",
-      "text": "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant."
+      "state": "machine-cross-checked",
+      "text": "{root} no figura en la lista de paneles de control de Home Assistant de este panel, así que podría abrirse otro. Elige uno de la lista o, en Home Assistant, crea el que buscas o concede acceso a él."
     },
     "setup.dashboard.state.fetching": {
       "sourceHash": "50c3dfe6b88d6f9d26ed26df8e21d83ac3f96cc0fbe2b0793341cd8498c81c9b",
@@ -9580,8 +9580,8 @@
     },
     "setup.discovery.unavailable.generic": {
       "sourceHash": "87ff30e8c8791e83d23b5943299a8a7a9cbd0ce19c3c9b3e9f95e31f07dba745",
-      "state": "english-fallback",
-      "text": "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way."
+      "state": "machine-cross-checked",
+      "text": "El panel no ha podido buscar Home Assistant en tu red en este momento. Escribe su dirección más abajo. La configuración funciona igual en ambos casos."
     },
     "setup.done.action.configure": {
       "sourceHash": "2fd565639231606a819c15ed7c1f9c2cfae635bb48c2b38a3fa9e57cc282a857",
@@ -9630,43 +9630,43 @@
     },
     "setup.done.voice_note": {
       "sourceHash": "007ad0032603cc60e91992c1e9b066da5bb774b036759cd53e2572a2d4c5c3a6",
-      "state": "english-fallback",
-      "text": "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant."
+      "state": "machine-cross-checked",
+      "text": "El control por voz está activado. El panel escucha la palabra de activación y envía a Home Assistant lo que dices a continuación. Para desactivarlo, abre Configurar → Voz y desactiva Asistente de voz."
     },
     "setup.error.busy": {
       "sourceHash": "f1c716012d50847d75acdcd73a52f107889b9246c6c530b40ac2c76ace507010",
-      "state": "english-fallback",
-      "text": "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again."
+      "state": "machine-cross-checked",
+      "text": "El panel está ocupado con otra tarea y no ha podido terminar de guardar este paso. Espera a que termine la tarea y vuelve a intentarlo."
     },
     "setup.error.changed": {
       "sourceHash": "aa0ea452f84451b6984a7ea8880e0c5f736f90bc9f7eb217fd524af000154709",
-      "state": "english-fallback",
-      "text": "The panel’s settings changed while this step was being saved. Try again."
+      "state": "machine-cross-checked",
+      "text": "Los ajustes del panel cambiaron mientras se guardaba este paso. Vuelve a intentarlo."
     },
     "setup.error.http_refused": {
       "sourceHash": "127039e66a29a837dc48eeb20f568f6ba14ee14b4ef42a8faec50fdd70a09ff5",
-      "state": "english-fallback",
-      "text": "The panel did not accept this step. Reload this page and try again. Details: {status}"
+      "state": "machine-cross-checked",
+      "text": "El panel no aceptó este paso. Vuelve a cargar la página e inténtalo de nuevo. Detalles: {status}"
     },
     "setup.error.invalid_value": {
       "sourceHash": "4c8908ab57e334474d869b6446d5b8b70820f5e2d4091ee6e0f6f01b47d681f1",
-      "state": "english-fallback",
-      "text": "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}"
+      "state": "machine-cross-checked",
+      "text": "El panel no puede usar este valor, así que no se ha guardado. Corrígelo y vuelve a intentarlo. Detalles: {detail}"
     },
     "setup.error.load_unreachable": {
       "sourceHash": "c18f429db9256c358f2c5dc05cb13d339bc71f5747982aac7e15c00c8f6263b7",
-      "state": "english-fallback",
-      "text": "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network."
+      "state": "machine-cross-checked",
+      "text": "Esta página aún no puede cargar la configuración del panel. Seguirá intentándolo. Si nada cambia al cabo de un minuto, comprueba que el panel esté encendido y conectado a tu red."
     },
     "setup.error.managed": {
       "sourceHash": "68012e1f5296d3b07e7363f7376baa4eb4495fdcde975ca3a8bf23a690b147f9",
-      "state": "english-fallback",
-      "text": "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen."
+      "state": "machine-cross-checked",
+      "text": "Panel Assistant gestiona este panel, así que no puedes cambiar su configuración desde esta página. Continúa desde Panel Assistant en la barra lateral de Home Assistant o en la pantalla del propio panel."
     },
     "setup.error.not_finished": {
       "sourceHash": "1780918132ebc31b2cf3645560666cea4b0a14b4b89548a5879cd3dcf8c350bf",
-      "state": "english-fallback",
-      "text": "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}"
+      "state": "machine-cross-checked",
+      "text": "El panel no pudo completar este paso. Vuelve a intentarlo. Si vuelve a fallar, recarga la página para ver qué paso queda pendiente. Detalles: {detail}"
     },
     "setup.error.panel_unreachable": {
       "sourceHash": "2be3f1e8e9d75bdb27791e7cee16ede79bd5a9937932171579180c443e4d8f15",
@@ -9720,8 +9720,8 @@
     },
     "setup.filter.confidence.counting_explanation": {
       "sourceHash": "c7d0f40cc210ea5bd18d2fdfdaf7c838bf1967f683089096157ad7a76d4e3a00",
-      "state": "english-fallback",
-      "text": "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting."
+      "state": "machine-cross-checked",
+      "text": "Leyendo la lista de entidades. La recomendación puede cambiar hasta que termine el recuento. Puedes elegir sin esperar."
     },
     "setup.filter.confidence.estimated": {
       "sourceHash": "b774599a9cd1f9a734a815fc5cf99ad188547aee7c727468d51b73dfd02988f9",
@@ -9879,9 +9879,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Change the address below to the one you use to open Home Assistant on this network.",
+      "text": "Sustituye la dirección que aparece más abajo por la que usas para abrir Home Assistant en esta red.",
       "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.unresolvable": {
       "text": "Este panel no pudo resolver esa dirección en su red.",
@@ -9894,14 +9894,14 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.tls": {
-      "text": "This panel could not make a secure connection to that address.",
+      "text": "El panel no pudo establecer una conexión segura con esa dirección.",
       "sourceHash": "db8fb29a07f78e09d93126054b3bb010cb7acf9e7cee1b28dda09c438cd7a157",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.not_home_assistant": {
-      "text": "Something answered at that address, but not the way Home Assistant does.",
+      "text": "Se recibió una respuesta en esa dirección, pero no es la que se espera de Home Assistant.",
       "sourceHash": "a16a796cf1a7fe2e956e36ee5319045b4ddd0a68a450c5e1f42891e9f2038f06",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.generic": {
       "text": "Este panel no pudo conectar con Home Assistant en esa dirección.",
@@ -9925,8 +9925,8 @@
     },
     "setup.identity.error.name_required": {
       "sourceHash": "dc8d84481f9f23c2462c4a44a3b0168702b9b1b9b5470eb980099314938a5d6b",
-      "state": "english-fallback",
-      "text": "Enter a Panel ID with at least one letter or digit."
+      "state": "machine-cross-checked",
+      "text": "Introduce un ID del panel con al menos una letra o un dígito."
     },
     "setup.identity.friendly_name.help": {
       "sourceHash": "c0cb163ff36450f4c08b82bbcc86f62b0906aa096da711e7c455a582dea9e9d7",
@@ -10075,8 +10075,8 @@
     },
     "setup.repair.title": {
       "sourceHash": "b0d1415c360f99e98a06ff92eac1f7e18481693ef10cbb349f6714bafe23794b",
-      "state": "english-fallback",
-      "text": "This panel has a setup step to finish."
+      "state": "machine-cross-checked",
+      "text": "Queda un paso de configuración pendiente en este panel."
     },
     "setup.revisit.continue": {
       "sourceHash": "e91e73300eb0a7c785c9ef3ab67a355f3b9301912c0dc363d6a83e13e8235ec8",

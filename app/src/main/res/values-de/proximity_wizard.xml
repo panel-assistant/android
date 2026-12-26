@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Deine Einstellungen für die Aufweckgeste wurden gespeichert. Die normale Anwesenheitserkennung war nicht verfügbar.</string>
     <string name="proximity_wizard_raw_label">Live-Rohwert</string>
     <string name="proximity_wizard_raw_waiting">Warten auf einen Messwert</string>
+    <string name="proximity_wizard_review_nothing_to_save">Der Sensor konnte nicht erkennen, wann du hier standest oder gewinkt hast. Daher gibt es nichts zu speichern. Deine bisherigen Einstellungen bleiben erhalten. Tippe für einen neuen Versuch auf „Abbrechen“ und starte die Einrichtung unter „Konfigurieren“ erneut.</string>
+    <string name="proximity_wizard_stopped">Einrichtung gestoppt</string>
+    <string name="proximity_wizard_not_finished">Einrichtung konnte nicht abgeschlossen werden</string>
+    <string name="proximity_wizard_run_again_hint">Öffne „Konfigurieren“ und wähle unter „Anwesenheit &amp; Aufwecken“ die Option „Näherung auf dem Panel einrichten“, um die Einrichtung erneut zu starten.</string>
+    <string name="proximity_wizard_last_tap_pending">Das Panel verarbeitet noch deine letzte Eingabe. Warte kurz und tippe erneut, falls sich nichts ändert.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Ich konnte nicht erkennen, wann du hier standest oder gewinkt hast. Daher gibt es nichts zu speichern. Deine bisherigen Einstellungen bleiben erhalten. Wähle für einen neuen Versuch „Abbrechen“ und starte die Einrichtung erneut.</string>
+    <string name="proximity_wizard_speech_stopped">Einrichtung gestoppt. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten.</string>
+    <string name="proximity_wizard_speech_took_too_long">Die Einrichtung hat länger als fünf Minuten gedauert und wurde deshalb gestoppt. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten. Wähle „Erneut versuchen“, um von vorn zu beginnen.</string>
+    <string name="proximity_wizard_speech_not_finished">Die Einrichtung konnte nicht abgeschlossen werden. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten. Wähle „Erneut versuchen“, um es noch einmal zu probieren.</string>
 </resources>

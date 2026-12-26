@@ -54,4 +54,8 @@
     <string name="voice_heard">«%1$s»</string>
     <string name="network_chip_echoes_lost">Controlli di rete verso Home Assistant persi: %1$d su %2$d in %3$d serie</string>
     <string name="network_chip_echo_time">I controlli di rete verso Home Assistant richiedono %1$s al 95° percentile</string>
+    <string name="notice_line_checks_need_decision">i controlli sulle entità richiedono una decisione prima di avviare il filtraggio</string>
+    <string name="notice_checks_explanation">Home Assistant funziona correttamente. Durante la lettura delle entità, il pannello ha rilevato controlli di sicurezza che richiedono una tua risposta prima del filtraggio. Scegli un’opzione su questa schermata, altrimenti entro due minuti la plancia si aprirà senza filtro.</string>
+    <string name="voice_failed_hint">Il pannello ti ha sentito, ma non ha ricevuto risposta. Prima di ripetere la richiesta, verifica se è stata eseguita.</string>
+    <string name="broadcast_from">Annuncio da %1$s</string>
 </resources>

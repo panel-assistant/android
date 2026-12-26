@@ -54,4 +54,8 @@
     <string name="voice_heard">« %1$s »</string>
     <string name="network_chip_echoes_lost">%1$d vérifications réseau sur %2$d vers Home Assistant perdues sur %3$d salves</string>
     <string name="network_chip_echo_time">Les vérifications réseau vers Home Assistant prennent %1$s au p95</string>
+    <string name="notice_line_checks_need_decision">les vérifications des entités nécessitent une décision avant le filtrage</string>
+    <string name="notice_checks_explanation">Home Assistant fonctionne normalement. En lisant vos entités, le panneau a relevé des points de sécurité sur lesquels vous devez vous prononcer avant le filtrage. Choisissez une option ici. Sans réponse, le tableau de bord s’ouvrira sans filtre d’ici deux minutes.</string>
+    <string name="voice_failed_hint">Le panneau vous a entendu, mais n’a reçu aucune réponse. Vérifiez si l’action a été effectuée avant de la redemander.</string>
+    <string name="broadcast_from">Annonce de %1$s</string>
 </resources>

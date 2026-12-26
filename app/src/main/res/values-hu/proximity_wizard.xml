@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Az ébresztő kézmozdulat beállításai mentve. A szokásos helyén való jelenlét érzékelése nem volt elérhető.</string>
     <string name="proximity_wizard_raw_label">Élő nyers érték</string>
     <string name="proximity_wizard_raw_waiting">várakozás a mérési értékre</string>
+    <string name="proximity_wizard_review_nothing_to_save">Az érzékelő nem tudta megállapítani, mikor állt itt vagy intett, így nincs mit menteni. A korábbi beállítások megmaradnak. Újabb próbához koppintson a Mégse gombra, majd indítsa újra a folyamatot a Beállítás menüből.</string>
+    <string name="proximity_wizard_stopped">A beállítás leállt</string>
+    <string name="proximity_wizard_not_finished">Nem sikerült befejezni a beállítást</string>
+    <string name="proximity_wizard_run_again_hint">Az újbóli beállításhoz nyissa meg a Beállítás menüt, keresse meg a Jelenlét és ébresztés részt, majd válassza a Közelségérzékelés beállítása a panelen lehetőséget.</string>
+    <string name="proximity_wizard_last_tap_pending">A panel még az utolsó koppintást dolgozza fel. Várjon egy kicsit, és ha semmi sem változik, koppintson újra.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nem tudtam megállapítani, mikor állt itt vagy intett, így nincs mit menteni. A korábbi beállítások megmaradnak. Újabb próbához válassza a Mégse lehetőséget, majd indítsa újra a beállítást.</string>
+    <string name="proximity_wizard_speech_stopped">A beállítás leállt. A közelségérzékelés korábbi beállításai változatlanok maradtak.</string>
+    <string name="proximity_wizard_speech_took_too_long">A beállítás öt percnél tovább tartott, ezért leállt. A közelségérzékelés korábbi beállításai változatlanok maradtak. Az újrakezdéshez válassza a Próbálja újra lehetőséget.</string>
+    <string name="proximity_wizard_speech_not_finished">Nem sikerült befejezni a beállítást. A közelségérzékelés korábbi beállításai változatlanok maradtak. Újabb próbához válassza a Próbálja újra lehetőséget.</string>
 </resources>

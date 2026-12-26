@@ -79,4 +79,13 @@
     <string name="proximity_wizard_speech_saved_wave">Innstillingene for vekkebevegelsen er lagret. Registrering av vanlig tilstedeværelse var ikke tilgjengelig.</string>
     <string name="proximity_wizard_raw_label">Råverdi i sanntid</string>
     <string name="proximity_wizard_raw_waiting">venter på måling</string>
+    <string name="proximity_wizard_review_nothing_to_save">Sensoren kunne ikke registrere når du sto her eller vinket, så det er ingenting å lagre. De forrige innstillingene beholdes. For å prøve igjen trykker du på Avbryt og starter oppsettet på nytt fra Konfigurer.</string>
+    <string name="proximity_wizard_stopped">Oppsettet er stoppet</string>
+    <string name="proximity_wizard_not_finished">Kunne ikke fullføre oppsettet</string>
+    <string name="proximity_wizard_run_again_hint">For å kjøre oppsettet på nytt åpner du Konfigurer, finner Nærvær og vekking og velger Konfigurer nærhetsmåling på panelet.</string>
+    <string name="proximity_wizard_last_tap_pending">Panelet behandler fortsatt det siste trykket ditt. Vent litt og trykk igjen hvis ingenting endrer seg.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Jeg kunne ikke registrere når du sto her eller vinket, så det er ingenting å lagre. De forrige innstillingene dine beholdes. Velg Avbryt og start oppsettet på nytt for å prøve igjen.</string>
+    <string name="proximity_wizard_speech_stopped">Oppsettet er stoppet. De forrige innstillingene for nærhetsmåling er uendret.</string>
+    <string name="proximity_wizard_speech_took_too_long">Oppsettet tok mer enn fem minutter og ble derfor stoppet. De forrige innstillingene for nærhetsmåling er uendret. Velg Prøv igjen for å starte på nytt.</string>
+    <string name="proximity_wizard_speech_not_finished">Oppsettet kunne ikke fullføres. De forrige innstillingene for nærhetsmåling er uendret. Velg Prøv igjen for å gjøre et nytt forsøk.</string>
 </resources>
