@@ -55,12 +55,21 @@ internal fun performanceBindingJson(
 internal fun Route.performanceRoutes(
     admit: suspend (OpCall) -> Boolean,
     perf: () -> String,
+    cardCosts: suspend () -> JSONObject,
     binding: (String) -> String?,
 ) {
     ops {
         get("/perf") {
             if (!admit(call)) return@get
             call.respondText(perf(), ContentType.Application.Json)
+        }
+        // Works the shown dashboard for about ten seconds, so it is a command and never part of a read.
+        post("/dashboard/card-costs") {
+            val answer = cardCosts()
+            call.respondText(
+                answer.toString(), ContentType.Application.Json,
+                if (answer.has("error")) HttpStatusCode.Conflict else HttpStatusCode.OK,
+            )
         }
     }
     get("/perf/binding") {

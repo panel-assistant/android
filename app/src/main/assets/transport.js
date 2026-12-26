@@ -67,6 +67,7 @@
     "config.export": "GET config/export",
     "config.import": ["POST config/import", { b: "raw" }],
     "config.revisions": "GET config/revisions", "config.revisions.restore": "POST config/revisions/{id}/restore",
+    "dashboard.card_costs": "POST dashboard/card-costs",
     "dashboard.clear_storage": "POST dashboard/clear-storage",
     "dashboard.entities": "GET dashboard/entities", "dashboard.entities.sync": "GET dashboard/entities/sync",
     "dashboard.entities.issues": "GET dashboard/entities/issues",

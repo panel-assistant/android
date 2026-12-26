@@ -526,6 +526,7 @@ class DashboardActivity private constructor(
         page.owner = BuiltinDashboard.acquireActivityOwner()
         BuiltinDashboard.setBackHandler(page.owner) { onMain(::goBackInHistory) == true }
         BuiltinDashboard.setSnapshotCapture(page.owner) { timeoutMs -> captureWindowSnapshotPng(timeoutMs) }
+        BuiltinDashboard.setPageRunner(page.owner) { script -> onMain { page.surface?.evaluate(script, null) != null } == true }
         PanelGestureRuntime.setPage(page.owner, gesturePage)
         if (dashboardIsTopResumed) {
             BuiltinDashboard.setActivityForeground(page.owner, true)
