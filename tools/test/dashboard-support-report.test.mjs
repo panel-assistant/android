@@ -5,7 +5,7 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { browserTest, chrome, deferred, json, startHarness } from './fixtures/browser-harness.mjs';
 
 // ---------------------------------------------------------------------------------------------
-// Support on the dashboard's Capabilities card: the same page as Support in Home Assistant Repairs. Automatic is
+// Ask the developer on the dashboard's Capabilities card: the same page as in Home Assistant Repairs. Automatic is
 // marked already and sends on Submit; Manual shows the diagnostics dump to copy. Nothing is sent or read before Submit.
 
 const english = JSON.parse(readFileSync(new URL('../../app/src/main/assets/i18n/en.json', import.meta.url))).strings;
@@ -51,9 +51,9 @@ const text = (page, id) => page.locator(`#support-${id}`).textContent();
 const until = (page, id) => page.locator(`#support-${id}`).waitFor({ state: 'visible' });
 const active = (page) => page.evaluate(() => document.activeElement.id);
 
-browserTest('Support has Automatic marked, and one Submit sends and shows the reference', async (t) => {
+browserTest('Ask the developer has Automatic marked, and one Submit sends and shows the reference', async (t) => {
   const { page, state } = await startSupport(t);
-  assert.equal(await text(page, 'title'), 'Support');
+  assert.equal(await text(page, 'title'), 'Ask the developer');
   assert.equal(await page.isChecked('#support-automatic'), true);
   assert.equal(await active(page), 'support-automatic');
   assert.match(await text(page, 'choose'), /diagnostics dump and its recent log lines\. Only the developer can read it/);
@@ -87,7 +87,7 @@ browserTest('Support has Automatic marked, and one Submit sends and shows the re
 
   await page.click('#support-close');
   await page.click('#support-open');
-  assert.equal(await text(page, 'title'), 'Support');
+  assert.equal(await text(page, 'title'), 'Ask the developer');
   assert.equal(await shown(page, 'sent'), false, 'the next report starts again');
 });
 
@@ -140,7 +140,7 @@ browserTest('A failed send keeps its message on the page, where Submit tries aga
   assert.equal(state.sends.length, 3);
 });
 
-browserTest('Every Support step fits a small panel', async (t) => {
+browserTest('Every Ask the developer step fits a small panel', async (t) => {
   const { page } = await startSupport(t, { width: 480, height: 480 });
   const fits = () => page.evaluate(() => {
     const box = document.getElementById('support-dialog'), edge = box.getBoundingClientRect();
