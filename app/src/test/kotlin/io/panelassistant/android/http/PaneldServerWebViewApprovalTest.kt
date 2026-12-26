@@ -109,6 +109,11 @@ class PaneldServerWebViewApprovalTest {
                 override fun download(spec: io.panelassistant.android.device.WebViewSpec, destination: File): String? =
                     error("A refused request downloaded an APK")
                 override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec) = InstalledApkReadback.DIFFERENT
+                override fun readOwnership(): JSONObject? = null
+                override fun writeOwnership(record: JSONObject): Unit = error("A refused request wrote ownership")
+                override fun currentBinding(): io.panelassistant.android.util.WebViewOwnershipBinding? = null
+                override fun captureOwnershipPreSubmit(pkg: String): io.panelassistant.android.util.WebViewPreSubmitCapture? = null
+                override fun readInstalledPackageSnapshot(pkg: String): io.panelassistant.android.util.WebViewInstalledSnapshot? = null
                 override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome =
                     error("A refused request submitted a package")
             }
@@ -164,11 +169,29 @@ class PaneldServerWebViewApprovalTest {
                 val io = object : WebViewUpdateIo {
                     override val directory = File(fixture.directory, "webview-install")
                     var receipt: JSONObject? = null
+                    var ownership: JSONObject? = null
                     override fun observe() = WebViewObservation("nspanel-pro", 27, setOf("arm64-v8a"), "process", 1, 100,
                         "com.android.webview", "107.0.5304.105", 530410501, setOf(signer), null, false, "107.0.5304.105", "su")
                     override fun readReceipt() = receipt
                     override fun writeReceipt(receipt: JSONObject) { this.receipt = JSONObject(receipt.toString()) }
                     override fun deleteReceipt() { receipt = null }
+                    override fun readOwnership() = ownership?.let { JSONObject(it.toString()) }
+                    override fun writeOwnership(record: JSONObject) { ownership = JSONObject(record.toString()) }
+                    override fun currentBinding() = io.panelassistant.android.util.WebViewOwnershipBinding(
+                        "4".repeat(64), io.panelassistant.android.util.WebViewOwnership.sha256Text("blob-fp"), 27, 0, true,
+                    )
+                    override fun captureOwnershipPreSubmit(pkg: String) = io.panelassistant.android.util.WebViewPreSubmitCapture(
+                        currentBinding(),
+                        io.panelassistant.android.util.WebViewPackageBaseline(pkg, "107.0.5304.105", 530410501L, setOf(signer), "0".repeat(64), emptyList(), true, false, null, true),
+                        io.panelassistant.android.util.WebViewSystemFallback(pkg, "/system/app/WebView/WebView.apk", "107.0.5304.105", 530410501L, setOf(signer), "0".repeat(64), emptyList(), true, true, true),
+                    )
+                    override fun readInstalledPackageSnapshot(pkg: String) = io.panelassistant.android.util.WebViewInstalledSnapshot(
+                        pkg, if (installed) spec.version else "107.0.5304.105",
+                        if (installed) spec.versionCode else 530410501L,
+                        setOf(signer), if (installed) spec.apkSha256 else "0".repeat(64), emptyList(),
+                        if (installed) "/data/app/$pkg-1/base.apk" else "/system/app/WebView/WebView.apk",
+                        1000L, true, installed, null, true, false,
+                    )
                     // The stage is admitted only when it holds exactly the pinned bytes, as the real inspection would.
                     override fun inspect(file: File): WebViewApk? = if (admits && file.readBytes().contentEquals(pinned))
                         WebViewApk(AppInstaller.WEBVIEW_PKG, spec.version, spec.versionCode, setOf(signer), spec.minSdk, spec.abis) else null

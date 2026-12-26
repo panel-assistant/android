@@ -782,6 +782,184 @@ class AndroidWebViewUpdateIoTest {
             archiveFlags += flags
             return archive
         }
+        override fun getApplicationEnabledSetting(packageName: String): Int =
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+    }
+
+    @Test fun ownershipCaptureParsesAndroid81And14HiddenSystemFallbackAndPersistsAtomically() {
+        val factory = Class.forName("android.webkit.WebViewFactory").getDeclaredField("sPackageInfo").apply { isAccessible = true }
+        val prevFactory = factory.get(null)
+        val fpField = Build::class.java.getDeclaredField("FINGERPRINT")
+        val fpBase = unsafe.staticFieldBase(fpField)
+        val fpOff = unsafe.staticFieldOffset(fpField)
+        val prevFp = unsafe.getObject(fpBase, fpOff)
+        val fp1 = "vendor/panel/panel:8.1.0/OPM8.190605.003/100509:userdebug/test-keys"
+        val panelId = "1".repeat(64)
+        unsafe.putObject(fpBase, fpOff, fp1)
+        try {
+            withSdk(27) {
+                val fixture = fixture()
+                val sysDir = File(fixture.root, "sys/app/WebView").apply { mkdirs() }
+                val sysApk = File(sysDir, "WebView.apk").apply {
+                    ZipOutputStream(outputStream()).use { zip ->
+                        zip.putNextEntry(ZipEntry("lib/arm64-v8a/libwebview.so"))
+                        zip.write(byteArrayOf(1, 2, 3))
+                        zip.closeEntry()
+                    }
+                }
+                val activeApk = File(fixture.root, "data/app/wv-129/base.apk").apply {
+                    parentFile!!.mkdirs()
+                    writeBytes(byteArrayOf(9, 8, 7, 6))
+                }
+                fixture.pm.installed = packageInfo(activeApk, modern = false, code = 666810001L).apply {
+                    versionName = "129.0.6668.100"
+                    lastUpdateTime = 2000L
+                    applicationInfo!!.flags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                    applicationInfo!!.enabled = true
+                }
+                fixture.pm.archive = packageInfo(sysApk, modern = false, code = 530410503L).apply {
+                    versionName = "107.0.5304.105"
+                    applicationInfo!!.minSdkVersion = 24
+                    applicationInfo!!.flags = ApplicationInfo.FLAG_SYSTEM
+                    applicationInfo!!.enabled = true
+                }
+                factory.set(null, fixture.pm.installed)
+
+                val dumpsysPkg81 = """
+                    Packages:
+                      Package [com.android.webview] (15ece33):
+                        codePath=${activeApk.parent}
+                        versionCode=666810001 minSdk=26 targetSdk=35
+                        versionName=129.0.6668.100
+                        splits=[base]
+                        pkgFlags=[ SYSTEM HAS_CODE UPDATED_SYSTEM_APP ]
+                        User 0: ceDataInode=1899 installed=true hidden=false enabled=0
+
+                    Hidden system packages:
+                      Package [com.android.webview] (d6065ee):
+                        codePath=${sysDir.path}
+                        versionCode=530410503 minSdk=24 targetSdk=33
+                        versionName=107.0.5304.105
+                        splits=[base]
+                        flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+                        pkgFlags=[ SYSTEM ]
+                        User 0: ceDataInode=0 installed=true hidden=false suspended=false enabled=0 instant=false
+                """.trimIndent()
+                val dumpsysWebView81 = """
+                    Current WebView Update Service state
+                      Current WebView package (name, version): (com.android.webview, 129.0.6668.100)
+                      Minimum WebView version code: 530410503
+                      WebView packages:
+                        Valid package com.android.webview (versionName: 129.0.6668.100, versionCode: 666810001, targetSdkVersion: 35) is  installed/enabled for all users
+                """.trimIndent()
+                var usersOut = "Users:\n\tUserInfo{0:Owner:13} running\n"
+                var webViewServiceOut = dumpsysWebView81
+                var pkgOut = dumpsysPkg81
+                val io = AndroidWebViewUpdateIo(
+                    fixture.context,
+                    fakeProfile(),
+                    panelId = { panelId },
+                    shellRunner = { cmd ->
+                        when {
+                            cmd.startsWith("pm list users") -> usersOut
+                            cmd.startsWith("dumpsys package ") -> pkgOut
+                            cmd.startsWith("dumpsys webviewupdate") -> webViewServiceOut
+                            else -> null
+                        }
+                    },
+                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
+                )
+
+                // 1. Updated-system baseline captures hidden system fallback 107 independently from active /data/app 129.
+                val capture = io.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)
+                assertNotNull(capture)
+                val cap = capture!!
+                assertEquals(true, cap.binding.singleUser)
+                assertEquals("129.0.6668.100", cap.activeBaseline.versionName)
+                assertTrue(cap.activeBaseline.updatedSystemApp)
+                assertNotNull(cap.systemFallback)
+                val fb = cap.systemFallback!!
+                assertEquals(sysApk.canonicalPath, fb.codePath)
+                assertEquals(530410503L, fb.versionCode)
+                assertEquals(AppInstaller.sha256(sysApk), fb.apkSha256)
+                assertEquals(setOf(certificateHash), fb.signers)
+                assertTrue(fb.frameworkValid)
+
+                // 2. Hidden fallback below Minimum WebView version code marks frameworkValid = false.
+                webViewServiceOut = dumpsysWebView81.replace("530410503", "600000000")
+                assertFalse(io.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!.systemFallback!!.frameworkValid)
+                webViewServiceOut = dumpsysWebView81
+
+                // 3. Multi-user panel is detected as singleUser = false.
+                usersOut = "Users:\n\tUserInfo{0:Owner:13} running\n\tUserInfo{10:Guest:10}\n"
+                assertEquals(false, io.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!.binding.singleUser)
+                usersOut = "Users:\n\tUserInfo{0:Owner:13} running\n"
+
+                // 4. Hidden fallback disabled for user 0 marks enabled = false.
+                pkgOut = dumpsysPkg81.replace(
+                    "User 0: ceDataInode=0 installed=true hidden=false suspended=false enabled=0",
+                    "User 0: ceDataInode=0 installed=true hidden=false suspended=false enabled=2",
+                )
+                assertFalse(io.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!.systemFallback!!.enabled)
+                pkgOut = dumpsysPkg81
+
+                // 5. Unmodified system active package captures without needing Hidden system packages.
+                fixture.pm.installed = packageInfo(sysApk, modern = false, code = 530410503L).apply {
+                    versionName = "107.0.5304.105"
+                    lastUpdateTime = 1000L
+                    applicationInfo!!.flags = ApplicationInfo.FLAG_SYSTEM
+                    applicationInfo!!.enabled = true
+                }
+                factory.set(null, fixture.pm.installed)
+                pkgOut = "no hidden section"
+                val direct = io.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                val directFb = direct.systemFallback
+                assertNotNull(directFb)
+                assertFalse(direct.activeBaseline.updatedSystemApp)
+                assertTrue(directFb!!.frameworkValid)
+                assertEquals(sysApk.canonicalPath, directFb.codePath)
+
+                // 6. AtomicFile writeOwnership / readOwnership recovers .bak and refuses > 4 KiB overflow.
+                val preparedSpec = spec(activeApk, 720406301L).copy(version = "138.0.7204.63")
+                val record = WebViewOwnership.prepare(null, direct, "req-atomic", preparedSpec).record
+                io.writeOwnership(record)
+                val file = File(io.directory, "ownership.json")
+                val bak = File(file.path + ".bak")
+                assertTrue(file.renameTo(bak))
+                assertEquals(record.toString(), io.readOwnership()?.toString())
+                file.writeBytes(ByteArray(WebViewOwnership.MAX_OWNERSHIP_BYTES + 10) { 'a'.code.toByte() })
+                assertTrue("Oversized ownership.json must fail closed", runCatching { io.readOwnership() }.isFailure)
+
+                // 7. Failed `pm list users` leaves singleUser null (refused before submission);
+                // a verified single-user fallback (helper/UserManager) restores admission.
+                val noShellIo = AndroidWebViewUpdateIo(
+                    fixture.context,
+                    fakeProfile(),
+                    panelId = { panelId },
+                    shellRunner = { null },
+                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
+                    singleUserFallback = { null },
+                )
+                val unverifiedScope = noShellIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals(null, unverifiedScope.binding.singleUser)
+                assertEquals("multi_user_ambiguous", WebViewOwnership.preSubmitRefusal(unverifiedScope))
+
+                val fallbackScopeIo = AndroidWebViewUpdateIo(
+                    fixture.context,
+                    fakeProfile(),
+                    panelId = { panelId },
+                    shellRunner = { null },
+                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
+                    singleUserFallback = { userId -> userId == 0 },
+                )
+                val verifiedScope = fallbackScopeIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals(true, verifiedScope.binding.singleUser)
+                assertEquals(null, WebViewOwnership.preSubmitRefusal(verifiedScope))
+            }
+        } finally {
+            factory.set(null, prevFactory)
+            unsafe.putObject(fpBase, fpOff, prevFp)
+        }
     }
 
     private fun packageInfo(source: File, modern: Boolean, code: Long) = PackageInfo().apply {

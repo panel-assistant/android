@@ -7,7 +7,10 @@ import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewApk
+import io.panelassistant.android.util.WebViewInstalledSnapshot
 import io.panelassistant.android.util.WebViewObservation
+import io.panelassistant.android.util.WebViewOwnershipBinding
+import io.panelassistant.android.util.WebViewPreSubmitCapture
 import io.panelassistant.android.util.WebViewUpdate
 import io.panelassistant.android.util.WebViewUpdateIo
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +106,11 @@ class WebViewRecommendationTest {
                         override fun deleteReceipt() = Unit
                         override fun download(spec: WebViewSpec, destination: File): String? = null
                         override fun installedReadback(spec: WebViewSpec) = InstalledApkReadback.DIFFERENT
+                        override fun readOwnership(): JSONObject? = null
+                        override fun writeOwnership(record: JSONObject) = Unit
+                        override fun currentBinding(): WebViewOwnershipBinding? = null
+                        override fun captureOwnershipPreSubmit(pkg: String): WebViewPreSubmitCapture? = null
+                        override fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot? = null
                         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?) = InstallOutcome.Succeeded
                     },
                 )
