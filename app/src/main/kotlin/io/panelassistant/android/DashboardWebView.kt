@@ -102,6 +102,11 @@ internal fun DashboardSurface.installDashboardDocument(
             )
         }
     }.onFailure { Log.w(TAG, "Home Assistant notice coordination unavailable", it) }
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(OfflineCopyScript.REMOVE, documentStartOrigins)
+        }
+    }.onFailure { Log.w(TAG, "Home Assistant's offline copy stays on this panel", it) }
     // No overscroll stretch/glow: a wall panel rarely scrolls, and the bounce looks out of place.
     view.overScrollMode = View.OVER_SCROLL_NEVER
     // Page zoom to match the HA Companion's default sizing (it scales by device density); pinch
