@@ -962,6 +962,170 @@ class AndroidWebViewUpdateIoTest {
         }
     }
 
+    @Test fun `completion witness shell wrapper writes atomic witness only on exit zero terminal Success and survives broken stdout`() = runBlocking {
+        val fixture = fixture()
+        val io = AndroidWebViewUpdateIo(fixture.context, fakeProfile(), panelId = { "1".repeat(64) })
+        io.directory.mkdirs()
+        val witnessFile = File(io.directory, "witness.json")
+        val witnessTmp = File(io.directory, "witness.json.tmp")
+        val fakeBin = File(fixture.root, "fake-bin").apply { mkdirs() }
+        val capturedStdin = File(fixture.root, "captured-stdin.bin")
+        val pmScript = File(fakeBin, "pm")
+
+        val capture = WebViewPreSubmitCapture(
+            binding = WebViewOwnershipBinding("1".repeat(64), "2".repeat(64), 27, 0, true),
+            activeBaseline = WebViewPackageBaseline(
+                AppInstaller.WEBVIEW_PKG, "107.0.5304.105", 530410503L, setOf(certificateHash),
+                "3".repeat(64), emptyList(), systemApp = true, updatedSystemApp = false,
+                installerPackage = null, installerReadable = true,
+            ),
+            systemFallback = WebViewSystemFallback(
+                AppInstaller.WEBVIEW_PKG, "/system/app/WebView/WebView.apk", "107.0.5304.105", 530410503L,
+                setOf(certificateHash), "3".repeat(64), emptyList(), enabled = true, installed = true, frameworkValid = true,
+            ),
+        )
+        val apkBytes = "fake-apk-stream-payload".toByteArray()
+        val apkFile = File(fixture.root, "cand.apk").apply { writeBytes(apkBytes) }
+        val candidateSpec = spec(apkFile, 720406301L).copy(version = "138.0.7204.63")
+        val preparedRecord = WebViewOwnership.prepare(null, capture, "req-sh-1", candidateSpec).record
+        val payload = WebViewOwnership.completionWitnessPayload(preparedRecord)!!
+        val wrappedCmd = AppInstaller.pmInstallCommand(apkBytes.size.toLong(), upgradeOnly = true, witness = witnessFile to payload)
+
+        fun runWrapper(pmBody: String, closeStdoutEarly: Boolean = false): Pair<Int, String> {
+            assertTrue(io.clearCompletionWitness())
+            capturedStdin.delete()
+            pmScript.writeText("#!/bin/sh\ncat > '${capturedStdin.path}'\n$pmBody\n")
+            assertTrue(pmScript.setExecutable(true))
+            val pb = ProcessBuilder("/bin/sh", "-c", wrappedCmd)
+            pb.environment()["PATH"] = "${fakeBin.path}:${System.getenv("PATH") ?: "/usr/bin:/bin"}"
+            val proc = pb.start()
+            proc.outputStream.use { it.write(apkBytes) }
+            val out = if (closeStdoutEarly) {
+                proc.inputStream.close()
+                ""
+            } else {
+                proc.inputStream.bufferedReader().readText()
+            }
+            val rc = proc.waitFor()
+            return rc to out.trim()
+        }
+
+        // 1. Exit 0 + terminal Success streams full APK bytes, writes valid witness, leaves no .tmp, and forwards stdout.
+        val (rcOk, outOk) = runWrapper("printf 'Success\\n'; exit 0")
+        assertEquals(0, rcOk)
+        assertEquals("Success", outOk)
+        assertEquals(apkBytes.toList(), capturedStdin.readBytes().toList())
+        assertTrue(witnessFile.isFile)
+        assertFalse(witnessTmp.exists())
+        val parsed = io.readCompletionWitness()
+        assertNotNull(parsed)
+        assertTrue(WebViewOwnership.witnessMatchesPrepared(parsed, preparedRecord))
+        assertTrue(io.clearCompletionWitness())
+        assertFalse(witnessFile.exists())
+
+        // 2. Exit 0 + warning line followed by terminal Success (with CRLF) writes valid witness.
+        val (rcWarn, _) = runWrapper("printf 'Warning: compat\\nSuccess\\r\\n'; exit 0")
+        assertEquals(0, rcWarn)
+        assertTrue(WebViewOwnership.witnessMatchesPrepared(io.readCompletionWitness(), preparedRecord))
+
+        // 3. Failure output (even with exit 0), non-terminal Success, or non-zero exit with Success never writes witness.
+        for (badBody in listOf(
+            "printf 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\\n'; exit 0",
+            "printf 'Success\\nFailure [INSTALL_FAILED_INVALID_APK]\\n'; exit 0",
+            "printf 'Success \\n'; exit 0",
+            "printf 'Success\\n'; exit 1",
+            "exit 0",
+        )) {
+            runWrapper(badBody)
+            assertNull("Non-success pm run must never write witness: $badBody", io.readCompletionWitness())
+            assertFalse(witnessFile.exists())
+            assertFalse(witnessTmp.exists())
+        }
+
+        // 4. Parent closing stdout mid-install (SIGPIPE, as when ActivityManager kills app) still writes witness.
+        val (rcBrokenPipe, _) = runWrapper("sleep 0.2; printf 'Success\\n'; exit 0", closeStdoutEarly = true)
+        assertEquals(0, rcBrokenPipe)
+        assertTrue("Witness must survive closed parent stdout pipe", WebViewOwnership.witnessMatchesPrepared(io.readCompletionWitness(), preparedRecord))
+
+        // 5. clearCompletionWitness removes both witness.json and stale witness.json.tmp; corrupt witness reads as null.
+        witnessTmp.writeText("partial")
+        assertTrue(io.clearCompletionWitness())
+        assertFalse(witnessFile.exists())
+        assertFalse(witnessTmp.exists())
+        witnessFile.writeText("{corrupt")
+        assertNull(io.readCompletionWitness())
+        assertTrue(io.clearCompletionWitness())
+
+        // 6. AppInstaller.installLocalApkAdmitted wraps pm install ONLY for admitted strictUpgrade installs, never ordinary uploads.
+        var capturedStrictCmd: String? = null
+        var witnessInvoked = 0
+        val apkInfo = AppInstaller.ApkInfo(
+            pkg = AppInstaller.WEBVIEW_PKG,
+            version = candidateSpec.version,
+            signerSha256 = certificateHash,
+            databaseCompatibility = DatabaseCompatibilityApkContract.Parsed.Missing,
+            versionCode = candidateSpec.versionCode,
+            minSdk = 26,
+            abis = setOf("arm64-v8a"),
+        )
+        val strictOutcome = AppInstaller.installLocalApkAdmitted(
+            context = fixture.context,
+            apk = apkFile,
+            component = "webview",
+            strictUpgrade = true,
+            beforeStrictSubmit = { null },
+            completionWitness = { witnessInvoked++; witnessFile to payload },
+            inspectCandidate = { apkInfo },
+            hasSu = { true },
+            hasDaemon = { false },
+            runSuInstall = { cmd, _ -> capturedStrictCmd = cmd; "Success" },
+        )
+        assertEquals(InstallOutcome.Succeeded, strictOutcome)
+        assertEquals(1, witnessInvoked)
+        assertEquals(wrappedCmd, capturedStrictCmd)
+
+        var refusedWitnessInvoked = 0
+        val refusedStrict = AppInstaller.installLocalApkAdmitted(
+            context = fixture.context,
+            apk = apkFile,
+            component = "webview",
+            strictUpgrade = true,
+            beforeStrictSubmit = { InstallOutcome.Retryable("ownership_unavailable") },
+            completionWitness = { refusedWitnessInvoked++; witnessFile to payload },
+            inspectCandidate = { apkInfo },
+            hasSu = { true },
+            hasDaemon = { false },
+            runSuInstall = { _, _ -> error("refused strict upgrade must never invoke su") },
+        )
+        assertTrue(refusedStrict is InstallOutcome.Retryable)
+        assertEquals(0, refusedWitnessInvoked)
+
+        var ordinaryCmd: String? = null
+        var ordinaryWitnessInvoked = 0
+        val ordinaryApk = File(fixture.root, "ordinary.apk").apply { writeBytes(apkBytes) }
+        val ordinaryInfo = AppInstaller.ApkInfo(
+            pkg = "org.example.ordinary",
+            version = "1.0",
+            signerSha256 = certificateHash,
+            databaseCompatibility = DatabaseCompatibilityApkContract.Parsed.Missing,
+            versionCode = 1L,
+        )
+        val ordinaryOutcome = AppInstaller.installLocalApkAdmitted(
+            context = fixture.context,
+            apk = ordinaryApk,
+            component = "apk",
+            strictUpgrade = false,
+            completionWitness = { ordinaryWitnessInvoked++; witnessFile to payload },
+            inspectCandidate = { ordinaryInfo },
+            hasSu = { true },
+            hasDaemon = { false },
+            runSuInstall = { cmd, _ -> ordinaryCmd = cmd; "Success" },
+        )
+        assertEquals(InstallOutcome.Succeeded, ordinaryOutcome)
+        assertEquals(0, ordinaryWitnessInvoked)
+        assertEquals("pm install -S ${apkBytes.size} -r -d 2>&1", ordinaryCmd)
+    }
+
     private fun packageInfo(source: File, modern: Boolean, code: Long) = PackageInfo().apply {
         packageName = AppInstaller.WEBVIEW_PKG
         versionName = "138.0.0.0"

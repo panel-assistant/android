@@ -393,12 +393,22 @@ object AppInstaller {
         context: Context,
         apk: File,
         beforeSubmit: () -> InstallOutcome.Failure?,
+        completionWitness: (() -> Pair<File, String>?)? = null,
     ): InstallOutcome = installLocalApkAdmitted(
-        context, apk, component = "webview", strictUpgrade = true, beforeStrictSubmit = beforeSubmit,
+        context, apk, component = "webview", strictUpgrade = true,
+        beforeStrictSubmit = beforeSubmit, completionWitness = completionWitness,
     )
 
-    internal fun pmInstallCommand(apkBytes: Long, upgradeOnly: Boolean): String =
-        "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+    internal fun pmInstallCommand(
+        apkBytes: Long,
+        upgradeOnly: Boolean,
+        witness: Pair<File, String>? = null,
+    ): String {
+        val base = "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+        return witness?.let { (file, payload) ->
+            WebViewOwnership.wrapPmInstallWithWitness(base, file, payload)
+        } ?: base
+    }
 
     internal suspend fun installLocalApkAdmitted(
         context: Context,
@@ -408,6 +418,7 @@ object AppInstaller {
         strictUpgrade: Boolean = false,
         reviewedUpload: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
+        completionWitness: (() -> Pair<File, String>?)? = null,
         webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
         observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
@@ -529,7 +540,11 @@ object AppInstaller {
                     // Stream the APK straight into `pm install -S <size>` — no intermediate /data/local/tmp copy
                     // (halves peak disk use). Long-timeout: staging a large stream far exceeds the 5s su bound.
                     runSuInstall(
-                        pmInstallCommand(apk.length(), upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade),
+                        pmInstallCommand(
+                            apk.length(),
+                            upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade,
+                            witness = if (strictUpgrade) completionWitness?.invoke() else null,
+                        ),
                         apk,
                     )
                 } finally {

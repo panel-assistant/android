@@ -81,17 +81,24 @@ class WebViewOwnershipTest {
         var fallbackMissing = false
         var captureReturnsNull = false
         var failOwnershipWrite = false
+        var failOwnershipWriteAfterSubmit = false
         var failReceiptWrite = false
         var failReceiptAfterSubmit = false
+        var snapshotUnavailableAfterSubmit = false
+        var playManagedNullAfterSubmit = false
         var ownershipWrites = 0
         var submissions = 0
         var reply: InstallOutcome = InstallOutcome.Succeeded
         var postInstallReadbackUnavailable = false
         var postInstallTamperedDigest: String? = null
         var crashAfterSubmit = false
+        var throwAfterSubmit = false
 
         var receiptFile = File(directory, "receipt.json")
         var ownershipFile = File(directory, "ownership.json")
+        var witnessFile = File(directory, "witness.json")
+        var failClearWitness = false
+        var writeWitnessOnSubmit = false
         var installedSnapshot: WebViewInstalledSnapshot? = WebViewInstalledSnapshot(
             AppInstaller.WEBVIEW_PKG, "107.0.5304.105", 530410503L, setOf(signer),
             baselineSha256, emptyList(), "/system/app/WebView/WebView.apk", 1000L,
@@ -161,6 +168,15 @@ class WebViewOwnershipTest {
         override fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot? =
             if (snapshotUnavailable) null else installedSnapshot
 
+        override fun readCompletionWitness(): JSONObject? =
+            if (!witnessFile.isFile) null else runCatching { JSONObject(witnessFile.readText()) }.getOrNull()
+
+        override fun clearCompletionWitness(): Boolean {
+            if (failClearWitness) return false
+            witnessFile.delete()
+            return !witnessFile.exists()
+        }
+
         override fun download(spec: WebViewSpec, destination: File): String? {
             destination.writeBytes(currentBytes)
             return null
@@ -184,6 +200,11 @@ class WebViewOwnershipTest {
             assertTrue("Prepared record must never carry committed ownership", persisted.isNull("committed"))
             submissions++
             if (reply == InstallOutcome.Succeeded || crashAfterSubmit) {
+                if (writeWitnessOnSubmit) {
+                    val payload = WebViewOwnership.completionWitnessPayload(persisted)
+                    assertNotNull("Prepared record must produce valid witness payload", payload)
+                    witnessFile.writeText(payload!!)
+                }
                 val digest = postInstallTamperedDigest ?: AppInstaller.sha256(file)
                 val updatedAt = (installedSnapshot?.lastUpdateMs ?: 1000L) + 1000L
                 val sourcePath = "/data/app/${spec.packageName}-${spec.versionCode}/base.apk"
@@ -201,6 +222,13 @@ class WebViewOwnershipTest {
                 )
             }
             if (failReceiptAfterSubmit) failReceiptWrite = true
+            if (failOwnershipWriteAfterSubmit) failOwnershipWrite = true
+            if (snapshotUnavailableAfterSubmit) snapshotUnavailable = true
+            if (playManagedNullAfterSubmit) {
+                installedSnapshot = installedSnapshot?.copy(installerReadable = false, playManaged = null)
+                observed = observed.copy(playManaged = null)
+            }
+            if (throwAfterSubmit) throw IOException("su pipe broke after witness write")
             return reply
         }
 
@@ -743,5 +771,406 @@ class WebViewOwnershipTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test fun `restarted process commits prepared ownership when durable completion witness and live readback agree`() = runBlocking {
+        val fixture = OwnershipFixture()
+        // Simulate process killed by ActivityManager during installPackageLI (stop com.android.webview):
+        // ownership.json stays STATE_PREPARED, receipt.json stays submitted_unknown, and the surviving root
+        // shell wrote witness.json after pm install exited 0 with terminal Success.
+        val capture1 = fixture.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+        val prepared1 = WebViewOwnership.prepare(null, capture1, "req-kill-v1", fixture.spec).record
+        fixture.writeOwnership(prepared1)
+        fixture.writeReceipt(JSONObject().put("schema", 1).put("request_id", "req-kill-v1")
+            .put("artifact_sha256", fixture.spec.apkSha256).put("state", "submitted_unknown")
+            .put("reason", JSONObject.NULL).put("process_id", "proc-killed-1"))
+        fixture.witnessFile.writeText(WebViewOwnership.completionWitnessPayload(prepared1)!!)
+        fixture.installedSnapshot = fixture.installedSnapshot!!.copy(
+            versionName = fixture.spec.version,
+            versionCode = fixture.spec.versionCode,
+            apkSha256 = fixture.spec.apkSha256,
+            updatedSystemApp = true,
+            sourcePath = "/data/app/com.android.webview-v1/base.apk",
+            lastUpdateMs = 2000L,
+        )
+        fixture.observed = fixture.observed.copy(
+            processId = "proc-restarted-1",
+            versionName = fixture.spec.version,
+            versionCode = fixture.spec.versionCode,
+            engineVersion = fixture.spec.version,
+            providerLastUpdateMs = 2000L,
+            providerSourcePath = "/data/app/com.android.webview-v1/base.apk",
+        )
+
+        val restarted1 = fixture.owner(this)
+        val afterV1 = restarted1.observe()
+        assertEquals("installed", afterV1.getJSONObject("transaction").getString("state"))
+        val own1 = afterV1.getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, own1.getString("state"))
+        assertEquals(2, own1.getInt("revision"))
+        assertTrue(own1.getBoolean("mirror_pending"))
+        assertEquals(530410503L, own1.getJSONObject("original_baseline").getLong("version_code"))
+        assertEquals(530410503L, own1.getJSONObject("system_fallback").getLong("version_code"))
+        assertEquals("req-kill-v1", own1.getJSONObject("committed").getString("request_id"))
+        assertEquals(fixture.spec.apkSha256, own1.getJSONObject("committed").getString("apk_sha256"))
+        assertEquals(fixture.baselineSha256, own1.getJSONObject("committed").getString("predecessor_apk_sha256"))
+        assertEquals(530410503L, own1.getJSONObject("committed").getLong("predecessor_version_code"))
+        assertFalse("Witness file must be retired after committed ownership is persisted", fixture.witnessFile.exists())
+
+        // Second PA upgrade (V1 -> V2) also killed mid-install: preserves factory baseline/fallback and V1 predecessor.
+        val v1Sha = fixture.spec.apkSha256
+        val v1Code = fixture.spec.versionCode
+        val spec2 = fixture.nextCandidate("138.0.7204.99", 720409901L, byteArrayOf(1, 3, 8, 99))
+        val capture2 = fixture.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+        val existingCommitted = fixture.readOwnership()!!
+        val prepared2 = WebViewOwnership.prepare(existingCommitted, capture2, "req-kill-v2", spec2).record
+        fixture.writeOwnership(prepared2)
+        fixture.writeReceipt(JSONObject().put("schema", 1).put("request_id", "req-kill-v2")
+            .put("artifact_sha256", spec2.apkSha256).put("state", "submitted_unknown")
+            .put("reason", JSONObject.NULL).put("process_id", "proc-killed-2"))
+        fixture.witnessFile.writeText(WebViewOwnership.completionWitnessPayload(prepared2)!!)
+        fixture.installedSnapshot = fixture.installedSnapshot!!.copy(
+            versionName = spec2.version,
+            versionCode = spec2.versionCode,
+            apkSha256 = spec2.apkSha256,
+            updatedSystemApp = true,
+            sourcePath = "/data/app/com.android.webview-v2/base.apk",
+            lastUpdateMs = 3000L,
+        )
+        fixture.observed = fixture.observed.copy(
+            processId = "proc-restarted-2",
+            versionName = spec2.version,
+            versionCode = spec2.versionCode,
+            engineVersion = spec2.version,
+            providerLastUpdateMs = 3000L,
+            providerSourcePath = "/data/app/com.android.webview-v2/base.apk",
+        )
+
+        val restarted2 = fixture.owner(this)
+        val own2 = restarted2.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, own2.getString("state"))
+        assertEquals(530410503L, own2.getJSONObject("original_baseline").getLong("version_code"))
+        assertEquals(530410503L, own2.getJSONObject("system_fallback").getLong("version_code"))
+        assertEquals("req-kill-v2", own2.getJSONObject("committed").getString("request_id"))
+        assertEquals(spec2.apkSha256, own2.getJSONObject("committed").getString("apk_sha256"))
+        assertEquals(v1Sha, own2.getJSONObject("committed").getString("predecessor_apk_sha256"))
+        assertEquals(v1Code, own2.getJSONObject("committed").getLong("predecessor_version_code"))
+        assertFalse(fixture.witnessFile.exists())
+
+        // In-process success also clears any witness written by the su wrapper.
+        val spec3 = fixture.nextCandidate("138.0.7204.100", 720410001L, byteArrayOf(1, 3, 8, 100))
+        fixture.writeWitnessOnSubmit = true
+        assertEquals(202, restarted2.install("req-live-v3", spec3.apkSha256).status)
+        finishWork()
+        assertEquals(WebViewOwnership.STATE_COMMITTED, restarted2.observe().getJSONObject("ownership").getString("state"))
+        assertFalse("In-process commit must retire witness file", fixture.witnessFile.exists())
+    }
+
+    @Test fun `mismatched or corrupt witness never commits prepared ownership and stale witness refusal blocks submission`() = runBlocking {
+        // 1. Failing to clear stale witness before submit must refuse before PackageManager invocation.
+        val blockedFixture = OwnershipFixture().apply {
+            witnessFile.writeText("{\"schema\":1}")
+            failClearWitness = true
+        }
+        val blockedOwner = blockedFixture.owner(this)
+        assertEquals(202, blockedOwner.install("req-stale-block", blockedFixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals(0, blockedFixture.submissions)
+        assertEquals("ownership_unavailable", blockedOwner.observe().getJSONObject("transaction").getString("reason"))
+
+        // 2. Every field mismatch or corrupt witness on STATE_PREPARED must settle to completion_unwitnessed.
+        val mutations: List<Pair<String, (JSONObject) -> String>> = listOf(
+            "corrupt" to { "{truncated" },
+            "schema" to { JSONObject(it.toString()).put("schema", 2).toString() },
+            "panel_id" to { JSONObject(it.toString()).put("panel_id", otherPanelId).toString() },
+            "revision" to { JSONObject(it.toString()).put("revision", it.getInt("revision") + 1).toString() },
+            "request_id" to { JSONObject(it.toString()).put("request_id", "other-req").toString() },
+            "package" to { JSONObject(it.toString()).put("package", "com.google.android.webview").toString() },
+            "version_name" to { JSONObject(it.toString()).put("version_name", "138.0.0.0").toString() },
+            "version_code" to { JSONObject(it.toString()).put("version_code", it.getLong("version_code") + 1).toString() },
+            "apk_sha256" to { JSONObject(it.toString()).put("apk_sha256", "0".repeat(64)).toString() },
+        )
+        for ((label, tamper) in mutations) {
+            val fixture = OwnershipFixture()
+            val capture = fixture.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+            val prepared = WebViewOwnership.prepare(null, capture, "req-mismatch-$label", fixture.spec).record
+            fixture.writeOwnership(prepared)
+            val validPayload = JSONObject(WebViewOwnership.completionWitnessPayload(prepared)!!)
+            fixture.witnessFile.writeText(tamper(validPayload))
+            fixture.installedSnapshot = fixture.installedSnapshot!!.copy(
+                versionName = fixture.spec.version,
+                versionCode = fixture.spec.versionCode,
+                apkSha256 = fixture.spec.apkSha256,
+                updatedSystemApp = true,
+                sourcePath = "/data/app/com.android.webview-m/base.apk",
+            )
+            fixture.observed = fixture.observed.copy(
+                versionName = fixture.spec.version,
+                versionCode = fixture.spec.versionCode,
+                engineVersion = fixture.spec.version,
+            )
+            val own = fixture.owner(this).observe().getJSONObject("ownership")
+            assertEquals(label, WebViewOwnership.STATE_UNKNOWN, own.getString("state"))
+            assertEquals(label, "completion_unwitnessed", own.getString("reason"))
+            assertTrue(label, own.isNull("committed"))
+            assertFalse("Mismatched witness ($label) should be cleaned after settling", fixture.witnessFile.exists())
+        }
+    }
+
+    @Test fun `witnessed prepared recovery survives transient readback outage and disk full and rejects live mismatch`() = runBlocking {
+        // Case A: Transient readback outage (providerPackage == null, then snap == null, then playManaged == null)
+        // keeps STATE_PREPARED and witness intact until positive readback succeeds, then commits.
+        val outageFixture = OwnershipFixture()
+        val captureA = outageFixture.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+        val preparedA = WebViewOwnership.prepare(null, captureA, "req-outage", outageFixture.spec).record
+        outageFixture.writeOwnership(preparedA)
+        outageFixture.witnessFile.writeText(WebViewOwnership.completionWitnessPayload(preparedA)!!)
+        outageFixture.installedSnapshot = outageFixture.installedSnapshot!!.copy(
+            versionName = outageFixture.spec.version,
+            versionCode = outageFixture.spec.versionCode,
+            apkSha256 = outageFixture.spec.apkSha256,
+            updatedSystemApp = true,
+            sourcePath = "/data/app/com.android.webview-outage/base.apk",
+            lastUpdateMs = 4000L,
+        )
+        val goodObs = outageFixture.observed.copy(
+            versionName = outageFixture.spec.version,
+            versionCode = outageFixture.spec.versionCode,
+            engineVersion = outageFixture.spec.version,
+            providerLastUpdateMs = 4000L,
+            providerSourcePath = "/data/app/com.android.webview-outage/base.apk",
+        )
+        val outageOwner = outageFixture.owner(this)
+
+        outageFixture.observed = goodObs.copy(providerPackage = null)
+        val nullProvider = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, nullProvider.getString("state"))
+        assertEquals("readback_unavailable", nullProvider.getString("reason"))
+        assertTrue("Witness must survive transient provider outage", outageFixture.witnessFile.exists())
+        assertEquals(WebViewOwnership.STATE_PREPARED, outageFixture.readOwnership()!!.getString("state"))
+
+        outageFixture.observed = goodObs
+        outageFixture.snapshotUnavailable = true
+        val nullSnap = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, nullSnap.getString("state"))
+        assertEquals("readback_unavailable", nullSnap.getString("reason"))
+        assertTrue(outageFixture.witnessFile.exists())
+
+        outageFixture.snapshotUnavailable = false
+        outageFixture.failOwnershipWrite = true
+        val fullDisk = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, fullDisk.getString("state"))
+        assertEquals("ownership_unavailable", fullDisk.getString("reason"))
+        assertTrue("Witness must remain on disk until committed ownership persists", outageFixture.witnessFile.exists())
+
+        outageFixture.failOwnershipWrite = false
+        val recovered = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recovered.getString("state"))
+        assertFalse("Witness must be removed once committed ownership persists", outageFixture.witnessFile.exists())
+
+        // Case B: Valid witness but live APK bytes disagree (or Play took over) -> post_install_mismatch, never committed.
+        val mismatchFixture = OwnershipFixture()
+        val captureB = mismatchFixture.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+        val preparedB = WebViewOwnership.prepare(null, captureB, "req-live-mismatch", mismatchFixture.spec).record
+        mismatchFixture.writeOwnership(preparedB)
+        mismatchFixture.witnessFile.writeText(WebViewOwnership.completionWitnessPayload(preparedB)!!)
+        mismatchFixture.installedSnapshot = mismatchFixture.installedSnapshot!!.copy(
+            versionName = mismatchFixture.spec.version,
+            versionCode = mismatchFixture.spec.versionCode,
+            apkSha256 = "f".repeat(64),
+            updatedSystemApp = true,
+            sourcePath = "/data/app/com.android.webview-foreign/base.apk",
+        )
+        mismatchFixture.observed = mismatchFixture.observed.copy(
+            versionName = mismatchFixture.spec.version,
+            versionCode = mismatchFixture.spec.versionCode,
+            engineVersion = mismatchFixture.spec.version,
+        )
+        val mismatchOwn = mismatchFixture.owner(this).observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, mismatchOwn.getString("state"))
+        assertEquals("post_install_mismatch", mismatchOwn.getString("reason"))
+        assertFalse(mismatchFixture.witnessFile.exists())
+    }
+
+    @Test fun `surviving app with pm success and valid witness preserves custody through transient readback outage and commits on recovery`() = runBlocking {
+        // Case A: null package snapshot right after pm install Success (while witness.json exists on disk).
+        val nullSnapFixture = OwnershipFixture().apply {
+            writeWitnessOnSubmit = true
+            postInstallReadbackUnavailable = true
+            snapshotUnavailableAfterSubmit = true
+        }
+        val nullSnapOwner = nullSnapFixture.owner(this)
+        assertEquals(202, nullSnapOwner.install("req-live-null-snap", nullSnapFixture.spec.apkSha256).status)
+        finishWork()
+        val duringNullSnap = nullSnapOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, duringNullSnap.getString("state"))
+        assertEquals("readback_unavailable", duringNullSnap.getString("reason"))
+        assertEquals(WebViewOwnership.STATE_PREPARED, nullSnapFixture.readOwnership()!!.getString("state"))
+        assertTrue("Witness must survive transient readback outage in surviving app", nullSnapFixture.witnessFile.exists())
+
+        nullSnapFixture.postInstallReadbackUnavailable = false
+        nullSnapFixture.snapshotUnavailable = false
+        val recoveredSnap = nullSnapOwner.observe()
+        assertEquals("installed", recoveredSnap.getJSONObject("transaction").getString("state"))
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recoveredSnap.getJSONObject("ownership").getString("state"))
+        assertFalse("Witness must be retired after commit recovers", nullSnapFixture.witnessFile.exists())
+
+        // Case B: playManaged == null right after pm install Success in surviving app also preserves prepared + witness.
+        val nullInstallerFixture = OwnershipFixture().apply {
+            writeWitnessOnSubmit = true
+            playManagedNullAfterSubmit = true
+        }
+        val nullInstallerOwner = nullInstallerFixture.owner(this)
+        assertEquals(202, nullInstallerOwner.install("req-live-null-inst", nullInstallerFixture.spec.apkSha256).status)
+        finishWork()
+        val duringNullInst = nullInstallerOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, duringNullInst.getString("state"))
+        assertEquals("readback_unavailable", duringNullInst.getString("reason"))
+        assertEquals(WebViewOwnership.STATE_PREPARED, nullInstallerFixture.readOwnership()!!.getString("state"))
+        assertTrue(nullInstallerFixture.witnessFile.exists())
+
+        nullInstallerFixture.installedSnapshot = nullInstallerFixture.installedSnapshot!!.copy(installerReadable = true, playManaged = false)
+        nullInstallerFixture.observed = nullInstallerFixture.observed.copy(playManaged = false)
+        val recoveredInst = nullInstallerOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recoveredInst.getString("state"))
+        assertFalse(nullInstallerFixture.witnessFile.exists())
+    }
+
+    @Test fun `surviving app with pm success and valid witness preserves custody through disk full commit failure`() = runBlocking {
+        // Case A: in-process recovery when /data stops being full commits STATE_COMMITTED (never queues UNKNOWN).
+        val inProcFixture = OwnershipFixture().apply {
+            writeWitnessOnSubmit = true
+            failOwnershipWriteAfterSubmit = true
+        }
+        val inProcOwner = inProcFixture.owner(this)
+        assertEquals(202, inProcOwner.install("req-live-disk-full", inProcFixture.spec.apkSha256).status)
+        finishWork()
+        val whileFull = inProcOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, whileFull.getString("state"))
+        assertEquals("ownership_unavailable", whileFull.getString("reason"))
+        assertEquals(WebViewOwnership.STATE_PREPARED, inProcFixture.readOwnership()!!.getString("state"))
+        assertTrue("Witness must remain on disk while commit write is failing", inProcFixture.witnessFile.exists())
+        val ackWhileFull = inProcOwner.acknowledgeMirror(1, panelId)
+        assertEquals(503, ackWhileFull.status)
+        assertEquals("ownership_unavailable", ackWhileFull.body.getString("reason"))
+
+        inProcFixture.failOwnershipWrite = false
+        val recoveredInProc = inProcOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recoveredInProc.getString("state"))
+        assertEquals(inProcFixture.spec.apkSha256, recoveredInProc.getJSONObject("committed").getString("apk_sha256"))
+        assertEquals(WebViewOwnership.STATE_COMMITTED, inProcFixture.readOwnership()!!.getString("state"))
+        assertFalse("Witness must be retired once committed record persists", inProcFixture.witnessFile.exists())
+
+        // Case B: process restarts before /data frees up -> prepared + witness on disk still recover to COMMITTED.
+        val restartFixture = OwnershipFixture().apply {
+            writeWitnessOnSubmit = true
+            failOwnershipWriteAfterSubmit = true
+        }
+        val firstOwner = restartFixture.owner(this)
+        assertEquals(202, firstOwner.install("req-live-full-restart", restartFixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals(WebViewOwnership.STATE_PREPARED, restartFixture.readOwnership()!!.getString("state"))
+        assertTrue(restartFixture.witnessFile.exists())
+        restartFixture.failOwnershipWrite = false
+        val restarted = restartFixture.owner(this)
+        val recoveredRestart = restarted.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recoveredRestart.getString("state"))
+        assertFalse(restartFixture.witnessFile.exists())
+
+        // Case C: foreign replacement arrives while disk is full -> recovery immediately detects foreign instead of returning committed.
+        val foreignWhileFull = OwnershipFixture().apply {
+            writeWitnessOnSubmit = true
+            failOwnershipWriteAfterSubmit = true
+        }
+        val foreignOwner = foreignWhileFull.owner(this)
+        assertEquals(202, foreignOwner.install("req-live-full-foreign", foreignWhileFull.spec.apkSha256).status)
+        finishWork()
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, foreignOwner.observe().getJSONObject("ownership").getString("state"))
+        foreignWhileFull.installedSnapshot = foreignWhileFull.installedSnapshot!!.copy(
+            apkSha256 = "f".repeat(64),
+            lastUpdateMs = 9999L,
+            sourcePath = "/data/app/com.android.webview-foreign/base.apk",
+        )
+        foreignWhileFull.observed = foreignWhileFull.observed.copy(
+            providerLastUpdateMs = 9999L,
+            providerSourcePath = "/data/app/com.android.webview-foreign/base.apk",
+        )
+        foreignWhileFull.failOwnershipWrite = false
+        val settledForeign = foreignOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_FOREIGN, settledForeign.getString("state"))
+        assertEquals("foreign_replacement", settledForeign.getString("reason"))
+        assertFalse(foreignWhileFull.witnessFile.exists())
+    }
+
+    @Test fun `lost reply or post-submit exception with valid completion witness commits ownership instead of aborting`() = runBlocking {
+        // Case A: reply_lost (mayHaveCommitted = true) after su wrapper already wrote matching witness.json.
+        val lostWithWitness = OwnershipFixture().apply {
+            reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+            crashAfterSubmit = true
+            writeWitnessOnSubmit = true
+        }
+        val lostOwner = lostWithWitness.owner(this)
+        assertEquals(202, lostOwner.install("req-lost-witnessed", lostWithWitness.spec.apkSha256).status)
+        finishWork()
+        val afterLost = lostOwner.observe()
+        assertEquals("installed", afterLost.getJSONObject("transaction").getString("state"))
+        val ownLost = afterLost.getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, ownLost.getString("state"))
+        assertEquals("req-lost-witnessed", ownLost.getJSONObject("committed").getString("request_id"))
+        assertEquals(lostWithWitness.spec.apkSha256, ownLost.getJSONObject("committed").getString("apk_sha256"))
+        assertFalse("Witness must be retired after lost-reply commit persists", lostWithWitness.witnessFile.exists())
+
+        // Case B: lost reply with valid witness AND transient readback outage + disk full preserves custody until recovery.
+        val lostOutage = OwnershipFixture().apply {
+            reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+            crashAfterSubmit = true
+            writeWitnessOnSubmit = true
+            snapshotUnavailableAfterSubmit = true
+            failOwnershipWriteAfterSubmit = true
+        }
+        val outageOwner = lostOutage.owner(this)
+        assertEquals(202, outageOwner.install("req-lost-outage", lostOutage.spec.apkSha256).status)
+        finishWork()
+        val duringOutage = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, duringOutage.getString("state"))
+        assertEquals("readback_unavailable", duringOutage.optString("reason"))
+        assertEquals(WebViewOwnership.STATE_PREPARED, lostOutage.readOwnership()!!.getString("state"))
+        assertTrue(lostOutage.witnessFile.exists())
+        lostOutage.snapshotUnavailable = false
+        val whileFullLost = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, whileFullLost.getString("state"))
+        assertEquals("ownership_unavailable", whileFullLost.optString("reason"))
+        assertTrue(lostOutage.witnessFile.exists())
+        lostOutage.failOwnershipWrite = false
+        val recoveredOutage = outageOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, recoveredOutage.getString("state"))
+        assertFalse(lostOutage.witnessFile.exists())
+
+        // Case C: exception thrown after submitted_unknown and witness publication still reconciles to COMMITTED.
+        val excWithWitness = OwnershipFixture().apply {
+            crashAfterSubmit = true
+            writeWitnessOnSubmit = true
+            throwAfterSubmit = true
+        }
+        val excOwner = excWithWitness.owner(this)
+        assertEquals(202, excOwner.install("req-exc-witnessed", excWithWitness.spec.apkSha256).status)
+        finishWork()
+        val afterExc = excOwner.observe()
+        assertEquals("installed", afterExc.getJSONObject("transaction").getString("state"))
+        assertEquals(WebViewOwnership.STATE_COMMITTED, afterExc.getJSONObject("ownership").getString("state"))
+        assertFalse(excWithWitness.witnessFile.exists())
+
+        // Case D: exception thrown after submitted_unknown WITHOUT witness still fails closed as completion_unwitnessed.
+        val excNoWitness = OwnershipFixture().apply {
+            crashAfterSubmit = true
+            writeWitnessOnSubmit = false
+            throwAfterSubmit = true
+        }
+        val excNoWitnessOwner = excNoWitness.owner(this)
+        assertEquals(202, excNoWitnessOwner.install("req-exc-unwitnessed", excNoWitness.spec.apkSha256).status)
+        finishWork()
+        val afterExcNoWitness = excNoWitnessOwner.observe()
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, afterExcNoWitness.getJSONObject("ownership").getString("state"))
+        assertEquals("completion_unwitnessed", afterExcNoWitness.getJSONObject("ownership").getString("reason"))
     }
 }

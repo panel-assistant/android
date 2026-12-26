@@ -92,6 +92,8 @@ internal interface WebViewUpdateIo {
     fun currentBinding(): WebViewOwnershipBinding?
     fun captureOwnershipPreSubmit(pkg: String): WebViewPreSubmitCapture?
     fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot?
+    fun readCompletionWitness(): JSONObject? = null
+    fun clearCompletionWitness(): Boolean = true
 }
 
 /** One owner-started, pinned, ordinary package replacement. Observing never submits an install. */
@@ -366,13 +368,26 @@ internal class WebViewUpdate(
         var admissionRefusal: String? = null
         var preparedPlan: WebViewOwnership.PreparedPlan? = null
         var preparedRecord: JSONObject? = null
+        fun hasMatchingWitness(prep: JSONObject): Boolean =
+            WebViewOwnership.witnessMatchesPrepared(runCatching { io.readCompletionWitness() }.getOrNull(), prep)
         fun settlePrepared(mayHaveCommitted: Boolean) {
             val prep = preparedRecord ?: return
             val plan = preparedPlan ?: return
+            if (mayHaveCommitted && hasMatchingWitness(prep)) {
+                synchronized(lock) {
+                    if (preparedRecord !== prep) return
+                    preparedRecord = null
+                    preparedPlan = null
+                    reconcileOwnership(io.observe())
+                }
+                return
+            }
             val live = if (mayHaveCommitted) null else runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
             synchronized(lock) {
+                if (preparedRecord !== prep) return
                 val settled = WebViewOwnership.abortPrepared(prep, plan, mayHaveCommitted, live)
                 val saved = persistOwnershipOrHold(settled)
+                if (saved) runCatching { io.clearCompletionWitness() }
                 verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
                     live != null && live.lastUpdateMs != null
                 ) {
@@ -435,6 +450,10 @@ internal class WebViewUpdate(
                             admissionRefusal = "ownership_unavailable"
                             return@install InstallOutcome.Retryable("ownership_unavailable")
                         }
+                        if (!runCatching { io.clearCompletionWitness() }.getOrDefault(false)) {
+                            admissionRefusal = "ownership_unavailable"
+                            return@install InstallOutcome.Retryable("ownership_unavailable")
+                        }
                         try {
                             saveOwnership(plan.record)
                             verifiedOwnership = null
@@ -463,26 +482,28 @@ internal class WebViewUpdate(
                 InstallOutcome.Succeeded -> {
                     result = if (io.installedReadback(spec) == InstalledApkReadback.EXACT) "installed" else "submitted_unknown"
                     reason = if (result == "installed") null else "readback_unavailable"
-                    val snap = if (result == "installed") runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull() else null
+                    val hasWitness = synchronized(lock) { preparedRecord?.let(::hasMatchingWitness) == true }
+                    val snap = if (!hasWitness && result == "installed") {
+                        runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
+                    } else null
                     synchronized(lock) {
                         val prep = preparedRecord
                         val plan = preparedPlan
                         if (prep != null && plan != null) {
-                            val committed = WebViewOwnership.commit(prep, plan, requestId, spec, snap)
-                            runCatching { saveOwnership(committed) }.onSuccess {
-                                verifiedOwnership = if (committed.optString("state") == WebViewOwnership.STATE_COMMITTED &&
+                            preparedRecord = null
+                            preparedPlan = null
+                            if (hasWitness) {
+                                reconcileOwnership(io.observe())
+                            } else {
+                                val settled = WebViewOwnership.commit(prep, plan, requestId, spec, snap)
+                                val saved = persistOwnershipOrHold(settled)
+                                if (saved) runCatching { io.clearCompletionWitness() }
+                                verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
                                     snap != null && snap.lastUpdateMs != null
                                 ) {
                                     VerifiedOwnership(snap.pkg, snap.versionCode, snap.versionName, snap.signers, snap.lastUpdateMs, snap.sourcePath, snap.apkSha256)
                                 } else null
-                            }.onFailure {
-                                verifiedOwnership = null
-                                pendingOwnershipTransition = WebViewOwnership.markTerminal(
-                                    prep, WebViewOwnership.STATE_UNKNOWN, "completion_unwitnessed",
-                                )
                             }
-                            preparedRecord = null
-                            preparedPlan = null
                         }
                     }
                 }
@@ -515,7 +536,11 @@ internal class WebViewUpdate(
             }
             settlePrepared(mayHaveCommitted = result == "submitted_unknown")
         } finally {
-            settlePrepared(mayHaveCommitted = result == "submitted_unknown")
+            val submitted = synchronized(lock) {
+                result == "submitted_unknown" ||
+                    (receipt?.optString("request_id") == requestId && receipt?.optString("state") == "submitted_unknown")
+            }
+            settlePrepared(mayHaveCommitted = submitted)
             partial.delete()
             synchronized(lock) {
                 runCatching {
@@ -615,14 +640,20 @@ internal class WebViewUpdate(
     private fun reconcileOwnership(observation: WebViewObservation) {
         pendingOwnershipTransition?.let { pending ->
             if (!persistOwnershipOrHold(pending)) return
+            if (ownership?.optString("state") != WebViewOwnership.STATE_PREPARED) {
+                runCatching { io.clearCompletionWitness() }
+            }
         }
         val result = WebViewOwnership.reconcile(
             ownership, ownershipUnreadable, runCatching { io.currentBinding() }.getOrNull(),
-            observation, verifiedOwnership, io::readInstalledPackageSnapshot,
+            observation, verifiedOwnership, io::readInstalledPackageSnapshot, io::readCompletionWitness,
         )
         verifiedOwnership = result.verifiedCache
         ownershipReadbackUnavailable = result.readbackUnavailable
-        result.updatedRecord?.let { persistOwnershipOrHold(it) }
+        val saved = result.updatedRecord?.let { persistOwnershipOrHold(it) } ?: true
+        if (saved && result.clearWitness) {
+            runCatching { io.clearCompletionWitness() }
+        }
     }
 
     private fun ownershipProjection(observed: WebViewObservation): JSONObject = WebViewOwnership.project(

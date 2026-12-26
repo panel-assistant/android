@@ -35,6 +35,8 @@ internal class AndroidWebViewUpdateIo(
     override val directory = File(context.filesDir, "webview-install")
     private val receipt = AtomicFile(File(directory, "receipt.json"))
     private val ownershipFile = AtomicFile(File(directory, "ownership.json"))
+    private val witnessFile = File(directory, "witness.json")
+    private val witnessTempFile = File(directory, "witness.json.tmp")
 
     private data class CachedDigest(
         val sourcePath: String,
@@ -296,8 +298,28 @@ internal class AndroidWebViewUpdateIo(
         if (digest == spec.apkSha256) InstalledApkReadback.EXACT else InstalledApkReadback.DIFFERENT
     }.getOrDefault(InstalledApkReadback.UNAVAILABLE)
 
+    override fun readCompletionWitness(): JSONObject? {
+        if (!witnessFile.isFile) return null
+        return runCatching {
+            val bytes = witnessFile.inputStream().use {
+                BoundedStreams.readBytes(it, WebViewOwnership.MAX_OWNERSHIP_BYTES.toLong())
+            }
+            JSONObject(String(bytes, Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    override fun clearCompletionWitness(): Boolean {
+        if (witnessTempFile.exists()) witnessTempFile.delete()
+        if (witnessFile.exists()) witnessFile.delete()
+        return !witnessTempFile.exists() && !witnessFile.exists()
+    }
+
     override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome =
-        AppInstaller.installStrictUpgrade(context, file, beforeSubmit)
+        AppInstaller.installStrictUpgrade(context, file, beforeSubmit) {
+            runCatching { readOwnership() }.getOrNull()
+                ?.let(WebViewOwnership::completionWitnessPayload)
+                ?.let { witnessFile to it }
+        }
 
     companion object {
         private val PROCESS_ID = UUID.randomUUID().toString()
