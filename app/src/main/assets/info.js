@@ -528,7 +528,7 @@ function inspStop(){var hint=document.getElementById('insthint');if(hint)hint.se
   inspApply(reply.result,true);
  }).catch(function(){if(hint)hint.textContent=i18nText('dashboard.inspect.stop_failed','Remote debugging may still be open to your network, because the panel could not confirm that it is closed. Press Stop. If this message returns, restart the panel.');});}
 
-// Support (Capabilities card), the same page as Support in Home Assistant Repairs. Automatic has the panel upload its
+// Ask the developer (Capabilities card), the same page as in Home Assistant Repairs. Automatic has the panel upload its
 // report (support_report) and shows the reference; Manual shows the diagnostics dump to copy. Nothing is sent or
 // read before Submit. `supportRun` is the open dialog; an answer for a closed one is dropped.
 var supportRun=null;
@@ -538,7 +538,7 @@ function supportStep(step){
  supportEl('choose').hidden=supportEl('submit').hidden=step!=='choose';
  supportEl('copy').hidden=supportEl('copy-report').hidden=step!=='copy';
  supportEl('sent').hidden=supportEl('copy-reference').hidden=step!=='sent';
- supportText('title',step==='copy'?i18nText('dashboard.support_report.copy_title','Copy the report'):step==='sent'?i18nText('dashboard.support_report.sent_title','Report sent'):i18nText('dashboard.support_report.open','Support'));
+ supportText('title',step==='copy'?i18nText('dashboard.support_report.copy_title','Copy the report'):step==='sent'?i18nText('dashboard.support_report.sent_title','Report sent'):i18nText('dashboard.support_report.open','Ask the developer'));
  supportText('close',step==='choose'?i18nText('dashboard.support_report.cancel','Cancel'):i18nText('dashboard.support_report.close','Close'));}
 function supportBusy(busy,text){supportRun.busy=busy;supportEl('how').disabled=supportEl('submit').disabled=supportEl('close').disabled=busy;supportText('status',text||'');}
 function supportError(text){supportText('error',text);supportEl('error').hidden=!text;}

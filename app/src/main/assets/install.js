@@ -30,7 +30,7 @@
     'invalid-url': ['install.apk_status.invalid_url', 'The panel cannot use this link. Paste the whole link, starting with https://, then try again.'],
     'upload-busy': ['install.apk_status.upload_busy', 'Another APK is still being uploaded to this panel, so this one was not accepted. Try again in a few minutes.'],
     'stopping': ['install.apk_status.stopping', 'The panel stopped handling this APK before it was ready, so nothing was installed. Wait a minute, reload this page, then try again.'],
-    'upload-staging-failed': ['install.apk_status.upload_staging_failed', 'The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, select Support on the Dashboard tab.'],
+    'upload-staging-failed': ['install.apk_status.upload_staging_failed', 'The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, select Ask the developer on the Dashboard tab.'],
     'insufficient-storage': ['install.apk_status.insufficient_storage', 'There is not enough free space on the panel for this APK, so nothing was installed. Remove an app you no longer need from the panel, then try again.'],
     'too-large': ['install.apk_status.upload_too_large', 'This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.'],
     'upload-too-large': ['install.apk_status.upload_too_large', 'This APK is larger than the panel accepts, so nothing was installed. Look for a smaller version of the app.'],

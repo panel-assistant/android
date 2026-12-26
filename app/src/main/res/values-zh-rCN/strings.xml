@@ -179,13 +179,13 @@
     <string name="storage_almost_full_title">面板存储空间即将用尽</string>
     <string name="storage_almost_full_body">面板存储空间即将用尽%1$s，更新或保存更改可能会失败。请在“安装”→“卸载应用”或 Android 系统设置中卸载不需要的应用。面板每天会重新检查一次。</string>
     <string name="storage_database_file_title">面板的一个数据库文件过大</string>
-    <string name="storage_database_file_body">面板自身的一个数据库文件过大。面板每天会尝试缩小该文件一次，成功后此通知会消失。如果两天后仍显示此通知，请打开“仪表盘”选项卡，选择“Support”。</string>
+    <string name="storage_database_file_body">面板自身的一个数据库文件过大。面板每天会尝试缩小该文件一次，成功后此通知会消失。如果两天后仍显示此通知，请打开“仪表盘”选项卡，选择“Ask the developer”。</string>
     <string name="database_detail_suffix">" 详情：%1$s。"</string>
     <string name="database_storage_full_body">面板存储空间已用尽，近期的某次更改可能未保存。请在“安装”→“卸载应用”或 Android 系统设置中卸载不需要的应用。面板有足够空间并再次保存成功后，此通知会消失。%1$s</string>
-    <string name="database_read_write_body">面板无法读写数据库，近期的某次更改可能未保存。如果某项设置未生效，请重新设置。如果明天仍显示此通知，请打开“仪表盘”选项卡，选择“Support”。%1$s</string>
-    <string name="database_damaged_body">面板数据库已损坏，部分设置或历史记录可能丢失或无法保存。更改任何设置前，请先打开“仪表盘”选项卡，选择“Support”。%1$s</string>
+    <string name="database_read_write_body">面板无法读写数据库，近期的某次更改可能未保存。如果某项设置未生效，请重新设置。如果明天仍显示此通知，请打开“仪表盘”选项卡，选择“Ask the developer”。%1$s</string>
+    <string name="database_damaged_body">面板数据库已损坏，部分设置或历史记录可能丢失或无法保存。更改任何设置前，请先打开“仪表盘”选项卡，选择“Ask the developer”。%1$s</string>
     <string name="database_in_use_body">面板数据库被占用过久，近期的某次更改可能未保存。如果某项设置未生效，请重新设置。面板会自动重新检查数据库，下次保存成功后此通知会消失。%1$s</string>
-    <string name="database_error_body">面板数据库报错，近期的某次更改可能未保存。如果某项设置未生效，请重新设置。如果明天仍显示此通知，请打开“仪表盘”选项卡，选择“Support”。%1$s</string>
+    <string name="database_error_body">面板数据库报错，近期的某次更改可能未保存。如果某项设置未生效，请重新设置。如果明天仍显示此通知，请打开“仪表盘”选项卡，选择“Ask the developer”。%1$s</string>
     <string name="profile_startup_undoing">新的面板配置未能启动。正在恢复之前的配置。</string>
     <string name="startup_failed">Panel Assistant 未正常启动。如果此消息一直显示，请重启面板。</string>
     <string name="dashboard_assist_not_started">Assist 无法开始聆听。请稍等片刻，再点按一次按钮。</string>

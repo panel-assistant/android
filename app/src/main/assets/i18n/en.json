@@ -15836,7 +15836,7 @@
       "text": "Close",
       "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
       "surface": "dashboard",
-      "context": "Button that closes the Support dialog after a report was sent or shown",
+      "context": "Button that closes the Ask the developer dialog after a report was sent or shown",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -15919,10 +15919,10 @@
       "hardMaxChars": 384
     },
     "dashboard.support_report.explanation": {
-      "text": "Having a problem with this panel? Support sends a report to the developer, or shows you one to copy.",
-      "sourceHash": "caea879e1775ebd0891d111fda835cb50c4f5dc22c6bd7df935773d0f4f71063",
+      "text": "Having a problem with this panel? Send the developer a report, or copy one yourself.",
+      "sourceHash": "d5f8476426a1c52a4698435f5efd942a5ed1c98ca6704c9b07e17a7f1edf2a4f",
       "surface": "dashboard",
-      "context": "Note under the Support button",
+      "context": "Note under the Ask the developer button",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
@@ -16021,15 +16021,15 @@
       "hardMaxChars": 128
     },
     "dashboard.support_report.open": {
-      "text": "Support",
-      "sourceHash": "be91940b79f469101df9a50544b6873aa5509a12f1f93f1cb5e3be3990d344b3",
+      "text": "Ask the developer",
+      "sourceHash": "4fdd0994aa7999391ccf26bc4d3147697bf5ef36016567dd36ddb9eebb93e10a",
       "surface": "dashboard",
-      "context": "Button that opens the Support dialog, and the title of that dialog; the same name as Support in Home Assistant Repairs",
+      "context": "Button that opens the Ask the developer dialog, and the title of that dialog; the same name as in Home Assistant Repairs",
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
       "frozen": [],
-      "softMaxChars": 16,
+      "softMaxChars": 24,
       "hardMaxChars": 32
     },
     "dashboard.support_report.quote": {
@@ -19654,9 +19654,9 @@
         "entities.scan.still_running"
       ],
       "softMaxChars": 197,
-      "sourceHash": "76c02565379e11a9c1ed227ac9bc17629416d904696cd66c0596f44c6901b8a6",
+      "sourceHash": "f073d221e0d3a38d1e39ea22cf150ba724e8084dc0282a8a2e5dea2684eb6d8d",
       "surface": "entities",
-      "text": "The panel could not start the scan. Wait a minute, then select Scan dashboard now again. If it still fails, select Support on the Dashboard tab."
+      "text": "The panel could not start the scan. Wait a minute, then select Scan dashboard now again. If it still fails, select Ask the developer on the Dashboard tab."
     },
     "entities.scan.starting": {
       "context": "entities.js.syncButton: visible Entities page copy.",
@@ -21606,8 +21606,8 @@
       "hardMaxChars": 197
     },
     "install.apk_status.upload_staging_failed": {
-      "text": "The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, select Support on the Dashboard tab.",
-      "sourceHash": "ad00536aa6227738db38760ecf354800d770ddb387ed4eeb362b1087fe874997",
+      "text": "The panel could not save this APK to its storage, so nothing was installed. Try again. If it keeps failing, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "2d3990cd71a95d5179120de234e4f5f21a3af11b37e0c24839c3f9c50d0b9255",
       "surface": "install",
       "context": "Install page, Install an APK card, after the panel refused an uploaded or fetched file. A whole message with nothing before it.",
       "risk": "consequential",
@@ -23534,8 +23534,8 @@
       "hardMaxChars": 281
     },
     "install.presentation.companion_rollback_failed": {
-      "text": "The panel could not finish replacing the Home Assistant Companion data, which may be incomplete. The panel does not open the app until its data is safe to use. If the app still does not work after a few minutes, select Support on the Dashboard tab.",
-      "sourceHash": "c65513614da05167cbfc7ec8b0894fbcde212eb6830cfcdb494bea5b055593ff",
+      "text": "The panel could not finish replacing the Home Assistant Companion data, which may be incomplete. The panel does not open the app until its data is safe to use. If the app still does not work after a few minutes, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "a927ccc5b466cc320b0751b44f7722f52f681849ee5e425279cbd47e06c574a7",
       "surface": "install",
       "context": "Home Assistant Companion repair/restore outcome shown in the Install page.",
       "risk": "consequential",
@@ -23644,8 +23644,8 @@
       "hardMaxChars": 275
     },
     "install.presentation.install_guard_db_owned": {
-      "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, select Support on the Dashboard tab.",
-      "sourceHash": "5c41081ff32a7be1451227d8065729944eee5cd1dab7f939bef4724a9d64ab2b",
+      "text": "The panel cannot confirm that a Panel Assistant update has finished, so {component} was not installed. Nothing was changed. Try again in a few minutes; if this message stays, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "a0a3a0ce6627d39273581208950f7b6a720257f06cff04a59c0084adc2a533a9",
       "surface": "install",
       "context": "Managed component installation outcome shown in Install progress; placeholders are bounded protocol values.",
       "risk": "consequential",
@@ -24012,8 +24012,8 @@
       "hardMaxChars": 334
     },
     "install.presentation.restore_failed": {
-      "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, select Support on the Dashboard tab.",
-      "sourceHash": "56e721429cf5f0d364bb3fe97834e21ee51f884f430569c3fbab7effba3742f2",
+      "text": "The backup was not restored. The lines below show what happened to each part. Restore the backup again; if it fails again, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "9bed3d00abcb2eebb991206f5cd9677a923f8e38d6cbf7c105ea59813dcbdbe7",
       "surface": "install",
       "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
       "risk": "consequential",
@@ -25604,8 +25604,8 @@
       "hardMaxChars": 281
     },
     "install.tame.error.selection_commit": {
-      "text": "The panel could not save this change. Try again. If it keeps failing, select Support on the Dashboard tab.",
-      "sourceHash": "407b4735ccc415b0393bfbfdb3634ecf8c36e2d2b39a8ecaad78065765b43630",
+      "text": "The panel could not save this change. Try again. If it keeps failing, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "a650d5fcf8351d6bb62150a6466c3f413351c66c97c4059532617168ecdaa932",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "ordinary",
@@ -26990,8 +26990,8 @@
       "hardMaxChars": 275
     },
     "runtime.power_safety.repair.failed_no_reboot": {
-      "text": "Power safety repair failed. Try again. If it fails again, select Support on the Dashboard tab.",
-      "sourceHash": "87951fada52b2ee12f50f87d36c2f9db62eaa773c353e7d4d491f5b92c318170",
+      "text": "Power safety repair failed. Try again. If it fails again, select Ask the developer on the Dashboard tab.",
+      "sourceHash": "e4d67fd5046f1b91af9ea776040efbe3c3e592655136fc59740b493bd21206e4",
       "surface": "install",
       "context": "Server-rendered runtime warning; rendered as escaped text with server-owned icon, markup, and actions.",
       "risk": "consequential",
