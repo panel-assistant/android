@@ -469,7 +469,7 @@
   // A card whose sender named a camera plays it in Home Assistant's own player: one stream at a time, only on a
   // visible page of a lit panel, ended with the card and after LIVE_MS at the latest. A still, refreshed, is shown
   // while the player connects, and again when it never starts or cannot keep up with the camera.
-  var live = null, LIVE_MS = 120000, LIVE_START_MS = 20000, LIVE_CHECK_MS = 5000, LIVE_MIN_FRAMES = 10, STILL_MS = 3000, STILL_MAX_SIDE = 2560;
+  var live = null, LIVE_MS = 120000, LIVE_START_MS = 30000, LIVE_CHECK_MS = 5000, LIVE_MIN_FRAMES = 10, STILL_MS = 3000, STILL_MAX_SIDE = 2560;
   function validCamera(id) { return typeof id === 'string' && /^camera\.[a-z0-9_]{1,248}$/.test(id); }
   function tellLive(l, value) {
     if (l.told === value || !window.haPaneldV2 || typeof window.haPaneldV2.postMessage !== 'function') return;
@@ -573,6 +573,7 @@
         l.owner.record.title = String(state.attributes.friendly_name); render();
       }
       if (!state || state.state === 'unavailable' || !window.customElements.get('ha-camera-stream')) { settle(l); return; }
+      l.streams = Boolean(state.attributes && state.attributes.supported_features & 2);
       l.player = document.createElement('ha-camera-stream');
       l.player.muted = true; l.player.fitMode = 'cover'; l.player.hass = root.hass; l.player.stateObj = state;
       shadow.getElementById('notification-view').appendChild(l.player);
@@ -598,11 +599,16 @@
   // A camera larger than the panel can decode often connects and then shows one frame a second, or none.
   function watch(l) {
     var media = l.player && shownMedia(l.player), now = performance.now(), painted = media ? paintedFrames(media) : 0;
+    // The player repeats the camera's last snapshot as an image when its stream cannot play: that is not live.
+    if (l.streams && media && media.localName !== 'video') { settle(l); return; }
     if (!l.playing) {
       if (!painted) return;
-      l.playing = true; l.checked = now; l.painted = painted;
+      l.playing = true; l.media = media; l.checked = now; l.painted = painted;
       l.ratio = (media.videoWidth || media.naturalWidth) / (media.videoHeight || media.naturalHeight);
       arrange(); reportActions();
+    } else if (media !== l.media) {
+      // The player moves to a faster stream, in a video that counts its frames from nought.
+      l.media = media; l.checked = now; l.painted = painted;
     } else if (now - l.checked >= LIVE_CHECK_MS) {
       if (painted !== Infinity && painted - l.painted < LIVE_MIN_FRAMES) { settle(l); return; }
       l.checked = now; l.painted = painted;

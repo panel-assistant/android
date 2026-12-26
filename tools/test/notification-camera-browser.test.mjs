@@ -28,7 +28,7 @@ function prepare() {
   host.hass = {
     themes: { darkMode: false }, auth: { data: { hassUrl: 'http://ha.test' } }, connected: true,
     states: new Proxy({}, { get(_, id) { window.stateReads.push(String(id)); } }),
-    callApi: (method, path) => { window.fetched.push(`${method} ${path}`); return window.state === null ? Promise.reject(new Error('404')) : Promise.resolve({ entity_id: path.slice(7), state: window.state || 'idle', attributes: { supported_features: 2 } }); },
+    callApi: (method, path) => { window.fetched.push(`${method} ${path}`); return window.state === null ? Promise.reject(new Error('404')) : Promise.resolve({ entity_id: path.slice(7), state: window.state || 'idle', attributes: { supported_features: window.features ?? 2 } }); },
     fetchWithAuth: async (path) => {
       window.fetched.push(path.split('?')[0]);
       const shape = path.startsWith('/api/camera_proxy/') ? window.still : { width: 64, height: 64 };
@@ -42,13 +42,19 @@ function prepare() {
   };
   customElements.define('ha-camera-stream', class extends HTMLElement {
     connectedCallback() {
-      window.players++; const since = performance.now(), stream = window.stream;
+      window.players++; const stream = window.stream, shadow = this.attachShadow({ mode: 'open' });
       if (!stream) return;
-      const video = document.createElement('video'), at = () => performance.now() - since;
-      video.style.cssText = 'display:block;width:100%;height:100%';
-      Object.defineProperties(video, { videoWidth: { get: () => (stream.fps && at() > 500 ? stream.width : 0) }, videoHeight: { get: () => stream.height } });
-      video.getVideoPlaybackQuality = () => ({ totalVideoFrames: Math.floor(at() / 1000 * 24), droppedVideoFrames: Math.floor(at() / 1000 * (24 - stream.fps)) });
-      this.attachShadow({ mode: 'open' }).appendChild(video);
+      const video = ({ width, height, fps, starts = 500 }) => {
+        const v = document.createElement('video'), since = performance.now(), at = () => performance.now() - since;
+        v.style.cssText = 'display:block;width:100%;height:100%';
+        Object.defineProperties(v, { videoWidth: { get: () => (fps && at() > starts ? width : 0) }, videoHeight: { get: () => height } });
+        v.getVideoPlaybackQuality = () => ({ totalVideoFrames: Math.floor(at() / 1000 * 24), droppedVideoFrames: Math.floor(at() / 1000 * (24 - fps)) });
+        return v;
+      };
+      const image = () => { const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }); return Object.assign(new Image(), { src: c.toDataURL() }); };
+      shadow.appendChild(stream === 'image' ? image() : video(stream));
+      // Home Assistant's player starts with one kind of stream and moves to another when that is ready.
+      if (stream.next) setTimeout(() => shadow.replaceChildren(video(stream.next)), stream.next.after ?? 7000);
     }
   });
 }
@@ -137,7 +143,7 @@ for (const engine of Object.keys(engines)) {
     check(`a stream that ${name} gives way to a still that stays fresh`, { setup: `window.stream.fps = ${fps}` }, async (p) => {
       await ring(p, 'door');
       await until(p, (s) => s.still || isLive(s), 'a picture');
-      await pass(p, 21000);
+      await pass(p, 31000);
       const settled = await until(p, (s) => s.players === 0, 'the player is closed');
       assert.deepEqual([settled.badge, settled.still, settled.card], ['Not live', true, true]);
       const before = settled.fetched.length;
@@ -150,6 +156,47 @@ for (const engine of Object.keys(engines)) {
       await until(p, (s) => s.urls === 0, 'every still is released');
     });
   }
+
+  check('a camera stays live when the player moves to another stream', { setup: () => { window.stream.next = { width: 960, height: 960, fps: 24, starts: 0 }; } }, async (p) => {
+    await ring(p, 'door'); await until(p, isLive, 'live');
+    await pass(p, 40000);
+    const later = await look(p);
+    assert.deepEqual([isLive(later), later.players, later.opened], [true, 1, 1]);
+  });
+
+  check('a moment with no picture while the player moves does not end the stream', { setup: () => { window.stream.next = { width: 960, height: 960, fps: 24, after: 5400, starts: 600 }; } }, async (p) => {
+    await ring(p, 'door'); await until(p, isLive, 'live');
+    await pass(p, 20000);
+    const later = await look(p);
+    assert.deepEqual([isLive(later), later.players], [true, 1]);
+  });
+
+  check('a stream the player moves to that cannot keep up gives way to a still', { setup: () => { window.stream.next = { width: 960, height: 960, fps: 1, starts: 0 }; } }, async (p) => {
+    await ring(p, 'door'); await until(p, isLive, 'live');
+    await pass(p, 14000);
+    const settled = await until(p, (s) => s.players === 0, 'the player is closed');
+    assert.deepEqual([settled.badge, settled.still], ['Not live', true]);
+  });
+
+  check('a snapshot the player repeats for a stream it cannot play is not called live', { setup: () => { window.stream = 'image'; } }, async (p) => {
+    await ring(p, 'door');
+    const settled = await until(p, (s) => s.opened === 1 && s.players === 0 && s.still, 'the player is closed');
+    assert.equal(settled.badge, 'Not live');
+  });
+
+  check('a camera without a stream is live as the image it plays', { setup: () => { window.stream = 'image'; window.features = 0; } }, async (p) => {
+    await ring(p, 'door'); await until(p, isLive, 'live');
+    await pass(p, 12000);
+    assert.ok(isLive(await look(p)));
+  });
+
+  check('a camera that takes 25 seconds to start still goes live', { setup: () => { window.stream.starts = 25000; } }, async (p) => {
+    await ring(p, 'door');
+    await pass(p, 24000);
+    assert.equal((await look(p)).badge, 'Not live');
+    await pass(p, 2000);
+    await until(p, isLive, 'live');
+  });
 
   check('a camera with no picture at all leaves the sender\'s own, or the text', { setup: () => { window.still = null; window.state = null; } }, async (p) => {
     await ring(p, 'door', { image: '/local/door.png' });
