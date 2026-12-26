@@ -123,16 +123,18 @@ jobs:
         # them and takes the debug and unit-test classes the first shard compiled from the shared build cache
         # rather than compiling them a second time beside it. Run in the old order (both shards together,
         # then the APKs), the matrix took 12 minutes privately: the shards compiled the same test classes
-        # side by side, and the APKs waited for both. `checks` marks the one leg that runs the
-        # once-per-workflow checks before its Gradle task; the first shard has the most time to spare.
+        # side by side, and the APKs waited for both. The first job compiles, so it runs one shard of four,
+        # about a third of the test time; with half the classes each, the first job took 7 to 9 minutes and the
+        # second 4 to 5. `checks` marks the one leg that runs the once-per-workflow checks before its Gradle
+        # task.
         include:
-          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", classes: own, fixtures: true, checks: true}
+          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/4", apks: "no", classes: own, fixtures: true, checks: true}
           - name: assemble APKs
             tasks: >-
               :app:assembleDebug :app:assembleDebugAndroidTest
               :app:assembleRelease -x lintVitalRelease
             apks: both
-          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
+          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2-4/4", apks: "no"}
     steps: &android-steps
       # The Gradle step runs as root and hands the tree back in an EXIT trap, but a cancelled run (a newer
       # push supersedes it) is killed before the trap runs. On a reused workspace the root-owned build
