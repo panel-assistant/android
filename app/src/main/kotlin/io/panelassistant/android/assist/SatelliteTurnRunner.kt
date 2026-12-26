@@ -167,7 +167,9 @@ internal class SatelliteTurnRunner(
             code = if (failure != null && ended?.outcome != VoiceTurnRecord.ERROR) failure.code else ended?.code ?: failure?.code,
             listenMs = listenMs ?: if (attachment == null) null else (nanoTime() - listenStartNs) / 1_000_000L,
         )
-        return AssistOutcome(continueConversation = continueConversation && failure == null, error = failure, turn = record)
+        return AssistOutcome(
+            continueConversation = continueConversation && failure == null, error = failure, turn = record, audio = turn.takeSentAudio(),
+        )
     }
 
     /** False when Home Assistant has not started [turn] within [maxStartMs]; a turn it refused counts as started. */

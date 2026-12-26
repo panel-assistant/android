@@ -28,6 +28,9 @@
     last_heard_nothing: "Assist heard nothing it could transcribe.",
     last_reply: "Replied: {text}",
     last_woke: "Woke at {score}.",
+    last_play: "Play what Assist heard",
+    last_play_stop: "Stop playing",
+    last_play_gone: "That recording is gone. The panel keeps only the last command, until the next one starts.",
     result_action_done: "Result: done.",
     result_query_answer: "Result: answered.",
     result_replied: "Result: replied.",
@@ -81,11 +84,13 @@
   // The settings the optional comparison step can try, one value at a time against where the wizard started:
   // the audio source and, where the panel offers them, the capture route's rate, channels and channel mix.
   var COMPARED = ["voice_audio_source", "voice_capture_rate", "voice_capture_channels", "voice_capture_downmix"];
-  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500;
+  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500, HELD_ASK_MS = 500, HELD_ANSWER_MS = 1000;
   // getRandomValues, unlike randomUUID, also works on the panel's plain-HTTP page.
   var session = "tab-" + Array.prototype.map.call(crypto.getRandomValues(new Uint32Array(2)), function (n) { return n.toString(36); }).join("") + Date.now().toString(36);
   var latest = null, watch = null, heartbeat = null;
   var metering = false, testing = false;
+  // The browser audio this tab plays the last command with, or null.
+  var playing = null;
   // The wizard: null when idle, else its step and what it has measured.
   var wizard = null;
 
@@ -109,6 +114,8 @@
   var lastHeard = el("p", { id: "voice-last-heard", class: "note" });
   var lastReply = el("p", { id: "voice-last-reply", class: "note" });
   var lastResult = el("p", { id: "voice-last-result", class: "note" });
+  var playButton = button("voice-last-play", L("last_play"), function () { playing ? stopPlaying(playing) : playLast(); });
+  var playRow = el("div", { class: "prox-learning-actions" }, [playButton]);
   var startButton = button("voice-tuning-start", L("start"), function () { begin(); });
   var status = el("p", { id: "voice-tuning-status", class: "note", role: "status", "aria-live": "polite" });
 
@@ -136,7 +143,7 @@
   [el("div", { class: "prox-learning-actions" }, [levelToggle, wakeToggle]),
     meter, levelText, wakeText,
     el("p", { class: "prox-learning-state", role: "heading", "aria-level": "3", text: L("last_title") }),
-    lastHeard, lastReply, lastResult].forEach(function (n) { diagnosticsRoot.appendChild(n); });
+    lastHeard, lastReply, lastResult, playRow].forEach(function (n) { diagnosticsRoot.appendChild(n); });
 
   async function post(action, owner) {
     // A read begun before this action must not undo the session state its reply establishes.
@@ -249,6 +256,63 @@
       lastReply.textContent = last.reply ? L("last_reply", { text: last.reply }) : "";
       lastResult.textContent = resultText(last);
     }
+    playRow.style.display = playing || (last && last.audio) ? "" : "none";
+    playButton.textContent = L(playing ? "last_play_stop" : "last_play");
+  }
+
+  // Plays the last command's audio, fetched from the panel in parts and held only while it plays.
+  async function playLast() {
+    var mine = playing = { context: new AudioContext() }, at = latest.last_command.at;
+    status.textContent = "";
+    paint();
+    try {
+      var text = "", rate = 0;
+      for (var part = 0, parts = 1; part < parts; part++) {
+        var reply = await window.PaneldTransport.request("voice.diagnostics.audio", { part: part }).catch(function () { return null; });
+        if (playing !== mine) return;
+        if (!reply || reply.outcome === "failed") throw new Error(L("unreachable"));
+        if (reply.outcome !== "applied" || reply.result.at !== at) throw new Error(L("last_play_gone"));
+        text += atob(reply.result.pcm);
+        rate = reply.result.rate_hz;
+        parts = reply.result.parts;
+      }
+      var buffer = mine.context.createBuffer(1, text.length >> 1, rate), samples = buffer.getChannelData(0);
+      for (var i = 0; i < samples.length; i++) {
+        samples[i] = ((text.charCodeAt(2 * i) | text.charCodeAt(2 * i + 1) << 8) << 16 >> 16) / 32768;
+      }
+      var source = mine.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(mine.context.destination);
+      source.onended = function () { stopPlaying(mine); };
+      // It sounds only on the panel's fresh word that it still holds the recording, and while Stop is on the page.
+      for (var started = false; ; started = true) {
+        await stillHeld(at);
+        if (playing !== mine || !playRow.isConnected) break;
+        if (!started) source.start();
+        await after(HELD_ASK_MS);
+      }
+    } catch (error) {
+      if (playing === mine) status.textContent = error.message;
+    }
+    stopPlaying(mine);
+  }
+
+  // The panel drops the recording as the next command starts. This asks it now, because what the card last read
+  // can be old: a hidden tab, a lost panel and a tuning action each pause that reading.
+  async function stillHeld(at) {
+    var reply = await Promise.race([
+      window.PaneldTransport.request("voice.diagnostics").catch(function () { return null; }), after(HELD_ANSWER_MS)]);
+    if (!reply || reply.outcome !== "applied") throw new Error(L("unreachable"));
+    var last = reply.result.last_command;
+    if (!last || !last.audio || last.at !== at) throw new Error(L("last_play_gone"));
+  }
+  function after(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+
+  function stopPlaying(mine) {
+    if (playing !== mine) return;
+    playing = null;
+    mine.context.close();
+    paint();
   }
 
   function resultText(last) {

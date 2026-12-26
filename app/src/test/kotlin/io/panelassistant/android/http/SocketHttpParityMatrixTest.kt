@@ -213,6 +213,7 @@ class SocketHttpParityMatrixTest {
         /** Fixed request headers the page transport adds (transport.js `H`). */
         val FIXED_HEADERS = mapOf(
             "proximity.calibration" to mapOf("X-Proximity-UI" to "1"),
+            "voice.diagnostics.audio" to mapOf("X-Voice-UI" to "1"),
             "voice.diagnostics.set" to mapOf("X-Voice-UI" to "1"),
         )
 

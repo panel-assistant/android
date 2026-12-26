@@ -4,17 +4,23 @@ import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One satellite turn against the panel's voice link, with Home Assistant's side played by the test. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -234,6 +240,48 @@ class SatelliteTurnRunnerTest {
         assertNull(turn.await().error)
         val sent = link.binary.filter { it.size == 3 }.map { (it[2].toInt() shl 8) or (it[1].toInt() and 0xFF) }
         assertEquals((0 until 390).toList(), sent)
+    }
+
+    @Test fun `a turn hands over the command it sent and keeps none of it for the follow-ups`() = runTest {
+        val link = link()
+        // A verified turn is begun before its run, which holds it until the last follow-up ends.
+        val verified = requireNotNull(link.voice.begin("okay_nabu", continued = false))
+        var capture: PcmConsumer? = null
+        val run = async {
+            SatelliteTurnRunner(link.voice).run(
+                VoiceTurnRequest("okay_nabu", verificationTurn = verified), { consumer -> capture = consumer; AutoCloseable {} }, {}, {},
+            )
+        }
+        runCurrent()
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        capture!!.onFrame(PcmFrame(shortArrayOf(7), timestampNs = 1L))
+        link.event(runId, "listen_end")
+        link.event(runId, "end")
+        assertArrayEquals(byteArrayOf(7, 0), run.await().audio)
+        assertEquals("nothing left behind", 0, verified.takeSentAudio().size)
+    }
+
+    @Test fun `a frame on its way to Home Assistant as the turn ends is part of what was sent`() = runTest {
+        val sending = CountDownLatch(1)
+        val arrives = CountDownLatch(1)
+        val audio = CoroutineScope(Dispatchers.Default)
+        val link = link(audio)
+        link.onBinary = { sending.countDown(); arrives.await(5, TimeUnit.SECONDS) }
+        var capture: PcmConsumer? = null
+        val run = async {
+            SatelliteTurnRunner(link.voice).run(VoiceTurnRequest("okay_nabu"), { consumer -> capture = consumer; AutoCloseable {} }, {}, {})
+        }
+        runCurrent()
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        capture!!.onFrame(PcmFrame(shortArrayOf(7), timestampNs = 1L))
+        assertTrue(sending.await(5, TimeUnit.SECONDS))
+        link.event(runId, "end")
+        runCurrent()
+        arrives.countDown()
+        assertArrayEquals(byteArrayOf(7, 0), run.await().audio)
+        audio.cancel()
     }
 
     @Test fun `the reply's text reaches the run as it is written`() = runTest {
@@ -479,6 +527,7 @@ class SatelliteTurnRunnerTest {
     private class Link(val voice: PanelAssistantVoice, private val scope: TestScope) {
         val sent = mutableListOf<JSONObject>()
         val binary = mutableListOf<ByteArray>()
+        var onBinary: (ByteArray) -> Unit = {}
         private var nextId = 2L
 
         val connection = object : PanelAssistantTransportConnection {
@@ -487,6 +536,7 @@ class SatelliteTurnRunnerTest {
             override suspend fun close() = Unit
             override suspend fun sendBinary(bytes: ByteArray) {
                 binary += bytes
+                onBinary(bytes)
             }
         }
 
@@ -518,8 +568,8 @@ class SatelliteTurnRunnerTest {
         }
     }
 
-    private fun TestScope.link(): Link {
-        val voice = PanelAssistantVoice(backgroundScope, { null }, {})
+    private fun TestScope.link(audio: CoroutineScope = backgroundScope): Link {
+        val voice = PanelAssistantVoice(audio, { null }, {})
         val link = Link(voice, this)
         voice.open(link.connection, "session", "https://ha.example")
         link.pump()

@@ -45,6 +45,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -78,6 +79,10 @@ class VoiceChurnTest {
             panel.cycle(name, day)
             assertEquals(name, heard, panel.thinkingLog.toList())
         }
+    }
+
+    @Test fun `the last command's recording is gone once the next is being captured, even if that one is muted before it begins`() {
+        Panel(temporary.root).mutedAsTheNextCommandStarts()
     }
 
     private fun churn(panel: Panel, days: List<Pair<String, () -> Unit>>) {
@@ -513,6 +518,18 @@ class VoiceChurnTest {
                 thinkingPlays = false; wake(); reply("/reply"); end(); thinkingPlays = true
             },
         )
+
+        fun mutedAsTheNextCommandStarts() {
+            wake(); hear(3); say(runId, "listen_end"); end()
+            assertTrue(requireNotNull(coordinator.commandAudio()).pcm.isNotEmpty())
+            say(HELLO, "voice_verification", "wake_words" to JSONObject().put(word, word))
+            nowNs += 5_000_000_000L
+            // The wake word takes the microphone at once; its run has not had a turn yet.
+            hear(110); hear(5, word)
+            assertTrue("the wake word started no turn", coordinator.running)
+            mute(true)
+            assertNull(coordinator.commandAudio())
+        }
 
         val dropped: List<Pair<String, () -> Unit>> = listOf(
             "listening" to { wake(); drop(); connect() },
