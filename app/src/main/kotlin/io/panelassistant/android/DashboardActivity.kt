@@ -422,7 +422,7 @@ class DashboardActivity private constructor(
     private fun createShownSettings() = DashboardShownSettings(page) { activityConfig }
     private val covers: DashboardCovers = createCovers { tick, delay -> main.postDelayed(tick, delay) }
     private fun createCovers(post: (Runnable, Long) -> Unit): DashboardCovers =
-        DashboardCovers(this, main, page, bridge, pacer, statusScreens, readConfig = { activityConfig }, postClock = post)
+        DashboardCovers(this, main, page, bridge, pacer, statusScreens, readConfig = { activityConfig }, postClock = post, scope = activityScope)
     private val home: DashboardHome = createHome()
 
     private fun createHome(): DashboardHome = DashboardHome(main, activityScope, page, statusScreens, bridge, admissionRetryPolicy, object : DashboardHome.Host {

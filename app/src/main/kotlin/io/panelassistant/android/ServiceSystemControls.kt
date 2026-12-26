@@ -430,6 +430,13 @@ internal class ServiceSystemControls(
             },
         )
         relay = RelayController(profile())
+        io.panelassistant.android.control.BuiltinDashboard.setOfflineRelays(
+            RelayControllerOfflineAccess(
+                profile = profile,
+                relay = relay,
+                onSwitched = { n -> if (runtimeInstalled()) runCatching { core.reconcile("relay$n") } },
+            ),
+        )
         cpu = CpuController(profile())
         adb = AdbController(service, config())
     }
@@ -617,6 +624,7 @@ internal class ServiceSystemControls(
 
     /** Finalizer: before proving external state safe, stop the kiosk reassert and drop the navbar crop. */
     fun prepareExternalBoundary() {
+        io.panelassistant.android.control.BuiltinDashboard.setOfflineRelays(null)
         cancelKioskReassert()
         if (::navbar.isInitialized) {
             runCatching { navbar.cleanup() }

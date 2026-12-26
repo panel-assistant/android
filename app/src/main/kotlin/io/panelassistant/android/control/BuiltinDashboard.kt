@@ -3,6 +3,21 @@ package io.panelassistant.android.control
 import io.panelassistant.android.NetworkSettingsVisit
 
 /**
+ * Process-local access to the active service's single [RelayController] for the offline screen,
+ * keeping one owner of relay hardware I/O with no Home Assistant session dependency.
+ */
+internal interface OfflineRelayAccess {
+    /** Number of relays declared by the active profile (0 when the profile declares none). */
+    val declaredCount: Int
+
+    /** Read the live physical state of 1-based relay [n], or null when unreadable. */
+    fun read(n: Int): Boolean?
+
+    /** Switch 1-based relay [n] to [on]; returns whether the write ran. */
+    fun set(n: Int, on: Boolean): Boolean
+}
+
+/**
  * Process-local foreground state of the built-in [io.panelassistant.android.DashboardActivity].
  *
  * The built-in renderer runs inside ha-paneld's own process, so — unlike a foreign dashboard app —
@@ -31,6 +46,24 @@ object BuiltinDashboard {
 
     fun homeTaskActivityDestroyed() {
         homeTaskActivities.decrementAndGet()
+    }
+
+    @Volatile private var offlineRelays: OfflineRelayAccess? = null
+    private val offlineRelaysListeners = java.util.concurrent.CopyOnWriteArraySet<(OfflineRelayAccess?) -> Unit>()
+
+    internal fun setOfflineRelays(access: OfflineRelayAccess?) {
+        offlineRelays = access
+        offlineRelaysListeners.forEach { runCatching { it(access) } }
+    }
+
+    internal fun offlineRelays(): OfflineRelayAccess? = offlineRelays
+
+    internal fun addOfflineRelaysListener(listener: (OfflineRelayAccess?) -> Unit) {
+        offlineRelaysListeners += listener
+    }
+
+    internal fun removeOfflineRelaysListener(listener: (OfflineRelayAccess?) -> Unit) {
+        offlineRelaysListeners -= listener
     }
 
     @Synchronized fun acquireActivityOwner(): Long {

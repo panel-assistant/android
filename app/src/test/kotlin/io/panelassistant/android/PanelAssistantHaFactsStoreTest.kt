@@ -121,6 +121,97 @@ class PanelAssistantHaFactsStoreTest {
         assertEquals("192.168.1.31", address(config))
     }
 
+    @Test fun `relay labels survive across reads, update on push, and clear on empty object`() {
+        val (config, route) = bound()
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put(
+                    "relay_labels",
+                    JSONObject()
+                        .put("1", "  Ceiling  ")
+                        .put("2", "Hallway")
+                        .put("0", "Invalid zero")
+                        .put("17", "Too high")
+                        .put("3", "   "),
+                ),
+                "s1",
+            ),
+        )
+        assertEquals(mapOf(1 to "Ceiling", 2 to "Hallway"), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+
+        assertEquals(
+            setOf("relay_labels"),
+            PanelAssistantHaFactsStore.merge(
+                config,
+                JSONObject().put("relay_labels", JSONObject().put("1", "Spotlights")),
+                "s1",
+            ) { true },
+        )
+        assertEquals(mapOf(1 to "Spotlights"), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+
+        // Clearing all labels sends an empty object and wipes the cached labels cleanly.
+        assertEquals(
+            setOf("relay_labels"),
+            PanelAssistantHaFactsStore.merge(
+                config,
+                JSONObject().put("relay_labels", JSONObject()),
+                "s1",
+            ) { true },
+        )
+        assertEquals(emptyMap<Int, String>(), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+    }
+
+    @Test fun `relay labels enforce 64 Unicode code points rather than UTF-16 code units`() {
+        val (config, route) = bound()
+        val sixtyFourCodePoints = "a".repeat(63) + "\uD83D\uDCA1" // 65 UTF-16 chars, 64 code points
+        val sixtyFiveCodePoints = "a".repeat(64) + "\uD83D\uDCA1" // 66 UTF-16 chars, 65 code points
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put(
+                    "relay_labels",
+                    JSONObject()
+                        .put("1", sixtyFourCodePoints)
+                        .put("2", sixtyFiveCodePoints),
+                ),
+                "s1",
+            ),
+        )
+        assertEquals(mapOf(1 to sixtyFourCodePoints), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+    }
+
+    @Test fun `a hello that omits previously stored relay labels notifies listeners of the removal`() {
+        val (config, route) = bound()
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put("device_id", "dev1").put("relay_labels", JSONObject().put("1", "Heater")),
+                "s1",
+            ),
+        )
+        val heard = mutableListOf<Set<String>>()
+        val listener: (Set<String>) -> Unit = { heard += it }
+        PanelAssistantHaFactsStore.addListener(listener)
+        try {
+            assertTrue(
+                PanelAssistantHaFactsStore.replace(
+                    config,
+                    route,
+                    JSONObject().put("device_id", "dev1"),
+                    "s2",
+                ),
+            )
+        } finally {
+            PanelAssistantHaFactsStore.removeListener(listener)
+        }
+        assertEquals(emptyMap<Int, String>(), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+        assertTrue("removed relay_labels must notify mounted listeners", heard.single().contains("relay_labels"))
+    }
+
     @Test fun `a later hello that leaves a section out forgets it`() {
         val (config, route) = bound()
         PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("pipelines", pipelines), "s1")

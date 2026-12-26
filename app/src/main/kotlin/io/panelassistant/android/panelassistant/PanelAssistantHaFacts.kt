@@ -66,6 +66,7 @@ internal data class PanelAssistantHaFacts(
     val site: HaSiteMetadata? = null,
     val pipelines: AssistPipelineCatalog? = null,
     val panels: List<PanelAssistantPanel>? = null,
+    val relayLabels: Map<Int, String> = emptyMap(),
 )
 
 /** The `ha` object's wire form. Lenient: a malformed section is absent, never a protocol failure. */
@@ -75,7 +76,8 @@ internal object PanelAssistantHaFactsProtocol {
     const val SITE = "site"
     const val PIPELINES = "pipelines"
     const val PANELS = "panels"
-    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES, PANELS)
+    const val RELAY_LABELS = "relay_labels"
+    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES, PANELS, RELAY_LABELS)
 
     private const val MAX_AREAS = 256
     private const val MAX_PIPELINES = 64
@@ -83,6 +85,8 @@ internal object PanelAssistantHaFactsProtocol {
     private const val MAX_PANEL_ADDRESSES = 16
     private const val MAX_ADDRESS = 45
     private const val MAX_STRING = 255
+    private const val MAX_RELAY_LABELS = 16
+    private const val MAX_RELAY_LABEL_LENGTH = 64
     private val ID = Regex("^[0-9A-Za-z_-]{1,64}$")
 
     /** Each well-formed section of [ha], in its stored form; a malformed one is left out. */
@@ -94,6 +98,7 @@ internal object PanelAssistantHaFactsProtocol {
         ha.optJSONObject(SITE)?.let(::site)?.let { out[SITE] = it }
         ha.optJSONObject(PIPELINES)?.let(::pipelines)?.let { out[PIPELINES] = it }
         ha.optJSONArray(PANELS)?.let(::panels)?.let { out[PANELS] = it }
+        ha.optJSONObject(RELAY_LABELS)?.let(::relayLabels)?.let { out[RELAY_LABELS] = it }
         return out
     }
 
@@ -139,7 +144,28 @@ internal object PanelAssistantHaFactsProtocol {
                     )
                 }
             },
+            relayLabels = sections.optJSONObject(RELAY_LABELS)?.let(::parseRelayLabels) ?: emptyMap(),
         )
+    }
+
+    private fun relayLabels(json: JSONObject): JSONObject {
+        val out = JSONObject()
+        parseRelayLabels(json).forEach { (index, label) -> out.put(index.toString(), label) }
+        return out
+    }
+
+    private fun parseRelayLabels(json: JSONObject): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val index = key.toIntOrNull()?.takeIf { it in 1..MAX_RELAY_LABELS && it.toString() == key } ?: continue
+            val value = (json.opt(key) as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= MAX_RELAY_LABEL_LENGTH }
+                ?: continue
+            out[index] = value
+        }
+        return out
     }
 
     private fun text(value: Any?): String? = (value as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_STRING }
@@ -263,16 +289,18 @@ internal object PanelAssistantHaFactsStore {
      */
     fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?, session: String): Boolean {
         val sections = PanelAssistantHaFactsProtocol.sections(ha)
+        var previousKeys: Set<String> = emptySet()
         val committed = config.synchronizedTransaction {
             // The account, not the route: a first binding moves the route's epoch as it learns it.
             if (route.owner != config.haAuthSnapshot().stableOwner()) return@synchronizedTransaction false
+            previousKeys = current(config)?.let { PanelAssistantHaFactsProtocol.sections(it).keys }.orEmpty()
             val record = record(config, sections)
             // Only a set that is actually stored belongs to this session and counts as stated since the start.
             config.commitPanelAssistantHaFacts(record).also { stored ->
                 if (stored) { statedSession = session; statedRecord = record; pushedPanels = null }
             }
         }
-        if (committed) notify(sections.keys)
+        if (committed) notify(sections.keys + (previousKeys - sections.keys))
         return committed
     }
 
