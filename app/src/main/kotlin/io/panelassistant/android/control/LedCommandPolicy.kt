@@ -31,37 +31,60 @@ internal object LedCommandPolicy {
     }
 
     /** The frame [desired] rests on: its effect's first frame, its solid colour at its level, or off. */
-    fun restingFrame(desired: Desired): LedEffects.Frame = when {
-        !desired.on -> LedEffects.Frame.Off
-        desired.effect != null -> LedEffects.frame(desired.effect, 0, desired.red, desired.green, desired.blue, desired.brightness)
-        else -> LedEffects.Frame.Rgb(
-            desired.red * desired.brightness / 255,
-            desired.green * desired.brightness / 255,
-            desired.blue * desired.brightness / 255,
-        )
+    fun restingFrame(desired: Desired, brightnessCapable: Boolean = true): LedEffects.Frame {
+        if (!desired.on) return LedEffects.Frame.Off
+        val level = if (brightnessCapable) desired.brightness else 255
+        return when {
+            desired.effect != null -> LedEffects.frame(desired.effect, 0, desired.red, desired.green, desired.blue, level)
+            else -> LedEffects.Frame.Rgb(
+                desired.red * level / 255,
+                desired.green * level / 255,
+                desired.blue * level / 255,
+            )
+        }
     }
 
     /** A level or colour the command leaves out keeps the previous one; a missing effect clears it. */
-    fun command(light: CommandValue.Light, previous: Desired): Desired {
+    fun command(
+        light: CommandValue.Light,
+        previous: Desired,
+        colorCapable: Boolean = true,
+        brightnessCapable: Boolean = true,
+    ): Desired {
         if (!light.on) return Desired(on = false)
         val lit = previous.takeIf { it.on }
         return Desired(
             on = true,
-            brightness = clamp(light.brightness ?: lit?.brightness ?: 255),
-            red = clamp(light.rgb?.first ?: lit?.red ?: 255),
-            green = clamp(light.rgb?.second ?: lit?.green ?: 255),
-            blue = clamp(light.rgb?.third ?: lit?.blue ?: 255),
+            brightness = if (brightnessCapable) clamp(light.brightness ?: lit?.brightness ?: 255) else 255,
+            red = if (colorCapable) clamp(light.rgb?.first ?: lit?.red ?: 255) else 255,
+            green = if (colorCapable) clamp(light.rgb?.second ?: lit?.green ?: 255) else 255,
+            blue = if (colorCapable) clamp(light.rgb?.third ?: lit?.blue ?: 255) else 255,
             effect = LedEffects.Effect.from(light.effect),
         )
     }
 
     /** Null means the desired state is not backed by a confirmed current actuation. */
-    fun statePayload(desired: Desired, actuationKnown: Boolean, effectStatus: LedEffectController.Status): String? {
+    fun statePayload(
+        desired: Desired,
+        actuationKnown: Boolean,
+        effectStatus: LedEffectController.Status,
+        colorCapable: Boolean = true,
+        brightnessCapable: Boolean = true,
+    ): String? {
         if (!actuationKnown) return null
         if (!desired.on) return """{"state":"OFF"}"""
         if (desired.effect != null && effectStatus != LedEffectController.Status.RUNNING) return null
         val effect = desired.effect?.effectName ?: "none"
-        return """{"state":"ON","color_mode":"rgb","brightness":${desired.brightness},"color":{"r":${desired.red},"g":${desired.green},"b":${desired.blue}},"effect":"$effect"}"""
+        return when {
+            colorCapable && brightnessCapable ->
+                """{"state":"ON","color_mode":"rgb","brightness":${desired.brightness},"color":{"r":${desired.red},"g":${desired.green},"b":${desired.blue}},"effect":"$effect"}"""
+            colorCapable ->
+                """{"state":"ON","color_mode":"rgb","color":{"r":${desired.red},"g":${desired.green},"b":${desired.blue}},"effect":"$effect"}"""
+            brightnessCapable ->
+                """{"state":"ON","color_mode":"brightness","brightness":${desired.brightness},"effect":"$effect"}"""
+            else ->
+                """{"state":"ON","effect":"$effect"}"""
+        }
     }
 
     private fun clamp(value: Int) = value.coerceIn(0, 255)

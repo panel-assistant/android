@@ -9,6 +9,7 @@ import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.hardware.LedSysfsPath
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 import io.panelassistant.android.hardware.Ws2812LedController
@@ -261,9 +262,9 @@ data class ProfileBacklight(
     }
 }
 
-/** `hardware.led`: the LED [mechanism] and its curve. [transfer] also accepts the ioctl-only
- *  `rk3576-four-bit` stub, which takes no [gamma], [points] or [floor]. [count] applies to WS2812 strip
- *  frames only. */
+/** `hardware.led`: the LED [mechanism], optional [sysfs] node layout, and transfer curve. [transfer] also
+ *  accepts the ioctl-only `rk3576-four-bit` stub, which takes no [gamma], [points] or [floor]. [count]
+ *  applies to WS2812 strip frames only. */
 data class ProfileLed(
     val mechanism: String,
     val transfer: String = "identity",
@@ -271,6 +272,7 @@ data class ProfileLed(
     val points: List<Pair<Int, Int>>? = null,
     val floor: Int? = null,
     val count: Int? = null,
+    val sysfs: ProfileLedSysfs? = null,
 ) {
     val curve: ProfileLightCurve get() = ProfileLightCurve(transfer, gamma, points, floor)
 
@@ -281,9 +283,72 @@ data class ProfileLed(
             value("count", INTEGER, ProfileLed::count, { copy(count = it) },
                 "WS2812 strip length, 1 through ${Ws2812LedController.MAX_LED_COUNT}; defaults to ${Ws2812LedController.DEFAULT_LED_COUNT}. Only used if autodetect or rk3576-ioctl selects the strip.",
                 rule = within(1..Ws2812LedController.MAX_LED_COUNT, "WS2812 LED count must be 1 through ${Ws2812LedController.MAX_LED_COUNT}."))
+            optional("sysfs", ProfileLedSysfs, ProfileLed::sysfs, { copy(sysfs = it) },
+                "LED-class sysfs node paths and value format for hardware.led.mechanism: sysfs.")
             curve(ProfileLed::curve, { copy(transfer = it.transfer, gamma = it.gamma, points = it.points, floor = it.floor) },
                 "Core-owned LED transfer function; defaults to identity.", lowest = "channel value", required = false,
                 names = oneOf(LedTransfer.NAMES, "unknown-core-transfer") { "Unknown core transfer '$it'." })
+        }
+    }
+}
+
+/**
+ * `hardware.led.sysfs`: profile-described LED-class sysfs nodes and value format.
+ *
+ * Either RGB ([red], [green], [blue] — three distinct paths under `/sys/class/leds/<device>/<attribute>`)
+ * or monochrome ([node]). Format is either numeric (`0..max`, default 255, with brightness) or on/off
+ * ([on] and [off] tokens, without brightness).
+ */
+data class ProfileLedSysfs(
+    val node: String? = null,
+    val red: String? = null,
+    val green: String? = null,
+    val blue: String? = null,
+    val max: Int? = null,
+    val on: String? = null,
+    val off: String? = null,
+) {
+    val effectiveMax: Int get() = max ?: DEFAULT_MAX
+
+    internal companion object : ProfileObject<ProfileLedSysfs>(ProfileLedSysfs()) {
+        const val DEFAULT_MAX = 255
+        const val MIN_MAX = 1
+        const val MAX_MAX = 65535
+        val TOKEN_PATTERN = Regex("^[!-~]{1,16}$")
+
+        private val LED_PATH_RULE = FieldRule<String>(
+            limits = ProfileFieldLimits(pattern = LedSysfsPath.SCHEMA_PATTERN),
+        ) { value ->
+            LedSysfsPath.validate(value).second?.let { refusal -> reject(refusal.message) }
+        }
+
+        private val TOKEN_RULE = matching(
+            TOKEN_PATTERN,
+            "LED payload token must be 1 to 16 printable ASCII characters without spaces.",
+        )
+
+        init {
+            value("node", TEXT, ProfileLedSysfs::node, { copy(node = it) },
+                "Monochrome LED sysfs attribute path under /sys/class/leds/<device>/<attribute>.",
+                type = "path", rule = LED_PATH_RULE)
+            value("red", TEXT, ProfileLedSysfs::red, { copy(red = it) },
+                "Red channel sysfs attribute path under /sys/class/leds/<device>/<attribute>.",
+                type = "path", rule = LED_PATH_RULE)
+            value("green", TEXT, ProfileLedSysfs::green, { copy(green = it) },
+                "Green channel sysfs attribute path under /sys/class/leds/<device>/<attribute>.",
+                type = "path", rule = LED_PATH_RULE)
+            value("blue", TEXT, ProfileLedSysfs::blue, { copy(blue = it) },
+                "Blue channel sysfs attribute path under /sys/class/leds/<device>/<attribute>.",
+                type = "path", rule = LED_PATH_RULE)
+            value("max", INTEGER, ProfileLedSysfs::max, { copy(max = it) },
+                "Maximum numeric hardware value written to each LED node, $MIN_MAX through $MAX_MAX; defaults to $DEFAULT_MAX. Omit when using on/off tokens.",
+                rule = within(MIN_MAX..MAX_MAX, "LED max value must be between $MIN_MAX and $MAX_MAX."))
+            value("on", TEXT, ProfileLedSysfs::on, { copy(on = it) },
+                "Payload written to turn a channel on in on/off mode (no brightness); 1 to 16 printable ASCII characters without spaces.",
+                rule = TOKEN_RULE)
+            value("off", TEXT, ProfileLedSysfs::off, { copy(off = it) },
+                "Payload written to turn a channel off in on/off mode (no brightness); 1 to 16 printable ASCII characters without spaces.",
+                rule = TOKEN_RULE)
         }
     }
 }

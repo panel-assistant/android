@@ -137,7 +137,7 @@ object DiagReader {
         Cap("rgb_led", if (backend.ready) "ok" else "none",
             when (backend) {
                 LedBackend.LEDJNI -> note("rockchip_led_direct")
-                LedBackend.WS2812, LedBackend.HELPER_LEGACY -> note("available")
+                LedBackend.WS2812, LedBackend.SYSFS, LedBackend.HELPER_LEGACY -> note("available")
                 LedBackend.HELPER_LEDJNI -> note("rockchip_led_helper")
                 LedBackend.HELPER_SYSFS -> note("sysfs_led_helper")
                 LedBackend.ABSENT, LedBackend.UNAVAILABLE -> note("led_unreachable")

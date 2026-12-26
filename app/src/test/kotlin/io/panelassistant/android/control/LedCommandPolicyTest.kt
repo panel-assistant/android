@@ -77,4 +77,42 @@ class LedCommandPolicyTest {
         assertEquals(255, json.getInt("brightness"))
         assertEquals(3, json.getJSONObject("color").getInt("b"))
     }
+
+    @Test fun onOffAndMonochromeCapabilitiesShapeCommandsAndStatePayloads() {
+        val onOffRgb = LedCommandPolicy.command(
+            CommandValue.Light(on = true, brightness = 40, rgb = Triple(255, 0, 128)),
+            LedCommandPolicy.Desired(on = false),
+            colorCapable = true,
+            brightnessCapable = false,
+        )
+        assertEquals(255, onOffRgb.brightness)
+        assertEquals(LedEffects.Frame.Rgb(255, 0, 128), LedCommandPolicy.restingFrame(onOffRgb, brightnessCapable = false))
+        val onOffRgbJson = JSONObject(
+            LedCommandPolicy.statePayload(onOffRgb, true, LedEffectController.Status.IDLE, colorCapable = true, brightnessCapable = false)!!,
+        )
+        assertEquals("rgb", onOffRgbJson.getString("color_mode"))
+        assertFalse(onOffRgbJson.has("brightness"))
+        assertEquals(128, onOffRgbJson.getJSONObject("color").getInt("b"))
+
+        val monoBrightness = LedCommandPolicy.command(
+            CommandValue.Light(on = true, brightness = 90, rgb = Triple(10, 20, 30)),
+            LedCommandPolicy.Desired(on = false),
+            colorCapable = false,
+            brightnessCapable = true,
+        )
+        assertEquals(Triple(255, 255, 255), Triple(monoBrightness.red, monoBrightness.green, monoBrightness.blue))
+        val monoJson = JSONObject(
+            LedCommandPolicy.statePayload(monoBrightness, true, LedEffectController.Status.IDLE, colorCapable = false, brightnessCapable = true)!!,
+        )
+        assertEquals("brightness", monoJson.getString("color_mode"))
+        assertEquals(90, monoJson.getInt("brightness"))
+        assertFalse(monoJson.has("color"))
+
+        val monoOnOffJson = JSONObject(
+            LedCommandPolicy.statePayload(monoBrightness, true, LedEffectController.Status.IDLE, colorCapable = false, brightnessCapable = false)!!,
+        )
+        assertEquals("ON", monoOnOffJson.getString("state"))
+        assertFalse(monoOnOffJson.has("brightness"))
+        assertFalse(monoOnOffJson.has("color"))
+    }
 }
