@@ -101,7 +101,7 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
             fixtureSetField(server, "rendererReconcile", kotlinx.coroutines.sync.Mutex())
             fixtureSetField(server, "rendererRetryLock", Any())
             fixtureSetField(server, "scope", scope)
-            fixtureSetField(server, "republishState", { channel: String -> rig.core.reconcile(channel) })
+            fixtureSetField(server, "storedOutsideCommand", { channel: String -> rig.core.reconcile(channel) })
             fixtureSetField(server, "pressNetworkAdbOn", { origin: CommandOrigin -> pressNetworkAdbOn(rig.commands, origin) })
             fixtureSetField(server, "system", SystemController(object : SystemEnv {
                 override val ownPackage = "io.github.maxlyth.hapaneld"

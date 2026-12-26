@@ -273,7 +273,7 @@ internal class SettingsChurnTest : PanelRuntimeRig() {
             recoveryRestart = { restart },
             mainHandler = { unused() }, server = { unused() }, haLinks = { unused() }, displayPower = { unused() },
             controls = { unused() }, deviceName = ServiceDeviceName(ContextWrapper(null), boundary, { config }, { null }),
-            diagnostics = { unused() }, camera = { unused() },
+            diagnostics = { unused() }, camera = { unused() }, refreshBluetoothScan = { unused() },
         )
         private lateinit var owner: ServiceRuntimeOwner<PaneldService.NetworkRuntime>
 

@@ -87,7 +87,7 @@ internal class RendererCentralWritersTest : PanelRuntimeRig() {
             fixtureSetField(it, "rendererReconcile", kotlinx.coroutines.sync.Mutex())
             fixtureSetField(it, "rendererRetryLock", Any())
             fixtureSetField(it, "scope", scope)
-            fixtureSetField(it, "republishState", { channel: String -> rig.core.reconcile(channel); republished(channel) })
+            fixtureSetField(it, "storedOutsideCommand", { channel: String -> rig.core.reconcile(channel); republished(channel) })
         }
     }
 

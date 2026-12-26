@@ -296,10 +296,10 @@ internal object SystemCentral : CentralGroup(
 
 /**
  * The central Bluetooth proxy switch (`settings.bluetooth`, `bluetooth_central`): one household choice, which every
- * panel with a Bluetooth radio follows unless its owner chose otherwise on it. It reconciles through its live handler,
- * so the scan starts and stops with it; that write has no Home Assistant command behind it, so it never brings up
- * Android's permission page on a panel nobody is standing at. Not part of [SystemCentral], whose released parser
- * refuses a section with a key it does not know.
+ * panel with a Bluetooth radio follows unless its owner chose otherwise on it. Its reconcile commits the value and
+ * then has the scan look at it (`ServerNetworkInputs.storedOutsideCommand`), which never brings up Android's
+ * permission page on a panel nobody is standing at. Not part of [SystemCentral], whose released parser refuses a
+ * section with a key it does not know.
  */
 internal object BluetoothCentral : CentralGroup(
     SECTION = "bluetooth",
@@ -308,7 +308,6 @@ internal object BluetoothCentral : CentralGroup(
     OWN_PREF = "device_local_bluetooth_own",
     CLEAR_OWN = "bluetooth_own_clear",
     STATUS = "bluetooth_central",
-    reconcileThroughHandler = setOf("bluetooth_proxy"),
     followUnset = true,
 ) {
     const val PROXY = "bluetooth_proxy"
