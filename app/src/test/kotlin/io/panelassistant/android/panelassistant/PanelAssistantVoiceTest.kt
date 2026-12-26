@@ -562,6 +562,30 @@ class PanelAssistantVoiceTest {
             ha.event(continued, JSONObject().put("kind", "end"))
             runCurrent()
 
+            // Another panel in the room hears it too: the wake audio stays here, unsounded, unless this one is picked.
+            fun share(vararg words: String) {
+                val shared = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", JSONArray(words.toList()))
+                ha.event(JSONObject(ha.sent.first()), shared)
+                runCurrent()
+            }
+            share("okay_nabu")
+            val streamed = ha.binary.size
+            feed(309)
+            feed(309, wake = true)
+            runCurrent()
+            val claimed = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertTrue(claimed.has("wake_word_audio_ms"))
+            assertTrue(claimed.has("wake_claim"))
+            ha.inbound.trySend(
+                JSONObject().put("id", claimed.getLong("id")).put("type", "result").put("success", false)
+                    .put("error", JSONObject().put("code", "duplicate_wake_up_detected")).toString(),
+            )
+            runCurrent()
+            assertEquals(streamed, ha.binary.size)
+            assertEquals(listOf(false, false, true), chimes)
+            assertEquals(VoiceState.IDLE, state.current())
+            share()
+
             verify(JSONObject())
             feed(310, wake = true)
             runCurrent()
