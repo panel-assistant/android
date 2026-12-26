@@ -789,7 +789,7 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
         /** Home Assistant is not told of a level change this small. */
         const val REPORT_TOLERANCE = 3
         /** And of a larger one by this many state passes. */
-        const val REPORT_PASSES = 3
+        const val REPORT_PASSES = 2
         /** How long the app keeps a reading of the backlight, in seconds. */
         const val READING_KEPT_S = 5
         /** The state pass and the dark check run this often, in seconds. */

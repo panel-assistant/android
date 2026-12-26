@@ -870,6 +870,7 @@ internal class PanelStateCore(
             }
             onCapabilitiesObserved?.invoke(capabilityObservation)
         }
+        brightness.invalidateCache()
         screen.maintainBrightnessZeroOff()
         val observedOffGeneration = screen.currentOffGeneration()
         val physicallyDark = screen.observedDark()
@@ -898,7 +899,8 @@ internal class PanelStateCore(
             lastScreenBrightness >= 0
         ) {
             val cur = brightness.getCommanded()
-            if (settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)) {
+            val publishedCommanded = settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)
+            if (publishedCommanded) {
                 Log.i(TAG, "local brightness changed outside the panel's API: $lastScreenBrightness -> $cur — syncing")
                 syncLog.record(SystemClock.elapsedRealtime(), "brightness $lastScreenBrightness→$cur")
                 publishScreenBrightness(cur.coerceAtLeast(1))
@@ -906,12 +908,15 @@ internal class PanelStateCore(
             prevTickBrightness = cur
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
-            // setting is positive and hasn't moved (else the channel above owns it, and a raw 0
-            // setting coerced to 1 for HA has no valid proportional ratio to a clamped node minimum).
+            // setting is positive, hasn't just changed, and no recent app write is still ramping
+            // (else capturing a mid-ramp node as baseline would report a bogus drift on the next pass).
             // Catches firmware node-dims. On a panel whose framework maps the setting through its
             // own curve the node scale differs, so drift is back-mapped proportionally; a profile
             // curve already reads back on the HA scale.
-            if (cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)) {
+            if (
+                !publishedCommanded && !brightness.isSettling() &&
+                cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)
+            ) {
                 val eff = brightness.getBrightness()
                 if (eff >= 0) {
                     val base = screenEffectiveBaseline

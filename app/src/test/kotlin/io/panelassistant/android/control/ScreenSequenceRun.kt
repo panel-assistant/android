@@ -242,6 +242,7 @@ internal class ScreenSequenceRun(
     // --- what Home Assistant is told: the screen part of the state core ---
 
     private fun statePass() {
+        app.backlight.invalidateCache()
         screen.maintainBrightnessZeroOff()
         val off = screen.currentOffGeneration()
         val dark = screen.observedDark()
@@ -255,9 +256,10 @@ internal class ScreenSequenceRun(
         if (dark == false && !screen.isConfirmedDark()) screen.ensureDashboardAwake()
         if (!becameOff && (!screen.isIntendedOff() || (!screen.isConfirmedDark() && dark == false)) && lastLevel >= 0) {
             val level = app.backlight.getCommanded()
-            if (SyncGate.settled(level, previousPassLevel, lastLevel, LEVEL_DEADBAND, SETTLE_BAND)) publishLevel(level.coerceAtLeast(1))
+            val publishedCommanded = SyncGate.settled(level, previousPassLevel, lastLevel, LEVEL_DEADBAND, SETTLE_BAND)
+            if (publishedCommanded) publishLevel(level.coerceAtLeast(1))
             previousPassLevel = level
-            if (level > 0 && kotlin.math.abs(level - lastLevel) <= LEVEL_DEADBAND) {
+            if (!publishedCommanded && !app.backlight.isSettling() && level > 0 && kotlin.math.abs(level - lastLevel) <= LEVEL_DEADBAND) {
                 val backlight = app.backlight.getBrightness()
                 if (backlightBaseline < 0) backlightBaseline = backlight
                 else if (kotlin.math.abs(backlight - backlightBaseline) > BACKLIGHT_DRIFT) {

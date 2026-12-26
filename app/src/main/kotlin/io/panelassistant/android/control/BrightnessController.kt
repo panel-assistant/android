@@ -130,6 +130,7 @@ class BrightnessController internal constructor(
     // Meta Portal two-stage standby timeout custody (`sleep_timeout_charging`, plus discharging keys on terry).
     private val portalSleepTimeout: PortalSleepTimeoutCustody? = null,
     private val portalSavedState: PortalSleepTimeoutSavedState? = null,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
 ) : Backlight {
     constructor(context: Context) : this(context, HelperClient, BacklightScale.IDENTITY)
 
@@ -144,7 +145,7 @@ class BrightnessController internal constructor(
     private val writeSequencer = BrightnessWriteSequencer(
         actuator = BrightnessWriteSequencer.Actuator(::applyBrightnessUnserialized),
         successfulWrites = successfulWrites,
-        elapsedRealtimeMs = BrightnessWriteSequencer.ElapsedRealtimeSource(SystemClock::elapsedRealtime),
+        elapsedRealtimeMs = BrightnessWriteSequencer.ElapsedRealtimeSource(elapsedRealtimeMs),
     )
     private val writeAttribution = BrightnessWriteAttribution()
     /** Serializes ambient/Portal timeout custody transitions against observer vendor-dream recovery and wake settle. */
@@ -160,11 +161,14 @@ class BrightnessController internal constructor(
      */
     override fun setBrightness(level: Int) { trySetBrightness(level) }
 
-    internal fun trySetBrightness(level: Int): Boolean = writeSequencer.write(level.coerceIn(minVisibleLevel, 255))
+    internal fun trySetBrightness(level: Int): Boolean =
+        writeSequencer.write(level.coerceIn(minVisibleLevel, 255)).also { if (it) effective.invalidate() }
 
     /** Apply a raw level with NO minimum floor (0 allowed). For [ScreenController]'s screen-off fallback
      *  only — every other caller must use [setBrightness] to preserve the never-blank guarantee. */
-    override fun setBrightnessRaw(level: Int) { writeSequencer.write(level.coerceIn(0, 255)) }
+    override fun setBrightnessRaw(level: Int) {
+        if (writeSequencer.write(level.coerceIn(0, 255))) effective.invalidate()
+    }
 
     /** Under the write lock, so a brightness the navbar or Home Assistant sets mid-step lands after it, and wins. */
     override fun reassertCommandedIf(stale: (commanded: Int) -> Boolean): Boolean =
@@ -255,7 +259,12 @@ class BrightnessController internal constructor(
 
     // Effective reads are cheap as plain files but a helper round-trip on the fallback path, and callers
     // include per-tick reconciles and UI polls — cache briefly; writes invalidate so a fresh set reads back.
-    private val effective = Cached(EFFECTIVE_TTL_MS) { readEffective() }
+    // Shares SystemClock.elapsedRealtime() when available (real Android and virtual-clock tests) so TTL
+    // expiry stays in lockstep with [successfulWrites], falling back to nanoTime on zero-clock JVM stubs.
+    private val effective = Cached(
+        EFFECTIVE_TTL_MS,
+        nowMs = { elapsedRealtimeMs().takeIf { it > 0L } ?: (System.nanoTime() / 1_000_000L) },
+    ) { readEffective() }
 
     /** Sysfs actual_brightness mapped back to the HA scale through [scale] (plain file read, else the
      *  helper), or -1 when unavailable. Never su: this read repeats per tick and per UI poll. */
@@ -290,15 +299,24 @@ class BrightnessController internal constructor(
         writeAttribution.consume(setting.coerceIn(0, 255), nowMs)
 
     /** Reports the EFFECTIVE backlight (sysfs actual_brightness, scaled to 0–255) so HA reflects external /
-     *  firmware dimming that bypasses SCREEN_BRIGHTNESS; falls back to the Android setting. */
+     *  firmware dimming that bypasses SCREEN_BRIGHTNESS; falls back to the Android setting. Reads taken
+     *  while a recent brightness write is still ramping bypass the cache so pre-ramp levels are never pinned. */
     override fun getBrightness(): Int {
-        val eff = effective.get()
+        val eff = if (isSettling()) readEffective() else effective.get()
         if (eff >= 0) return eff
         return setting.read()?.let(::levelFromSetting) ?: -1
     }
 
     override fun invalidateCache() {
         effective.invalidate()
+    }
+
+    override fun isSettling(): Boolean {
+        val last = successfulWrites.snapshot()
+        if (last == Long.MIN_VALUE) return false
+        val now = elapsedRealtimeMs()
+        if (now <= 0L) return false
+        return (now - last) in 0L until RAMP_SETTLE_MS
     }
 
     /**
@@ -544,6 +562,7 @@ class BrightnessController internal constructor(
         private const val TAG = "ha-paneld/brightness"
         internal const val MIN_VISIBLE = 10 // shared command floor: a dim command must never blank the panel
         private const val EFFECTIVE_TTL_MS = 5_000L // effective-backlight read cache (UI polls + reconcile ticks)
+        internal const val RAMP_SETTLE_MS = 3_000L // Android brightness ramp window (~1.3 s measured, up to 2 s modeled)
     }
 }
 

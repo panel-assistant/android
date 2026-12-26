@@ -17,6 +17,9 @@ interface Backlight {
     /** Drop any cached hardware backlight reading (e.g. after a bl_power transition). */
     fun invalidateCache() {}
 
+    /** True while a recent brightness write by this app may still be ramping on the panel. */
+    fun isSettling(): Boolean = false
+
     /** Set brightness, floored at a minimum-visible level — a dim command can never blank the panel. */
     fun setBrightness(level: Int)
 
