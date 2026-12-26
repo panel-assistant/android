@@ -265,6 +265,9 @@
   // Plays the last command's audio, fetched from the panel in parts and held only while it plays.
   async function playLast() {
     var mine = playing = { at: latest.last_command.at, context: new AudioContext() };
+    // Voice turned off or the Advanced view left takes the Stop button away, so the sound goes with it.
+    mine.shown = new MutationObserver(function () { if (!playRow.isConnected) stopPlaying(mine); });
+    mine.shown.observe(document.body, { childList: true, subtree: true });
     status.textContent = "";
     paint();
     try {
@@ -296,6 +299,7 @@
   function stopPlaying(mine) {
     if (playing !== mine) return;
     playing = null;
+    mine.shown.disconnect();
     mine.context.close();
     paint();
   }

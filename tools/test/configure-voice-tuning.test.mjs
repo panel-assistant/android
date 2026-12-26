@@ -90,6 +90,10 @@ async function panel() {
     }
     if (path === '/api/v1/voice/diagnostics/audio') {
       if (request.headers['x-voice-ui'] !== '1') return send('{"error":"unmarked"}', 'application/json', 403);
+      if (replies.holdNext[0] === 'audio') {
+        replies.holdNext.shift();
+        await new Promise((release) => replies.waiting.push({ action: 'audio', release }));
+      }
       const bytes = voice.audio?.[Number(url.searchParams.get('part'))];
       if (!bytes) return send('{"error":"gone"}', 'application/json', 404);
       return send(JSON.stringify({ at: voice.last.at, rate_hz: 16000, parts: voice.audio.length, pcm: Buffer.from(bytes).toString('base64') }));
@@ -183,17 +187,49 @@ for (const engine of engines) {
     return { p, h };
   }
 
+  // The browser's sound output, recorded instead of played.
+  const recordSound = (p) => p.evaluate(() => {
+    window.__sound = { played: [], ended: null, closed: 0 };
+    window.AudioContext = class {
+      createBuffer(channels, length, rate) { const data = new Float32Array(length); return { rate, channels, data, getChannelData: () => data }; }
+      createBufferSource() { return { connect() {}, start() { window.__sound.played.push([this.buffer.rate, ...this.buffer.data]); window.__sound.ended = () => this.onended(); } }; }
+      close() { window.__sound.closed += 1; }
+    };
+  });
+
+  test(`${engine.name}: the sound stops when its Stop button leaves the page`, async (t) => {
+    const { p, h } = await open(t);
+    await recordSound(p);
+    h.voice.last = { at: 1, wake_word: 'okay_nabu', wake_score: 0.98, heard: 'turn on the light', reply: 'Done', outcome: 'action_done', code: null, listen_ms: 900, audio: true };
+    h.voice.audio = [[0x00, 0x40]];
+    const play = p.locator('#voice-last-play');
+    const sound = () => p.evaluate(() => [window.__sound.played.length, window.__sound.closed].join());
+    await play.click();
+    await eventually('it plays', async () => (await sound()) === '1,0');
+    await p.evaluate(() => window.ConfigurePage.render());
+    assert.equal(await sound(), '1,0', 'drawing the page again leaves it playing');
+    assert.equal(await play.textContent(), 'Stop playing');
+    await p.evaluate(() => window.cfgTab(false));
+    assert.equal(await sound(), '1,1', 'the Basic view has no Stop button');
+
+    await p.evaluate(() => window.cfgTab(true));
+    h.replies.holdNext.push('audio');
+    await play.click();
+    await eventually('the panel is still answering', async () => h.holding('audio'));
+    await p.evaluate(() => { window.ConfigurePage.values.voice_enabled = 'false'; window.ConfigurePage.render(); });
+    assert.equal(await play.count(), 0);
+    assert.equal(await sound(), '1,2');
+    const answered = p.waitForResponse((r) => r.url().includes('/voice/diagnostics/audio'));
+    h.answer('audio');
+    await (await answered).finished();
+    await p.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    assert.equal(await sound(), '1,2', 'an answer that arrives after voice is off is never played');
+    assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
+  });
+
   test(`${engine.name}: the owner plays what Assist heard until the next command starts`, async (t) => {
     const { p, h } = await open(t);
-    // The browser's sound output, recorded instead of played.
-    await p.evaluate(() => {
-      window.__sound = { played: [], ended: null, closed: 0 };
-      window.AudioContext = class {
-        createBuffer(channels, length, rate) { const data = new Float32Array(length); return { rate, channels, data, getChannelData: () => data }; }
-        createBufferSource() { return { connect() {}, start() { window.__sound.played.push([this.buffer.rate, ...this.buffer.data]); window.__sound.ended = () => this.onended(); } }; }
-        close() { window.__sound.closed += 1; }
-      };
-    });
+    await recordSound(p);
     const play = p.locator('#voice-last-play');
     assert.equal(await play.isVisible(), false, 'no command yet, nothing to play');
     const last = { at: 1, wake_word: 'okay_nabu', wake_score: 0.98, heard: 'turn on the light', reply: 'Done', outcome: 'action_done', code: null, listen_ms: 900, audio: true };

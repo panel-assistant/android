@@ -168,7 +168,7 @@ internal class SatelliteTurnRunner(
             listenMs = listenMs ?: if (attachment == null) null else (nanoTime() - listenStartNs) / 1_000_000L,
         )
         return AssistOutcome(
-            continueConversation = continueConversation && failure == null, error = failure, turn = record, audio = turn.sentAudio(),
+            continueConversation = continueConversation && failure == null, error = failure, turn = record, audio = turn.takeSentAudio(),
         )
     }
 

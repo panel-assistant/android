@@ -485,13 +485,19 @@ internal class VoiceTurn(
     @Volatile
     private var finished = false
 
-    private val sent = java.io.ByteArrayOutputStream()
+    /** Written by [sender] alone, until it ends. */
+    private var sent: java.io.ByteArrayOutputStream? = java.io.ByteArrayOutputStream()
 
     /**
-     * The command as Home Assistant was sent it: 16 kHz mono, 16-bit little-endian, after the gain and with the
-     * panel's own chime silenced. The wake word sent ahead of a verified turn is not part of it.
+     * Hands over the command as Home Assistant was sent it, once, and keeps none of it: a verified turn lives as
+     * long as its whole conversation. 16 kHz mono, 16-bit little-endian, after the gain and with the panel's own
+     * chime silenced; the wake word sent ahead of a verified turn is not part of it. Call after [close]: it waits
+     * for a frame already on its way.
      */
-    fun sentAudio(): ByteArray = synchronized(sent) { sent.toByteArray() }
+    suspend fun takeSentAudio(): ByteArray {
+        sender.join()
+        return (sent?.toByteArray() ?: ByteArray(0)).also { sent = null }
+    }
 
     val wakeWordAudioMs = preRoll?.size?.div(MicrophoneSource.SAMPLE_RATE_HZ / 1000)
 
@@ -503,7 +509,7 @@ internal class VoiceTurn(
             for (frame in audio) {
                 frame[0] = id
                 connection.sendBinary(frame)
-                synchronized(sent) { if (sent.size() < MAX_SENT_BYTES) sent.write(frame, 1, frame.size - 1) }
+                sent?.let { if (it.size() < MAX_SENT_BYTES) it.write(frame, 1, frame.size - 1) }
                 // An empty payload is Core's end of the audio.
                 if (frame.size == 1) break
             }
