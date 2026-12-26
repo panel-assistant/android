@@ -153,8 +153,49 @@ class WifiRoutesTest {
         }
     }
 
+    @Test fun android9LoopbackRouteSupportsThrottledScanAndRedactedStatus() {
+        val platform = FakeWifiSetupPlatform(sdkInt = 28).apply {
+            startScanResult = false
+            rawScans = listOf(WifiRawScanEntry("PieNet", -55, "[WPA2-PSK-CCMP][ESS]"))
+        }
+        val controller = WifiSetupController(platform)
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useWifiSetup(controller)
+            testApplication {
+                application { fixture.server.mount(this) { "127.0.0.1" } }
+                val st = client.get("/api/v1/wifi/status")
+                assertEquals(HttpStatusCode.OK, st.status)
+                val stJson = JSONObject(st.bodyAsText())
+                assertTrue(stJson.getBoolean("supported"))
+                assertEquals(28, stJson.getInt("sdk"))
+
+                val scan = client.post("/api/v1/wifi/scan")
+                assertEquals(HttpStatusCode.OK, scan.status)
+                val scanJson = JSONObject(scan.bodyAsText())
+                assertTrue(scanJson.getBoolean("ok"))
+                assertEquals("PieNet", scanJson.getJSONArray("networks").getJSONObject(0).getString("ssid"))
+
+                val join = client.post("/api/v1/wifi/join") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"ssid":"PieNet","security":"wpa2","password":"pie-secret-1"}""")
+                }
+                assertEquals(HttpStatusCode.OK, join.status)
+                val joinJson = JSONObject(join.bodyAsText())
+                assertTrue(joinJson.getBoolean("ok"))
+                assertTrue(joinJson.getBoolean("added"))
+                val netId = joinJson.getInt("net_id")
+
+                platform.observation = WifiConnectionObservation(true, "COMPLETED", "<unknown ssid>", netId)
+                val done = JSONObject(client.get("/api/v1/wifi/status?net_id=$netId").bodyAsText())
+                assertTrue(done.getBoolean("connected"))
+                assertTrue(done.isNull("connected_ssid"))
+                assertEquals(netId, done.getInt("connected_net_id"))
+            }
+        }
+    }
+
     @Test fun unsupportedAndroidVersionAnswersSupportedFalseAnd501ForMutations() {
-        val platform = FakeWifiSetupPlatform(sdkInt = 28)
+        val platform = FakeWifiSetupPlatform(sdkInt = 29)
         val controller = WifiSetupController(platform)
         PaneldServerHttpFixture().use { fixture ->
             fixture.useWifiSetup(controller)

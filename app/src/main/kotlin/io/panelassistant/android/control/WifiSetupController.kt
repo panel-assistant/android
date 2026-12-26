@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -128,8 +129,8 @@ internal interface WifiSetupPlatform {
  * Passwords stay strictly ephemeral in the local call frame of [join] and are never logged, stored
  * in app state/config/database, or returned by any API.
  *
- * Slice 1 supports Android 8 (API 26–27) via [WifiManager.addNetwork]; later slices extend to
- * Android 9 and Android 10 one version at a time.
+ * Supports Android 8–9 (API 26–28) via [WifiManager.addNetwork]; later slices extend to
+ * Android 10 (API 29) via [android.net.wifi.WifiNetworkSuggestion].
  */
 internal class WifiSetupController(
     private val platform: WifiSetupPlatform,
@@ -392,8 +393,8 @@ internal class WifiSetupController(
 
     companion object {
         private const val TAG = "ha-paneld"
-        internal const val MIN_ANDROID_8_SDK = 26
-        internal const val MAX_ANDROID_8_SDK = 27
+        internal const val MIN_LEGACY_WIFI_SDK = 26
+        internal const val MAX_LEGACY_WIFI_SDK = 28
         internal const val MAX_SSID_UTF8_BYTES = 32
         internal const val MIN_PASSPHRASE_LENGTH = 8
         internal const val MAX_PASSPHRASE_LENGTH = 63
@@ -410,7 +411,7 @@ internal class WifiSetupController(
             WifiSetupController(AndroidWifiSetupPlatform(context.applicationContext ?: context))
 
         fun capabilitiesForSdk(sdkInt: Int): WifiCapabilities {
-            val supported = sdkInt in MIN_ANDROID_8_SDK..MAX_ANDROID_8_SDK
+            val supported = sdkInt in MIN_LEGACY_WIFI_SDK..MAX_LEGACY_WIFI_SDK
             return WifiCapabilities(
                 supported = supported,
                 sdkInt = sdkInt,
@@ -529,17 +530,21 @@ private class AndroidWifiSetupPlatform(
     override fun isWifiEnabled(): Boolean =
         runCatching { wifiManager()?.isWifiEnabled == true }.getOrDefault(false)
 
-    @Suppress("DEPRECATION") // Works on Android 8 (API 26–27), the only SDKs this controller admits.
+    @Suppress("DEPRECATION") // Works on Android 8–9 (API 26–28), the only SDKs this controller admits.
     override fun setWifiEnabled(enabled: Boolean): Boolean =
         runCatching { wifiManager()?.setWifiEnabled(enabled) == true }.getOrDefault(false)
 
-    @Suppress("DEPRECATION") // LOCATION_MODE is the API 26–27 check (LocationManager.isLocationEnabled is API 28+).
+    @Suppress("DEPRECATION") // LOCATION_MODE is the API 26–27 fallback; API 28+ uses LocationManager.isLocationEnabled.
     override fun isLocationEnabled(): Boolean = runCatching {
-        Settings.Secure.getInt(
-            context.contentResolver,
-            Settings.Secure.LOCATION_MODE,
-            Settings.Secure.LOCATION_MODE_OFF,
-        ) != Settings.Secure.LOCATION_MODE_OFF
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            (context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.isLocationEnabled == true
+        } else {
+            Settings.Secure.getInt(
+                context.contentResolver,
+                Settings.Secure.LOCATION_MODE,
+                Settings.Secure.LOCATION_MODE_OFF,
+            ) != Settings.Secure.LOCATION_MODE_OFF
+        }
     }.getOrDefault(false)
 
     @Suppress("DEPRECATION")

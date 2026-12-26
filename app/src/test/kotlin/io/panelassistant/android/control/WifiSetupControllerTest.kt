@@ -131,16 +131,16 @@ internal class FakeWifiSetupPlatform(
 
 class WifiSetupControllerTest {
 
-    @Test fun capabilitiesAdmitOnlyAndroid8InThisSlice() {
-        for (sdk in listOf(26, 27)) {
+    @Test fun capabilitiesAdmitAndroid8And9OnlyInThisSlice() {
+        for (sdk in listOf(26, 27, 28)) {
             val caps = WifiSetupController.capabilitiesForSdk(sdk)
             assertTrue("SDK $sdk should be supported", caps.supported)
             assertEquals(listOf(WifiSecurity.OPEN, WifiSecurity.WPA2), caps.securities)
             assertTrue(caps.hiddenSupported)
         }
-        for (sdk in listOf(25, 28, 29, 30, 34)) {
+        for (sdk in listOf(25, 29, 30, 34)) {
             val caps = WifiSetupController.capabilitiesForSdk(sdk)
-            assertFalse("SDK $sdk must not be admitted in Android 8 slice", caps.supported)
+            assertFalse("SDK $sdk must not be admitted in Android 8-9 slice", caps.supported)
             assertTrue(caps.securities.isEmpty())
             assertFalse(caps.hiddenSupported)
         }
@@ -393,5 +393,62 @@ class WifiSetupControllerTest {
         // Live auth error after enableAndReconnect still latches for the active join.
         platform.lastAuthCallback?.invoke()
         assertTrue(controller.status(joined.netId).wrongPassword)
+    }
+
+    @Test fun android9ScanReturnsCachedResultsWhenThrottledAndVerifiesRedactedJoinByNetId() {
+        val platform = FakeWifiSetupPlatform(sdkInt = 28).apply {
+            startScanResult = false // Android 9 throttles foreground startScan() after 4 calls in 2 min.
+            rawScans = listOf(
+                WifiRawScanEntry("PieNet", -58, "[WPA2-PSK-CCMP][ESS]"),
+                WifiRawScanEntry("Cafe", -72, "[ESS]"),
+            )
+        }
+        val controller = WifiSetupController(platform)
+
+        // Cached results still come back even when startScan() returns false.
+        val throttled = controller.scan()
+        assertTrue(throttled.ok)
+        assertFalse(throttled.scanRestricted)
+        assertEquals(
+            listOf(
+                WifiScannedNetwork("PieNet", -58, WifiSecurity.WPA2),
+                WifiScannedNetwork("Cafe", -72, WifiSecurity.OPEN),
+            ),
+            throttled.networks,
+        )
+
+        // Empty cache with location off reports scanRestricted=true; with location on stays false.
+        platform.rawScans = emptyList()
+        platform.locationEnabled = false
+        val restricted = controller.scan()
+        assertTrue(restricted.ok)
+        assertTrue(restricted.scanRestricted)
+        assertTrue(restricted.networks.isEmpty())
+
+        platform.locationEnabled = true
+        val emptyUnrestricted = controller.scan()
+        assertTrue(emptyUnrestricted.ok)
+        assertFalse(emptyUnrestricted.scanRestricted)
+
+        // WPA3 remains unsupported on Android 9.
+        assertEquals(
+            WifiJoinOutcome.UnsupportedSecurity,
+            controller.join(WifiJoinRequest("PieNet", WifiSecurity.WPA3, "password123")),
+        )
+
+        // WPA2 join succeeds, preserves netId when SSID is redacted, and forgets only session-owned ID.
+        val joined = controller.join(WifiJoinRequest("PieNet", WifiSecurity.WPA2, "pie-secret-1", hidden = true))
+        assertTrue(joined is WifiJoinOutcome.Initiated)
+        val initiated = joined as WifiJoinOutcome.Initiated
+        assertTrue(initiated.added)
+
+        platform.observation = WifiConnectionObservation(true, "COMPLETED", "<unknown ssid>", initiated.netId)
+        val snap = controller.status(initiated.netId)
+        assertTrue(snap.capabilities.supported)
+        assertEquals(28, snap.capabilities.sdkInt)
+        assertTrue(snap.connected)
+        assertNull(snap.connectedSsid)
+        assertEquals(initiated.netId, snap.connectedNetId)
+        assertEquals(0, platform.activeMonitors)
     }
 }
