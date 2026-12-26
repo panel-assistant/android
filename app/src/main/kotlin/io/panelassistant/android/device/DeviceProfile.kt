@@ -11,6 +11,7 @@ import io.panelassistant.android.device.profile.ProfileLink
 import io.panelassistant.android.device.profile.ProfilePlatform
 import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import io.panelassistant.android.device.profile.ProfileProximityKeys
+import io.panelassistant.android.device.profile.ProfileRelayInput
 import io.panelassistant.android.device.profile.ProfileSensors
 import io.panelassistant.android.device.profile.ProfileSoc
 import io.panelassistant.android.device.profile.ProfiledDisplayGeometry
@@ -267,6 +268,9 @@ interface DeviceProfile {
      *  `SensorManager` proximity is absent or registers but never delivers events. Scale and polarity require an explicit calibration or a corroborated profile baseline. Null selects the `SensorManager` source. */
     val proximityGpio: Int? get() = sensors.proximityGpio
     val proximityKeys: ProfileProximityKeys? get() = input.proximityKeys
+
+    /** Name-matched Android input keys bound to toggle on-board relays locally when HA is unreachable. */
+    val relayInputs: List<ProfileRelayInput> get() = input.relayInputs
 
     /** Declared ambient-light-sensor technology (e.g. "Ambient light (ALS)"), or null if unknown. */
     val lightTech: String? get() = sensors.lightTechnology

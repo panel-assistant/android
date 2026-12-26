@@ -43,7 +43,10 @@ class ProfileRendererOrderTest {
         BundledProfileFixtures.bundled
             .filter { it.document.provisioning.software.renderers.isNotEmpty() }
             .forEach { loaded ->
-                val expectedMinCore = if (loaded.document.provisioning.software.webView?.launchOptions != null) {
+                val expectedMinCore = if (
+                    loaded.document.provisioning.software.webView?.launchOptions != null ||
+                    loaded.document.input.relayInputs.isNotEmpty()
+                ) {
                     "1.1.0-rc2"
                 } else {
                     "1.1.0-rc1"

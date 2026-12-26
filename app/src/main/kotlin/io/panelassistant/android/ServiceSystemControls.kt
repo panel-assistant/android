@@ -151,6 +151,7 @@ internal class ServiceSystemControls(
     private val portalUsbAdbLock = Any()
     private val portalVolumeLock = Any()
     private var portalVolumeReceiver: android.content.BroadcastReceiver? = null
+    private var localRelayBinding: AutoCloseable? = null
 
     /** Closed first in onDestroy, before any early return, so even a partly built service releases it. */
     fun closeUsbDebuggingFeedback() {
@@ -160,6 +161,12 @@ internal class ServiceSystemControls(
     /** Closed in onDestroy beside the USB feedback, before any early return. */
     fun closeAccessibilityRestore() {
         accessibilityRestore.close()
+    }
+
+    /** Closed in onDestroy and before process boundary so no local SW toggle fires during teardown. */
+    fun closeLocalRelayBinding() {
+        localRelayBinding?.let { runCatching { it.close() } }
+        localRelayBinding = null
     }
 
     /** Closed in onDestroy beside the USB feedback, before any early return. */
@@ -437,6 +444,19 @@ internal class ServiceSystemControls(
                 onSwitched = { n -> if (runtimeInstalled()) runCatching { core.reconcile("relay$n") } },
             ),
         )
+        closeLocalRelayBinding()
+        if (profile().relayInputs.isNotEmpty()) {
+            localRelayBinding = io.panelassistant.android.input.LocalRelayBinding.attach(
+                inputs = profile().relayInputs,
+                relay = relay,
+                onChanged = { n ->
+                    if (runtimeInstalled() && !teardownBoundary.isStopping) {
+                        runCatching { core.reconcile("relay$n") }
+                    }
+                },
+                isStopped = { teardownBoundary.isStopping },
+            )
+        }
         cpu = CpuController(profile())
         adb = AdbController(service, config())
     }
@@ -625,6 +645,7 @@ internal class ServiceSystemControls(
     /** Finalizer: before proving external state safe, stop the kiosk reassert and drop the navbar crop. */
     fun prepareExternalBoundary() {
         io.panelassistant.android.control.BuiltinDashboard.setOfflineRelays(null)
+        closeLocalRelayBinding()
         cancelKioskReassert()
         if (::navbar.isInitialized) {
             runCatching { navbar.cleanup() }
