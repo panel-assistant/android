@@ -140,11 +140,11 @@ internal object ProfileValidator {
             if (led.sysfs == null) {
                 reject("hardware.led.sysfs", "The sysfs LED mechanism requires hardware.led.sysfs.")
             }
-            if (led.transfer == LedTransfer.RK3576_FOUR_BIT) {
-                reject("hardware.led.transfer", "The rk3576-four-bit transfer applies only to rk3576 ioctl LEDs.")
-            }
-        } else if (led.sysfs != null) {
-            reject("hardware.led.sysfs", "hardware.led.sysfs requires the sysfs LED mechanism.")
+        } else if (led.sysfs != null && ledMechanism != LedMechanism.SYSFS_DAEMON) {
+            reject("hardware.led.sysfs", "hardware.led.sysfs requires the sysfs or sysfs-daemon LED mechanism.")
+        }
+        if (led.sysfs != null && led.transfer == LedTransfer.RK3576_FOUR_BIT) {
+            reject("hardware.led.transfer", "The rk3576-four-bit transfer applies only to rk3576 ioctl LEDs.")
         }
         led.sysfs?.let { sysfs ->
             val hasNode = sysfs.node != null

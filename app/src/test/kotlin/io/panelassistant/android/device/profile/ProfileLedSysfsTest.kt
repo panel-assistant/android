@@ -226,14 +226,76 @@ class ProfileLedSysfsTest {
             it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.sysfs"
         })
 
-        // sysfs block on every other mechanism
+        // sysfs block on every non-sysfs mechanism is refused
         val validSysfs = ProfileLedSysfs(node = "/sys/class/leds/status/brightness")
-        for (other in listOf("none", "autodetect", "rk3576-ioctl", "rk3576-ioctl-daemon", "sysfs-daemon")) {
+        for (other in listOf("none", "autodetect", "rk3576-ioctl", "rk3576-ioctl-daemon")) {
             val issues = validateLed(ProfileLed(mechanism = other, sysfs = validSysfs))
             assertTrue("expected refusal on $other, got $issues", issues.any {
                 it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.sysfs"
             })
         }
+
+        // sysfs-daemon accepts both legacy (no sysfs block) and profile-described /sys/class/leds/ nodes,
+        // while enforcing the exact same LED-class, transfer, and sandbox rules.
+        val daemonRgb = ProfileLed(
+            mechanism = "sysfs-daemon",
+            sysfs = ProfileLedSysfs(
+                red = "/sys/class/leds/led_r/brightness",
+                green = "/sys/class/leds/led_g/brightness",
+                blue = "/sys/class/leds/led_b/brightness",
+                on = "o",
+                off = "c",
+            ),
+        )
+        val daemonMono = ProfileLed(
+            mechanism = "sysfs-daemon",
+            sysfs = ProfileLedSysfs(node = "/sys/class/leds/status/brightness", max = 100),
+        )
+        val daemonLegacy = ProfileLed(mechanism = "sysfs-daemon")
+        for (led in listOf(daemonRgb, daemonMono, daemonLegacy)) {
+            val raw = yaml(led)
+            val parsed = ProfileYaml.parse(raw)
+            assertTrue("parse issues for $led: ${parsed.issues}", parsed.issues.isEmpty())
+            val document = requireNotNull(parsed.document)
+            val issues = ProfileValidator.validate(document, "1.1.0", bundled = false)
+            assertTrue("validation issues for $led: $issues", issues.isEmpty())
+            val profile = DataDeviceProfile(document, "", ProfileYaml.sha256(raw), trustedBundledContent = false)
+            assertEquals(LedMechanism.SYSFS_DAEMON, profile.ledMechanism)
+            assertEquals(led.sysfs, profile.ledSysfs)
+            val detected = LedFactory.detect(profile)
+            assertTrue(detected is io.panelassistant.android.hardware.SocketLedController)
+            assertEquals(led.sysfs?.node == null, detected.colorCapable())
+            assertEquals(led.sysfs?.on == null, detected.brightnessCapable())
+        }
+
+        // sysfs-daemon refuses non-LED-class paths, forbidden attrs, rk3576-four-bit, and app_can_su: true.
+        val badDaemonPath = validateLed(
+            ProfileLed(mechanism = "sysfs-daemon", sysfs = ProfileLedSysfs(node = "/sys/class/adw/adwdev/adwred")),
+        )
+        assertTrue(badDaemonPath.toString(), badDaemonPath.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.sysfs.node"
+        })
+        val badDaemonHazard = validateLed(
+            ProfileLed(mechanism = "sysfs-daemon", sysfs = ProfileLedSysfs(node = "/sys/class/leds/avs-pwm-led/avsux_select")),
+        )
+        assertTrue(badDaemonHazard.toString(), badDaemonHazard.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.sysfs.node"
+        })
+        val badDaemonStub = validateLed(
+            ProfileLed(mechanism = "sysfs-daemon", transfer = "rk3576-four-bit", sysfs = validSysfs),
+        )
+        assertTrue(badDaemonStub.toString(), badDaemonStub.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.transfer"
+        })
+        val suDaemonDoc = testProfileDocument().copy(
+            platform = ProfilePlatform(suForm = "android", appCanSu = true),
+            requires = ProfileRequirements(drivers = setOf("access.android-su", "screen.brightness-zero", "led.sysfs-daemon")),
+            hardware = ProfileHardware(daemonMono, "brightness-zero"),
+        )
+        val suDaemonIssues = ProfileValidator.validate(suDaemonDoc, "1.1.0", bundled = false)
+        assertTrue(suDaemonIssues.toString(), suDaemonIssues.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "hardware.led.mechanism"
+        })
 
         // Missing led.sysfs driver
         val base = testProfileDocument()
