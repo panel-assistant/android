@@ -1208,6 +1208,12 @@ class PaneldServer internal constructor(
         powerSafetyJson = { PowerSafetyPresentation.json(pageHealth.powerSafetyAdvisory(managementObservations.snapStaleOk().privilege, { profile.appCanSu }, powerSafety)) },
         haAreaCatalogJson = { haArea.haAreaCatalogJson() },
         networkAdbExternal = managementObservations::networkAdbExternal,
+        gestureActions = {
+            val caps = managementObservations.snapStaleOk().caps
+            io.panelassistant.android.gesture.PanelGestures.performedActions(
+                ownDashboard = effectiveDashboardIsBuiltin(), speaker = caps.hasSpeaker, microphone = caps.microphone.offered,
+            )
+        },
     )
 
 

@@ -51,9 +51,11 @@ import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.RendererEntityHold
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
+import io.panelassistant.android.gesture.GestureGuide
 import io.panelassistant.android.gesture.PanelGestureDispatcher
 import io.panelassistant.android.gesture.PanelGestureRuntime
 import io.panelassistant.android.gesture.PanelGestures
+import io.panelassistant.android.gesture.QuickSearch
 import io.panelassistant.android.logship.DashboardConsoleLog
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverRuntime
@@ -1205,6 +1207,34 @@ class DashboardActivity private constructor(
                 }
             }
         }
+        override fun search() = askPage("search", QuickSearch.OPEN_JS)
+        override fun guide(detectsWave: Boolean) {
+            whenTextReady {
+                val rows = GestureGuide.rows(detectsWave, activityConfig.kioskLock, BuiltinDashboard.navbarSwipeEnabled, ::gestureAction)
+                GestureGuide.show(this@DashboardActivity, activityConfig, rows)
+            }
+        }
+        override fun camera(entityId: String) = askPage(
+            "camera", "!!(window.__panelNotifications&&window.__panelNotifications.camera(${org.json.JSONObject.quote(entityId)}))",
+        )
+    }
+
+    /**
+     * Runs [script] in the page until it answers true. After a wave lights the screen the page reconnects to
+     * Home Assistant, and may reload, before it can; past [GESTURE_PAGE_WAIT_MS] nobody is waiting for it.
+     */
+    private fun askPage(action: String, script: String) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + GESTURE_PAGE_WAIT_MS
+        fun ask() {
+            if (page.destroyed) return
+            fun again() {
+                if (android.os.SystemClock.elapsedRealtime() < deadline) main.postDelayed(::ask, GESTURE_PAGE_RETRY_MS)
+                else Log.i(TAG, "gesture $action skipped — the dashboard is not ready")
+            }
+            val w = page.surface?.takeIf { page.connected && page.current(page.generation, it) }
+            if (w == null) again() else w.evaluate(script) { answer -> if (answer != "true") again() }
+        }
+        main.post(::ask)
     }
 
     /** A gesture's dashboard: a frontend navigate that adds history, as a Home Assistant navigate does. */
@@ -2077,6 +2107,8 @@ class DashboardActivity private constructor(
          *  setting turns on. Distinct from any other request code — this activity had none before. */
         private const val REQUEST_CAMERA_PERMISSION = 4801
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
+        private const val GESTURE_PAGE_WAIT_MS = 10_000L
+        private const val GESTURE_PAGE_RETRY_MS = 250L
         private const val FIRST_FRAME_HOLD_MS = 5_000L          // a config store still opening may not hide the app for longer
     }
 }

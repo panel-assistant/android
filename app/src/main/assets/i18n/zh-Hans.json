@@ -3963,9 +3963,29 @@
       "sourceHash": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
       "state": "machine-cross-checked"
     },
+    "dashboard.gesture_guide.bottom_edge": {
+      "text": "Bottom edge, swipe up",
+      "sourceHash": "0e80424ce6225782412eaeb464f752a42390dc544c9cbfd73936f679b422256d",
+      "state": "english-fallback"
+    },
+    "dashboard.gesture_guide.title": {
+      "text": "Gestures on this panel",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "state": "english-fallback"
+    },
+    "dashboard.gesture_guide.unlock": {
+      "text": "Seven quick taps, top-left corner",
+      "sourceHash": "9a2dae1a948bd802e27c784a9a1c90d376d523d7dc51316d5c25cb9582dbac42",
+      "state": "english-fallback"
+    },
     "dashboard.notification.live": {
       "text": "Live",
       "sourceHash": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
+      "state": "english-fallback"
+    },
+    "dashboard.notification.no_camera": {
+      "text": "This camera is not available right now.",
+      "sourceHash": "23cf7ba5644aa3836978c0e4f69cc6041a363204fb696303a1f082a4bb251856",
       "state": "english-fallback"
     },
     "dashboard.notification.not_live": {

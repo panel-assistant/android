@@ -233,7 +233,7 @@ internal fun dashboardBackground(forcedDark: Boolean?): Int =
 internal fun DashboardSurface.installNotificationLabels(strings: io.panelassistant.android.i18n.Strings, config: Config) {
     val labels = org.json.JSONObject().apply {
         put("lang", strings.requestedLocale)
-        listOf("reminder", "image", "live", "not_live", "close", "dismiss", "time_sensitive", "critical").forEach {
+        listOf("reminder", "image", "live", "not_live", "close", "dismiss", "time_sensitive", "critical", "no_camera").forEach {
             put(it, strings.get("dashboard.notification.$it"))
         }
     }

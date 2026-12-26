@@ -124,6 +124,8 @@
     shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
     shadow.getElementById('notification-message').textContent = typeof record.message === 'string' ? record.message.slice(0, 16384) : '';
     shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
+    shadow.getElementById('notification-dismiss').hidden = presentation.hold.local;
+    shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local;
     // A card with actions is dealt with through them or Dismiss; a plain one can also be closed.
     shadow.getElementById('notification-close').hidden = presentation.hold.actions.length > 0;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
@@ -323,14 +325,16 @@
   var holdOrder = 0;
   function hold(intent) {
     if (held.has(intent.id)) return;
-    while (held.size >= MAX_HELD) expire(held.get(held.keys().next().value));
+    // A camera a gesture opened is nobody's alert, so it takes no alert's place.
+    var alerts = Array.from(held.values()).filter(function (other) { return !other.local; });
+    while (!intent.local && alerts.length >= MAX_HELD) expire(alerts.shift());
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
-    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown,
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown, local: !!intent.local,
       deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
-    if (!intent.restored) {
+    if (!intent.restored && !owned.local) {
       keep(stored().filter(function (entry) { return entry && entry.id !== owned.id; }).concat([{id: owned.id, prominence: owned.prominence,
         actions: owned.actions, image: owned.image, camera: owned.camera, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
         message: owned.record.message, title: owned.record.title}]));
@@ -481,6 +485,7 @@
   function openLive() {
     if (live || !attached() || !presentation || !presentation.hold.camera || !lit || document.hidden) return;
     var l = live = {owner: presentation, camera: presentation.hold.camera, ratio: 0, url: null, player: null, playing: false, over: false, ended: false, told: false};
+    if (l.owner.hold.local && l.owner.record.message) { l.owner.record.message = ''; render(); } // it may be back
     dropImage(l.owner); // the sender's picture stood in for a camera that gave none
     shadow.getElementById('notification-live').hidden = false;
     tellLive(l, true);
@@ -488,6 +493,16 @@
     l.start = window.setTimeout(function () { if (!l.playing) settle(l); }, LIVE_START_MS);
     still(l);
     play(l);
+  }
+  // A gesture shows a camera on the same card, with no notification behind it: it can only be closed, and it goes
+  // when the camera's time is up. Home Assistant names it; until then, and for one it no longer has, its id does.
+  var LOCAL = 'panel-assistant-gesture-camera';
+  function camera(id) {
+    if (!attached() || !ready || !validCamera(id)) return false;
+    release(LOCAL);
+    records[LOCAL] = {title: id.slice(7).replace(/_/g, ' '), message: ''};
+    hold({id: LOCAL, prominence: 'active', camera: id, receivedAt: performance.now(), timeout: LIVE_MS / 1000, local: true});
+    return true;
   }
   function closeLive() {
     var l = live;
@@ -535,8 +550,9 @@
         if (!l.ended) l.next = window.setTimeout(function () { if (!l.playing) still(l); }, STILL_MS);
         return;
       }
+      if (l.owner.hold.local) l.owner.record.message = label('no_camera', 'This camera is not available right now.');
       // Nothing of the camera can be shown: the sender's own picture, or the text alone.
-      closeLive(); arrange(); reportActions();
+      closeLive(); render();
       if (l.owner.path) loadImage(l.owner, l.owner.path);
     }
     fetchPicture('/api/camera_proxy/' + l.camera + '?width=' + Math.round(window.innerWidth * density) + '&height=' + Math.round(window.innerHeight * density),
@@ -553,6 +569,9 @@
     // reading it there would have the panel subscribe to it.
     Promise.resolve().then(function () { return root.hass.callApi('GET', 'states/' + l.camera); }).then(function (state) {
       if (live !== l || l.over) return;
+      if (l.owner.hold.local && state && state.attributes && state.attributes.friendly_name) {
+        l.owner.record.title = String(state.attributes.friendly_name); render();
+      }
       if (!state || state.state === 'unavailable' || !window.customElements.get('ha-camera-stream')) { settle(l); return; }
       l.player = document.createElement('ha-camera-stream');
       l.player.muted = true; l.player.fitMode = 'cover'; l.player.hass = root.hass; l.player.stateObj = state;
@@ -854,7 +873,7 @@
     window.removeEventListener('resize', reportActions);
     document.removeEventListener('visibilitychange', visibility);
   }
-  window.__panelNotifications = {show: show, clear: clear, screen: screen, teardown: teardown};
+  window.__panelNotifications = {show: show, camera: camera, clear: clear, screen: screen, teardown: teardown};
   function start() {
     if (stopped) return;
     window.addEventListener('resize', relayout);

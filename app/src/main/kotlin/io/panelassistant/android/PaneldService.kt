@@ -345,7 +345,7 @@ class PaneldService internal constructor(
     // The service's gesture primitives, registered while the runtime runs.
     private val gestures = ServiceGestures(
         teardownBoundary, { config }, { core }, { displayPower.screen }, { controls },
-        { runtime.current().commands }, { voiceAudio.voice },
+        { runtime.current().commands }, { voiceAudio.voice }, { voiceAudio.media }, { diagnostics.sensors.hasProximity() },
     )
     private val vendorSoftware = ServiceVendorSoftware(
         this, scope, teardownBoundary, { profile }, { controls.system }, { config },

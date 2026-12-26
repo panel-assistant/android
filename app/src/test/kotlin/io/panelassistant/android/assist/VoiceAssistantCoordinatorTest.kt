@@ -1713,6 +1713,25 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `the Stop Assist gesture ends a turn, and an announcement too`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        side.turn()
+        awaitState(VoiceState.LISTENING)
+        c.stopAssist()
+        awaitRunFinished(c)
+        assertTrue("the wake word hears again", c.listening && !mic.leases.first().paused)
+        sounding = CompletableDeferred()
+        val stopped = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { stopped.complete(it) })
+        settleUntil { "notice.mp3" in played }
+        c.stopAssist()
+        assertTrue("reported as stopped", runBlocking { withTimeout(2_000) { stopped.await() } })
+        awaitRunFinished(c)
+    }
+
+    @Test
     fun `a tap on a card whose exchange is over only closes it`() {
         val side = PanelAssistantSide()
         val c = shownCoordinator(side)
