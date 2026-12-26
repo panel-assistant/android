@@ -302,6 +302,9 @@ internal class OwnerView(private val excused: Set<KnownFault> = KnownFault.entri
                 !(ignoresSetting() && !before.androidAwake) &&
                 (before.touch == TouchDoes.WAKES_THROUGH_APP || before.touch == TouchDoes.WAKES_ANDROID) ->
                 Broken("tap-lights", "expected light after one touch, saw ${brief(after)}")
+            // A touch that the app still catches on a lit panel ends that.
+            m.touch && before.lit && after.lit && after.touch == TouchDoes.WAKES_THROUGH_APP ->
+                Broken("touch-comes-back", "expected the next touch to reach the dashboard, saw ${brief(after)}")
             step == Step.AutoOn && !mayBeOn && offBy == By.AUTO_SLEEP && !after.lit ->
                 Broken("auto-sleep-wakes-its-own", "expected light after its own off, saw ${brief(after)}")
             else -> null

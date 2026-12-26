@@ -233,20 +233,29 @@ class RefusedOffRecoveryTest {
         assertEquals("must not step Android brightness behind an active vendor overlay", 0, vendorNode)
         assertTrue(scControl.isIntendedOff())
 
-        // Repeat OFF without wake window after an applied vendor OFF degrades to floor and writes
-        // 10 (lighting the panel via Android while Stargate's overlay is still up): both explicit
-        // and physical wakes must still go through vendor dismissal and abort while vendor refuses,
-        // including across further repeat OFFs, and succeed only once the vendor dismisses it.
+        // Repeat OFF without wake window after an applied vendor OFF while vendor refuses
+        // dismissal must keep the earlier dark off and its valid wake tap intact rather than
+        // dimming to floor or falling back behind Stargate's overlay.
         wakeTap.canArm = false
         assertEquals(SleepOutcome.REFUSED, scControl.sleep())
-        assertEquals("floor dim lit the node via Android while vendor overlay remains", 10, vendorNode)
-        assertEquals("lit floor dim must not bypass vendor ON while overlay may remain", WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertEquals("repeat off while vendor refuses dismissal must keep panel dark", 0, vendorNode)
+        assertTrue("earlier wake tap must remain armed", wakeTap.armed)
+        assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
+        assertTrue(scControl.isIntendedOff())
+        assertFalse("physical wake must not clear ownership while dark/refused", scControl.reconcilePhysicalWake())
+        assertTrue(scControl.isIntendedOff())
+
+        // Even if the node becomes lit externally while Stargate's overlay may still be up, both
+        // explicit and physical wakes must still require vendor dismissal, including across
+        // further repeat OFFs, and succeed only once the vendor dismisses it.
+        vendorNode = 150
+        assertEquals("lit node must not bypass vendor ON while overlay may remain", WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
         assertTrue(scControl.isIntendedOff())
         assertFalse("physical wake must not clear ownership while vendor refuses dismissal", scControl.reconcilePhysicalWake())
         assertTrue(scControl.isIntendedOff())
 
-        // A third repeat OFF (both without wake tap and with wake tap while vendor still refuses)
-        // must keep the possible overlay rather than forgetting it and treating itself as fresh.
+        // Further repeat OFFs (both without wake tap and with wake tap while vendor still refuses)
+        // must keep the possible overlay rather than forgetting it and treating themselves as fresh.
         assertEquals(SleepOutcome.REFUSED, scControl.sleep())
         assertEquals(WakeOutcome.ACTUATION_FAILED, scControl.ensureOn())
         assertFalse(scControl.reconcilePhysicalWake())
@@ -265,12 +274,24 @@ class RefusedOffRecoveryTest {
         assertEquals(150, vendorNode)
         assertFalse(scControl.isIntendedOff())
 
-        // Same sequence verified through physical wake once the vendor accepts dismissal.
+        // Repeat OFF without wake window while vendor refuses keeps the original wake tap valid
+        // once the vendor recovers, and physical wake after an external relight also dismisses cleanly.
         assertEquals(SleepOutcome.APPLIED, scControl.sleep())
         vendorRefuses = true
         wakeTap.canArm = false
         assertEquals(SleepOutcome.REFUSED, scControl.sleep())
-        assertEquals(10, vendorNode)
+        assertEquals(0, vendorNode)
+        assertTrue(wakeTap.armed)
+        vendorRefuses = false
+        wakeTap.fireTap()
+        assertEquals(150, vendorBl.setting)
+        assertEquals(150, vendorNode)
+        assertFalse(scControl.isIntendedOff())
+
+        wakeTap.canArm = true
+        assertEquals(SleepOutcome.APPLIED, scControl.sleep())
+        vendorRefuses = true
+        vendorNode = 10
         assertFalse(scControl.reconcilePhysicalWake())
         vendorRefuses = false
         assertTrue(scControl.reconcilePhysicalWake())
