@@ -419,7 +419,12 @@ internal class PanelCommandDispatcher(
     private fun handleLed(light: CommandValue.Light) {
         val desired = LedCommandPolicy.command(
             light,
-            LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+            LedCommandPolicy.stored(
+                config.lastLed,
+                config.lastLedEffect,
+                colorCapable = core.ledColorCapable,
+                brightnessCapable = core.ledBrightnessCapable,
+            ),
             colorCapable = core.ledColorCapable,
             brightnessCapable = core.ledBrightnessCapable,
         )

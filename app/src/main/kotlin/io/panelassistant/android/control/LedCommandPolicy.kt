@@ -17,15 +17,20 @@ internal object LedCommandPolicy {
         fun storedEffect(): String = if (on) effect?.effectName.orEmpty() else ""
     }
 
-    fun stored(color: String, effect: String): Desired {
+    fun stored(
+        color: String,
+        effect: String,
+        colorCapable: Boolean = true,
+        brightnessCapable: Boolean = true,
+    ): Desired {
         val values = color.split(",").mapNotNull { it.toIntOrNull() }
         if (values.size != 5 || values[0] != 1) return Desired(on = false)
         return Desired(
             on = true,
-            brightness = clamp(values[1]),
-            red = clamp(values[2]),
-            green = clamp(values[3]),
-            blue = clamp(values[4]),
+            brightness = if (brightnessCapable) clamp(values[1]) else 255,
+            red = if (colorCapable) clamp(values[2]) else 255,
+            green = if (colorCapable) clamp(values[3]) else 255,
+            blue = if (colorCapable) clamp(values[4]) else 255,
             effect = LedEffects.Effect.from(effect),
         )
     }

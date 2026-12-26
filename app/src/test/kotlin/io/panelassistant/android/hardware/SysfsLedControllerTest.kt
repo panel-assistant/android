@@ -1,5 +1,6 @@
 package io.panelassistant.android.hardware
 
+import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.device.profile.ProfileLedSysfs
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -168,6 +169,46 @@ internal class SysfsLedControllerTest : PanelRuntimeRig() {
             assertFalse("monochrome on/off LED must omit color: $json", json.has("color"))
         } finally {
             onOffRig.close()
+        }
+    }
+
+    @Test fun `stored RGB color replayed on a monochrome LED writes full brightness on start and hold close`() {
+        val root = ledRoot()
+        val monoFile = ledFile(root, "status")
+        val controller = SysfsLedController(
+            ProfileLedSysfs(node = "/sys/class/leds/status/brightness", max = 255),
+            ledClassRoot = root,
+            allowRealSysDevices = false,
+        )
+        val rig = rig(led = controller)
+        val states = CopyOnWriteArrayList<StateConverger.Observation>()
+        try {
+            rig.config.lastLed = "1,128,32,0,0"
+            rig.config.lastLedEffect = ""
+            rig.core.addStateSink { channel, obs -> if (channel == "led") states += obs }
+            rig.start()
+
+            // Startup replay must write 128 (not 32*128/255 = 16), matching HA's reported brightness.
+            assertEquals("128\n", monoFile.readText())
+            val json = JSONObject((states.last() as StateConverger.Observation.Known).payload)
+            assertEquals("brightness", json.getString("color_mode"))
+            assertEquals(128, json.getInt("brightness"))
+            assertFalse(json.has("color"))
+
+            // Terminal hold close must also restore 128, not 16.
+            assertEquals(LedEffects.Frame.Rgb(128, 128, 128), rig.core.storedLedFrame())
+            val holdEffect = LedEffectController(controller)
+            try {
+                val hold = requireNotNull(holdEffect.hold(rig.core::storedLedFrame))
+                assertTrue(hold.setSolid(255, 0, 0))
+                assertEquals("255\n", monoFile.readText())
+                hold.close()
+                assertEquals("128\n", monoFile.readText())
+            } finally {
+                holdEffect.close()
+            }
+        } finally {
+            rig.close()
         }
     }
 

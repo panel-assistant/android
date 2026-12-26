@@ -215,7 +215,7 @@ internal class PanelStateCore(
         }
         channel("led") {
             LedCommandPolicy.statePayload(
-                LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+                storedLed(),
                 ledActuationKnown,
                 ledEffect.status(),
                 led.colorCapable(),
@@ -522,12 +522,15 @@ internal class PanelStateCore(
     val ledColorCapable: Boolean get() = led.colorCapable()
     val ledBrightnessCapable: Boolean get() = led.brightnessCapable()
 
+    private fun storedLed(): LedCommandPolicy.Desired =
+        LedCommandPolicy.stored(config.lastLed, config.lastLedEffect, led.colorCapable(), led.brightnessCapable())
+
     /** Restore persisted LED intent through acknowledged actuation after startup, reconnect or a camera hold.
      * Persisted intent includes commands refused while the camera owned the output. */
-    fun reapplyStoredLed() = actuateLed { LedCommandPolicy.stored(config.lastLed, config.lastLedEffect) }
+    fun reapplyStoredLed() = actuateLed(::storedLed)
 
     /** The persisted LED state as one frame, without taking the actuation lock (for the LED's terminal close). */
-    fun storedLedFrame() = LedCommandPolicy.restingFrame(LedCommandPolicy.stored(config.lastLed, config.lastLedEffect), led.brightnessCapable())
+    fun storedLedFrame() = LedCommandPolicy.restingFrame(storedLed(), led.brightnessCapable())
 
     /**
      * Drive the LED to [desired] and report it. Observation authority is cleared before [desired] runs, so

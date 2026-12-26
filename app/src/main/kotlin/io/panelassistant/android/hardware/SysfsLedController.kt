@@ -195,9 +195,7 @@ class SysfsLedController(
             (allowRealSysDevices && isContainedIn(deviceCanonical, REAL_SYS_DEVICES))
         if (!contained) return null
         val target = File(deviceDir, parsed.attribute)
-        val targetPath = target.toPath()
-        if (Files.isSymbolicLink(targetPath)) return null
-        if (!Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
         return target
     }
 
