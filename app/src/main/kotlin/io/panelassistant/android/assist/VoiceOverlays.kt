@@ -105,7 +105,7 @@ internal object VoiceOverlays {
         broadcast?.hide()
         broadcast = null
         VoiceAttention.conversation.changed = null
-        VoiceAttention.timers.changed = null
+        VoiceAttention.timers.rest()
         VoiceAttention.ripple = null
         VoiceAttention.listening = null
         VoiceAttention.muteShown = null

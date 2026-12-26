@@ -68,11 +68,16 @@ class DashboardSubstituteChipTest {
         view.next?.run()
         assertEquals("1:00:39", view.contentDescription)
 
-        timers.changed = null
         view.next = null
+        timers.rest()
+        assertEquals("a paused dashboard shows no timer that may since be cancelled", View.GONE, view.visibility)
         chip.render()
-        assertEquals("a paused dashboard stops the count", null, view.next)
+        assertEquals("nor does an update already on its way", View.GONE, view.visibility)
+        assertEquals("and the count stops", null, view.next)
         timers.changed = chip::render
+        chip.render()
+        assertEquals("1:00:39", view.contentDescription)
+        assertEquals(View.VISIBLE, view.visibility)
         timers.set(emptyList())
         assertEquals(View.GONE, view.visibility)
     }

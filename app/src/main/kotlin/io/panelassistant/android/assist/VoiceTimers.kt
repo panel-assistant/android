@@ -34,6 +34,13 @@ internal class VoiceTimers(private val now: () -> Long) {
         changed?.invoke()
     }
 
+    /** The dashboard paused, perhaps still in view under another window: what it showed goes, as no change reaches it now. */
+    fun rest() {
+        val last = changed
+        changed = null
+        last?.invoke()
+    }
+
     fun shown(): Shown? {
         val at = now()
         val left = running.filter { it.endsAt > at }
@@ -58,15 +65,15 @@ internal class VoiceTimerChip private constructor(private val notice: CompactNot
     fun render() {
         val chip = notice.view
         chip.removeCallbacks(tick)
-        val shown = timers.shown()
+        // An update already on its way as the dashboard paused shows nothing either.
+        val shown = if (timers.changed == null) null else timers.shown()
         if (shown == null) {
             notice.hide()
             return
         }
         notice.show(if (shown.more == 0) shown.time else "${shown.time}  +${shown.more}", shown.name.orEmpty())
         chip.bringToFront()
-        // A paused dashboard stops the count; showing it again renders afresh.
-        if (timers.changed != null) chip.postDelayed(tick, shown.nextMs)
+        chip.postDelayed(tick, shown.nextMs)
     }
 
     companion object {
