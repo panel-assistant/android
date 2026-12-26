@@ -310,6 +310,7 @@
     "profiles.select",
     "recovery.observe",
     "restore",
+    "screenshot",
     "settings",
     "shared_settings.apply",
     "snapshot",

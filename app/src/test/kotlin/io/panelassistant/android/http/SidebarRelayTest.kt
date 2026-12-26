@@ -43,6 +43,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -232,6 +233,46 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 val own = session.answer("w2")
                 assertEquals(listOf("refused", "not_commandable"), listOf(own.getString("outcome"), own.getString("code")))
                 assertEquals(listOf("user:$USER"), origins.map { it.approvalKey })
+            }
+        }
+    }
+
+    @Test fun panelAssistantsOwnScreenshotIsAFreshCaptureMovedAsABlob() {
+        val captures = AtomicInteger()
+        var capturing = true
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
+                canSu = true,
+                root = object : io.panelassistant.android.platform.RootShell by io.panelassistant.android.control.FakeRootShell(available = false, runResult = false) {
+                    override fun runBytesBounded(cmd: String, maxBytes: Long) =
+                        if (capturing) "picture ${captures.incrementAndGet()}".toByteArray() else null
+                },
+                daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+            ))
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                Session({ fixture.door }) { op, args -> fixture.server.managementRequest(op, args, auth) }.use { session ->
+                    fun ask(id: String, args: JSONObject): JSONObject {
+                        session.deliver(manage(id, "screenshot", relayed = false).put("args", args))
+                        return session.answer(id)
+                    }
+                    var cached = ""
+                    for (n in 1..2) {
+                        val token = "screenshot-token-0$n"
+                        val answer = ask("s$n", JSONObject().put("blob_token", token).put("cached", cached))
+                        assertEquals(answer.toString(), "applied", answer.getString("outcome"))
+                        val picture = requireNotNull(received[token])
+                        assertEquals("the picture taken for this request", "picture $n", String(picture))
+                        cached = sha256(picture)
+                        assertEquals(cached, answer.getJSONObject("result").getJSONObject("blob").getString("sha256"))
+                    }
+                    assertEquals("nowhere to put the picture", "failed", ask("s3", JSONObject()).getString("outcome"))
+                    capturing = false
+                    val failed = ask("s4", JSONObject().put("blob_token", "screenshot-token-04"))
+                    assertEquals(listOf("failed", "hardware_unavailable"), listOf(failed.getString("outcome"), failed.getString("code")))
+                    assertNull("no earlier picture instead", received["screenshot-token-04"])
+                }
             }
         }
     }

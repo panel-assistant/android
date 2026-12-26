@@ -252,7 +252,7 @@
       }
     }
   ],
-  "sourceRevision": "a9cfaeef2135218268477a1c810a636a9e8625f0",
+  "sourceRevision": "e993489c4e1d09244b0be1296b46140ceb52eb29",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -621,6 +621,24 @@
       ],
       "device_class": null,
       "translation_key": "cpu_governor",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "current_route",
+      "max": null,
+      "channel": "current_route",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "current_route",
       "step": null,
       "enabled_default": false,
       "state_class": null,
@@ -1485,6 +1503,24 @@
       "device_class": null,
       "translation_key": "screen_off_timeout",
       "step": 1,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "screenshot",
+      "max": null,
+      "channel": "screenshot",
+      "index": null,
+      "platform": "camera",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "screenshot",
+      "step": null,
       "enabled_default": false,
       "state_class": null,
       "family": null,
