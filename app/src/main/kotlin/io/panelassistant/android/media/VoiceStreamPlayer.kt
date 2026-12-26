@@ -98,8 +98,6 @@ internal object SendspinNative : SendspinApi {
 
     const val EVENT_STREAM_START = 1
     const val EVENT_STREAM_END = 2
-    const val EVENT_TRUST_USER = 3
-    const val EVENT_TRUST_NONE = 4
 
     /** Bridge request and delivery types (`transport/bridge.h`). */
     const val OPEN = 1
@@ -616,8 +614,6 @@ internal class VoiceStreamPlayer(
                             }
                             current = null
                         }
-                        SendspinNative.EVENT_TRUST_USER -> Log.i(TAG, "voice stream paired with Panel Assistant")
-                        SendspinNative.EVENT_TRUST_NONE -> Log.w(TAG, "voice stream reached an unpaired server")
                     }
                 }
                 if (!verified) {

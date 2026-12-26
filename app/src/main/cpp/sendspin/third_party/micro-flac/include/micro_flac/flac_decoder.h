@@ -25,6 +25,20 @@
 #include <memory>
 #include <vector>
 
+// Marks functions whose return value must not be ignored (errors are reported
+// only through return codes). [[nodiscard]] needs C++17; the library builds
+// at C++14, so fall back to the GNU attribute there. flac_decoder.h and
+// flac_encoder.h each define it, so either can be included alone.
+#ifndef MICRO_FLAC_NODISCARD
+#if defined(__cplusplus) && __cplusplus >= 201703L
+#define MICRO_FLAC_NODISCARD [[nodiscard]]
+#elif defined(__GNUC__)
+#define MICRO_FLAC_NODISCARD __attribute__((warn_unused_result))
+#else
+#define MICRO_FLAC_NODISCARD
+#endif
+#endif
+
 #ifndef MICRO_FLAC_DISABLE_OGG
 namespace micro_ogg {
 class OggDemuxer;
@@ -79,6 +93,7 @@ enum FLACDecoderResult : int8_t {
     FLAC_DECODER_ERROR_FRAME_MISMATCH = -18,
     FLAC_DECODER_ERROR_INTERNAL = -19,
     FLAC_DECODER_ERROR_BAD_RICE_PARTITION = -20,
+    FLAC_DECODER_ERROR_INVALID_ARGUMENT = -21,  // Caller passed a null/invalid pointer argument
 };
 
 /// @brief FLAC metadata block types as defined in the FLAC specification
@@ -236,9 +251,9 @@ public:
     ///
     /// Resets all decode state (container detection, header parsing, frame decoding,
     /// subframe state, LPC state, residual state, Rice state, bit buffer, stream info,
-    /// and metadata blocks). The `block_samples_` working buffer is freed so the decoder
-    /// can reallocate it at the correct size for the new stream. Any allocated Ogg demuxer
-    /// is also freed.
+    /// and metadata blocks). Any allocated Ogg demuxer is freed. The working sample buffers
+    /// are kept and reallocated only when a later stream needs larger ones, so a run of
+    /// streams of the same or smaller block size and channel count allocates them once.
     ///
     /// User configuration is preserved across the reset:
     /// - CRC checking enable/disable (set via set_crc_check_enabled())
@@ -259,9 +274,10 @@ public:
     /// metadata extraction, and frame decoding internally.
     ///
     /// Output samples use the stream's native byte packing (e.g., 2 bytes for 16-bit,
-    /// 3 bytes for 24-bit). Use the int32_t* overload for uniform 32-bit output.
+    /// 3 bytes for 24-bit), little-endian on every host. Use the int32_t* overload for
+    /// uniform 32-bit output.
     ///
-    /// @param input Pointer to input data buffer
+    /// @param input Pointer to input data buffer (must not be null, even when input_len is 0)
     /// @param input_len Number of bytes available in input buffer
     /// @param output Pointer to output buffer for PCM samples (may be nullptr before HEADER_READY)
     /// @param output_size_bytes Size of the output buffer in bytes
@@ -282,6 +298,7 @@ public:
     ///       enters an error state and will return the same error code on every subsequent
     ///       call until reset() is called. To decode a different stream, always call
     ///       reset() first.
+    MICRO_FLAC_NODISCARD
     FLACDecoderResult decode(const uint8_t* input, size_t input_len, uint8_t* output,
                              size_t output_size_bytes, size_t& bytes_consumed,
                              size_t& samples_decoded);
@@ -292,8 +309,9 @@ public:
     /// (MSB-aligned) values regardless of the original bit depth. For example, 24-bit
     /// audio is shifted left by 8 bits, 16-bit by 16 bits, etc. This simplifies
     /// downstream processing on embedded devices by providing a uniform sample format.
+    /// The samples are int32_t values, so they are in the host's byte order.
     ///
-    /// @param input Pointer to input data buffer
+    /// @param input Pointer to input data buffer (must not be null, even when input_len is 0)
     /// @param input_len Number of bytes available in input buffer
     /// @param output Pointer to int32_t output buffer (may be nullptr before HEADER_READY)
     /// @param output_size_samples Size of the output buffer in samples (number of int32_t elements,
@@ -301,6 +319,7 @@ public:
     /// @param bytes_consumed [out] Number of input bytes consumed by this call
     /// @param samples_decoded [out] Number of total interleaved samples decoded (all channels)
     /// @return Same result codes as the uint8_t* overload
+    MICRO_FLAC_NODISCARD
     FLACDecoderResult decode(const uint8_t* input, size_t input_len, int32_t* output,
                              size_t output_size_samples, size_t& bytes_consumed,
                              size_t& samples_decoded);
@@ -336,9 +355,7 @@ public:
 
     /// @brief Get all decoded metadata blocks
     /// @return Vector of all metadata blocks parsed from the file
-    const std::vector<FLACMetadataBlock>& get_metadata_blocks() const {
-        return this->metadata_blocks_;
-    }
+    const std::vector<FLACMetadataBlock>& get_metadata_blocks() const;
 
     /// @brief Get the first metadata block matching a given type
     ///
@@ -347,14 +364,7 @@ public:
     ///
     /// @param type The metadata type to find (e.g., FLAC_METADATA_TYPE_PICTURE for album art)
     /// @return Pointer to the first matching metadata block, or nullptr if not found
-    const FLACMetadataBlock* get_metadata_block(FLACMetadataType type) const {
-        for (const auto& block : this->metadata_blocks_) {
-            if (block.type == type) {
-                return &block;
-            }
-        }
-        return nullptr;
-    }
+    const FLACMetadataBlock* get_metadata_block(FLACMetadataType type) const;
 
     // ========================================
     // Configuration
@@ -390,6 +400,9 @@ public:
 
     /// @brief Get current CRC checking state
     /// @return true if CRC checking is enabled, false otherwise
+    // Public API accessor mirroring set_crc_check_enabled(); no in-tree caller needs to
+    // read the flag back, but library consumers do.
+    // cppcheck-suppress unusedFunction
     bool is_crc_check_enabled() const {
         return this->enable_crc_check_;
     }
@@ -432,11 +445,10 @@ private:
 
     struct HeaderParseState {
         uint8_t* data{nullptr};         // Accumulated data for current block (FLAC_MALLOC'd)
-        uint32_t data_capacity{0};      // Allocated size of data buffer
-        uint32_t type{0};               // Type of current metadata block being read
         uint32_t length{0};             // Total length of current metadata block
         uint32_t bytes_read{0};         // Bytes read so far for current block
         uint8_t block_header_buf[4]{};  // Accumulator for partial metadata block headers
+        uint8_t type{0};                // Type of current metadata block being read
         uint8_t block_header_len{0};    // Bytes accumulated in block_header_buf (0-4)
         bool in_progress{false};        // In middle of reading header
         bool last_block{false};         // Current metadata block is the last one
@@ -470,8 +482,13 @@ private:
         bool wasted_pending{false};  // Resuming mid-wasted-bits-loop
     };
 
+    // LPC coefficient *values* fit in int16_t: FLAC spec bounds coefficient precision to
+    // <= 15 bits (RFC 9639 §9.2.6), so values are in [-16384, 16383]. Storing them as
+    // int16_t halves this array from 128 bytes to 64 bytes per decoder instance. The
+    // Xtensa LPC assembly loads coefs via `l16si` (sign-extends to 32-bit transparently);
+    // C++ fallbacks rely on implicit int16_t -> int32_t promotion in the multiply step.
     struct LpcState {
-        int32_t coefs[32]{};    // LPC coefficients
+        int16_t coefs[32]{};    // LPC coefficients (precision <= 15 bits => fits int16_t)
         uint32_t order{0};      // Prediction order
         uint32_t precision{0};  // Coefficient precision
         int32_t shift{0};       // Quantization shift
@@ -509,14 +526,14 @@ private:
 
     /// @brief Native FLAC decode path
     FLACDecoderResult decode_native(const uint8_t* input, size_t input_len, uint8_t* output,
-                                    size_t output_size, size_t& bytes_consumed,
-                                    size_t& samples_decoded, bool output_32bit);
+                                    size_t& bytes_consumed, size_t& samples_decoded,
+                                    bool output_32bit);
 
 #ifndef MICRO_FLAC_DISABLE_OGG
     /// @brief Ogg FLAC decode path
     FLACDecoderResult decode_ogg(const uint8_t* input, size_t input_len, uint8_t* output,
-                                 size_t output_size, size_t& bytes_consumed,
-                                 size_t& samples_decoded, bool output_32bit);
+                                 size_t& bytes_consumed, size_t& samples_decoded,
+                                 bool output_32bit);
 #endif
 
     FLACDecoderResult read_header(const uint8_t* buffer, size_t buffer_length,
@@ -560,10 +577,12 @@ private:
     /// @brief Read partition parameter and escape bits, advancing stage accordingly
     FLACDecoderResult read_partition_param(uint32_t block_size, uint32_t warm_up_samples);
 
-    /// @brief Read Rice-coded signed integer
-    /// @tparam Resuming  false = fresh read (hot path), true = resume after out-of-data
-    template <bool Resuming>
-    inline int32_t read_rice_sint(uint8_t param);
+    /// @brief Decode one non-escape Rice partition (out-of-lined on purpose).
+    /// Kept non-inline so the tight loop gets a clean register file, free of
+    /// pressure from the surrounding subframe state machine.
+    template <typename OutputT>
+    FLACDecoderResult decode_rice_partition(OutputT* out_ptr, uint8_t rice_param,
+                                            uint32_t partition_count);
 
     /// @brief Drain remaining unconsumed bytes from user buffer into bit_buffer_
     void drain_remaining_to_bit_buffer();
@@ -571,9 +590,6 @@ private:
     // ========================================
     // Bit Stream Reading
     // ========================================
-
-    /// @brief Refill bit buffer from input stream
-    inline bool refill_bit_buffer();
 
     /// @brief Read unsigned integer of specified bit width
     inline uint32_t read_uint(uint8_t num_bits);
@@ -596,8 +612,12 @@ private:
     /// @param reset_bits Whether to reset bit buffer state (default true)
     void set_buffer(const uint8_t* buf, size_t len, bool reset_bits = true);
 
-    /// @brief Free allocated buffers (called by destructor)
+    /// @brief Free every allocated buffer (called by destructor)
     void free_buffers();
+
+    /// @brief Free the buffers a stream's container and metadata use, keeping the working sample
+    /// buffers (called by reset())
+    void free_stream_buffers();
 
     /// @brief Transition to unrecoverable error state, latching the error code
     FLACDecoderResult set_fatal_error(FLACDecoderResult error) {
@@ -632,8 +652,10 @@ private:
     uint32_t curr_frame_bits_per_sample_{0};  // Bits per sample of current frame
 
     // Decode buffers
-    int32_t* block_samples_{nullptr};  // Working buffer for decoded samples (all channels)
-    int64_t* side_subframe_{nullptr};  // Wide buffer for 33-bit MID_SIDE side channel (lazy)
+    int32_t* block_samples_{nullptr};   // Working buffer for decoded samples (all channels)
+    int64_t* side_subframe_{nullptr};   // Wide buffer for 33-bit MID_SIDE side channel (lazy)
+    size_t block_samples_capacity_{0};  // Samples block_samples_ holds
+    size_t side_subframe_capacity_{0};  // Samples side_subframe_ holds
 
     // Bit buffer state
     bit_buffer_t bit_buffer_{
@@ -669,13 +691,15 @@ private:
 #endif
 
     // Metadata storage
-    std::vector<FLACMetadataBlock> metadata_blocks_;
+    std::unique_ptr<std::vector<FLACMetadataBlock>> metadata_blocks_;
 
     // Maximum size limits for each metadata type, indexed by FLACMetadataType enum value (0-6)
     // Index 7 is used for unknown/other types (types > 6)
-    static constexpr size_t METADATA_SIZE_LIMITS_COUNT = 8;      // Types 0-6 plus unknown (index 7)
-    uint32_t max_metadata_sizes_[METADATA_SIZE_LIMITS_COUNT]{};  // Maximum size limits for each
-                                                                 // metadata type
+    static constexpr size_t METADATA_SIZE_LIMITS_COUNT = 8;  // Types 0-6 plus unknown (index 7)
+    // Lazily allocated on first set_max_metadata_size() call. A default-constructed decoder
+    // stores no metadata (all size limits start at zero), so keeping this off the decoder
+    // object saves 28 bytes per instance unless the feature is opted into.
+    uint32_t* max_metadata_sizes_{nullptr};
 
     // Header parsing state
     HeaderParseState header_parse_{};

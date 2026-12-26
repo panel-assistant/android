@@ -18,7 +18,12 @@
 
 #pragma once
 
+#include "audio_types.h"
 #include "crypto/psk_wrap.h"
+#include "enum_set.h"
+#include "inline_text.h"
+#include "inline_vector.h"
+#include "platform/network_info.h"
 #include "sendspin/color_role.h"
 #include "sendspin/config.h"
 #include "sendspin/controller_role.h"
@@ -32,8 +37,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace sendspin {
@@ -97,13 +106,14 @@ enum SendspinBinaryType : uint8_t {
     SENDSPIN_BINARY_SOURCE_AUDIO = SENDSPIN_ROLE_SOURCE << 2,    // Source slot 0: captured audio
     // Visualizer expanded allocation (IDs 16-23); each data type is its own message
     // carrying exactly one frame of [timestamp:8][data]
-    SENDSPIN_BINARY_VISUALIZER_LOUDNESS = 16,  // uint16 A-weighted loudness
-    SENDSPIN_BINARY_VISUALIZER_BEAT = 17,      // uint8 flags (bit 0 = downbeat)
-    SENDSPIN_BINARY_VISUALIZER_F_PEAK = 18,    // uint16 freq Hz + uint16 amplitude
-    SENDSPIN_BINARY_VISUALIZER_SPECTRUM = 19,  // uint16[n_disp_bins] magnitudes
-    SENDSPIN_BINARY_VISUALIZER_PEAK = 20,      // uint8 onset strength
-    SENDSPIN_BINARY_VISUALIZER_FIRST = 16,     // Start of visualizer ID range
-    SENDSPIN_BINARY_VISUALIZER_LAST = 23,      // End of visualizer ID range (21-23 reserved)
+    SENDSPIN_BINARY_VISUALIZER_LOUDNESS = 16,      // uint16 A-weighted loudness
+    SENDSPIN_BINARY_VISUALIZER_BEAT = 17,          // uint8 flags (bit 0 = downbeat)
+    SENDSPIN_BINARY_VISUALIZER_F_PEAK = 18,        // uint16 freq Hz + uint16 amplitude
+    SENDSPIN_BINARY_VISUALIZER_SPECTRUM = 19,      // uint16[n_disp_bins] magnitudes
+    SENDSPIN_BINARY_VISUALIZER_PEAK = 20,          // uint8 onset strength
+    SENDSPIN_BINARY_VISUALIZER_FIRST = 16,         // Start of visualizer ID range
+    SENDSPIN_BINARY_VISUALIZER_LAST_DEFINED = 20,  // Last defined visualizer type
+    SENDSPIN_BINARY_VISUALIZER_LAST = 23,          // End of visualizer ID range (21-23 reserved)
 };
 
 /// @brief JSON message types sent from the server to the client
@@ -136,7 +146,7 @@ enum class SendspinRole : uint8_t {
     VISUALIZER,  // Audio visualization role
     COLOR,       // Audio-derived color palette role
     SOURCE,      // Audio capture role (streams to the server)
-    COUNT,       // Not a role; bounds the walk in active_role_mask(). Keep last.
+    COUNT,       // Not a role; bounds the walk in role_from_string(). Keep last.
 };
 
 /// @brief Protocol wire string for a role (e.g. "player@v1")
@@ -161,22 +171,6 @@ inline const char* to_cstr(SendspinRole role) {
     }
 }
 
-/// @brief Whether a versioned role name is in an active_roles set
-///
-/// The comparison is on the exact versioned name this library implements, not the family, because
-/// messaging.md "server/activate" counts "replacement of an active role version" as removal of the
-/// version that was active: a client offered `player@v1` that is handed `player@v2` implements
-/// neither the new version's behavior nor, any longer, the old one's.
-inline bool role_in(const std::vector<std::string>& active_roles, SendspinRole role) {
-    const char* name = to_cstr(role);
-    for (const auto& active : active_roles) {
-        if (active == name) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /// @brief Bit that represents `role` in an active-role mask
 inline uint16_t role_mask_bit(SendspinRole role) {
     return static_cast<uint16_t>(1U << static_cast<uint8_t>(role));
@@ -188,20 +182,63 @@ static_assert(static_cast<uint8_t>(SendspinRole::COUNT) <= 16, "role mask is a u
 static constexpr uint16_t ALL_ROLES_MASK =
     static_cast<uint16_t>((1U << static_cast<uint8_t>(SendspinRole::COUNT)) - 1U);
 
-/// @brief Builds the mask of roles this library implements that `active_roles` names.
+/// @brief The role this library implements under a versioned role name, or nullopt
 ///
-/// The mask is what the receive path reads, so it is built with the same exact-version test role
-/// removal uses and the two can never disagree.
-inline uint16_t active_role_mask(const std::vector<std::string>& active_roles) {
-    uint16_t mask = 0;
+/// The comparison is on the exact versioned name this library implements, not the family, because
+/// messaging.md "server/activate" counts "replacement of an active role version" as removal of the
+/// version that was active: a client offered `player@v1` that is handed `player@v2` implements
+/// neither the new version's behavior nor, any longer, the old one's.
+inline std::optional<SendspinRole> role_from_string(std::string_view name) {
     for (uint8_t i = 0; i < static_cast<uint8_t>(SendspinRole::COUNT); ++i) {
         const auto role = static_cast<SendspinRole>(i);
-        if (role_in(active_roles, role)) {
-            mask |= role_mask_bit(role);
+        if (name == to_cstr(role)) {
+            return role;
         }
     }
-    return mask;
+    return std::nullopt;
 }
+
+/// @brief A server/activate active_roles set, as the client acts on it: the roles this library
+/// implements that it names, and whether it has any entry at all
+///
+/// The mask is what the receive and send gates, the client/state role objects and role removal
+/// all read, so none of them can disagree. A role this library does not implement still makes
+/// the set non-empty: messaging.md "Playback-capable connections" requires an empty set of a
+/// connection that is not playback-capable, whatever it names.
+class ActiveRoles {
+public:
+    ActiveRoles() = default;
+    ActiveRoles(std::initializer_list<std::string_view> names) {
+        for (const std::string_view name : names) {
+            this->add(name);
+        }
+    }
+
+    /// @brief Adds one active_roles entry: its versioned role name, or an empty name for an entry
+    /// that is not a string.
+    void add(std::string_view name) {
+        this->names_any_ = true;
+        if (const std::optional<SendspinRole> role = role_from_string(name)) {
+            this->mask_ |= role_mask_bit(role.value());
+        }
+    }
+
+    /// @brief The named roles this library implements, as role_mask_bit() bits.
+    uint16_t mask() const {
+        return this->mask_;
+    }
+
+    /// @brief Whether the list had no entries, whatever they named.
+    bool empty() const {
+        return !this->names_any_;
+    }
+
+    bool operator==(const ActiveRoles&) const = default;
+
+private:
+    uint16_t mask_{0};
+    bool names_any_{false};
+};
 
 /// @brief Activity declared in a server/activate message.
 /// A connection declares a SET of activities rather than a single reason (messaging.md
@@ -224,7 +261,7 @@ inline const char* to_cstr(SendspinActivity activity) {
 }
 
 /// @brief Parses a wire string into a SendspinActivity; nullopt if unrecognized
-inline std::optional<SendspinActivity> activity_from_string(const std::string& str) {
+inline std::optional<SendspinActivity> activity_from_string(std::string_view str) {
     if (str == "playback") {
         return SendspinActivity::PLAYBACK;
     }
@@ -233,6 +270,9 @@ inline std::optional<SendspinActivity> activity_from_string(const std::string& s
     }
     return std::nullopt;
 }
+
+/// @brief The activities a server/activate declares: a set, its members unordered and unique
+using ActivitySet = EnumSet<SendspinActivity>;
 
 /// @brief Pairing method on the wire (advertised in client/hello, selected in server/activate).
 enum class SendspinPairMethod : uint8_t {
@@ -256,7 +296,7 @@ inline const char* to_cstr(SendspinPairMethod method) {
 }
 
 /// @brief Parses a wire string into a SendspinPairMethod; nullopt if unrecognized
-inline std::optional<SendspinPairMethod> pair_method_from_string(const std::string& str) {
+inline std::optional<SendspinPairMethod> pair_method_from_string(std::string_view str) {
     if (str == "pairing_psk") {
         return SendspinPairMethod::PAIRING_PSK;
     }
@@ -283,7 +323,7 @@ inline const char* to_cstr(SendspinPairingCodeFormat format) {
 
 /// @brief Parses a wire string into a pairing-code emission format; nullopt if unrecognized
 inline std::optional<SendspinPairingCodeFormat> pairing_code_format_from_string(
-    const std::string& str) {
+    std::string_view str) {
     if (str == "digits") {
         return SendspinPairingCodeFormat::DIGITS;
     }
@@ -353,7 +393,7 @@ inline SendspinPairAbortReason to_public_abort_reason(PairAbortReason reason) {
 }
 
 /// @brief Parses a wire string into a PairAbortReason; nullopt if unrecognized
-inline std::optional<PairAbortReason> pair_abort_reason_from_string(const std::string& str) {
+inline std::optional<PairAbortReason> pair_abort_reason_from_string(std::string_view str) {
     if (str == "attempt_timeout") {
         return PairAbortReason::ATTEMPT_TIMEOUT;
     }
@@ -411,7 +451,7 @@ inline const char* to_cstr(SendspinPlaybackState state) {
     }
 }
 
-inline std::optional<SendspinPlaybackState> playback_state_from_string(const std::string& str) {
+inline std::optional<SendspinPlaybackState> playback_state_from_string(std::string_view str) {
     if (str == "playing") {
         return SendspinPlaybackState::PLAYING;
     }
@@ -421,12 +461,13 @@ inline std::optional<SendspinPlaybackState> playback_state_from_string(const std
     return std::nullopt;
 }
 
-/// @brief Optional hardware and software identity fields sent in client/hello messages
+/// @brief Optional hardware and software identity fields sent in client/hello messages, viewing
+/// the strings they name
 struct DeviceInfoObject {
-    std::optional<std::string> product_name{};
-    std::optional<std::string> manufacturer{};
-    std::optional<std::string> software_version{};
-    std::optional<std::string> mac_address{};
+    std::optional<std::string_view> product_name{};
+    std::optional<std::string_view> manufacturer{};
+    std::optional<std::string_view> software_version{};
+    std::optional<std::string_view> mac_address{};
 };
 
 // --- player_role.h ---
@@ -444,7 +485,7 @@ inline const char* to_cstr(SendspinCodecFormat format) {
     }
 }
 
-inline std::optional<SendspinCodecFormat> codec_format_from_string(const std::string& str) {
+inline std::optional<SendspinCodecFormat> codec_format_from_string(std::string_view str) {
     if (str == "flac") {
         return SendspinCodecFormat::FLAC;
     }
@@ -470,7 +511,7 @@ inline const char* to_cstr(SendspinPlayerCommand cmd) {
     }
 }
 
-inline std::optional<SendspinPlayerCommand> player_command_from_string(const std::string& str) {
+inline std::optional<SendspinPlayerCommand> player_command_from_string(std::string_view str) {
     if (str == "volume") {
         return SendspinPlayerCommand::VOLUME;
     }
@@ -483,23 +524,39 @@ inline std::optional<SendspinPlayerCommand> player_command_from_string(const std
     return std::nullopt;
 }
 
-/// @brief Player capabilities advertised to the server during the hello handshake
+/// @brief Player capabilities advertised to the server during the hello handshake, viewing the
+/// player config's formats
 struct PlayerSupportObject {
-    std::vector<AudioSupportedFormatObject> supported_formats{};
+    std::span<const AudioSupportedFormatObject> supported_formats{};
     size_t buffer_capacity{};
 };
+
+/// @brief A decoded FLAC codec_header: the `fLaC` marker, the STREAMINFO metadata block header
+/// and its 34-byte body (roles/player/v1.md "Codec framing").
+inline constexpr size_t FLAC_CODEC_HEADER_BYTES = 42;
+using FlacCodecHeader = std::array<uint8_t, FLAC_CODEC_HEADER_BYTES>;
+
+/// @brief A parsed stream/start player object: its audio parameters, plus the decoded codec header
+/// the sync task's decoder takes, which only a FLAC stream carries
+struct PlayerStreamPayload {
+    PlayerStreamParams params{};
+    std::optional<FlacCodecHeader> flac_header{};
+};
+
+static_assert(std::is_trivially_copyable_v<PlayerStreamPayload>,
+              "parsed on the protocol task with nothing on the heap");
 
 /// @brief Protocol maximum for every volume field: volume is 0-100 on the wire.
 static constexpr uint8_t VOLUME_MAX = 100;
 
 /// @brief Player state reported by the client to the server in client/state messages
 struct ClientPlayerStateObject {
-    uint8_t volume{};
-    bool muted{};
+    std::optional<uint8_t> volume;
+    std::optional<bool> muted;
     uint16_t output_delay_ms{};
     uint16_t required_lead_time_ms{};
     uint16_t min_buffer_ms{};
-    std::vector<SendspinPlayerCommand> supported_commands{};
+    EnumSet<SendspinPlayerCommand> supported_commands{};
 };
 
 // --- controller_role.h ---
@@ -542,7 +599,7 @@ inline const char* to_cstr(SendspinControllerCommand cmd) {
 }
 
 inline std::optional<SendspinControllerCommand> controller_command_from_string(
-    const std::string& str) {
+    std::string_view str) {
     if (str == "play") {
         return SendspinControllerCommand::PLAY;
     }
@@ -604,7 +661,7 @@ inline const char* to_cstr(SendspinRepeatMode mode) {
     }
 }
 
-inline std::optional<SendspinRepeatMode> repeat_mode_from_string(const std::string& str) {
+inline std::optional<SendspinRepeatMode> repeat_mode_from_string(std::string_view str) {
     if (str == "off") {
         return SendspinRepeatMode::OFF;
     }
@@ -616,6 +673,140 @@ inline std::optional<SendspinRepeatMode> repeat_mode_from_string(const std::stri
     }
     return std::nullopt;
 }
+
+// Every controller command, SEEK_RELATIVE (the last) included, is a ControllerCommandSet member
+static_assert(static_cast<uint8_t>(SendspinControllerCommand::SEEK_RELATIVE) < 16,
+              "ControllerCommandSet needs 16 bits");
+
+using ControllerCommandSet = EnumSet<SendspinControllerCommand, 16>;
+
+/// @brief How many controller commands exist, the most a server can list
+inline constexpr size_t CONTROLLER_COMMAND_COUNT =
+    static_cast<size_t>(SendspinControllerCommand::SEEK_RELATIVE) + 1;
+
+/// @brief A parsed server/state controller object: ServerStateControllerObject with its
+/// supported_commands held as a set, which the main loop lists into the public object
+struct ControllerStatePayload {
+    ControllerCommandSet supported_commands{};
+    uint8_t volume{};
+    bool muted{};
+    SendspinRepeatMode repeat{SendspinRepeatMode::OFF};
+    bool shuffle{};
+    std::optional<uint32_t> seek_max_ms{};
+};
+
+static_assert(std::is_trivially_copyable_v<ControllerStatePayload>,
+              "parsed on the protocol task and carried to the main loop with nothing on the heap");
+
+// --- metadata_role.h ---
+
+/// @brief Longest title, artist, album_artist and album a server sends, in UTF-8 bytes
+/// (roles/metadata/v1.md "server/state metadata object")
+constexpr size_t MAX_METADATA_TEXT_BYTES = 255;
+
+/// @brief Longest artwork_url a server sends, in UTF-8 bytes (roles/metadata/v1.md "server/state
+/// metadata object")
+constexpr size_t MAX_METADATA_URL_BYTES = 2048;
+
+/// @brief A text field of a server/state metadata object, in the order a text block lays them out
+/// (MetadataTextLayout)
+enum class MetadataField : uint8_t {
+    TITLE,
+    ARTIST,
+    ALBUM_ARTIST,
+    ALBUM,
+    ARTWORK_URL,
+};
+
+/// @brief How many text fields a metadata state has
+inline constexpr size_t METADATA_FIELD_COUNT = static_cast<size_t>(MetadataField::ARTWORK_URL) + 1;
+
+static_assert(METADATA_FIELD_COUNT <= 8, "EnumSet<MetadataField> needs 8 bits");
+
+/// @brief The field's member name in the server/state metadata object
+inline const char* to_cstr(MetadataField field) {
+    switch (field) {
+        case MetadataField::TITLE:
+            return "title";
+        case MetadataField::ARTIST:
+            return "artist";
+        case MetadataField::ALBUM_ARTIST:
+            return "album_artist";
+        case MetadataField::ALBUM:
+            return "album";
+        case MetadataField::ARTWORK_URL:
+            return "artwork_url";
+    }
+    return "title";
+}
+
+/// @brief The most UTF-8 bytes `field` holds
+constexpr size_t metadata_field_cap(MetadataField field) {
+    return field == MetadataField::ARTWORK_URL ? MAX_METADATA_URL_BYTES : MAX_METADATA_TEXT_BYTES;
+}
+
+/// @brief Where a metadata state keeps each text field the role keeps: one region per kept field
+/// at that field's cap, in field order, in a block of `block_bytes` the state owns
+struct MetadataTextLayout {
+    EnumSet<MetadataField> kept{};
+    std::array<uint16_t, METADATA_FIELD_COUNT> offsets{};
+    uint16_t block_bytes{0};
+};
+
+/// @brief The layout of the fields in `kept`
+constexpr MetadataTextLayout metadata_text_layout(EnumSet<MetadataField> kept) {
+    MetadataTextLayout layout;
+    layout.kept = kept;
+    for (size_t i = 0; i < METADATA_FIELD_COUNT; ++i) {
+        const auto field = static_cast<MetadataField>(i);
+        if (kept.contains(field)) {
+            layout.offsets[i] = layout.block_bytes;
+            layout.block_bytes =
+                static_cast<uint16_t>(layout.block_bytes + metadata_field_cap(field));
+        }
+    }
+    return layout;
+}
+
+/// @brief A server/state metadata object's state: TrackMetadata with its text in a block laid out
+/// by a MetadataTextLayout, which the public object views
+struct MetadataStatePayload {
+    int64_t timestamp{};
+    std::optional<uint16_t> year{};
+    std::optional<uint16_t> track{};
+    std::optional<MetadataProgressObject> progress{};
+    /// Each text field's size in its block, by MetadataField; nullopt when the state carries no
+    /// value for it, or it is not kept
+    std::array<std::optional<uint16_t>, METADATA_FIELD_COUNT> text_sizes{};
+};
+
+static_assert(std::is_trivially_copyable_v<MetadataStatePayload>,
+              "parsed on the protocol task and carried to the main loop with nothing on the heap");
+
+/// @brief A parsed server/state metadata object whose text still lies in the parsed document, so
+/// it is valid only while the document is (ParsedJsonMessage::extract())
+struct MetadataStateView {
+    /// The state, its text sizes those of the fields kept and carried
+    MetadataStatePayload payload{};
+    /// Each such field's text in the document, payload.text_sizes bytes, by MetadataField
+    std::array<const char*, METADATA_FIELD_COUNT> text{};
+};
+
+/// @brief What metadata_text_from_wire() made of a text field of a server/state metadata object
+enum class MetadataTextOutcome : uint8_t {
+    ABSENT,    ///< Absent, null or not a string (logged): the state carries no value
+    KEPT,      ///< Within its cap: held as sent
+    CUT,       ///< While not strict, over its cap: held cut to it at a UTF-8 character boundary
+    REJECTED,  ///< While strict, over its cap: a protocol error
+};
+
+/// @brief What process_server_state_metadata() made of a server/state metadata object
+enum class MetadataStateOutcome : uint8_t {
+    IGNORED,   ///< Absent, or rejected for its timestamp (logged): nothing to apply
+    PARSED,    ///< Parsed, every text field within its cap
+    CUT,       ///< Parsed, a text field over its cap cut to it (or dropped, when not kept)
+    REJECTED,  ///< A text field over its cap while METADATA_STRICT: a protocol error
+};
 
 // --- artwork_role.h ---
 
@@ -630,7 +821,7 @@ inline const char* to_cstr(SendspinImageFormat format) {
     }
 }
 
-inline std::optional<SendspinImageFormat> image_format_from_string(const std::string& str) {
+inline std::optional<SendspinImageFormat> image_format_from_string(std::string_view str) {
     if (str == "jpeg") {
         return SendspinImageFormat::JPEG;
     }
@@ -652,7 +843,7 @@ inline const char* to_cstr(SendspinImageSource source) {
     }
 }
 
-inline std::optional<SendspinImageSource> image_source_from_string(const std::string& str) {
+inline std::optional<SendspinImageSource> image_source_from_string(std::string_view str) {
     if (str == "album") {
         return SendspinImageSource::ALBUM;
     }
@@ -673,6 +864,9 @@ struct ArtworkChannelFormatObject {
     uint16_t height{};
 };
 
+/// @brief Maximum number of artwork slots (2-bit slot field in protocol binary type byte)
+static constexpr size_t ARTWORK_MAX_SLOTS = 4;
+
 /// @brief Server-side description of one artwork channel's format and dimensions
 struct ServerArtworkChannelObject {
     std::optional<SendspinImageSource> source;
@@ -680,27 +874,35 @@ struct ServerArtworkChannelObject {
     std::optional<uint16_t> width;
     std::optional<uint16_t> height;
 
-    /// @brief Returns true if all fields in this channel have received data
+    /// @brief Returns true if the channel carries every field its source requires
+    /// format, width and height are optional on a 'none' channel (spec "stream/start artwork
+    /// object").
     bool is_complete() const {
-        return source.has_value() && format.has_value() && width.has_value() && height.has_value();
+        if (!source.has_value()) {
+            return false;
+        }
+        return source.value() == SendspinImageSource::NONE ||
+               (format.has_value() && width.has_value() && height.has_value());
     }
 };
 
 /// @brief Artwork stream parameters sent by the server in stream/start messages
 struct ServerArtworkStreamObject {
-    std::optional<std::vector<ServerArtworkChannelObject>> channels;
+    std::optional<InlineVector<ServerArtworkChannelObject, ARTWORK_MAX_SLOTS>> channels;
 };
 
 /// @brief Visualizer stream configuration reported by the client in client/state messages
 struct ClientVisualizerStateObject {
-    std::vector<VisualizerDataType> types{};
+    /// Views the role's configuration; see ClientStateMessage.
+    std::span<const VisualizerDataType> types{};
     uint16_t rate_max{};
     std::optional<VisualizerSpectrumConfig> spectrum;
 };
 
 /// @brief Artwork channel configuration reported by the client in client/state messages
 struct ClientArtworkStateObject {
-    std::vector<ArtworkChannelFormatObject> channels;
+    /// Views the role's channels; see ClientStateMessage.
+    std::span<const ArtworkChannelFormatObject> channels{};
 };
 
 // --- visualizer_role.h ---
@@ -722,7 +924,7 @@ inline const char* to_cstr(VisualizerDataType type) {
     }
 }
 
-inline std::optional<VisualizerDataType> visualizer_data_type_from_string(const std::string& str) {
+inline std::optional<VisualizerDataType> visualizer_data_type_from_string(std::string_view str) {
     if (str == "beat") {
         return VisualizerDataType::BEAT;
     }
@@ -755,7 +957,7 @@ inline const char* to_cstr(VisualizerSpectrumScale scale) {
 }
 
 inline std::optional<VisualizerSpectrumScale> visualizer_spectrum_scale_from_string(
-    const std::string& str) {
+    std::string_view str) {
     if (str == "mel") {
         return VisualizerSpectrumScale::MEL;
     }
@@ -767,6 +969,26 @@ inline std::optional<VisualizerSpectrumScale> visualizer_spectrum_scale_from_str
     }
     return std::nullopt;
 }
+
+// Every visualizer type, PEAK (the last) included, is an EnumSet<VisualizerDataType> member
+static_assert(static_cast<uint8_t>(VisualizerDataType::PEAK) < 8,
+              "EnumSet<VisualizerDataType> needs 8 bits");
+
+/// @brief How many visualizer types exist, the most a stream can list
+inline constexpr size_t VISUALIZER_DATA_TYPE_COUNT =
+    static_cast<size_t>(VisualizerDataType::PEAK) + 1;
+
+/// @brief A parsed stream/start visualizer object: ServerVisualizerStreamObject with its types
+/// held as a set, which the protocol task admits against the request
+struct VisualizerStreamPayload {
+    EnumSet<VisualizerDataType> types{};
+    uint16_t rate_max{};
+    bool tracks_downbeats{false};
+    std::optional<VisualizerSpectrumConfig> spectrum;
+};
+
+static_assert(std::is_trivially_copyable_v<VisualizerStreamPayload>,
+              "parsed on the protocol task with nothing on the heap");
 
 // --- source_role.h ---
 
@@ -786,7 +1008,7 @@ enum class SourceCommand : uint8_t {
     STOP,   // Clear any pending authorization and end the input stream
 };
 
-inline std::optional<SourceCommand> source_command_from_string(const std::string& str) {
+inline std::optional<SourceCommand> source_command_from_string(std::string_view str) {
     if (str == "start") {
         return SourceCommand::START;
     }
@@ -812,38 +1034,64 @@ struct ClientSourceStateObject {
 // Message envelope structs
 // ============================================================================
 
-/// @brief A pairing method descriptor for client/hello supported_pair_methods.
-/// Optional fields are omitted from the wire when not set (omit_none semantics). The methods are
-/// held as a list rather than a map because the wire object has at most two keys and the
-/// descriptor names its own: `method` is serialized as the key this descriptor sits under, not as
-/// a field of it (pairing.md "client/hello pair-method descriptor").
+/// @brief A pairing method descriptor for client/hello supported_pair_methods, viewing the lists
+/// it names.
+/// An empty list is omitted from the wire (omit_none semantics). The methods are held as a list
+/// rather than a map because the wire object has at most two keys and the descriptor names its
+/// own: `method` is serialized as the key this descriptor sits under, not as a field of it
+/// (pairing.md "client/hello pair-method descriptor").
 struct PairMethodDescriptor {
     SendspinPairMethod method{SendspinPairMethod::PAIRING_PSK};
     /// @brief Channels the dynamic pairing code is conveyed through. Required and non-empty on
-    /// the dynamic_pairing_code descriptor, absent on the others.
-    std::optional<std::vector<SendspinPairingCodeChannel>> out_channels;
+    /// the dynamic_pairing_code descriptor, empty on the others.
+    std::span<const SendspinPairingCodeChannel> out_channels;
     /// @brief Emission formats the client offers. Required and non-empty on the
-    /// dynamic_pairing_code descriptor, absent on the others.
-    std::optional<std::vector<SendspinPairingCodeFormat>> formats;
+    /// dynamic_pairing_code descriptor, empty on the others.
+    std::span<const SendspinPairingCodeFormat> formats;
     /// @brief Where the operator can find the method's configured secret:
     /// 'device' | 'leaflet' | 'operator'. Informational hint for static_pairing_code and
-    /// pairing_psk only; absent for dynamic_pairing_code, whose code has no resting place.
-    std::optional<std::vector<std::string>> locations;
+    /// pairing_psk only; empty for dynamic_pairing_code, whose code has no resting place.
+    std::span<const std::string> locations;
 };
+
+/// @brief Most pair methods a client/hello lists: pairing_psk and at most one pairing-code method
+/// (messaging.md "client/hello").
+static constexpr size_t MAX_HELLO_PAIR_METHODS = 2;
+
+/// @brief Most bytes of UTF-8 JSON a client/hello may take (messaging.md "client/hello"). A server
+/// may close a connection whose hello is longer.
+constexpr size_t MAX_CLIENT_HELLO_BYTES = 16384;
+
+/// @brief Most nesting levels a client/hello may take, the root object being level 1
+/// (messaging.md "client/hello").
+constexpr size_t MAX_CLIENT_HELLO_NESTING = 10;
 
 /// @brief Outgoing client/hello handshake message sent at connection startup.
 /// Under encryption, client_id and version are carried in client/init (the cleartext Noise
-/// handshake frame), not repeated here.
+/// handshake frame), not repeated here. Its strings and lists view the client's config and roles,
+/// so it is built and serialized in one go and never outlives them.
 struct ClientHelloMessage {
-    std::string name{};
+    std::string_view name{};
     std::optional<DeviceInfoObject> device_info{};
-    std::vector<SendspinRole> supported_roles{};
+    /// @brief Storage for a MAC address detected at build time, which device_info views; the view
+    /// stays valid because the message can be neither copied nor moved (deleted below).
+    MacAddressText detected_mac{};
+    InlineVector<SendspinRole, static_cast<size_t>(SendspinRole::COUNT)> supported_roles{};
     std::optional<PlayerSupportObject> player_v1_support{};
     std::optional<VisualizerSupportObject> visualizer_support{};
     std::optional<SourceSupportObject> source_v1_support{};
+    /// @brief The configured application-specific roles, listed after supported_roles; each
+    /// support_json is start()'s re-serialized object, sent as is.
+    std::span<const SendspinApplicationRole> application_roles{};
     bool unpaired_access_enabled{false};
-    std::vector<PairMethodDescriptor> supported_pair_methods{};
+    InlineVector<PairMethodDescriptor, MAX_HELLO_PAIR_METHODS> supported_pair_methods{};
+
+    ClientHelloMessage() = default;
+    ClientHelloMessage(const ClientHelloMessage&) = delete;
+    ClientHelloMessage& operator=(const ClientHelloMessage&) = delete;
 };
+static_assert(!std::is_copy_constructible_v<ClientHelloMessage> &&
+              !std::is_move_constructible_v<ClientHelloMessage>);
 
 /// @brief Outgoing client/state message reporting client playback state to the server
 struct ClientStateMessage {
@@ -853,6 +1101,13 @@ struct ClientStateMessage {
     std::optional<ClientVisualizerStateObject> visualizer{};
     std::optional<ClientSourceStateObject> source{};
 };
+
+// Built on the main loop and copied for each connection on the protocol task, so it owns nothing
+// on the heap (docs/internals.md "Memory"). Unlike ClientHelloMessage it is kept across ticks:
+// its role-object views stay valid because the viewed role configuration is fixed from add_*(),
+// which may be called only while the client is stopped (client.h "Role registration"), and the
+// protocol task reads only a snapshot that its run's start() or a later publish_state() wrote.
+static_assert(std::is_trivially_copyable_v<ClientStateMessage>);
 
 /// @brief The client/state one connection receives: the snapshot's availability and the role
 /// objects of the roles in `roles` only
@@ -889,35 +1144,39 @@ struct ClientStreamStartMessage {
     uint8_t channels{};
     uint32_t sample_rate{};
     uint8_t bit_depth{};
-    std::optional<std::string> codec_header{};
+    /// Views the source encoder's header; the message is built and serialized in one go.
+    std::optional<std::string_view> codec_header{};
 };
 
-/// @brief Bit that represents `codec` in a codec mask
-constexpr uint8_t source_codec_bit(SendspinCodecFormat codec) {
-    return static_cast<uint8_t>(1U << static_cast<uint8_t>(codec));
-}
-
-// Every codec, UNSUPPORTED included, has a bit in a uint8_t mask
+// Every codec, UNSUPPORTED (the last) included, is an EnumSet<SendspinCodecFormat> member
 static_assert(static_cast<uint8_t>(SendspinCodecFormat::UNSUPPORTED) < 8,
-              "codec mask is a uint8_t");
+              "EnumSet<SendspinCodecFormat> needs 8 bits");
+
+/// @brief Longest friendly name, in UTF-8 bytes: messaging.md "server/hello" and "client/hello"
+/// cap `name`, "client/hello" each `device_info` string and "group/update" `group_name` at 64
+/// bytes, and a client truncates a longer one at a UTF-8 character boundary.
+constexpr size_t MAX_FRIENDLY_NAME_BYTES = 64;
+
+/// @brief The server's friendly name from server/hello, cut to MAX_FRIENDLY_NAME_BYTES
+using ServerName = InlineText<MAX_FRIENDLY_NAME_BYTES>;
 
 /// @brief Parsed server/hello handshake message received at connection startup.
 /// server_id comes from the Noise handshake result (set on the connection at COMPLETE), and
 /// activities/active_roles come from the server/activate message that follows.
 struct ServerHelloMessage {
-    std::string name{};
-    /// Codecs the server accepts in client-stream/start, as source_codec_bit() bits; a set value
-    /// always carries the PCM and FLAC bits, nullopt when server/hello carried no valid
-    /// source@v1_support object (roles/source/v1.md "server/hello source@v1 support object").
-    std::optional<uint8_t> source_codecs{};
+    ServerName name{};
+    /// Codecs the server accepts in client-stream/start; a set value always holds PCM and FLAC,
+    /// nullopt when server/hello carried no valid source@v1_support object (roles/source/v1.md
+    /// "server/hello source@v1 support object").
+    std::optional<EnumSet<SendspinCodecFormat>> source_codecs{};
 };
 
 /// @brief Parsed server/activate message that follows server/hello.
 /// Declares the server's current activity set and active roles for this connection
 /// (messaging.md "server/activate").
 struct ServerActivateMessage {
-    std::vector<SendspinActivity> activities{};
-    std::optional<std::vector<std::string>> active_roles;  // sticky: nullopt = keep prior set
+    ActivitySet activities{};
+    std::optional<ActiveRoles> active_roles;  // sticky: nullopt = keep prior set
     /// From payload.pairing.method: the pairing method the server picked. nullopt when the
     /// message carries no pairing object or names an unrecognized method string.
     std::optional<SendspinPairMethod> pairing_method;
@@ -927,26 +1186,60 @@ struct ServerActivateMessage {
     std::optional<SendspinPairingCodeFormat> pairing_format;
 };
 
+/// @brief A parsed group/update delta: GroupState with its text held inline, which the public
+/// object views. A field the message does not carry is nullopt, and an empty text clears the field
+/// (the wire's null).
+struct GroupUpdatePayload {
+    std::optional<SendspinPlaybackState> playback_state{};
+    std::optional<IdText> group_id{};
+    std::optional<ServerName> group_name{};
+};
+
+static_assert(std::is_trivially_copyable_v<GroupUpdatePayload>,
+              "parsed on the protocol task and carried to the main loop with nothing on the heap");
+
 /// @brief Parsed group/update message containing the group state delta
 struct GroupUpdateMessage {
-    GroupUpdateObject group;
+    GroupUpdatePayload group{};
+    /// The group_id was not 43 base64url characters and was normalized (group_id_from_wire())
+    bool group_id_normalized{false};
+};
+
+/// @brief What group_id_from_wire() made of a wire group_id
+enum class GroupIdOutcome : uint8_t {
+    KEPT,        ///< Conforming, or while not strict empty or null: held as sent (empty clears)
+    NORMALIZED,  ///< Not conforming: held as base64url(SHA-256(the bytes sent)), no padding
+    IGNORED,     ///< While not strict, absent or not a string or null: left out of the delta
+    REJECTED,    ///< While strict, absent or not conforming: a protocol error
+    FAILED,      ///< The digest could not be computed (its hash state was not allocated)
 };
 
 /// @brief Parsed stream/start message with per-role stream parameters
 struct StreamStartMessage {
-    std::optional<ServerPlayerStreamObject> player;
+    std::optional<PlayerStreamPayload> player;
     std::optional<ServerArtworkStreamObject> artwork;
-    std::optional<ServerVisualizerStreamObject> visualizer;
+    std::optional<VisualizerStreamPayload> visualizer;
+    /// When the message is rejected, the parsed roles whose section it carried
+    EnumSet<SendspinRole> rejected_roles;
 };
+
+static_assert(static_cast<uint8_t>(SendspinRole::COUNT) <= 8, "EnumSet<SendspinRole> needs 8 bits");
+
+/// @brief The roles a stream/end or stream/clear names; nullopt when it omits the list, which
+/// applies it to every role it covers (messaging.md "stream/end", "stream/clear")
+using StreamRoles = std::optional<EnumSet<SendspinRole>>;
 
 /// @brief Parsed stream/end message listing which roles the stream end applies to
 struct StreamEndMessage {
-    std::optional<std::vector<std::string>> roles{};
+    StreamRoles roles{};
 };
 
 /// @brief Parsed stream/clear message listing which roles the buffer flush applies to
 struct StreamClearMessage {
-    std::optional<std::vector<std::string>> roles{};
+    StreamRoles roles{};
+    /// Server clock time from which buffered data is cleared; nullopt clears all of it
+    /// (messaging.md "stream/clear")
+    std::optional<int64_t> from_timestamp{};
 };
 
 /// @brief Parsed pair/abort message (received or sent during a pairing exchange)
@@ -986,10 +1279,15 @@ struct ServerPairConfirmPayload {
 // Every process_*() below takes the parsed JSON object and fills the caller-owned output it is
 // handed, returning false on a missing or malformed required field; the output holds copies, never
 // a view into the document, so the caller can release the document before acting on it
-// (ParsedJsonMessage::extract()). Every format_*() that returns a std::string builds its document
-// in the `arena` it is handed (the client's, on the protocol task) and destroys it before it
-// returns (a document that fits one variant pool frees the arena back down to where it found it;
-// see SendspinArenaAllocator). It never resets the arena.
+// (ParsedJsonMessage::extract()). Every build_*_message() fills the caller-owned document it is
+// handed, made by make_json_document() from the client's arena on the protocol task, for
+// SendspinConnection::send_json() to serialize straight into the transport's send buffer; the
+// caller destroys it once sent (a document that fits one variant pool frees the arena back down
+// to where it found it; see SendspinArenaAllocator). Neither ever resets the arena.
+
+/// @brief Whether `root` has a `type` string and a `payload` object, the shape messaging.md
+/// "Communication" gives every JSON message
+bool has_message_envelope(JsonObject root);
 
 /// @brief Determines the message type of an incoming server-to-client JSON message; UNKNOWN if
 /// not recognized
@@ -1021,12 +1319,22 @@ bool process_server_time_message(JsonObject root, ServerTimeMessage* time_msg);
 void compute_time_exchange(const ServerTimeMessage& time_msg, int64_t client_sent,
                            int64_t client_received, int64_t* offset, int64_t* max_error);
 
+/// @brief Makes a group_id the client holds of the `group_id` member the server sent (messaging.md
+/// "group/update": 43 base64url characters, carried by every message). A conforming id is held as
+/// sent. When `strict`, any other value, null or absent included, is rejected. Otherwise an absent
+/// id or a value that is not a string is ignored, an empty string or null clears the id, and any
+/// other string is held as base64url of its SHA-256, so an id of any length and alphabet still
+/// names its group with a conforming one.
+/// @param out Receives the id for KEPT and NORMALIZED; left untouched otherwise.
+GroupIdOutcome group_id_from_wire(JsonVariantConst var, bool strict, IdText* out);
+
 /// @brief Parses a group/update JSON message into the provided struct
+/// @return false when the message is a protocol error the client closes the connection on
 bool process_group_update_message(JsonObject root, GroupUpdateMessage* group_msg);
 
-/// @brief Merges a GroupUpdateObject delta, which carries only the changed fields, into the
-/// current group state
-void apply_group_update_deltas(GroupUpdateObject* current, const GroupUpdateObject& updates);
+/// @brief Merges a GroupUpdatePayload delta, which carries only the changed fields, into the
+/// current one
+void apply_group_update_deltas(GroupUpdatePayload* current, const GroupUpdatePayload& updates);
 
 /// @brief Parses a server/command JSON message into the provided struct
 bool process_server_command_message(JsonObject root, ServerCommandMessage* cmd_msg);
@@ -1035,56 +1343,77 @@ bool process_server_command_message(JsonObject root, ServerCommandMessage* cmd_m
 /// is absent or invalid
 bool process_server_command_source(JsonObject root, SourceCommand* source_cmd);
 
-/// @brief Parses the metadata section of a server/state JSON message; true if the section was
-/// present and parsed
-///
-/// The server/state sections are parsed per section, each into a caller-owned struct, not into
-/// an aggregate a parser frame would copy out of. The caller holds every section a role takes
-/// live together for one parse, a combined frame on the protocol task, whose stack is bounded on
-/// ESP-IDF (at least SendspinClientConfig::DEFAULT_PROTOCOL_TASK_STACK_SIZE).
-bool process_server_state_metadata(JsonObject root, ServerMetadataStateObject* metadata);
+/// @brief Reads a text field of a server/state metadata object, at most `cap` bytes
+/// (roles/metadata/v1.md "server/state metadata object"). While not `strict`, a longer one is cut
+/// to `cap` at a UTF-8 character boundary; while `strict` it is rejected (messaging.md
+/// "Out-of-range values").
+/// @param out Views the text in the document for KEPT and CUT; left untouched otherwise.
+MetadataTextOutcome metadata_text_from_wire(JsonVariantConst var, const char* name, size_t cap,
+                                            bool strict, std::string_view* out);
+
+/// @brief Parses the metadata section of a server/state JSON message into `metadata`, viewing
+/// each text field `kept` holds in the document and dropping the others
+MetadataStateOutcome process_server_state_metadata(JsonObject root, EnumSet<MetadataField> kept,
+                                                   MetadataStateView* metadata);
 
 /// @brief Parses the color section of a server/state JSON message; true if the section was
 /// present and parsed
+///
+/// The color and controller sections are parsed each into a caller-owned struct, not into an
+/// aggregate a parser frame would copy out of. The caller holds both live together for one parse,
+/// a combined frame on the protocol task, whose stack is bounded on ESP-IDF (at least
+/// SendspinClientConfig::DEFAULT_PROTOCOL_TASK_STACK_SIZE).
 bool process_server_state_color(JsonObject root, ServerColorStateObject* color);
 
 /// @brief Parses the controller section of a server/state JSON message; true if the section was
 /// present and parsed
-bool process_server_state_controller(JsonObject root,
-                                     ServerStateControllerObject* controller_state);
+bool process_server_state_controller(JsonObject root, ControllerStatePayload* controller_state);
 
-/// @brief Parses a stream/start JSON message into the provided struct
-bool process_stream_start_message(JsonObject root, StreamStartMessage* stream_msg);
+/// @brief Parses the sections of a stream/start JSON message that `roles` names into the provided
+/// struct
+/// @param roles The roles whose sections are parsed; any other section is skipped unvalidated.
+/// @return false (logged, every section reset, `rejected_roles` filled) when a parsed section is
+/// malformed, which rejects the message.
+bool process_stream_start_message(JsonObject root, EnumSet<SendspinRole> roles,
+                                  StreamStartMessage* stream_msg);
 
 /// @brief Parses a stream/end JSON message into the provided struct
+/// @return false (logged) when `roles` is present but not an array, which rejects the message.
 bool process_stream_end_message(JsonObject root, StreamEndMessage* end_msg);
 
 /// @brief Parses a stream/clear JSON message into the provided struct
+/// @return false (logged) when `roles` is present but not an array, which rejects the message.
 bool process_stream_clear_message(JsonObject root, StreamClearMessage* clear_msg);
 
-/// @brief Formats a client/hello message as a JSON string
-std::string format_client_hello_message(const ClientHelloMessage* msg,
-                                        SendspinArenaAllocator& arena);
+/// @brief Builds a client/hello message
+void build_client_hello_message(const ClientHelloMessage* msg, JsonDocument& doc);
 
-/// @brief Formats a client/state message as a JSON string
-std::string format_client_state_message(const ClientStateMessage* msg,
-                                        SendspinArenaAllocator& arena);
+/// @brief Whether every client/hello a connection could send from `msg` fits
+/// MAX_CLIENT_HELLO_BYTES
+///
+/// Two fields can differ between connections: the unpaired-access flag, which can change while
+/// running, and a MAC address the platform detects only once the network is up. `msg` is set to
+/// the longer value of each ("false", and a MAC address where device_info has none) before it is
+/// measured.
+/// @return false (logged) when that hello is over the cap or cannot be built.
+bool client_hello_fits(ClientHelloMessage& msg);
 
-/// @brief Formats a client-stream/start message as a JSON string
-std::string format_client_stream_start_message(const ClientStreamStartMessage* msg,
-                                               SendspinArenaAllocator& arena);
+/// @brief Builds a client/state message
+void build_client_state_message(const ClientStateMessage* msg, JsonDocument& doc);
 
-/// @brief Formats a client-stream/end message as a JSON string
+/// @brief Builds a client-stream/start message
+void build_client_stream_start_message(const ClientStreamStartMessage* msg, JsonDocument& doc);
+
+/// @brief Builds a client-stream/end message
 /// roles/source/v1.md "client-stream/end": ends the input stream; no payload fields.
-std::string format_client_stream_end_message(SendspinArenaAllocator& arena);
+void build_client_stream_end_message(JsonDocument& doc);
 
-/// @brief Formats a client/leave message as a JSON string
+/// @brief Builds a client/leave message
 /// messaging.md "client/leave": leaves the client's current group; no payload fields.
-std::string format_client_leave_message(SendspinArenaAllocator& arena);
+void build_client_leave_message(JsonDocument& doc);
 
-/// @brief Formats a client/goodbye message as a JSON string
-std::string format_client_goodbye_message(SendspinGoodbyeReason reason,
-                                          SendspinArenaAllocator& arena);
+/// @brief Builds a client/goodbye message
+void build_client_goodbye_message(SendspinGoodbyeReason reason, JsonDocument& doc);
 
 /// Buffer size for format_client_time_message(). Fits the longest possible message:
 /// prefix (54) + '-' (1) + 19 digits + suffix (2) = 76 bytes, rounded up.
@@ -1099,26 +1428,24 @@ static constexpr size_t TIME_MESSAGE_BUF_SIZE = 96;
 /// @return Number of bytes written (excluding any null terminator), or 0 on error.
 size_t format_client_time_message(char* buf, size_t cap, int64_t client_transmitted);
 
-/// @brief Formats a client/command message as a JSON string
+/// @brief Builds a client/command message
 /// @param cmd The playback command plus any command-specific parameters. Only the parameter
 /// relevant to the command is serialized (e.g. position_ms for SEEK); others are ignored.
-std::string format_client_command_message(const ClientCommandControllerObject& cmd,
-                                          SendspinArenaAllocator& arena);
+void build_client_command_message(const ClientCommandControllerObject& cmd, JsonDocument& doc);
 
-/// @brief Formats a client/pair-finalize message carrying long_term_psk directly (Pairing PSK
+/// @brief Builds a client/pair-finalize message carrying long_term_psk directly (Pairing PSK
 /// flow only). The PSK is 32 raw bytes, base64url-encoded (no padding, 43 chars).
-std::string format_client_pair_finalize_message(const std::array<uint8_t, 32>& psk,
-                                                SendspinArenaAllocator& arena);
+void build_client_pair_finalize_message(const std::array<uint8_t, 32>& psk, JsonDocument& doc);
 
-/// @brief Formats a client/pair-finalize message carrying wrapped_psk (pairing-code flows only;
+/// @brief Builds a client/pair-finalize message carrying wrapped_psk (pairing-code flows only;
 /// see pairing.md "Wrapping"). wrapped_psk is 48 raw bytes, base64url-encoded (no padding, 64
 /// chars).
-std::string format_client_pair_finalize_wrapped_message(const std::array<uint8_t, 48>& wrapped_psk,
-                                                        SendspinArenaAllocator& arena);
+void build_client_pair_finalize_wrapped_message(const std::array<uint8_t, 48>& wrapped_psk,
+                                                JsonDocument& doc);
 
-/// @brief Formats a pair/abort message as a JSON string.
+/// @brief Builds a pair/abort message.
 /// Sent by the client when it cannot proceed with the selected pairing method.
-std::string format_pair_abort_message(PairAbortReason reason, SendspinArenaAllocator& arena);
+void build_pair_abort_message(PairAbortReason reason, JsonDocument& doc);
 
 /// @brief Parses a pair/abort JSON message into the provided struct; false on a missing or
 /// unrecognized reason
@@ -1143,54 +1470,51 @@ bool process_server_pair_auth_message(JsonObject root, ServerPairAuthPayload* pa
 /// @param payload [out] Struct to populate; nullptr for validation-only.
 bool process_server_pair_confirm_message(JsonObject root, ServerPairConfirmPayload* payload);
 
-/// @brief Formats a client/pair-pending message as a JSON string.
-/// Sent immediately on receiving a pairing server/activate whose attempt is gesture-gated while
-/// no pairing window is open; client/pair-init follows once a window opens. Does not start the
+/// @brief Builds a client/pair-pending message.
+/// Sent while the client holds the selected attempt back (pairing.md "Client -> Server:
+/// client/pair-pending"); client/pair-init follows once it releases it. Does not start the
 /// attempt or its timeout.
 /// @param pairing_index Count of pairing server/activate messages received since the last Noise
 ///                      handshake (see SendspinConnection::get_pairing_index()).
-std::string format_client_pair_pending_message(uint32_t pairing_index,
-                                               SendspinArenaAllocator& arena);
+void build_client_pair_pending_message(uint32_t pairing_index, JsonDocument& doc);
 
-/// @brief Formats a client/pair-init message as a JSON string.
+/// @brief Builds a client/pair-init message.
 /// Starts the dynamic-pairing-code attempt; carries commit_B = SHA-256(PAIRING_COMMIT_LABEL ||
 /// nonce_B) and the required pairing_index counter (pairing.md "Pairing index").
 /// @param commit_b 32-byte commit_B value to embed (base64url-encoded on the wire).
-std::string format_client_pair_init_message(const std::array<uint8_t, 32>& commit_b,
-                                            uint32_t pairing_index, SendspinArenaAllocator& arena);
+void build_client_pair_init_message(const std::array<uint8_t, 32>& commit_b, uint32_t pairing_index,
+                                    JsonDocument& doc);
 
-/// @brief Formats a client/pair-init message with only pairing_index.
+/// @brief Builds a client/pair-init message with only pairing_index.
 /// The form used by every flow that carries no commit_B: the static pairing code, sent after the
 /// operator confirms the pairing-window gesture and before starting CPace RESPONDER, and Pairing
 /// PSK, sent immediately before client/pair-finalize (pairing.md "Pairing PSK Flow").
-std::string format_client_pair_init_message(uint32_t pairing_index, SendspinArenaAllocator& arena);
+void build_client_pair_init_message(uint32_t pairing_index, JsonDocument& doc);
 
-/// @brief Formats a client/pair-retry message as a JSON string.
+/// @brief Builds a client/pair-retry message.
 /// Sent in place of client/pair-confirm when server_kc fails to verify and the client admits
 /// another round (pairing.md "Client -> Server: client/pair-retry"). The payload is empty: the
 /// attempt, its pairing code and its running attempt timeout all carry over.
-std::string format_client_pair_retry_message(SendspinArenaAllocator& arena);
+void build_client_pair_retry_message(JsonDocument& doc);
 
-/// @brief Formats a client/pair-auth message as a JSON string.
+/// @brief Builds a client/pair-auth message.
 /// Sent in response to server/pair-auth; carries the client's CPace public share.
 /// @param pake_msg_2 32-byte client CPace public share (base64url-encoded on the wire).
-std::string format_client_pair_auth_message(const std::array<uint8_t, 32>& pake_msg_2,
-                                            SendspinArenaAllocator& arena);
+void build_client_pair_auth_message(const std::array<uint8_t, 32>& pake_msg_2, JsonDocument& doc);
 
-/// @brief Formats a client/pair-confirm message as a JSON string.
+/// @brief Builds a client/pair-confirm message.
 /// Sent in response to server/pair-confirm in the Dynamic Pairing Code Flow; carries client_kc
 /// and the sealed opening of the commitment sent earlier as commit_B.
 /// @param client_kc       64-byte client CPace confirmation tag (base64url-encoded on the wire).
 /// @param wrapped_nonce_b 48-byte wrapping of nonce_B (base64url-encoded on the wire, 64 chars);
 ///                        see pairing.md "Wrapping".
-std::string format_client_pair_confirm_message(
+void build_client_pair_confirm_message(
     const std::array<uint8_t, 64>& client_kc,
-    const std::array<uint8_t, WRAPPED_VALUE_SIZE>& wrapped_nonce_b, SendspinArenaAllocator& arena);
+    const std::array<uint8_t, WRAPPED_VALUE_SIZE>& wrapped_nonce_b, JsonDocument& doc);
 
-/// @brief Formats a client/pair-confirm message with no commitment opening (the Static Pairing
+/// @brief Builds a client/pair-confirm message with no commitment opening (the Static Pairing
 /// Code Flow, which sends no commit_B and so has nothing to open).
 /// @param client_kc 64-byte client CPace confirmation tag (base64url-encoded on the wire).
-std::string format_client_pair_confirm_message(const std::array<uint8_t, 64>& client_kc,
-                                               SendspinArenaAllocator& arena);
+void build_client_pair_confirm_message(const std::array<uint8_t, 64>& client_kc, JsonDocument& doc);
 
 }  // namespace sendspin

@@ -20,7 +20,11 @@
 
 #include "crypto/cpace.h"
 #include "crypto/keys.h"
+#include "crypto/pairing_code.h"
 #include "inbound_ring.h"
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+#include "message_trace.h"
+#endif
 #include "noise_handshake.h"
 #include "noise_transport.h"
 #include "platform/crypto.h"
@@ -33,13 +37,17 @@
 #include "time_burst.h"
 #include "time_filter.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -174,9 +182,10 @@ public:
     /// initial NoiseHandshake object is destroyed.
     /// @param identity     Client static X25519 identity.
     /// @param record_store Record store for psk_id resolution.
-    /// @param suite_name   Noise suite name string.
+    /// @param suite_name   Noise suite name; a null-terminated static string such as
+    ///                     NOISE_SUITE_CHACHAPOLY, retained by pointer for the connection lifetime.
     void init_noise_handshake(const Identity& identity, const RecordStore& record_store,
-                              const std::string& suite_name);
+                              const char* suite_name);
 
     /// @brief Return true once the Noise handshake has completed and transport is encrypted.
     bool is_noise_handshake_complete() const {
@@ -185,14 +194,14 @@ public:
 
     /// @brief Return true if a Noise handshake driver has been installed on this connection.
     bool has_noise_handshake() const {
-        return this->noise_handshake_ != nullptr;
+        return this->noise_handshake_.has_value();
     }
 
     /// @brief Return the full Noise suite name supplied at init_noise_handshake() (e.g.
-    /// "Noise_KKpsk2_25519_ChaChaPoly_SHA256"), or an empty string if none was set.
+    /// "Noise_KKpsk2_25519_ChaChaPoly_SHA256"), or nullptr if none was set.
     /// Used to select the AEAD cipher for pairing.md "Wrapping" (see
     /// platform/crypto.h aead_cipher_name_from_noise_suite()).
-    virtual const std::string& get_noise_suite_name() const {
+    virtual const char* get_noise_suite_name() const {
         return this->noise_suite_name_;
     }
 
@@ -215,44 +224,30 @@ public:
     /// the new keys; neither hello is re-sent, and the manager's nursery is not involved (the
     /// connection stays current/established throughout, with no drop/reconnect).
     ///
-    /// @param msg1_bytes  The re-handshake msg1 Noise bytes (read_noise_handshake_data()).
+    /// @param msg1_bytes  The re-handshake msg1 Noise bytes (read_noise_handshake_data()); cleared
+    ///                    on return.
     /// @return true on success (session swapped; a post-swap server/activate is expected next).
     ///         false on any failure (caller should close the WebSocket).
-    bool handle_noise_rehandshake(const std::vector<uint8_t>& msg1_bytes);
+    bool handle_noise_rehandshake(std::span<uint8_t> msg1_bytes);
 
-    /// @brief Encrypt and send a JSON string as a Noise transport binary frame, through
-    /// NoiseTransport::send_json() and settle_noise_send().
-    /// @return SsErr::OK on success.
-    SsErr send_encrypted_text(const char* json, size_t len) {
-        return this->settle_noise_send(this->noise_transport_.send_json(json, len));
-    }
-
-    /// @brief std::string overload of send_encrypted_text().
-    SsErr send_encrypted_text(const std::string& json) {
-        return this->send_encrypted_text(json.data(), json.size());
-    }
-
-    /// @brief Send an application-level JSON message.
+    /// @brief Sends a JSON message: serialized straight into the Noise transport's send buffer
+    /// (NoiseTransport::stage_json()), then encrypted there once the transport is active, or sent
+    /// from there as a cleartext text frame before the handshake.
     ///
-    /// This is the single choke point for all post-handshake application JSON.
-    /// - If the Noise transport is active, routes through send_encrypted_text() so the
-    ///   frame is encrypted.
-    /// - If not yet encrypted (pre-handshake), routes through send_text_message().
-    ///
-    /// All role senders use this method. client/time is the one exception: send_time_message()
-    /// calls NoiseTransport::send_json() directly to pass its write hook, and settles its result
-    /// the same way. Protocol task only, like every send on a connection. On an ESP outbound
-    /// connection the transport send blocks for up to its 10 ms send timeout
-    /// (src/esp/client_connection.cpp), once per frame.
+    /// The one way a JSON document leaves the client: every application message, the goodbye,
+    /// and the initial handshake's msg2. The others stage their text the same way: client/time
+    /// is formatted into the send buffer by send_time_message(), and the re-handshake's msg2 goes
+    /// out under the old session by handle_noise_rehandshake(). client/init alone is sent from
+    /// the text the handshake retains for its prologue. Protocol task only, like every send on a
+    /// connection. On an ESP outbound connection the transport send blocks for up to its 10 ms
+    /// send timeout (src/esp/client_connection.cpp).
     ///
     /// A failure after the encrypt closes the connection (settle_noise_send()); one before it
     /// leaves the connection open. Either way the caller only sees the error.
-    /// @return SsErr::OK if queued/sent, error code otherwise.
-    SsErr send_app_json(const std::string& json);
-
-    /// @brief Pointer/length form of send_app_json(); encrypts straight from the caller's
-    /// buffer, and the pre-handshake text fallback builds the string it needs
-    SsErr send_app_json(const char* json, size_t len);
+    /// @return SsErr::OK if queued/sent; NO_MEM when the message could not be staged (the
+    ///         document overflowed its allocator, it is longer than one frame, or the send
+    ///         buffer could not grow); another error code otherwise.
+    SsErr send_json(const JsonDocument& doc);
 
     /// @brief Send an application binary message lying in an outbound ring item, encrypted in
     /// place and lent to the transport until its frame is written (NoiseTransport::
@@ -261,7 +256,7 @@ public:
     /// Item ownership: OutboundRing, "Lending". Binary application messages exist only under the
     /// Noise transport, so there is no cleartext fallback: before the handshake, or once
     /// accepts_app_sends() is false, the item is returned unsent with INVALID_STATE. A failure
-    /// after the encrypt closes the connection (settle_noise_send()), as for send_app_json().
+    /// after the encrypt closes the connection (settle_noise_send()), as for send_json().
     /// @param message_capacity As OutboundRing::take() reported it.
     /// @param plaintext_len    Bytes of the message, type byte first, at the start of the item's
     ///                         message bytes.
@@ -297,10 +292,10 @@ public:
         return this->last_receive_time_us_.load(std::memory_order_relaxed);
     }
 
-    /// @brief Sends a text message to the peer.
-    /// @param message The message string to send.
+    /// @brief Sends a text message to the peer. The transport copies or writes the text before it
+    /// returns.
     /// @return SsErr::OK if queued/sent, error code otherwise.
-    virtual SsErr send_text_message(const std::string& message) = 0;
+    virtual SsErr send_text_message(const char* text, size_t len) = 0;
 
     /// @brief Sends a client/time message and records it as the frame in flight (see
     /// time_frame_tag_). Needs the Noise transport, which is_operational() implies. Protocol task
@@ -316,7 +311,7 @@ public:
     std::optional<int64_t> claim_time_frame(int64_t client_transmitted);
 
     /// @brief Retires the client/time frame in flight, so a late reply to it is not claimed.
-    /// Protocol task (the burst's response timeout).
+    /// Protocol task (a time burst giving up on its message).
     void cancel_time_frame() {
         this->time_frame_tag_ = 0;
     }
@@ -337,11 +332,11 @@ public:
     /// connection.md "Failure Handling": handshake-phase failures, an AEAD failure once in
     /// transport mode, and malformed fragment sequences all close the WebSocket without sending a
     /// client/goodbye (or any other application-level message). Called on the protocol task, from
-    /// the receive path and settle_noise_send(), so this routes to close_transport_now()
-    /// (non-blocking on every platform) instead of disconnect() (which can block on a transport
-    /// join; see close_transport_now()).
-    /// The inbound gate is detached first, so nothing the peer sent after the failure is processed,
-    /// and the protocol task reports the loss.
+    /// the receive path, settle_noise_send() and send_noise_client_init(), so this routes to
+    /// close_transport_now() (non-blocking on every platform) instead of disconnect() (which can
+    /// block on a transport join; see close_transport_now()). The inbound gate is detached first,
+    /// so nothing the peer sent after the failure is processed, and the protocol task reports the
+    /// loss.
     void close_silently(SendspinGoodbyeReason /*reason*/) {
         this->detach_inbound();
         this->close_transport_now();
@@ -353,13 +348,14 @@ public:
 
     /// @brief Gets the server ID from the Noise handshake result (set at COMPLETE; empty until
     /// then when a Noise handshake is installed on this connection).
-    const std::string& get_server_id() const {
-        return this->server_information_.server_id;
+    const IdText& get_server_id() const {
+        return this->server_id_;
     }
 
-    /// @brief Gets the server information from the server/hello message (empty until received).
-    const ServerInformationObject& get_server_information() const {
-        return this->server_information_;
+    /// @brief Gets the server's friendly name from the server/hello message (empty until
+    /// received).
+    const ServerName& get_server_name() const {
+        return this->server_name_;
     }
 
     /// @brief Whether server/hello's source@v1 support object lists `codec` among the codecs the
@@ -367,7 +363,7 @@ public:
     /// object"). False for every codec before server/hello, or when it carried no valid object.
     /// Protocol task only.
     bool server_accepts_source_codec(SendspinCodecFormat codec) const {
-        return (this->server_source_codecs_ & source_codec_bit(codec)) != 0;
+        return this->server_source_codecs_.contains(codec);
     }
 
     // ========================================
@@ -375,12 +371,12 @@ public:
     // ========================================
 
     /// @brief Returns the current activity set declared by server/activate. Protocol task only.
-    const std::vector<SendspinActivity>& get_activities() const {
+    ActivitySet get_activities() const {
         return this->activities_;
     }
 
     /// @brief Returns the sticky active_roles set declared by server/activate. Protocol task only.
-    const std::vector<std::string>& get_active_roles() const {
+    ActiveRoles get_active_roles() const {
         return this->active_roles_;
     }
 
@@ -399,9 +395,10 @@ public:
     }
 
     /// @brief Returns the psk_id of the matched PSK (set at COMPLETE and rewritten at every
-    /// in-band re-handshake; empty for Sentinel or when no Noise handshake has completed).
+    /// in-band re-handshake; SENTINEL_PSK_ID for the Sentinel PSK, empty until a Noise handshake
+    /// completes).
     /// Protocol task only, the thread that writes it.
-    const std::string& get_psk_id() const {
+    const IdText& get_psk_id() const {
         return this->psk_id_;
     }
 
@@ -469,8 +466,8 @@ public:
         std::array<uint8_t, 32> nonce_a{};
         std::array<uint8_t, 32> handshake_hash{};
         /// The pairing code as CPace consumes it (PRS, pairing.md "PAKE"): the six or eight ASCII
-        /// digits, or the 24 raw bytes of the qr_code emission format.
-        std::vector<uint8_t> prs;
+        /// digits, or the 24 raw bytes of the qr_code emission format. Set through set_prs().
+        std::array<uint8_t, PAIRING_PRS_MAX_SIZE> prs{};
         /// platform_time_us() deadline for the whole attempt; the Pairing PSK Flow arms it too.
         int64_t attempt_deadline_us{0};
         /// pairing_index captured when this attempt entered pairing (see
@@ -486,19 +483,29 @@ public:
         /// Emission format the server selected; meaningful for DYNAMIC_PAIRING_CODE only.
         SendspinPairingCodeFormat format{SendspinPairingCodeFormat::DIGITS};
         PairingStep step{PairingStep::IDLE};
-        bool code_emitted{false};  ///< True once a code was surfaced via on_display_pairing_code.
+        uint8_t prs_size{0};       ///< Bytes of `prs` that hold the code; 0 until set_prs().
+        bool code_emitted{false};  ///< True once a code was surfaced via on_pairing_code.
         bool window_shown{false};  ///< True once on_open_pairing_window was surfaced.
 
         PairingSession() = default;
 
-        /// @brief Wipes the pairing code and both binding nonces on destruction. `prs` lives on
-        /// the heap, so releasing it unwiped would leave the code in freed memory.
+        /// @brief Wipes the pairing code and both binding nonces on destruction.
         ~PairingSession() {
             secure_zero_container(this->nonce_b);
             secure_zero_container(this->nonce_a);
-            if (!this->prs.empty()) {
-                secure_zero(this->prs.data(), this->prs.size());
-            }
+            secure_zero_container(this->prs);
+        }
+
+        /// @brief Holds `code` as the attempt's PRS; at most PAIRING_PRS_MAX_SIZE bytes.
+        void set_prs(std::span<const uint8_t> code) {
+            assert(code.size() <= this->prs.size());
+            std::copy(code.begin(), code.end(), this->prs.begin());
+            this->prs_size = static_cast<uint8_t>(code.size());
+        }
+
+        /// @brief The PRS set_prs() holds; empty before it is set.
+        std::span<const uint8_t> prs_view() const {
+            return {this->prs.data(), this->prs_size};
         }
 
         /// Reached only by reference (pairing_session()); a copy would carry the code and the
@@ -548,13 +555,13 @@ public:
     /// server/pair-finalize (the commit happens in that handler, before the server's re-handshake
     /// msg1, the next message, resolves the new PSK against the RecordStore). Latest wins.
     /// Protocol task only.
-    void set_pending_pairing_record(SendspinPairingRecord record) {
-        this->pending_pairing_record_ = std::move(record);
+    void set_pending_pairing_record(const PairingRecord& record) {
+        this->pending_pairing_record_ = record;
     }
 
     /// @brief Returns and clears the pending pairing record. A returned value is a record to
     /// store; nullopt means there was no pending pairing. Protocol task only.
-    std::optional<SendspinPairingRecord> take_pending_pairing_record() {
+    std::optional<PairingRecord> take_pending_pairing_record() {
         return std::exchange(this->pending_pairing_record_, std::nullopt);
     }
 
@@ -576,30 +583,39 @@ public:
     /// an in-flight pairing. Protocol task; defined in connection.cpp.
     void note_pairing_finalize_ack();
 
+    /// @brief Notes that this connection's server sent a group_id group_id_from_wire() normalized.
+    /// @return true the first time, so the group/update dispatch warns once per connection.
+    /// Protocol task only.
+    bool note_group_id_normalized() {
+        return !std::exchange(this->group_id_normalized_, true);
+    }
+
+    /// @brief Notes that this connection's server sent metadata text over its cap, which the
+    /// parse cut (process_server_state_metadata()).
+    /// @return true the first time, so the server/state dispatch warns once per connection.
+    /// Protocol task only.
+    bool note_metadata_cut() {
+        return !std::exchange(this->metadata_cut_, true);
+    }
+
     /// @brief Returns true if `role` is active on this connection, judged on the exact versioned
     /// name this library implements.
     ///
     /// The one activation test in the library: the receive gate, the send gate, the client/state
-    /// role objects and role removal all read the mask active_role_mask() builds with the same
-    /// exact-version test (role_in()) role removal applies, so none of them can disagree. The
-    /// mask is rebuilt by apply_server_activate(). Protocol task only.
+    /// role objects and role removal all read the mask ActiveRoles builds with the same
+    /// exact-version test (role_from_string()), so none of them can disagree. Protocol task only.
     bool is_role_active(SendspinRole role) const {
-        return (this->active_role_mask_ & role_mask_bit(role)) != 0;
+        return (this->active_roles_.mask() & role_mask_bit(role)) != 0;
     }
 
     /// @brief The active roles as a bitmask of role_mask_bit() values. Protocol task only.
     uint16_t get_active_role_mask() const {
-        return this->active_role_mask_;
+        return this->active_roles_.mask();
     }
 
     /// @brief Returns true if the given activity is in the current activity set.
     bool has_activity(SendspinActivity activity) const {
-        for (const auto& a : this->activities_) {
-            if (a == activity) {
-                return true;
-            }
-        }
-        return false;
+        return this->activities_.contains(activity);
     }
 
     /// @brief Applies a server/activate update: stores activities and updates active_roles
@@ -613,24 +629,14 @@ public:
     ///                       include 'pairing'").
     /// @param pairing_format Emission format from the pairing object (dynamic_pairing_code
     ///                       only); stored under the same PAIRING-activity condition.
-    void apply_server_activate(const std::vector<SendspinActivity>& activities,
-                               const std::optional<std::vector<std::string>>& active_roles,
+    void apply_server_activate(ActivitySet activities, std::optional<ActiveRoles> active_roles,
                                const std::optional<SendspinPairMethod>& pairing_method,
                                const std::optional<SendspinPairingCodeFormat>& pairing_format) {
         this->activities_ = activities;
         if (active_roles.has_value()) {
             this->active_roles_ = active_roles.value();
         }
-        // Rebuilt on every activation, sticky set included, so the mask cannot drift from
-        // active_roles_.
-        this->active_role_mask_ = active_role_mask(this->active_roles_);
-        bool has_pairing = false;
-        for (const auto& a : activities) {
-            if (a == SendspinActivity::PAIRING) {
-                has_pairing = true;
-                break;
-            }
-        }
+        const bool has_pairing = activities.contains(SendspinActivity::PAIRING);
         this->pairing_method_ = has_pairing ? pairing_method : std::nullopt;
         this->pairing_format_ = has_pairing ? pairing_format : std::nullopt;
         this->first_activate_received_ = true;
@@ -638,32 +644,20 @@ public:
         this->pairing_finalized_ = false;
     }
 
-    /// @brief Gets the time filter for this connection
-    /// @return Pointer to the time filter, or nullptr if not initialized.
-    SendspinTimeFilter* get_time_filter() {
-        return this->time_filter_.get();
+    /// @brief This connection's time filter. Protocol task only; other threads read its transform
+    /// through ConnectionManager::clock().
+    SendspinTimeFilter& time_filter() {
+        return this->time_filter_;
     }
-
-    /// @brief Returns a shared reference to this connection's time filter, for ConnectionManager's
-    /// time filter slot (see ConnectionManager::time_filter())
-    /// @return The time filter, or nullptr if not initialized.
-    std::shared_ptr<SendspinTimeFilter> get_shared_time_filter() const {
+    const SendspinTimeFilter& time_filter() const {
         return this->time_filter_;
     }
 
     /// @brief Returns true if the time filter has received at least one measurement
     /// @return True if time synchronization has started, false otherwise.
     bool is_time_synced() const {
-        if (this->time_filter_ == nullptr) {
-            return false;
-        }
-        return this->time_filter_->has_update();
+        return this->time_filter_.has_update();
     }
-
-    /// @brief Initializes the time filter with Kalman parameters. Call once, before the connection
-    /// can enter a manager slot: ConnectionManager's time filter slot copies this filter at install
-    /// and never refreshes it.
-    void init_time_filter();
 
     /// @brief This connection's time burst, which feeds its time filter. Protocol task only: the
     /// burst sends its client/time frames there and is fed the server/time replies there.
@@ -676,12 +670,12 @@ public:
     void wake_protocol_task() const;
 
     // ========================================
-    // Configuration setters (called by hub after receiving server/hello message)
+    // Handshake state (protocol task unless noted)
     // ========================================
 
     /// @brief Sets the client hello sent flag
     /// @param sent True if client hello message has been sent.
-    /// @note Called by hub to track handshake state.
+    /// @note Protocol task only: the nursery scan, once it sends client/hello.
     void set_client_hello_sent(bool sent) {
         this->client_hello_sent_ = sent;
     }
@@ -694,7 +688,7 @@ public:
     /// On HandshakeFrameResult::ABORT (spec Failure Handling: malformed cleartext message,
     /// unsupported version, unknown suite, psk_id lookup miss, or a msg1 auth failure), this
     /// closes the connection itself via close_silently(); the caller has nothing left to do.
-    void handle_noise_handshake_text(const std::string& text);
+    void handle_noise_handshake_text(std::string_view text);
 
     /// @brief Returns whether this connection has successfully sent its client/hello.
     /// @return true once a client/hello send has completed on this connection.
@@ -702,30 +696,35 @@ public:
         return this->client_hello_sent_;
     }
 
-    /// @brief Marks that the WebSocket upgrade completed
+    /// @brief Marks that the WebSocket upgrade completed. Transport thread.
     /// @note Distinct from is_connected(): on ESP the socket is accepted before any WebSocket
     ///       handshake, so this flag signals that the peer spoke WebSocket.
     void mark_ws_upgraded() {
         this->ws_upgraded_.store(true, std::memory_order_release);
     }
 
-    /// @brief Returns whether the WebSocket upgrade completed.
+    /// @brief Returns whether the WebSocket upgrade completed. Any thread.
     bool is_ws_upgraded() const {
         return this->ws_upgraded_.load(std::memory_order_acquire);
     }
 
     /// @brief Sets the server_id and PSK metadata from the Noise handshake result.
     /// Called at COMPLETE in connection.cpp.
-    void set_noise_handshake_result(const std::string& server_id, PskCategory psk_category,
-                                    const std::string& psk_id) {
-        this->server_information_.server_id = server_id;
+    void set_noise_handshake_result(const IdText& server_id, PskCategory psk_category,
+                                    const IdText& psk_id) {
+        this->server_id_ = server_id;
         this->psk_category_ = psk_category;
         this->psk_id_ = psk_id;
     }
 
+    /// @brief Returns whether server/hello has arrived on this connection.
+    bool has_server_hello_received() const {
+        return this->server_hello_received_;
+    }
+
     /// @brief Sets the server hello received flag
     /// @param received True if server hello message has been received.
-    /// @note Called by hub when SERVER_HELLO is processed.
+    /// @note Protocol task only: the server/hello dispatch.
     void set_server_hello_received(bool received) {
         this->server_hello_received_ = received;
     }
@@ -733,15 +732,14 @@ public:
     /// @brief Records the codecs server/hello's source@v1 support object lists
     /// (ServerHelloMessage::source_codecs); nullopt for a hello without a valid object. Protocol
     /// task only, from the server/hello dispatch.
-    void set_server_source_codecs(std::optional<uint8_t> codecs) {
-        this->server_source_codecs_ = codecs.value_or(0);
+    void set_server_source_codecs(std::optional<EnumSet<SendspinCodecFormat>> codecs) {
+        this->server_source_codecs_ = codecs.value_or(EnumSet<SendspinCodecFormat>{});
     }
 
-    /// @brief Sets the server information (from server/hello message)
-    /// @param info The ServerInformationObject received during the hello handshake.
-    /// @note Called by hub after receiving server/hello message.
-    void set_server_information(ServerInformationObject info) {
-        this->server_information_ = std::move(info);
+    /// @brief Sets the server's friendly name from server/hello; the server_id the handshake
+    /// recorded stays.
+    void set_server_name(const ServerName& name) {
+        this->server_name_ = name;
     }
 
     // ========================================
@@ -783,8 +781,7 @@ public:
     /// which detaches the inbound gate. The caller returns whichever of `message.item` and
     /// `complete.item` is still set after dispatch, NONE included.
     /// @param message The message as received.
-    /// @param complete Set to the complete message, if one exists; a single-frame empty JSON body
-    ///        sets it and returns NONE.
+    /// @param complete Set to the complete message, if one exists.
     /// @return What to dispatch @p complete as.
     InboundDispatch process_inbound_message(InboundMessage& message, InboundMessage& complete);
 
@@ -807,7 +804,7 @@ public:
     void notify_transport_closed();
 
     // ========================================
-    // Initialization setters (called by hub before start)
+    // Initialization setters (ConnectionManager, before the protocol task can reach the connection)
     // ========================================
 
     /// @brief Sets the memory location preference for the fallback buffer the transport
@@ -819,7 +816,7 @@ public:
     }
 
     /// @brief Sets the memory location preference for the Noise transport's buffers: fragment
-    /// reassembly, the fragmentation frame buffer, and the reused send buffer.
+    /// reassembly and the reused send buffer.
     /// @param location PREFER_EXTERNAL (SPIRAM-first) or PREFER_INTERNAL (internal-RAM-first).
     /// @note Must be called before the handshake completes; takes effect on the next allocation.
     void set_noise_buffer_location(MemoryLocation location) {
@@ -834,6 +831,15 @@ public:
     void set_json_arena(SendspinArenaAllocator& arena) {
         this->json_arena_ = &arena;
     }
+
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    /// @brief Installs the client's message trace for this connection
+    /// @note Must be called before the connection reaches the protocol task, like set_json_arena().
+    void set_message_trace(const SendspinMessageTraceFn& trace) {
+        this->message_tracer_.configure(trace, this->instance_id);
+        this->noise_transport_.set_message_tracer(&this->message_tracer_);
+    }
+#endif
 
 protected:
     // ========================================
@@ -874,6 +880,13 @@ protected:
     /// @param err The send's result, returned unchanged.
     SsErr settle_noise_send(SsErr err);
 
+    /// @brief Serializes `doc` into the Noise transport's send buffer behind the JSON type byte
+    /// (NoiseTransport::stage_json()), sized exactly with measureJson(), so the text is never
+    /// built anywhere else. Protocol task only.
+    /// @return The staged text, or an empty view (logged) when `doc` overflowed its allocator or
+    ///         stage_json() refused it.
+    std::string_view stage_json(const JsonDocument& doc);
+
     /// @brief Classifies a complete transport message: type 0 as JSON, stripping its type byte,
     /// all others as binary role messages. Protocol task only.
     static InboundDispatch classify_complete_noise_message(InboundMessage& complete);
@@ -903,14 +916,15 @@ protected:
     /// is being assembled closes the connection (RFC 6455 section 5.4).
     /// @param len Message length in bytes.
     /// @param is_text Whether the message arrived in a text frame.
-    /// @param receive_time_us platform_time_us() when the transport received it.
-    InboundTarget begin_inbound_message(size_t len, bool is_text, int64_t receive_time_us);
+    InboundTarget begin_inbound_message(size_t len, bool is_text);
 
     /// @brief Ends the message begin_inbound_message() routed to RECEIVE: publishes it to the
     /// protocol task and wakes it. Transport thread.
     /// @param received false when the receive failed after the start: a ring item is completed
     ///        as InboundKind::DISCARD, a fallback message is not published.
-    void end_inbound_message(bool received);
+    /// @param complete_time_us platform_time_us() when the message finished arriving: its
+    ///        receive time.
+    void end_inbound_message(bool received, int64_t complete_time_us);
 
     /// @brief Starts receiving `len` more bytes of a multi-frame WebSocket message (a message
     /// sent as a frame plus continuation frames), assembled in the fallback buffer. Transport
@@ -926,15 +940,14 @@ protected:
     /// @param len Bytes this frame (or this chunk of it) carries.
     /// @param first Whether these are the first bytes of the message.
     /// @param is_text Whether the message's first frame is a text frame; read when `first`.
-    /// @param receive_time_us platform_time_us() when the transport received these bytes.
-    InboundTarget begin_inbound_fragment(size_t len, bool first, bool is_text,
-                                         int64_t receive_time_us);
+    InboundTarget begin_inbound_fragment(size_t len, bool first, bool is_text);
 
     /// @brief Commits the bytes begin_inbound_fragment() routed to RECEIVE and, on the message's
     /// last bytes, publishes the assembled message. Transport thread.
     /// @param len Bytes received into the target.
     /// @param last Whether these complete the message.
-    void end_inbound_fragment(size_t len, bool last);
+    /// @param complete_time_us platform_time_us() when these bytes finished arriving.
+    void end_inbound_fragment(size_t len, bool last, int64_t complete_time_us);
 
     /// @brief Gives up on the message being received, for a transport that stops part-way
     /// through one (a message delivered in several chunks): a ring item is completed as
@@ -945,17 +958,18 @@ protected:
 
     /// @brief Chooses the destination for a complete message of `len` bytes. Transport thread.
     ///
-    /// An admitted connection receives straight into a ring item it acquires here, waiting up to
+    /// An empty message closes the connection in either admission state. An admitted connection
+    /// receives straight into a ring item it acquires here, waiting up to
     /// INBOUND_ACQUIRE_TIMEOUT_MS for room, and is closed with a warning when there is none,
     /// since a frame never decrypted leaves the Noise receive nonce behind; a message longer than
     /// INBOUND_MAX_MESSAGE_BYTES closes the connection, since no conforming peer sends one (the
     /// Noise layer fragments), and one longer than the ring takes
-    /// (InboundRing::max_message_bytes()) goes to route_to_fallback(), as does every message of
-    /// an unadmitted connection; one over InboundGate::PRE_ADMISSION_MESSAGE_BYTES first waits for
-    /// the message still pending to be consumed (it may be the one that admits the connection,
-    /// wait_until_writable()) and closes the connection if it is still unadmitted then. A
-    /// detached or unattached connection drops everything.
-    InboundTarget route_inbound_message(size_t len, InboundKind kind, uint32_t stamp);
+    /// (InboundRing::max_message_bytes()) goes to route_to_fallback(), as does every non-empty
+    /// message of an unadmitted connection; one over InboundGate::PRE_ADMISSION_MESSAGE_BYTES first
+    /// waits for the message still pending to be consumed (it may be the one that admits the
+    /// connection, wait_until_writable()) and closes the connection if it is still unadmitted then.
+    /// A detached or unattached connection drops everything.
+    InboundTarget route_inbound_message(size_t len, InboundKind kind);
 
     /// @brief Routes a complete message of `len` bytes to the fallback buffer, in order with the
     /// connection's ring items, once the protocol task has consumed the previous one, allocating
@@ -967,7 +981,7 @@ protected:
     /// closes the connection with a warning, for the same reason a full ring does (a detached
     /// connection's message is dropped instead).
     /// @return RECEIVE into the buffer; DROP or CLOSE as above; an allocation failure closes.
-    InboundTarget route_to_fallback(size_t len, InboundKind kind, uint32_t stamp, bool admitted);
+    InboundTarget route_to_fallback(size_t len, InboundKind kind, bool admitted);
 
     /// @brief InboundGate::wait_until_writable() bounded by InboundGate::WRITABLE_WAIT_MS; a
     /// timeout on a connection that is not detached closes it through fail_inbound(). Transport
@@ -1014,30 +1028,32 @@ protected:
     /// reader threads.
     InboundGate inbound_gate_;
 
-    /// Encrypted transport: owns the cipher session, outbound fragmentation, and inbound
-    /// reassembly. Protocol task only; see noise_transport.h.
+    /// Encrypted transport: owns the cipher session and inbound reassembly. Protocol task only;
+    /// see noise_transport.h.
     NoiseTransport noise_transport_;
 
-    /// Server identity: name from server/hello, server_id from the Noise handshake result
-    /// (or re-handshake; unchanged across a re-handshake since it is the same server). Protocol
-    /// task only; ConnectionManager publishes a copy to other threads at admission.
-    ServerInformationObject server_information_{};
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    /// Traces this connection's messages. Written once by set_message_trace(), then protocol task
+    /// only.
+    MessageTracer message_tracer_;
+#endif
 
     /// The pairing record staged by the attempt in flight, committed by the
     /// server/pair-finalize handler (nullopt = nothing to store). Protocol task only.
-    std::optional<SendspinPairingRecord> pending_pairing_record_{};
+    std::optional<PairingRecord> pending_pairing_record_{};
 
     /// Sends this connection's client/time bursts and feeds its time filter. Protocol task only.
     SendspinTimeBurst time_burst_{};
 
+    /// Time synchronization filter (Kalman-based), fed by time_burst_. Protocol task only; other
+    /// threads read its transform through ConnectionManager::clock().
+    SendspinTimeFilter time_filter_{};
+
+    /// Noise handshake driver, from init_noise_handshake() until the handshake completes or
+    /// aborts. Protocol task only.
+    std::optional<NoiseHandshake> noise_handshake_;
+
     // Pointer fields
-
-    /// Time synchronization filter (Kalman-based). Shared so role threads can hold it without
-    /// holding this connection (ConnectionManager::time_filter()).
-    std::shared_ptr<SendspinTimeFilter> time_filter_;
-
-    /// Noise handshake driver (active from connection open until handshake complete).
-    std::unique_ptr<NoiseHandshake> noise_handshake_;
 
     /// Retained for re-handshake: pointer to the client identity supplied at
     /// init_noise_handshake(). Lifetime is owned by SendspinClient (outlives connections).
@@ -1055,7 +1071,8 @@ protected:
     /// The shared inbound ring and the protocol task, from attach_inbound(). Written once before
     /// the transport can deliver; read by the transport thread. Owned by SendspinClient: the
     /// task for the client's life, the ring for one start()/stop() run, and every transport that
-    /// could write into it is joined before stop() releases it.
+    /// could write into it is joined, or detached so it never touches it, before stop() releases
+    /// it.
     InboundRing* inbound_ring_{nullptr};
     ProtocolTask* inbound_task_{nullptr};
 
@@ -1093,22 +1110,28 @@ protected:
     // String fields
 
     /// Retained for re-handshake: Noise suite name supplied at init_noise_handshake().
-    std::string noise_suite_name_{};
+    const char* noise_suite_name_ = nullptr;
 
-    /// psk_id of the PSK matched by the Noise handshake (empty for Sentinel, or when no
-    /// Noise handshake has completed). Written at handshake COMPLETE and at every in-band
+    /// psk_id of the PSK matched by the Noise handshake (SENTINEL_PSK_ID for the Sentinel PSK,
+    /// empty until a Noise handshake completes). Written at handshake COMPLETE and at every in-band
     /// re-handshake. Protocol task only.
-    std::string psk_id_{};
+    IdText psk_id_{};
 
-    // Vector fields
+    /// Server identity: server_id from the Noise handshake result (or re-handshake; unchanged
+    /// across a re-handshake since it is the same server), name from server/hello. Protocol task
+    /// only; ConnectionManager publishes a copy to other threads at admission.
+    IdText server_id_{};
+    ServerName server_name_{};
 
-    /// Activities declared by server/activate (empty until the first activate is applied).
-    /// Protocol task only: see apply_server_activate().
-    std::vector<SendspinActivity> activities_{};
+    // Struct fields
 
     /// Active roles declared by server/activate (sticky: preserved across activates that omit
     /// the field). Empty until the first activate that includes active_roles. Protocol task only.
-    std::vector<std::string> active_roles_{};
+    ActiveRoles active_roles_{};
+
+    /// Activities declared by server/activate (empty until the first activate is applied).
+    /// Protocol task only: see apply_server_activate().
+    ActivitySet activities_{};
 
     /// Pairing method from the pairing object of the last pairing server/activate; nullopt
     /// outside a pairing activation. Read by the pairing flow. Protocol task only.
@@ -1143,12 +1166,6 @@ protected:
     /// (claim_time_frame()). 32 bits because a 64-bit atomic takes a lock on the ESP32 family.
     std::atomic<uint32_t> time_frame_sent_us_{0};
 
-    // 16-bit fields
-
-    /// active_roles_ as a bitmask of the roles this library implements (see is_role_active()).
-    /// Rebuilt by apply_server_activate(). Protocol task only.
-    uint16_t active_role_mask_{0};
-
     // 8-bit fields
 
     /// Lifecycle-flag axes.
@@ -1167,10 +1184,9 @@ protected:
     ///    re-handshaking admitted connection is admitted but not operational.
     ///
     /// Each flag's own comment below names its writers and threads. Do not fold them into one
-    /// phase enum: client_hello_sent_ and server_hello_received_ complete in either order, and
-    /// handle_noise_rehandshake() / note_pairing_finalize_ack() rewind first_activate_received_
-    /// from the protocol task. Derive a phase on demand instead, as SetupStage in
-    /// connection_manager.cpp does for reap diagnostics.
+    /// phase enum: handle_noise_rehandshake() / note_pairing_finalize_ack() rewind
+    /// first_activate_received_ from the protocol task. Derive a phase on demand instead, as
+    /// SetupStage in connection_manager.cpp does for reap diagnostics.
 
     /// PSK category resolved by the Noise handshake (set at COMPLETE, or re-handshake). Protocol
     /// task only.
@@ -1199,7 +1215,8 @@ protected:
 
     /// true once the transport delivered the connected event (WebSocket upgrade completed).
     /// Written from the transport connected callback (transport thread), read by the manager on
-    /// the protocol task, hence atomic. See mark_ws_upgraded().
+    /// the protocol task and by the host client's close_transport_now() on the transport thread,
+    /// hence atomic. See mark_ws_upgraded().
     std::atomic<bool> ws_upgraded_{false};
 
     /// The kind of the message in fallback_buf_ (TEXT or BINARY: a continuation frame does not
@@ -1223,13 +1240,21 @@ protected:
     /// not reused. Protocol task only.
     bool server_hello_received_{false};
 
-    /// The codecs server/hello's source@v1 support object lists, one source_codec_bit() each (see
-    /// server_accepts_source_codec()). Protocol task only.
-    uint8_t server_source_codecs_{0};
+    /// The codecs server/hello's source@v1 support object lists (server_accepts_source_codec()).
+    /// Protocol task only.
+    EnumSet<SendspinCodecFormat> server_source_codecs_{};
 
     /// True after the first server/activate message has been received and applied, until a
     /// re-handshake or a pairing-finalize ack rewinds it. Protocol task only.
     bool first_activate_received_{false};
+
+    /// Whether the server sent a group_id that was normalized (note_group_id_normalized()).
+    /// Protocol task only.
+    bool group_id_normalized_{false};
+
+    /// Whether the server sent metadata text over its cap (note_metadata_cut()). Protocol task
+    /// only.
+    bool metadata_cut_{false};
 
     /// Memory placement preference for fallback_buf_ (ESP-IDF only).
     MemoryLocation fallback_location_{MemoryLocation::PREFER_EXTERNAL};

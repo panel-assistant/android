@@ -23,6 +23,7 @@
 #include "sendspin/config.h"
 #include "sendspin/controller_role.h"
 #include "sendspin/types.h"
+#include "yield_window.h"
 
 #include <atomic>
 #include <cstddef>
@@ -140,9 +141,9 @@ struct LifecycleRequests {
 class ProtocolTask {
 public:
     /// What a tick returns when none of its timers is pending: the task then waits for a wake
-    /// alone. Every source of work wakes the task (wake(), push_command(), publish_state(),
-    /// post_requests()), and every timer-driven step reports its own deadline, the
-    /// network-readiness poll included, so no periodic re-evaluation is needed.
+    /// alone. Every source of work wakes the task (wake(), including the main loop's wake when the
+    /// network comes up, push_command(), publish_state(), post_requests()), and every timer-driven
+    /// step reports its own deadline, so no periodic re-evaluation is needed.
     static constexpr uint32_t NO_DEADLINE = UINT32_MAX;
 
     /// Queue slots for consumer sends, each a SEND_CONTROLLER_COMMAND
@@ -241,15 +242,15 @@ public:
     /// @brief Replaces the latest client/state snapshot and wakes the task. Main loop
     /// (SendspinClient::publish_state() and start()).
     ///
-    /// One slot beside the command queue: a snapshot is never refused, only the newest matters,
-    /// and the one it replaces is destroyed outside the lock. The tick applies it after draining
-    /// the command queue; its order relative to queued commands is not a semantic requirement,
-    /// since a snapshot describes the client's whole state rather than a step.
-    void publish_state(ClientStateMessage state);
+    /// One slot beside the command queue: a snapshot is never refused, and only the newest
+    /// matters. The tick applies it after draining the command queue; its order relative to
+    /// queued commands is not a semantic requirement, since a snapshot describes the client's
+    /// whole state rather than a step.
+    void publish_state(const ClientStateMessage& state);
 
     /// @brief Takes the latest snapshot, if one was published since the last take. Protocol task
     /// only.
-    /// @param[out] out Receives the snapshot; what it held before is destroyed outside the lock.
+    /// @param[out] out Receives the snapshot.
     /// @return false when no snapshot is waiting.
     bool take_state(ClientStateMessage& out);
 
@@ -270,6 +271,12 @@ public:
     /// @param[out] out Receives the requests.
     /// @return false when no request is waiting; out is then left as it was.
     bool take_requests(LifecycleRequests& out);
+
+    /// @brief Keeps the tick's ring items out of the yield windows during a burst
+    /// (SendspinClient::protocol_tick()). Protocol task only.
+    YieldPacer& inbound_pacer() {
+        return this->inbound_pacer_;
+    }
 
 private:
     /// Event flag bits
@@ -295,7 +302,7 @@ private:
     /// Created in the constructor, before any thread that wakes the task exists.
     EventFlags event_flags_;
     /// The newest client/state snapshot not yet taken. Written by the main loop, taken by the
-    /// protocol task; guarded by command_mutex_ and only ever swapped under it.
+    /// protocol task; guarded by command_mutex_.
     std::optional<ClientStateMessage> latest_state_;
     std::thread thread_;
     /// The protocol work, set by start() before the thread exists and read only by the thread.
@@ -303,6 +310,8 @@ private:
     /// The lifecycle requests posted since the last take. Merged from any thread, taken by the
     /// protocol task; guarded by command_mutex_.
     LifecycleRequests requests_;
+    /// See inbound_pacer(). Protocol task only.
+    YieldPacer inbound_pacer_;
 
     // size_t fields
     /// Slots reserved for ACCEPT_CONNECTION: ACCEPT_SLOTS_PER_SOCKET per socket. Fixed at

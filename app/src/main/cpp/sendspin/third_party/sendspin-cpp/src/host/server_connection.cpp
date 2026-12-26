@@ -61,9 +61,8 @@ bool SendspinServerConnection::is_connected() const {
     return this->ws_ && this->ws_->getReadyState() == ix::ReadyState::Open;
 }
 
-SsErr SendspinServerConnection::send_text_message(const std::string& message) {
-    return this->send_ws_frame(false, reinterpret_cast<const uint8_t*>(message.data()),
-                               message.size());
+SsErr SendspinServerConnection::send_text_message(const char* text, size_t len) {
+    return this->send_ws_frame(false, reinterpret_cast<const uint8_t*>(text), len);
 }
 
 SsErr SendspinServerConnection::send_binary_message(const uint8_t* data, size_t len) {
@@ -100,12 +99,12 @@ void SendspinServerConnection::handle_message(const std::string& data, bool is_b
     // IXWebSocket hands over each message reassembled, so every message takes the single-frame
     // path: one copy, from IXWebSocket's string into a ring item (or, before admission, into
     // the fallback buffer).
-    const InboundTarget target = this->begin_inbound_message(data.size(), !is_binary, receive_time);
+    const InboundTarget target = this->begin_inbound_message(data.size(), !is_binary);
     if (target.route != InboundRoute::RECEIVE) {
         return;
     }
     std::copy(data.begin(), data.end(), target.data);
-    this->end_inbound_message(true);
+    this->end_inbound_message(true, receive_time);
 }
 
 }  // namespace sendspin

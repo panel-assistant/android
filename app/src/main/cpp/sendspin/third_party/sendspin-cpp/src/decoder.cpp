@@ -15,25 +15,37 @@
 #include "decoder.h"
 
 #include "opus_state_location.h"
+#include "pcm_byte_order.h"
 #include "platform/logging.h"
 
 #include <algorithm>
 #include <cstring>
-#include <memory>
+#include <new>
 
 namespace sendspin {
 
 static const char* const TAG = "sendspin.decoder";
 
-void SendspinDecoder::reset_decoders() {
-    if (this->flac_decoder_ != nullptr) {
-        this->flac_decoder_->reset();
-        this->flac_decoder_.reset();
-    }
+// Internal RAM: a few hundred bytes of decoder state read on every frame. micro-flac's working
+// buffers, tens of KB, stay where its own memory preference puts them.
+static constexpr MemoryLocation FLAC_STATE_LOCATION = MemoryLocation::PREFER_INTERNAL;
 
-#ifdef SENDSPIN_ENABLE_OPUS
-    this->opus_decoder_buf_.reset();
-#endif
+// The platform heaps align every block to at least a pointer (ESP-IDF's to 4 bytes).
+static_assert(alignof(micro_flac::FLACDecoder) <= alignof(void*),
+              "a platform heap block must be aligned for the FLAC decoder");
+
+SendspinDecoder::~SendspinDecoder() {
+    // flac_decoder_buf_ frees the storage after this body.
+    if (micro_flac::FLACDecoder* flac = this->flac_decoder()) {
+        flac->~FLACDecoder();
+    }
+}
+
+void SendspinDecoder::reset_decoders() {
+    // process_header() initializes the kept Opus state again.
+    if (micro_flac::FLACDecoder* flac = this->flac_decoder()) {
+        flac->reset();
+    }
 
     this->current_codec_ = SendspinCodecFormat::UNSUPPORTED;
 }
@@ -47,15 +59,28 @@ bool SendspinDecoder::process_header(const uint8_t* data, size_t data_size, Chun
 
     switch (chunk_type) {
         case CHUNK_TYPE_FLAC_HEADER: {
-            this->flac_decoder_ = std::make_unique<micro_flac::FLACDecoder>();
-            this->flac_decoder_->set_crc_check_enabled(
-                false);  // Disable CRC check for small speed up
+            // Constructed in its buffer on the first FLAC header; reset_decoders() readies it for
+            // each later one. micro-flac allocates the rest of its state with FLAC_MALLOC, which
+            // fails without aborting; its operator new allocations, an Ogg demuxer and stored
+            // metadata blocks, never run here, as the parser admits only a codec_header of fLaC
+            // and a last STREAMINFO block (decode_flac_codec_header() in protocol.cpp).
+            micro_flac::FLACDecoder* flac = this->flac_decoder();
+            if (flac == nullptr) {
+                if (!this->flac_decoder_buf_.allocate(sizeof(micro_flac::FLACDecoder),
+                                                      FLAC_STATE_LOCATION)) {
+                    SS_LOGE(TAG, "Failed to allocate %zu bytes for FLAC decoder",
+                            sizeof(micro_flac::FLACDecoder));
+                    return false;
+                }
+                flac = new (this->flac_decoder_buf_.data()) micro_flac::FLACDecoder();
+                // Disable CRC check for small speed up; reset() keeps the setting.
+                flac->set_crc_check_enabled(false);
+            }
 
             size_t bytes_consumed = 0;
             size_t samples_decoded = 0;
-            auto result =
-                this->flac_decoder_->decode(data, data_size, static_cast<uint8_t*>(nullptr), 0,
-                                            bytes_consumed, samples_decoded);
+            auto result = flac->decode(data, data_size, static_cast<uint8_t*>(nullptr), 0,
+                                       bytes_consumed, samples_decoded);
 
             if (result == micro_flac::FLAC_DECODER_NEED_MORE_DATA) {
                 SS_LOGW(TAG, "Need more data to decode FLAC header");
@@ -67,7 +92,7 @@ bool SendspinDecoder::process_header(const uint8_t* data, size_t data_size, Chun
                 return false;
             }
 
-            const auto& info = this->flac_decoder_->get_stream_info();
+            const auto& info = flac->get_stream_info();
             this->current_codec_ = SendspinCodecFormat::FLAC;
             this->current_stream_info_ =
                 AudioStreamInfo(static_cast<uint8_t>(info.bits_per_sample()),
@@ -85,7 +110,8 @@ bool SendspinDecoder::process_header(const uint8_t* data, size_t data_size, Chun
             }
 
             size_t opus_size = opus_decoder_get_size(stream_info->get_channels());
-            if (!this->opus_decoder_buf_.allocate(opus_size, OPUS_STATE_LOCATION)) {
+            if (this->opus_decoder_buf_.size() < opus_size &&
+                !this->opus_decoder_buf_.allocate(opus_size, OPUS_STATE_LOCATION)) {
                 SS_LOGE(TAG, "Failed to allocate %zu bytes for OPUS decoder", opus_size);
                 return false;
             }
@@ -96,7 +122,6 @@ bool SendspinDecoder::process_header(const uint8_t* data, size_t data_size, Chun
 
             if (decoder_error != OPUS_OK) {
                 SS_LOGE(TAG, "Failed to create OPUS decoder, error %d", decoder_error);
-                this->opus_decoder_buf_.reset();
                 return false;
             }
 
@@ -152,16 +177,16 @@ bool SendspinDecoder::decode_audio_chunk(const uint8_t* data, size_t data_size,
         std::memcpy(output_buffer, data, copy);
         *consumed = copy;
         *decoded_size = copy;
-    } else if ((this->flac_decoder_ != nullptr) &&
-               (this->current_codec_ == SendspinCodecFormat::FLAC)) {
+    } else if (micro_flac::FLACDecoder* flac = this->flac_decoder();
+               (flac != nullptr) && (this->current_codec_ == SendspinCodecFormat::FLAC)) {
         // roles/player/v1.md "Codec framing": a FLAC chunk carries one or more complete frames,
         // and micro-flac decodes one per call.
         while (*consumed < data_size) {
             size_t bytes_consumed = 0;
             size_t samples_decoded = 0;
-            auto result = this->flac_decoder_->decode(
-                data + *consumed, data_size - *consumed, output_buffer + *decoded_size,
-                output_buffer_size - *decoded_size, bytes_consumed, samples_decoded);
+            auto result =
+                flac->decode(data + *consumed, data_size - *consumed, output_buffer + *decoded_size,
+                             output_buffer_size - *decoded_size, bytes_consumed, samples_decoded);
 
             if (result == micro_flac::FLAC_DECODER_ERROR_OUTPUT_TOO_SMALL) {
                 break;  // No room for another frame; the caller grows the buffer and resumes.
@@ -197,6 +222,7 @@ bool SendspinDecoder::decode_audio_chunk(const uint8_t* data, size_t data_size,
         }
         *consumed = data_size;
         *decoded_size = this->current_stream_info_.frames_to_bytes(output_frames);
+        pcm16_le_to_from_host(output_buffer, *decoded_size);
 #endif
     } else {
         return false;

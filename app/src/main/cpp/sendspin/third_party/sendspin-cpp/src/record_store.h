@@ -21,21 +21,28 @@
 /// accepted Pairing PSK, or the Sentinel PSK. A psk_id held only under another category is a
 /// miss.
 ///
-/// The record types are the public ones from `sendspin/config.h`, so the persistence provider
-/// can pass them through without conversion.
+/// The store holds each record as a PairingRecord, its ids inline, and turns it into the codec
+/// blob of `sendspin/persistence_codec.h` for the persistence provider.
 
 #pragma once
 
 #include "crypto/constants.h"
+#include "crypto/keys.h"
+#include "pairing_record.h"
 #include "sendspin/client.h"
 #include "sendspin/config.h"
+#include "sendspin/persistence_keys.h"
 
+#include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sendspin {
@@ -57,7 +64,7 @@ enum class PskCategory : uint8_t {
 /// messaging.md "noise/handshake": 'lt' (long-term), 'pr' (pairing), 'sn' (Sentinel).
 /// @param code The wire code.
 /// @return The category, or nullopt if the code is not one of the three.
-inline std::optional<PskCategory> psk_category_from_string(const std::string& code) {
+inline std::optional<PskCategory> psk_category_from_string(std::string_view code) {
     if (code == "lt") {
         return PskCategory::LONG_TERM;
     }
@@ -70,17 +77,30 @@ inline std::optional<PskCategory> psk_category_from_string(const std::string& co
     return std::nullopt;
 }
 
+/// @brief The wire code of `category`; see psk_category_from_string().
+inline const char* to_cstr(PskCategory category) {
+    switch (category) {
+        case PskCategory::LONG_TERM:
+            return "lt";
+        case PskCategory::PAIRING:
+            return "pr";
+        case PskCategory::SENTINEL:
+            return "sn";
+    }
+    return "unknown";
+}
+
 // ============================================================================
 // Resolved PSK (handshake currency)
 // ============================================================================
 
-/// @brief A PSK selected during a handshake, with its trust metadata.
+/// @brief A PSK selected during a handshake, with its category and the server it is bound to.
 struct ResolvedPsk {
-    std::string psk_id;
+    IdText psk_id;
     std::array<uint8_t, NOISE_PSK_SIZE> psk{};
     PskCategory category{PskCategory::SENTINEL};
     /// Peer server_id; set for every long-term record, empty for the Sentinel and Pairing PSKs.
-    std::optional<std::string> counterparty_id;
+    IdText counterparty_id{};
 
     ResolvedPsk() = default;
     ResolvedPsk(const ResolvedPsk&) = default;
@@ -152,7 +172,7 @@ public:
     /// @param category The category the server declared it is using that PSK as.
     /// Protocol task only.
     /// @return The matching PSK, or nullopt if this client holds no such PSK in that category.
-    [[nodiscard]] std::optional<ResolvedPsk> resolve_by_psk_id(const std::string& psk_id,
+    [[nodiscard]] std::optional<ResolvedPsk> resolve_by_psk_id(std::string_view psk_id,
                                                                PskCategory category) const;
 
     // ========================================
@@ -178,8 +198,8 @@ public:
     ///        shorter than the capacity (see RecordStore::MIN_MAX_RECORDS), so a victim always
     ///        exists.
     /// @return true when stored; false only when every record at capacity is in use.
-    bool store_record_superseding(SendspinPairingRecord record,
-                                  const std::vector<std::string>& psk_ids_in_use = {});
+    bool store_record_superseding(const PairingRecord& record,
+                                  std::span<const IdText* const> psk_ids_in_use = {});
 
     /// @brief Save the record slots that changed since the last call, plus the record-order
     /// blob when the eviction order moved. Main loop only: it calls the provider. The deferred
@@ -188,8 +208,8 @@ public:
     /// value.
     ///
     /// Several mutations between two calls coalesce: a slot is written once, carrying whatever
-    /// it holds at this call. A rejected write is not retried, so the slot leaves the dirty set
-    /// either way and RAM stays authoritative for the boot.
+    /// it holds when this call encodes it. A rejected write is not retried, so the slot leaves
+    /// the dirty set either way and RAM stays authoritative for the boot.
     ///
     /// A batch in which the provider accepted a record slot ends with one provider commit(); a
     /// batch of the order blob alone does not, since the order is advisory.
@@ -214,7 +234,7 @@ public:
     /// later.
     /// @param psk_id The record to erase.
     /// @return true when a record was erased, and the store therefore needs persisting.
-    [[nodiscard]] bool note_record_removed(const std::string& psk_id);
+    [[nodiscard]] bool note_record_removed(std::string_view psk_id);
 
     /// @brief Make the record at psk_id the most recently used one in RAM, leaving the durable
     /// half to a later persist_records(). No-op if absent or already the most recent.
@@ -231,7 +251,7 @@ public:
     /// written later.
     /// @param psk_id The record to move.
     /// @return true when the order moved, and the store therefore needs persisting.
-    [[nodiscard]] bool note_record_played(const std::string& psk_id);
+    [[nodiscard]] bool note_record_played(std::string_view psk_id);
 
     // ========================================
     // Pairing PSK (the one the client accepts to admit a new server)
@@ -249,7 +269,7 @@ public:
     /// holds it.
     struct PairingOutcome {
         std::array<uint8_t, NOISE_PSK_SIZE> psk{};
-        SendspinPairingRecord record;
+        PairingRecord record;
 
         PairingOutcome() = default;
         PairingOutcome(const PairingOutcome&) = default;
@@ -258,7 +278,7 @@ public:
         PairingOutcome& operator=(PairingOutcome&&) = default;
 
         /// @brief Wipes `psk` on destruction; same discipline as SendspinPairingRecord (see
-        /// config.h). The contained record wipes its own copy independently.
+        /// config.h). The contained PairingRecord wipes its own copy independently.
         ~PairingOutcome() {
             detail::secure_zero_psk(this->psk);
         }
@@ -266,9 +286,11 @@ public:
 
     /// @brief Mint a pairing outcome: a fresh PSK bound to server_id and the record holding it.
     ///
-    /// Minting cannot fail on a full store: store_record_superseding() supersedes a re-pair's
+    /// Minting never fails on a full store: store_record_superseding() supersedes a re-pair's
     /// existing record and evicts for a net-new one (pairing.md "Pairing Records").
-    [[nodiscard]] PairingOutcome resolve_pairing_outcome(const std::string& server_id);
+    /// @return nullopt when the PSK's psk_id cannot be derived (noise-c could not allocate the
+    ///         hash state).
+    [[nodiscard]] std::optional<PairingOutcome> resolve_pairing_outcome(std::string_view server_id);
 
 private:
     // ========================================
@@ -285,20 +307,24 @@ private:
 
     /// @brief A record and the persistence slot holding it.
     ///
-    /// The slot names the persistence_keys::record_slot_key() the record is written under. It is
+    /// The slot names the persistence_keys::RecordSlotKey the record is written under. It is
     /// store bookkeeping, not part of the record's storage format: it is recovered on load from
     /// which key the record came out of.
     struct StoredRecord {
-        SendspinPairingRecord record;
+        PairingRecord record;
         uint8_t slot{UNASSIGNED_SLOT};
     };
 
-    /// @brief One owed provider write: a slot key or persistence_keys::RECORD_ORDER, with the
-    /// bytes to store. An all-zero blob for a slot key frees that slot.
-    struct SlotWrite {
-        std::string key;
-        std::vector<uint8_t> blob;
-    };
+    /// @brief Bytes one provider write carries at most: a record slot's RECORD_SLOT_SIZE, or the
+    /// order blob's one byte per slot, at most MAX_MAX_RECORDS.
+    static constexpr size_t MAX_WRITE_SIZE =
+        std::max(persistence_keys::RECORD_SLOT_SIZE, MAX_MAX_RECORDS);
+
+    /// @brief The one buffer persist_records() encodes each owed write into in turn.
+    using WriteBuffer = std::array<uint8_t, MAX_WRITE_SIZE>;
+
+    /// @brief One bit per slot the store may use.
+    using SlotSet = std::bitset<MAX_MAX_RECORDS>;
 
     // ========================================
     // Construction helpers
@@ -339,35 +365,39 @@ private:
 
     /// @brief The long-term record for psk_id, or nullptr. Call with mutex_ held, or on the
     /// protocol task; the pointer does not survive a mutation of records_.
-    [[nodiscard]] const SendspinPairingRecord* record_by_psk_id(const std::string& psk_id) const;
+    [[nodiscard]] const PairingRecord* record_by_psk_id(std::string_view psk_id) const;
 
     /// @brief The record bound to server_id, or nullptr. Same rules.
-    [[nodiscard]] const SendspinPairingRecord* record_by_server_id(
-        const std::string& server_id) const;
+    [[nodiscard]] const PairingRecord* record_by_server_id(std::string_view server_id) const;
 
     /// @brief Sentinel find_index() returns for a psk_id the store does not hold.
     static constexpr size_t NPOS = static_cast<size_t>(-1);
 
     /// @brief Find the index of a record by psk_id, or NPOS if absent.
-    [[nodiscard]] size_t find_index(const std::string& psk_id) const;
+    [[nodiscard]] size_t find_index(std::string_view psk_id) const;
 
     /// @brief Drop the least recently used record no open connection is resolving against, to
     /// make room for a net-new one. Call with mutex_ held.
     /// @param psk_ids_in_use psk_ids that must not be evicted (see store_record_superseding).
     /// @return true when a record was evicted.
-    bool evict_one_locked(const std::vector<std::string>& psk_ids_in_use);
+    bool evict_one_locked(std::span<const IdText* const> psk_ids_in_use);
 
-    /// @brief Encode every owed write and clear the dirty bookkeeping. Call with mutex_ held, so
-    /// each blob is exactly what is in memory at that moment.
-    /// @return The writes to perform, in slot order with the order blob last; empty when nothing
-    ///         is owed or there is no provider.
-    [[nodiscard]] std::vector<SlotWrite> take_dirty_writes_locked();
+    /// @brief Encode the blob a slot owes: the record it holds, or zeros when it is free. Call
+    /// with mutex_ held, so the blob is exactly what is in memory at that moment.
+    /// @param slot The slot to encode.
+    /// @param buffer Where to encode it.
+    /// @return The encoded bytes, a view into `buffer`.
+    [[nodiscard]] std::span<uint8_t> encode_slot_locked(uint8_t slot, WriteBuffer& buffer) const;
+
+    /// @brief Encode the record-order blob. Same rules as encode_slot_locked().
+    [[nodiscard]] std::span<uint8_t> encode_order_locked(WriteBuffer& buffer) const;
 
     /// @brief Hand one encoded write to the provider and wipe it. Call with mutex_ dropped: the
     /// provider write is flash I/O.
-    /// @param write The key and blob to store; the blob is wiped in place before returning.
+    /// @param key The slot key or persistence_keys::RECORD_ORDER.
+    /// @param blob The bytes to store; wiped in place before returning.
     /// @return true on success, false on a rejected write.
-    bool save_slot_write(SlotWrite& write);
+    bool save_write(std::string_view key, std::span<uint8_t> blob);
 
     // Struct fields
     /// Mutable so the const `has_pending_writes` can lock it.
@@ -376,10 +406,11 @@ private:
     std::optional<SendspinPairingPsk> pairing_psk_;
 
     /// Least recently used first: the order eviction and persistence_keys::RECORD_ORDER read.
+    /// Reserved for max_records_ at construction, which no mutation exceeds.
     std::vector<StoredRecord> records_;
 
     /// Slots whose stored blob no longer matches records_, awaiting the next persist_records().
-    std::vector<uint8_t> dirty_slots_;
+    SlotSet dirty_slots_;
 
     // Pointer fields
     SendspinPersistenceProvider* provider_{nullptr};

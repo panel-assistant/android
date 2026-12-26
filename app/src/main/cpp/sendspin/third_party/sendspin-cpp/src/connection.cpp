@@ -17,6 +17,7 @@
 #include "crypto/constants.h"
 #include "outbound_ring.h"
 #include "platform/compiler.h"
+#include "platform/json_arena.h"
 #include "platform/logging.h"
 #include "platform/time.h"
 #include "protocol_messages.h"
@@ -25,6 +26,7 @@
 #include "time_filter.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -72,14 +74,6 @@ SsErr SendspinConnection::send_lent_frame(OutboundRing& ring, void* item, size_t
     return err;
 }
 
-// ============================================================================
-// Time filter
-// ============================================================================
-
-void SendspinConnection::init_time_filter() {
-    this->time_filter_ = std::make_shared<SendspinTimeFilter>(SendspinTimeFilter::Config{});
-}
-
 void SendspinConnection::wake_protocol_task() const {
     if (this->inbound_task_ != nullptr) {
         this->inbound_task_->wake();
@@ -91,26 +85,45 @@ void SendspinConnection::wake_protocol_task() const {
 // ============================================================================
 
 SsErr SendspinConnection::send_goodbye_reason(SendspinGoodbyeReason reason) {
-    // Routed through send_app_json() so it is encrypted once the Noise transport is active. A
+    // Routed through send_json() so it is encrypted once the Noise transport is active. A
     // goodbye can precede the hello (e.g., when rejecting an excess connection before the
     // handshake finishes).
-    return this->send_app_json(format_client_goodbye_message(reason, *this->json_arena_));
+    JsonDocument goodbye = make_json_document(*this->json_arena_);
+    build_client_goodbye_message(reason, goodbye);
+    return this->send_json(goodbye);
 }
 
-SsErr SendspinConnection::send_app_json(const std::string& json) {
-    // Delegate to the pointer/length overload: same routing (see that overload).
-    return this->send_app_json(json.data(), json.size());
+std::string_view SendspinConnection::stage_json(const JsonDocument& doc) {
+    // An arena block that fell back to the heap and failed leaves the document truncated.
+    if (doc.overflowed()) {
+        SS_LOGE(TAG, "JSON message overflowed its allocator; not sent");
+        return {};
+    }
+    const size_t len = measureJson(doc);
+    char* text = this->noise_transport_.stage_json(len);
+    if (text == nullptr) {
+        return {};
+    }
+    // Sized by measureJson(), so the text fits exactly; the terminator lands in the tag room.
+    serializeJson(doc, text, len + 1);
+    return {text, len};
 }
 
-SsErr SendspinConnection::send_app_json(const char* json, size_t len) {
+SsErr SendspinConnection::send_json(const JsonDocument& doc) {
+    const std::string_view text = this->stage_json(doc);
+    if (text.data() == nullptr) {
+        return SsErr::NO_MEM;
+    }
     // Protocol task only, like the re-handshake swap, so the session cannot change between this
     // check and the encrypt.
     if (this->noise_transport_.is_active()) {
-        // Post-handshake: encrypt straight from the caller's buffer.
-        return this->send_encrypted_text(json, len);
+        return this->settle_noise_send(this->noise_transport_.send_staged_json(text.size()));
     }
-    // Pre-handshake cold path: the text-frame API takes a std::string.
-    return this->send_text_message(std::string(json, len));
+    // Before the handshake: the staged text goes out as a cleartext text frame.
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    this->message_tracer_.trace_outbound_text(text);
+#endif
+    return this->send_text_message(text.data(), text.size());
 }
 
 SsErr SendspinConnection::send_app_binary_lent(OutboundRing& ring, void* item,
@@ -157,8 +170,12 @@ int64_t SendspinConnection::send_time_message() {
     if (time_frame_tag(now) == 0) {
         ++now;
     }
-    char buf[TIME_MESSAGE_BUF_SIZE];
-    const size_t len = format_client_time_message(buf, sizeof(buf), now);
+    // Formatted straight into the send buffer, like every outbound JSON message (send_json()).
+    char* text = this->noise_transport_.stage_json(TIME_MESSAGE_BUF_SIZE);
+    if (text == nullptr) {
+        return 0;
+    }
+    const size_t len = format_client_time_message(text, TIME_MESSAGE_BUF_SIZE, now);
     if (len == 0) {
         return 0;
     }
@@ -172,7 +189,7 @@ int64_t SendspinConnection::send_time_message() {
         this->time_frame_sent_us_.store(time_frame_tag(platform_time_us()),
                                         std::memory_order_release);
     };
-    if (this->settle_noise_send(this->noise_transport_.send_json(buf, len, before_write)) !=
+    if (this->settle_noise_send(this->noise_transport_.send_staged_json(len, before_write)) !=
         SsErr::OK) {
         return 0;
     }
@@ -200,9 +217,8 @@ std::optional<int64_t> SendspinConnection::claim_time_frame(int64_t client_trans
 
 void SendspinConnection::init_noise_handshake(const Identity& identity,
                                               const RecordStore& record_store,
-                                              const std::string& suite_name) {
-    this->noise_handshake_ =
-        std::make_unique<NoiseHandshake>(identity, record_store, suite_name, *this->json_arena_);
+                                              const char* suite_name) {
+    this->noise_handshake_.emplace(identity, record_store, suite_name, *this->json_arena_);
     // Retain for re-handshake: these pointers outlive connections (owned by the
     // SendspinClient that constructed the manager which called this).
     this->noise_identity_ = &identity;
@@ -214,32 +230,43 @@ void SendspinConnection::send_noise_client_init() {
     if (!this->noise_handshake_) {
         return;
     }
-    std::string client_init = this->noise_handshake_->build_client_init();
-    if (!client_init.empty()) {
-        this->send_text_message(client_init);
+    // Sent from the text the handshake retains for its prologue, the one JSON message that
+    // does not go through send_json().
+    const std::string_view client_init = this->noise_handshake_->build_client_init();
+    if (client_init.empty()) {
+        // No memory for the prologue: without client/init the peer never proceeds, so the
+        // connection would only hold its nursery slot until the establish deadline.
+        this->noise_handshake_.reset();
+        this->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
+        return;
     }
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    this->message_tracer_.trace_outbound_text(client_init);
+#endif
+    this->send_text_message(client_init.data(), client_init.size());
 }
 
-void SendspinConnection::handle_noise_handshake_text(const std::string& text) {
+void SendspinConnection::handle_noise_handshake_text(std::string_view text) {
     if (!this->noise_handshake_) {
         return;
     }
 
-    auto send_fn = [this](const std::string& msg) -> bool {
-        auto err = this->send_text_message(msg);
-        return err == SsErr::OK;
+    // Before the handshake completes, send_json() sends msg2 as a cleartext text frame.
+    auto send_fn = [this](const JsonDocument& msg) -> bool {
+        return this->send_json(msg) == SsErr::OK;
     };
 
-    HandshakeFrameResult result = this->noise_handshake_->on_text_frame(text, send_fn);
+    std::optional<NoiseHandshakeResult> outcome;
+    HandshakeFrameResult result = this->noise_handshake_->on_text_frame(text, send_fn, outcome);
 
     if (result == HandshakeFrameResult::ABORT) {
-        const std::string& server_error = this->noise_handshake_->server_error_reason();
-        if (server_error.empty()) {
+        const std::optional<ServerErrorReason> server_error =
+            this->noise_handshake_->server_error_reason();
+        if (!server_error.has_value()) {
             SS_LOGW(TAG, "Noise handshake aborted; closing connection");
         } else {
-            SS_LOGW(TAG,
-                    "Noise handshake aborted by server/error (reason='%s'); closing connection",
-                    server_error.c_str());
+            SS_LOGW(TAG, "Noise handshake aborted by server/error (reason=%s); closing connection",
+                    to_cstr(*server_error));
         }
         // connection.md "Failure Handling": a handshake-phase failure closes the WebSocket
         // without sending any application-level message.
@@ -249,32 +276,26 @@ void SendspinConnection::handle_noise_handshake_text(const std::string& text) {
     }
 
     if (result == HandshakeFrameResult::COMPLETE) {
-        auto outcome = this->noise_handshake_->take_result();
-        if (!outcome.has_value()) {
-            SS_LOGE(TAG, "Noise handshake: COMPLETE but no result");
-            this->noise_handshake_.reset();
-            return;
-        }
+        assert(outcome.has_value() && "a completed handshake hands out its result");
         // Record the server's identity (public key) and the PSK category/psk_id that admitted
         // the connection, resolved by the handshake.
-        this->set_noise_handshake_result(outcome->server_id, outcome->resolved_psk.category,
-                                         outcome->resolved_psk.psk_id);
+        this->set_noise_handshake_result(outcome->server_id, outcome->psk_category,
+                                         outcome->psk_id);
         // pairing.md "Pairing index": a fresh handshake starts a fresh count for the
         // pairing_index / CPace-sid counter.
         this->reset_pairing_index();
-        // Install the cipher session; send_app_json() routes encrypted from here on.
+        // Install the cipher session; send_json() routes encrypted from here on.
         this->noise_transport_.activate(std::move(outcome->session));
         this->noise_handshake_.reset();
         this->noise_handshake_complete_ = true;
-        SS_LOGI(TAG, "Noise transport active (server_id=%s, psk_category=%d)",
-                this->server_information_.server_id.c_str(),
-                static_cast<int>(this->get_psk_category()));
+        SS_LOGI(TAG, "Noise transport active (server_id=%s, psk_category=%s)",
+                this->server_id_.c_str(), to_cstr(this->get_psk_category()));
     }
 
     // NEED_MORE, or COMPLETE handled above: nothing else to do until the next frame.
 }
 
-bool SendspinConnection::handle_noise_rehandshake(const std::vector<uint8_t>& msg1_bytes) {
+bool SendspinConnection::handle_noise_rehandshake(std::span<uint8_t> msg1_bytes) {
     // Runs on the protocol task (from SendspinClient::process_json_message() for a decrypted
     // "noise/handshake" message, itself only reachable post-COMPLETE, so this always runs on
     // the same thread as the decrypt path, sequential with it and never concurrent).
@@ -283,7 +304,7 @@ bool SendspinConnection::handle_noise_rehandshake(const std::vector<uint8_t>& ms
         return false;
     }
     if (this->noise_identity_ == nullptr || this->noise_record_store_ == nullptr ||
-        this->noise_suite_name_.empty()) {
+        this->noise_suite_name_ == nullptr) {
         SS_LOGE(TAG, "handle_noise_rehandshake: missing identity/record_store/suite; "
                      "init_noise_handshake() was not called");
         return false;
@@ -312,9 +333,7 @@ bool SendspinConnection::handle_noise_rehandshake(const std::vector<uint8_t>& ms
         SS_LOGE(TAG, "handle_noise_rehandshake: no handshake hash available");
         return false;
     }
-    const std::string current_server_id = this->server_information_.server_id;
-
-    auto result = run_rehandshake_msg1(msg1_bytes, current_server_id, *this->noise_identity_,
+    auto result = run_rehandshake_msg1(msg1_bytes, this->server_id_, *this->noise_identity_,
                                        *this->noise_record_store_, this->noise_suite_name_,
                                        prior_h.value(), *this->json_arena_);
     if (!result.has_value()) {
@@ -323,16 +342,23 @@ bool SendspinConnection::handle_noise_rehandshake(const std::vector<uint8_t>& ms
     }
 
     // Commit: encrypt msg2 under the OLD session and send it, then swap to the new session.
+    JsonDocument msg2 = make_json_document(*this->json_arena_);
+    build_noise_handshake_message(result->msg2_bytes, msg2);
+    const std::string_view msg2_text = this->stage_json(msg2);
+    if (msg2_text.data() == nullptr) {
+        SS_LOGE(TAG, "handle_noise_rehandshake: failed to stage msg2");
+        return false;
+    }
     SsErr err =
-        this->noise_transport_.send_msg2_and_swap(result->msg2_text, std::move(result->session));
+        this->noise_transport_.send_msg2_and_swap(msg2_text.size(), std::move(result->session));
     if (err != SsErr::OK) {
         SS_LOGE(TAG, "handle_noise_rehandshake: failed to send msg2 / swap session");
         return false;
     }
 
     // Update PSK metadata from the re-handshake result. server_id is unchanged (same server).
-    this->psk_category_ = result->resolved_psk.category;
-    this->psk_id_ = result->resolved_psk.psk_id;
+    this->psk_category_ = result->psk_category;
+    this->psk_id_ = result->psk_id;
 
     // pairing.md "Pairing index": a re-handshake starts a fresh count for the pairing_index /
     // CPace-sid counter, same as an initial handshake.
@@ -342,8 +368,8 @@ bool SendspinConnection::handle_noise_rehandshake(const std::vector<uint8_t>& ms
     // untouched; the server's first message under the new keys is server/activate, which
     // first_activate_received_ (cleared above) now waits on.
     SS_LOGI(TAG,
-            "Noise re-handshake complete: server_id=%s psk_category=%d; awaiting server/activate",
-            current_server_id.c_str(), static_cast<int>(this->get_psk_category()));
+            "Noise re-handshake complete: server_id=%s psk_category=%s; awaiting server/activate",
+            this->server_id_.c_str(), to_cstr(this->get_psk_category()));
     return true;
 }
 
@@ -351,12 +377,8 @@ SendspinConnection::InboundDispatch SendspinConnection::classify_complete_noise_
     InboundMessage& complete) {
     // data[0] is the message type; fragment types never reach here.
     if (complete.data[0] == MSG_TYPE_JSON_BODY) {
-        // Type 0: JSON control body, routed without the type byte. A frame carrying only
-        // the type byte (no body) is a malformed/empty JSON message; drop it.
-        if (complete.len < 2) {
-            SS_LOGW(TAG, "empty JSON body after Noise decrypt; dropping");
-            return InboundDispatch::NONE;
-        }
+        // Type 0: JSON control body, routed without the type byte. An empty body is judged with
+        // every other one (SendspinClient::process_json_message()).
         ++complete.data;
         --complete.len;
         return InboundDispatch::JSON;
@@ -387,10 +409,15 @@ SS_HOT SendspinConnection::InboundDispatch SendspinConnection::process_inbound_m
     const bool noise_pending = !noise_active && this->noise_handshake_;
 
     if (message.kind == InboundKind::TEXT) {
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+        this->message_tracer_.trace_inbound(
+            false, widen_time_stamp_us(message.receive_time_us, platform_time_us()), message.data,
+            message.len);
+#endif
         if (noise_pending) {
             // Feed the handshake driver; it handles server/init and noise/handshake frames.
             this->handle_noise_handshake_text(
-                std::string(reinterpret_cast<const char*>(message.data), message.len));
+                std::string_view(reinterpret_cast<const char*>(message.data), message.len));
             return InboundDispatch::NONE;
         }
         if (noise_active) {
@@ -421,8 +448,9 @@ SS_HOT SendspinConnection::InboundDispatch SendspinConnection::process_inbound_m
 
     // Decrypt in place: the message holds the full ciphertext (plaintext + AEAD_TAG_SIZE of tag),
     // in the ring item it was received into when it has one.
-    const size_t pt_len = this->noise_transport_.decrypt_in_place(message.data, message.len);
-    if (pt_len == 0) {
+    const std::optional<size_t> pt_len =
+        this->noise_transport_.decrypt_in_place(message.data, message.len);
+    if (!pt_len.has_value()) {
         // Spec Failure Handling: an AEAD failure once in transport mode closes the WebSocket
         // silently. It is also unrecoverable if left open: the underlying Noise decrypt never
         // advances the receive-direction nonce counter on an auth failure, so every later frame
@@ -433,12 +461,11 @@ SS_HOT SendspinConnection::InboundDispatch SendspinConnection::process_inbound_m
     }
     // Route through the fragment state machine; hand any completed message to the caller.
     const NoiseTransport::CompleteMessage reassembled = this->noise_transport_.accept_plaintext(
-        message.data, pt_len, this->inbound_gate_.is_admitted());
+        message.data, *pt_len, this->inbound_gate_.is_admitted());
     if (reassembled.malformed) {
-        // messaging.md "Malformed sequences" is a protocol error the receiver MUST close the
-        // connection for; NoiseTransport::CompleteMessage::malformed enumerates the sequences
-        // that set it.
-        SS_LOGW(TAG, "Malformed fragment sequence; closing connection");
+        // A protocol error the receiver MUST close the connection for;
+        // NoiseTransport::CompleteMessage::malformed enumerates the cases that set it.
+        SS_LOGW(TAG, "Malformed binary message; closing connection");
         this->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
         return InboundDispatch::NONE;
     }
@@ -458,6 +485,11 @@ SS_HOT SendspinConnection::InboundDispatch SendspinConnection::process_inbound_m
         complete.receive_time_us = message.receive_time_us;
         complete.kind = InboundKind::BINARY;
     }
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    this->message_tracer_.trace_inbound(
+        true, widen_time_stamp_us(complete.receive_time_us, platform_time_us()), complete.data,
+        complete.len);
+#endif
     return classify_complete_noise_message(complete);
 }
 
@@ -495,8 +527,8 @@ void SendspinConnection::fail_inbound() {
     }
 }
 
-SS_HOT SendspinConnection::InboundTarget SendspinConnection::begin_inbound_message(
-    size_t len, bool is_text, int64_t receive_time_us) {
+SS_HOT SendspinConnection::InboundTarget SendspinConnection::begin_inbound_message(size_t len,
+                                                                                   bool is_text) {
     if (this->fragment_assembly_open_) {
         // RFC 6455 section 5.4: the fragments of one message are not interleaved with another
         // data message. Failing here also keeps the assembly's continuations off a fallback
@@ -506,8 +538,7 @@ SS_HOT SendspinConnection::InboundTarget SendspinConnection::begin_inbound_messa
         return {nullptr, InboundRoute::CLOSE};
     }
     const InboundTarget target =
-        this->route_inbound_message(len, is_text ? InboundKind::TEXT : InboundKind::BINARY,
-                                    static_cast<uint32_t>(receive_time_us));
+        this->route_inbound_message(len, is_text ? InboundKind::TEXT : InboundKind::BINARY);
     if (target.route == InboundRoute::DROP) {
         // A dropped message is read and discarded without holding anything, so its start
         // stands in for its completion as proof the peer is alive.
@@ -522,19 +553,23 @@ SS_HOT SendspinConnection::InboundTarget SendspinConnection::begin_inbound_messa
 }
 
 SendspinConnection::InboundTarget SendspinConnection::route_inbound_message(size_t len,
-                                                                            InboundKind kind,
-                                                                            uint32_t stamp) {
+                                                                            InboundKind kind) {
     if (this->inbound_ring_ == nullptr || this->inbound_gate_.is_detached()) {
         return {nullptr, InboundRoute::DROP};
     }
 
+    // An empty frame is neither a handshake message nor a Noise transport message, which carries
+    // at least its tag, so in any phase it closes the connection silently, as connection.md
+    // "Failure Handling" closes on a malformed handshake message or an AEAD failure.
+    if (len == 0) {
+        SS_LOGW(TAG, "Empty WebSocket message; closing");
+        this->fail_inbound();
+        return {nullptr, InboundRoute::CLOSE};
+    }
+
     if (!this->inbound_gate_.is_admitted()) {
-        // An empty frame can never be a valid handshake or JSON message.
-        if (len == 0) {
-            return {nullptr, InboundRoute::DROP};
-        }
         if (len <= InboundGate::PRE_ADMISSION_MESSAGE_BYTES) {
-            return this->route_to_fallback(len, kind, stamp, /*admitted=*/false);
+            return this->route_to_fallback(len, kind, /*admitted=*/false);
         }
         // The message still pending may be the server/activate that admits this connection, so
         // the cap is judged once the protocol task has consumed it.
@@ -562,7 +597,7 @@ SendspinConnection::InboundTarget SendspinConnection::route_inbound_message(size
     // ring items (see InboundGate). The rare path; the buffer is allocated for it and released at
     // the next ring write.
     if (len > this->inbound_ring_->max_message_bytes()) {
-        return this->route_to_fallback(len, kind, stamp, /*admitted=*/true);
+        return this->route_to_fallback(len, kind, /*admitted=*/true);
     }
     // A pre-admission message still pending from before the admission holds every later write
     // back, so the protocol task sees this connection's messages in order.
@@ -600,7 +635,6 @@ SendspinConnection::InboundTarget SendspinConnection::route_inbound_message(size
     }
     InboundItemHeader* header = inbound_item_header(item);
     header->connection_id = static_cast<uint32_t>(this->instance_id);
-    header->receive_time_us = stamp;
     header->kind = kind;
     this->inbound_item_ = item;
     return {inbound_item_bytes(item), InboundRoute::RECEIVE};
@@ -608,7 +642,6 @@ SendspinConnection::InboundTarget SendspinConnection::route_inbound_message(size
 
 SendspinConnection::InboundTarget SendspinConnection::route_to_fallback(size_t len,
                                                                         InboundKind kind,
-                                                                        uint32_t stamp,
                                                                         bool admitted) {
     if (admitted) {
         // An admitted connection's message waits for the buffer no longer than one waits for
@@ -641,7 +674,6 @@ SendspinConnection::InboundTarget SendspinConnection::route_to_fallback(size_t l
     }
     this->fallback_len_ = len;
     this->fallback_kind_ = kind;
-    this->fallback_receive_time_us_ = stamp;
     this->inbound_to_fallback_ = true;
     return {this->fallback_buf_.data(), InboundRoute::RECEIVE};
 }
@@ -664,13 +696,14 @@ void SendspinConnection::note_message_completed() {
                                       std::memory_order_relaxed);
 }
 
-void SendspinConnection::end_inbound_message(bool received) {
+void SendspinConnection::end_inbound_message(bool received, int64_t complete_time_us) {
     if (received) {
         this->note_message_completed();
     }
     if (this->inbound_item_ != nullptr) {
         void* item = std::exchange(this->inbound_item_, nullptr);
         if (received) {
+            inbound_item_header(item)->receive_time_us = static_cast<uint32_t>(complete_time_us);
             this->inbound_ring_->complete(item);
         } else {
             // FreeRTOS cannot cancel an acquire: complete it as DISCARD, which take() returns
@@ -681,7 +714,11 @@ void SendspinConnection::end_inbound_message(bool received) {
         }
     } else if (this->inbound_to_fallback_) {
         this->inbound_to_fallback_ = false;
-        if (!received || !this->inbound_gate_.publish_pending_message()) {
+        if (!received) {
+            return;
+        }
+        this->fallback_receive_time_us_ = static_cast<uint32_t>(complete_time_us);
+        if (!this->inbound_gate_.publish_pending_message()) {
             return;
         }
     } else {
@@ -692,15 +729,15 @@ void SendspinConnection::end_inbound_message(bool received) {
 
 void SendspinConnection::abandon_inbound_message() {
     if (this->inbound_item_ != nullptr) {
-        this->end_inbound_message(false);
+        this->end_inbound_message(false, 0);
     }
     this->inbound_to_fallback_ = false;
     this->fragment_dropping_ = false;
     this->fragment_assembly_open_ = false;
 }
 
-SendspinConnection::InboundTarget SendspinConnection::begin_inbound_fragment(
-    size_t len, bool first, bool is_text, int64_t receive_time_us) {
+SendspinConnection::InboundTarget SendspinConnection::begin_inbound_fragment(size_t len, bool first,
+                                                                             bool is_text) {
     // The rare path (see the declaration): a multi-frame WebSocket message is assembled in the
     // fallback buffer whatever the admission state, and routed when its last bytes arrive.
     if (first && this->fragment_assembly_open_) {
@@ -728,7 +765,6 @@ SendspinConnection::InboundTarget SendspinConnection::begin_inbound_fragment(
             // connection's pending message through them.
             this->fallback_len_ = 0;
             this->fallback_kind_ = is_text ? InboundKind::TEXT : InboundKind::BINARY;
-            this->fallback_receive_time_us_ = static_cast<uint32_t>(receive_time_us);
         }
     } else if (!this->fragment_assembly_open_) {
         // RFC 6455 section 5.4: a continuation frame continues a fragmented message, so one with
@@ -763,7 +799,7 @@ SendspinConnection::InboundTarget SendspinConnection::begin_inbound_fragment(
     return {this->fallback_buf_.data() + this->fallback_len_, InboundRoute::RECEIVE};
 }
 
-void SendspinConnection::end_inbound_fragment(size_t len, bool last) {
+void SendspinConnection::end_inbound_fragment(size_t len, bool last, int64_t complete_time_us) {
     if (last) {
         this->fragment_assembly_open_ = false;
         this->note_message_completed();
@@ -779,28 +815,33 @@ void SendspinConnection::end_inbound_fragment(size_t len, bool last) {
         return;
     }
     if (!this->inbound_gate_.is_admitted()) {
+        // Closed like an empty single-frame message (route_inbound_message()).
+        if (this->fallback_len_ == 0) {
+            SS_LOGW(TAG, "Empty WebSocket message; closing");
+            this->fail_inbound();
+            return;
+        }
         this->inbound_to_fallback_ = true;
-        this->end_inbound_message(true);
+        this->end_inbound_message(true, complete_time_us);
         return;
     }
     // Admitted: copy the assembled message into a ring item, the one copy this path costs over
     // a single-frame message, and release the buffer.
     const size_t total = this->fallback_len_;
-    const InboundTarget target =
-        this->route_inbound_message(total, this->fallback_kind_, this->fallback_receive_time_us_);
+    const InboundTarget target = this->route_inbound_message(total, this->fallback_kind_);
     if (target.route != InboundRoute::RECEIVE) {
         return;
     }
     if (this->inbound_item_ == nullptr) {
         // Routed to the fallback buffer it is already in: longer than the ring takes, or the
         // admission flag cleared in between.
-        this->end_inbound_message(true);
+        this->end_inbound_message(true, complete_time_us);
         return;
     }
     std::memcpy(target.data, this->fallback_buf_.data(), total);
     this->fallback_buf_.reset();
     this->fallback_len_ = 0;
-    this->end_inbound_message(true);
+    this->end_inbound_message(true, complete_time_us);
 }
 
 // ============================================================================

@@ -4,6 +4,8 @@
 
 A lightweight, platform-agnostic Ogg container demuxer for embedded systems and general use.
 
+[![A project from the Open Home Foundation](https://www.openhomefoundation.org/badges/ohf-project.png)](https://www.openhomefoundation.org/)
+
 ## Features
 
 - **Zero-copy optimization**: Returns pointers directly to input buffer when possible
@@ -135,7 +137,10 @@ Result codes returned by demuxer methods:
 | `OGG_STREAM_BOS_ERROR` | -5 | BOS flag violation |
 | `OGG_STREAM_EOS_ERROR` | -6 | EOS flag violation |
 | `OGG_STREAM_SERIAL_MISMATCH` | -7 | New stream (call reset() to continue) |
-| `OGG_ALLOCATION_FAILED` | -8 | Memory allocation failed |
+| `OGG_STREAM_CONTINUATION_ERROR` | -8 | Continued flag inconsistent with previous page |
+| `OGG_ALLOCATION_FAILED` | -9 | Memory allocation failed |
+| `OGG_INVALID_MODE_SWITCH` | -10 | Switched between `get_next_packet()` and `get_next_data()` mid-packet |
+| `OGG_INVALID_INPUT` | -11 | Null input pointer with a non-zero length |
 
 ### OggPacket
 
@@ -149,6 +154,7 @@ struct OggPacket {
     bool is_bos;                // Beginning of stream flag
     bool is_eos;                // End of stream flag
     bool is_last_on_page;       // Last packet on current page
+    bool is_end_of_packet;      // Data reaches a packet boundary (streaming mode)
 };
 ```
 
@@ -179,7 +185,7 @@ Streaming mode that skips full packet assembly and internal buffering entirely. 
 No heap allocation is performed — only the inline header staging buffer (282 bytes) is used. No internal packet buffer is needed.
 
 - `bytes_consumed` includes both header and body bytes; advance the input pointer by this amount.
-- `is_end_of_packet` is true when the offered data reaches a packet boundary, making it safe to switch to `get_next_packet()`.
+- `is_end_of_packet` is true when the offered data reaches a packet boundary. See [Switching Between Modes](#switching-between-modes).
 
 ```cpp
 micro_ogg::OggDemuxer demuxer;
@@ -196,6 +202,12 @@ while (have_data) {
     len -= state.bytes_consumed;
 }
 ```
+
+#### Switching Between Modes
+
+`get_next_packet()` and `get_next_data()` share demuxer state and may be mixed, but only at a packet boundary. For example, stream a large comment/artwork packet with `get_next_data()` to inspect it without buffering, then decode the following audio packets with `get_next_packet()`.
+
+A boundary is reached after `get_next_packet()` returns a packet (`OGG_OK` or `OGG_PACKET_SKIPPED`), or after `get_next_data()` returns a chunk with `is_end_of_packet == true`. A mid-packet switch returns `OGG_INVALID_MODE_SWITCH` and consumes no input, so the caller can continue in the original mode. Single-mode use never triggers this. `reset()` clears the active mode.
 
 #### `reset()`
 
@@ -329,6 +341,26 @@ As a reference point: with a 4 KB input buffer and Ogg Opus audio, approximately
 ## License
 
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+
+## Testing
+
+The test suite lives in `tests/` as a standalone CMake project (it is not built by the top-level `CMakeLists.txt`). It uses no third-party test framework. Most fixtures are Ogg pages constructed programmatically so the RFC 3533 framing cases can be exercised precisely: 255-byte lacing runs, packets spanning pages and buffers, zero-length packets, oversized-packet skipping, zero-copy versus buffered returns, and the stream-validation error codes. One real `oggenc`-produced file provides an end-to-end check against an independent encoder.
+
+```bash
+cmake -B tests/build -DENABLE_SANITIZERS=ON -DENABLE_WERROR=ON tests
+cmake --build tests/build
+ctest --test-dir tests/build --output-on-failure
+```
+
+Run a single case directly (the binary takes the data directory and an optional test name):
+
+```bash
+tests/build/test_ogg_demuxer tests/data packet_spanning_two_pages
+```
+
+The real fixture is committed; regenerate it with `tests/generate_test_data.sh` (requires `ffmpeg` and `oggenc`) only when the fixture set needs to change.
+
+A libFuzzer harness lives in [tests/fuzz/](tests/fuzz/) for fuzzing the page demuxer; see its README for build and run instructions.
 
 ## Contributing
 

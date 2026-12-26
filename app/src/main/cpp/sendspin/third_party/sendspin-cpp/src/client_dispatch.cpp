@@ -18,7 +18,9 @@
 
 #include "connection.h"
 #include "connection_manager.h"
+#include "constants.h"
 #include "inbound_ring.h"
+#include "inline_text.h"
 #include "noise_handshake.h"
 #include "platform/compiler.h"
 #include "platform/json_arena.h"
@@ -29,6 +31,7 @@
 #include "record_store.h"
 #include "sendspin/client.h"
 #include "time_burst.h"
+#include "yield_window.h"
 #ifdef SENDSPIN_ENABLE_ARTWORK
 #include "artwork_role_impl.h"
 #endif
@@ -54,12 +57,19 @@
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 static const char* const TAG = "sendspin.client";
 
 namespace sendspin {
+
+// A transport waiting for ring space while the protocol task sleeps out a yield window must not
+// time out and close its connection (YieldPacer)
+static_assert(YIELD_WINDOW_LENGTH_US + YIELD_MAX_UNIT_US <
+                  static_cast<int64_t>(INBOUND_ACQUIRE_TIMEOUT_MS) * US_PER_MS,
+              "The protocol task's longest yield must stay below a ring acquire's timeout");
 
 namespace {
 
@@ -71,10 +81,10 @@ namespace {
 ///
 /// messaging.md "Communication" keeps a message the client implements *recognized* while its role
 /// is inactive ("An ID the receiver implements is still recognized when its role is inactive"), so
-/// this is not the unknown-message rule: the message is parsed and validated as usual, the
-/// connection is never closed for it, and only the role's own handling is skipped. messaging.md
-/// "server/activate" requires the mirror of this of servers, so a role removal the peer has not
-/// yet seen never costs the connection.
+/// this is not the unknown-message rule: the message stays recognized and the connection is never
+/// closed for it, while what it carries for a role the connection does not take is skipped
+/// unparsed. messaging.md "server/activate" requires the mirror of this of servers, so a role
+/// removal the peer has not yet seen never costs the connection.
 ///
 /// The handler a true verdict admits loads the role's teardown generation itself and stamps what
 /// it queues with it for the drains to check (RoleTeardown). Protocol task only.
@@ -85,6 +95,26 @@ namespace {
     }
     SS_LOGD(TAG, "Ignoring %s traffic: the connection does not own the role", to_cstr(role));
     return false;
+}
+
+/// @brief Whether `conn` carries the playback streams: 'playback' is in the activities its latest
+/// server/activate applied, which a re-handshake keeps until the activation that follows it
+/// (connection.md "Re-handshake").
+///
+/// messaging.md "stream/start": without 'playback' the client ignores the player and visualizer
+/// objects in stream/start, unvalidated, and discards their data, and roles/source/v1.md "Source
+/// command semantics" has it ignore a source start. The roles stay active, so a discarded binary
+/// still gets its role's message checks (messaging.md "Communication"). Protocol task only.
+[[maybe_unused]] bool carries_playback(const SendspinConnection* conn) {
+    return conn->has_activity(SendspinActivity::PLAYBACK);
+}
+
+/// @brief Closes `conn` on a binary message its `role` handler reported as a protocol error.
+/// Closed silently, like every other protocol error the receive path finds (see
+/// close_silently()). Protocol task only.
+[[maybe_unused]] void close_on_malformed_binary(SendspinConnection* conn, SendspinRole role) {
+    SS_LOGW(TAG, "Malformed %s message; closing connection", to_cstr(role));
+    conn->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
 }
 
 }  // namespace
@@ -105,7 +135,7 @@ uint32_t SendspinClient::protocol_tick() {
     {
         LifecycleRequests requests;
         if (this->protocol_task_->take_requests(requests)) {
-            this->apply_lifecycle_requests(requests);
+            this->apply_lifecycle_requests(std::move(requests));
         }
         ProtocolCommand command;
         while (this->protocol_task_->take_command(command)) {
@@ -129,7 +159,7 @@ uint32_t SendspinClient::protocol_tick() {
     {
         ClientStateMessage snapshot;
         if (this->protocol_task_->take_state(snapshot)) {
-            this->adopt_client_state(std::move(snapshot));
+            this->adopt_client_state(snapshot);
         }
     }
 
@@ -157,19 +187,26 @@ uint32_t SendspinClient::protocol_tick() {
 
     // The ring, in arrival order across connections. Bounded per tick so the steps around it (a
     // command, a pending pre-admission message, a close report, a timer) come round again while
-    // a stream keeps the ring busy: an audio or visualizer item costs microseconds to hand over,
-    // so 32 of them delay those steps by well under a millisecond, while 32 still covers 0.6 s
-    // of 20 ms audio chunks in one pass. The tick asks to run again at once when it stops here.
+    // a stream keeps the ring busy: an item's cost is mostly its decrypt, from well under a
+    // millisecond for a small one to over 10 ms for a large audio chunk on a slow chip, and 32
+    // still covers 0.6 s of 20 ms audio chunks in one pass. A burst keeps the ring full for
+    // seconds and this thread from blocking, so the pass also ends where its YieldPacer would
+    // sleep, and the tick sleeps before it returns (step 11): the steps around the pass then come
+    // round between paced portions of the burst. The pacer's check comes before the take, so a
+    // pass can end with the ring already empty; the next tick then finds it so. The tick asks to
+    // run again at once when it stops here.
     constexpr size_t MAX_ITEMS_PER_TICK = 32;
     bool ring_drained = true;
+    YieldPacer& pacer = this->protocol_task_->inbound_pacer();
     for (size_t taken = 0;; ++taken) {
-        if (taken == MAX_ITEMS_PER_TICK) {
+        if (taken == MAX_ITEMS_PER_TICK || (taken > 0 && pacer.pause_due(platform_time_us()))) {
             ring_drained = false;
             break;
         }
         size_t item_len = 0;
         void* item = this->inbound_ring_->take(&item_len, 0);
         if (item == nullptr) {
+            pacer.note_idle();
             break;
         }
         const InboundItemHeader* header = inbound_item_header(item);
@@ -195,7 +232,9 @@ uint32_t SendspinClient::protocol_tick() {
         message.len = item_len;
         message.receive_time_us = header->receive_time_us;
         message.kind = header->kind;
+        pacer.start_unit(platform_time_us());
         this->process_inbound(*conn, message);
+        pacer.end_unit(platform_time_us());
     }
 
     // 6. Losses: a connection the receive path or a failed send closed, one the manager released,
@@ -240,11 +279,16 @@ uint32_t SendspinClient::protocol_tick() {
     if (!ring_drained || fallback_due) {
         next_deadline = 0;
     }
+    // A pass that ended before draining the ring sleeps out any yield window due here, after
+    // publishing, before the tick runs again; the sleep holds back the commands and stop().
+    if (!ring_drained) {
+        pacer.pause(platform_time_us());
+    }
     // The snapshot's references drop here; see ConnectionManager::snapshot_connections().
     return next_deadline;
 }
 
-void SendspinClient::apply_lifecycle_requests(const LifecycleRequests& requests) {
+void SendspinClient::apply_lifecycle_requests(LifecycleRequests&& requests) {
     ConnectionManager& manager = *this->connection_manager_;
     // The gate handle_command() applies to every consumer command, for the same reason.
     if (!manager.is_accepting()) {
@@ -277,7 +321,7 @@ void SendspinClient::apply_lifecycle_requests(const LifecycleRequests& requests)
         manager.disconnect(requests.disconnect.value());
     }
     if (requests.connect_to.has_value()) {
-        manager.connect_to(requests.connect_to.value());
+        manager.connect_to(std::move(requests.connect_to.value()));
     }
 }
 
@@ -316,8 +360,9 @@ void SendspinClient::handle_command(ProtocolCommand& command) {
     // formats nothing.
     SendspinConnection* conn = manager.role_send_target(SendspinRole::CONTROLLER);
     if (conn != nullptr) {
-        conn->send_app_json(
-            format_client_command_message(command.controller_command, *this->json_arena_));
+        JsonDocument json = make_json_document(*this->json_arena_);
+        build_client_command_message(command.controller_command, json);
+        conn->send_json(json);
     }
 }
 
@@ -325,16 +370,17 @@ void SendspinClient::process_inbound(SendspinConnection& conn, InboundMessage& m
     // One reset per inbound message of any kind, the Noise handshake frames included, reclaiming
     // what the documents of the previous one stranded (see SendspinArenaAllocator). Safe: this is
     // called only from the tick's top level, where no arena document is live; every document the
-    // task parsed or built since the last reset was destroyed before its parser or builder
-    // returned.
+    // task parsed or built since the last reset was destroyed before the handler that parsed or
+    // built it returned.
     this->json_arena_->reset();
     InboundMessage complete;
     switch (conn.process_inbound_message(message, complete)) {
         case SendspinConnection::InboundDispatch::NONE:
             break;
         case SendspinConnection::InboundDispatch::JSON:
-            this->process_json_message(conn, reinterpret_cast<const char*>(complete.data),
-                                       complete.len, complete.receive_time_us);
+            this->process_json_message(
+                conn, reinterpret_cast<const char*>(complete.data), complete.len,
+                widen_time_stamp_us(complete.receive_time_us, platform_time_us()));
             break;
         case SendspinConnection::InboundDispatch::BINARY:
             this->process_binary_message(conn, complete);
@@ -359,8 +405,7 @@ void SendspinClient::report_malformed_pairing_message(SendspinConnection* conn,
 }
 
 void SendspinClient::process_json_message(SendspinConnection& connection, const char* data,
-                                          size_t len, uint32_t receive_time_us) {
-    const int64_t now_us = platform_time_us();
+                                          size_t len, int64_t timestamp) {
     SendspinConnection* conn = &connection;
     // Every connection's messages are processed on the protocol task, one at a time, so the
     // shared arena, the parse and the handlers it dispatches to need no lock. process_inbound()
@@ -370,10 +415,31 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
     // copies the message into its plain struct through parsed.extract(), which releases the
     // document before any handler runs, so a reply a handler builds (client/state after
     // server/activate, a pairing reply, a re-handshake's msg2) fits the arena beside nothing. A
-    // case that reads no payload calls parsed.release() before acting.
+    // case that reads no payload calls parsed.release() before acting. The one exception is the
+    // metadata role's handler, which runs inside server/state's extract() to copy its kept text
+    // straight from the document into its slot; it builds no reply and keeps no view of the
+    // document.
+    //
+    // messaging.md "Binary Message ID Structure": a body that is not a UTF-8 JSON object with a
+    // type string and a payload object is a protocol error the client MUST close the connection
+    // on, closed silently like every other one the receive path finds (see
+    // ConnectionManager::close_on_malformed_message()).
+    // ArduinoJson does not check UTF-8, so the body is checked first; the JSON is judged as
+    // ArduinoJson parses it, accepting its single-quote and unquoted-key leniency. An object over
+    // the parser's own limits is the client's limit rather than the peer's error: dropped,
+    // connection kept.
     ParsedJsonMessage parsed(*this->json_arena_);
-    if (!parsed.parse(data, len)) {
-        SS_LOGW(TAG, "Failed to parse JSON message");
+    const JsonParseResult parse_result = is_valid_utf8(std::string_view(data, len))
+                                             ? parsed.parse(data, len)
+                                             : JsonParseResult::MALFORMED;
+    if (parse_result == JsonParseResult::OVER_LIMIT) {
+        SS_LOGW(TAG, "JSON message of %zu bytes over the parser's limits; dropping", len);
+        return;
+    }
+    if (parse_result != JsonParseResult::OBJECT ||
+        !parsed.read([](JsonObject root) { return has_message_envelope(root); })) {
+        SS_LOGW(TAG, "Malformed JSON message; closing connection");
+        this->connection_manager_->close_on_malformed_message(conn);
         return;
     }
 
@@ -381,6 +447,29 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
     // call to the stack derivation (tools/stack_usage/), a lambda body a direct one.
     const SendspinServerToClientMessageType message_type =
         parsed.read([](JsonObject root) { return determine_message_type(root); });
+
+    // Ends the stream of each role in `roles` that this connection owns: a stream/end's roles, and
+    // a rejected stream/start's, which would otherwise keep decoding the stream it replaced.
+    const auto end_streams = [&]([[maybe_unused]] EnumSet<SendspinRole> roles) {
+#ifdef SENDSPIN_ENABLE_PLAYER
+        if (this->player_ && roles.contains(SendspinRole::PLAYER) &&
+            role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
+            this->player_->impl_->handle_stream_end();
+        }
+#endif
+#ifdef SENDSPIN_ENABLE_ARTWORK
+        if (this->artwork_ && roles.contains(SendspinRole::ARTWORK) &&
+            role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::ARTWORK)) {
+            this->artwork_->impl_->handle_stream_end();
+        }
+#endif
+#ifdef SENDSPIN_ENABLE_VISUALIZER
+        if (this->visualizer_ && roles.contains(SendspinRole::VISUALIZER) &&
+            role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::VISUALIZER)) {
+            this->visualizer_->impl_->handle_stream_end();
+        }
+#endif
+    };
 
     // Role-bound traffic is gated per role on ownership (role_accepts_traffic()): only the
     // admitted connection that owns a role reaches it. The connection is not closed over a
@@ -393,35 +482,53 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
         case SendspinServerToClientMessageType::STREAM_START: {
             SS_LOGD(TAG, "Stream Started");
 
+            // As with server/state, each section's role gate is decided before the parse (see
+            // process_stream_start_message()). The artwork stream is not a playback stream: it
+            // continues while the group is paused (messaging.md "stream/end").
+            EnumSet<SendspinRole> take;
+#ifdef SENDSPIN_ENABLE_PLAYER
+            if (this->player_ && carries_playback(conn) &&
+                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
+                take.insert(SendspinRole::PLAYER);
+            }
+#endif
+#ifdef SENDSPIN_ENABLE_ARTWORK
+            if (this->artwork_ &&
+                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::ARTWORK)) {
+                take.insert(SendspinRole::ARTWORK);
+            }
+#endif
+#ifdef SENDSPIN_ENABLE_VISUALIZER
+            if (this->visualizer_ && carries_playback(conn) &&
+                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::VISUALIZER)) {
+                take.insert(SendspinRole::VISUALIZER);
+            }
+#endif
+
             StreamStartMessage stream_msg;
-            if (!parsed.extract<process_stream_start_message>(&stream_msg)) {
+            if (!parsed.extract([take, &stream_msg](JsonObject root) {
+                    return process_stream_start_message(root, take, &stream_msg);
+                })) {
                 SS_LOGE(TAG, "Failed to parse stream/start message");
+                end_streams(stream_msg.rejected_roles);
                 break;
             }
 
+            // The parser fills only the sections in `take`.
 #ifdef SENDSPIN_ENABLE_PLAYER
-            if (this->player_ && stream_msg.player.has_value() &&
-                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
-                // Recover the closest epoch. The app can assign a receive stamp slightly ahead of
-                // the clock to keep frames within one microsecond distinct. Inbound message
-                // lifetime is well inside the half-wrap window of the signed delta (35 minutes).
-                const auto receive_delta_us =
-                    static_cast<int32_t>(receive_time_us - static_cast<uint32_t>(now_us));
-                this->player_->impl_->handle_stream_start(stream_msg.player.value(),
-                                                          now_us + receive_delta_us);
+            if (stream_msg.player.has_value()) {
+                this->player_->impl_->handle_stream_start(stream_msg.player.value(), timestamp);
             }
 #endif
 
 #ifdef SENDSPIN_ENABLE_ARTWORK
-            if (this->artwork_ && stream_msg.artwork.has_value() &&
-                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::ARTWORK)) {
+            if (stream_msg.artwork.has_value()) {
                 this->artwork_->impl_->handle_stream_start(stream_msg.artwork.value());
             }
 #endif
 
 #ifdef SENDSPIN_ENABLE_VISUALIZER
-            if (this->visualizer_ && stream_msg.visualizer.has_value() &&
-                role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::VISUALIZER)) {
+            if (stream_msg.visualizer.has_value()) {
                 this->visualizer_->impl_->handle_stream_start(stream_msg.visualizer.value());
             }
 #endif
@@ -430,46 +537,12 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
         case SendspinServerToClientMessageType::STREAM_END: {
             StreamEndMessage end_msg;
             if (parsed.extract<process_stream_end_message>(&end_msg)) {
-                bool end_player = !end_msg.roles.has_value();
-                bool end_artwork = !end_msg.roles.has_value();
-                bool end_visualizer = !end_msg.roles.has_value();
-
-                if (end_msg.roles.has_value()) {
-                    for (const auto& role : end_msg.roles.value()) {
-                        if (role == "player") {
-                            end_player = true;
-                        } else if (role == "artwork") {
-                            end_artwork = true;
-                        } else if (role == "visualizer") {
-                            end_visualizer = true;
-                        }
-                    }
-                }
-
-                SS_LOGD(TAG, "Stream ended - player:%d artwork:%d visualizer:%d", end_player,
-                        end_artwork, end_visualizer);
-
-#ifdef SENDSPIN_ENABLE_PLAYER
-                if (this->player_ && end_player &&
-                    role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
-                    this->player_->impl_->handle_stream_end();
-                }
-#endif
-
-#ifdef SENDSPIN_ENABLE_ARTWORK
-                if (this->artwork_ && end_artwork &&
-                    role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::ARTWORK)) {
-                    this->artwork_->impl_->handle_stream_end();
-                }
-#endif
-
-#ifdef SENDSPIN_ENABLE_VISUALIZER
-                if (this->visualizer_ && end_visualizer &&
-                    role_accepts_traffic(*this->connection_manager_, conn,
-                                         SendspinRole::VISUALIZER)) {
-                    this->visualizer_->impl_->handle_stream_end();
-                }
-#endif
+                const EnumSet<SendspinRole> roles = end_msg.roles.value_or(EnumSet<SendspinRole>{
+                    SendspinRole::PLAYER, SendspinRole::ARTWORK, SendspinRole::VISUALIZER});
+                SS_LOGD(TAG, "Stream ended - player:%d artwork:%d visualizer:%d",
+                        roles.contains(SendspinRole::PLAYER), roles.contains(SendspinRole::ARTWORK),
+                        roles.contains(SendspinRole::VISUALIZER));
+                end_streams(roles);
             }
             break;
         }
@@ -478,26 +551,24 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             if (parsed.extract<process_stream_clear_message>(&clear_msg)) {
                 // messaging.md "stream/clear": only player and visualizer streams clear, and an
                 // omitted roles list clears both.
-                bool clear_player = !clear_msg.roles.has_value();
-                bool clear_visualizer = !clear_msg.roles.has_value();
+                const auto clears = [&clear_msg](SendspinRole role) {
+                    return !clear_msg.roles.has_value() || clear_msg.roles->contains(role);
+                };
+                const bool clear_player = clears(SendspinRole::PLAYER);
+                const bool clear_visualizer = clears(SendspinRole::VISUALIZER);
 
-                if (clear_msg.roles.has_value()) {
-                    for (const auto& role : clear_msg.roles.value()) {
-                        if (role == "player") {
-                            clear_player = true;
-                        } else if (role == "visualizer") {
-                            clear_visualizer = true;
-                        }
-                    }
-                }
-
-                SS_LOGD(TAG, "Stream clear - player:%d visualizer:%d", clear_player,
-                        clear_visualizer);
+                const std::optional<int64_t>& from = clear_msg.from_timestamp;
+                SS_LOGD(TAG, "Stream clear - player:%d visualizer:%d partial:%d", clear_player,
+                        clear_visualizer, from.has_value());
 
 #ifdef SENDSPIN_ENABLE_PLAYER
                 if (this->player_ && clear_player &&
                     role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::PLAYER)) {
-                    this->player_->impl_->handle_stream_clear();
+                    if (from.has_value()) {
+                        this->player_->impl_->handle_stream_clear_from(*from);
+                    } else {
+                        this->player_->impl_->handle_stream_clear();
+                    }
                 }
 #endif
 
@@ -505,7 +576,11 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                 if (this->visualizer_ && clear_visualizer &&
                     role_accepts_traffic(*this->connection_manager_, conn,
                                          SendspinRole::VISUALIZER)) {
-                    this->visualizer_->impl_->handle_stream_clear();
+                    if (from.has_value()) {
+                        this->visualizer_->impl_->handle_stream_clear_from(*from);
+                    } else {
+                        this->visualizer_->impl_->handle_stream_clear();
+                    }
                 }
 #endif
             }
@@ -515,30 +590,29 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             ServerHelloMessage hello_msg;
             if (parsed.extract<process_server_hello_message>(&hello_msg)) {
                 // server_id comes from the Noise handshake result (already set on the
-                // connection); server/hello supplies the display name.
-                ServerInformationObject info = conn->get_server_information();
-                info.name = hello_msg.name;
-                conn->set_server_information(std::move(info));
+                // connection); server/hello supplies the friendly name.
+                conn->set_server_name(hello_msg.name);
                 conn->set_server_source_codecs(hello_msg.source_codecs);
-                // The nursery scan on this task observes is_handshake_complete() and
-                // establishes the connection; nothing needs to be scheduled here.
+                // The nursery scan later in this tick sends client/hello in reply; nothing
+                // needs to be scheduled here.
                 conn->set_server_hello_received(true);
 
-                SS_LOGD(TAG, "Connected to server '%s' (server_id=%s)", hello_msg.name.c_str(),
-                        conn->get_server_id().c_str());
+                SS_LOGD(TAG, "Connected to server '%s' (server_id=%s)",
+                        conn->get_server_name().c_str(), conn->get_server_id().c_str());
             }
             break;
         }
         case SendspinServerToClientMessageType::SERVER_ACTIVATE: {
             ServerActivateMessage activate_msg;
             if (parsed.extract<process_server_activate_message>(&activate_msg)) {
-                SS_LOGD(TAG, "server/activate received (activities_count=%zu)",
-                        activate_msg.activities.size());
-                // Applied before the next message is parsed: trust enforcement, role
+                SS_LOGD(TAG, "server/activate received (playback=%d, pairing=%d)",
+                        activate_msg.activities.contains(SendspinActivity::PLAYBACK),
+                        activate_msg.activities.contains(SendspinActivity::PAIRING));
+                // Applied before the next message is parsed: the admissibility check, role
                 // ownership and, for a nursery connection that is now operational, admission
                 // all land here, so the role traffic the server sends behind this activate
                 // meets the gate this activation set.
-                this->connection_manager_->on_server_activate(conn, std::move(activate_msg));
+                this->connection_manager_->on_server_activate(conn, activate_msg);
             }
             break;
         }
@@ -548,11 +622,11 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             // is ordered with the decrypt of the next frame and with every send
             // (connection.md "Re-handshake").
             SS_LOGI(TAG, "noise/handshake received in-band: starting re-handshake");
-            const std::optional<std::vector<uint8_t>> msg1_bytes =
-                parsed.extract([](JsonObjectConst root) {
-                    return read_noise_handshake_data(root, "re-handshake");
-                });
-            if (!msg1_bytes.has_value() || !conn->handle_noise_rehandshake(msg1_bytes.value())) {
+            std::optional<PlatformBuffer> msg1_bytes = parsed.extract([](JsonObjectConst root) {
+                return read_noise_handshake_data(root, "re-handshake");
+            });
+            if (!msg1_bytes.has_value() ||
+                !conn->handle_noise_rehandshake({msg1_bytes->data(), msg1_bytes->size()})) {
                 SS_LOGW(TAG, "noise/handshake re-handshake failed; closing connection");
                 // Do not leave a half-swapped session. UNAUTHORIZED is the closest available
                 // reason for a crypto failure, though close_silently() never transmits it
@@ -577,7 +651,6 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                 SS_LOGV(TAG, "server/time answers no client/time in flight; discarding");
                 break;
             }
-            const int64_t timestamp = widen_time_stamp_us(receive_time_us, now_us);
             TimeResponse response;
             compute_time_exchange(time_msg, client_sent.value(), timestamp, &response.offset,
                                   &response.max_error);
@@ -587,24 +660,24 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             break;
         }
         case SendspinServerToClientMessageType::SERVER_STATE: {
-            // The three sections are live together so one parse serves all three: every section a
-            // role takes is extracted in the one pass that releases the document, at the cost of
-            // the sections' combined size in this frame (the protocol task's stack is a fixed
-            // budget on ESP-IDF). Each section's role gate is decided first, so a section no role
-            // takes is not parsed.
+            // One parse serves all three sections: every section a role takes is extracted in the
+            // one pass that releases the document, the controller and color sections at the cost
+            // of their combined size in this frame (the protocol task's stack is a fixed budget on
+            // ESP-IDF), and the metadata section handed to its role's slot there, its text copied
+            // straight from the document. Each section's role gate is decided first, so a section
+            // no role takes is not parsed.
 #ifdef SENDSPIN_ENABLE_CONTROLLER
             const bool take_controller =
                 this->controller_ &&
                 role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::CONTROLLER);
-            ServerStateControllerObject controller_state;
+            ControllerStatePayload controller_state;
             bool controller_valid = false;
 #endif
 #ifdef SENDSPIN_ENABLE_METADATA
             const bool take_metadata =
                 this->metadata_ &&
                 role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::METADATA);
-            ServerMetadataStateObject metadata_state;
-            bool metadata_valid = false;
+            MetadataStateOutcome metadata_outcome = MetadataStateOutcome::IGNORED;
 #endif
 #ifdef SENDSPIN_ENABLE_COLOR
             const bool take_color = this->color_ && role_accepts_traffic(*this->connection_manager_,
@@ -618,23 +691,37 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                     take_controller && process_server_state_controller(root, &controller_state);
 #endif
 #ifdef SENDSPIN_ENABLE_METADATA
-                metadata_valid =
-                    take_metadata && process_server_state_metadata(root, &metadata_state);
+                if (take_metadata) {
+                    metadata_outcome = this->metadata_->impl_->handle_server_state(root);
+                }
 #endif
 #ifdef SENDSPIN_ENABLE_COLOR
                 color_valid = take_color && process_server_state_color(root, &color_state);
 #endif
             });
 
+#ifdef SENDSPIN_ENABLE_METADATA
+            if (metadata_outcome == MetadataStateOutcome::REJECTED) {
+                // messaging.md "Out-of-range values": a text field over its cap is a protocol
+                // error the client MUST close the connection on, so nothing else in the message is
+                // applied. Closed silently, like every other protocol error the receive path finds
+                // (see close_silently()).
+                conn->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
+                break;
+            }
+#endif
+
 #ifdef SENDSPIN_ENABLE_CONTROLLER
             if (controller_valid) {
-                this->controller_->impl_->handle_server_state(std::move(controller_state));
+                this->controller_->impl_->handle_server_state(controller_state);
             }
 #endif
 
 #ifdef SENDSPIN_ENABLE_METADATA
-            if (metadata_valid) {
-                this->metadata_->impl_->handle_server_state(std::move(metadata_state));
+            if (metadata_outcome == MetadataStateOutcome::CUT && conn->note_metadata_cut()) {
+                SS_LOGW(TAG, "Server sent metadata text over its cap (roles/metadata/v1.md "
+                             "\"server/state metadata object\"); cut to it, a future release "
+                             "closes the connection");
             }
 #endif
 
@@ -678,8 +765,8 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
 #ifdef SENDSPIN_ENABLE_SOURCE
             if (source_valid) {
                 // The availability step 3 adopted
-                this->source_->impl_->handle_server_command(source_cmd, *conn,
-                                                            this->adopted_state_available());
+                this->source_->impl_->handle_server_command(
+                    source_cmd, *conn, this->adopted_state_available() && carries_playback(conn));
             }
 #endif
             break;
@@ -693,9 +780,22 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                 break;
             }
             GroupUpdateMessage group_msg;
-            if (parsed.extract<process_group_update_message>(&group_msg)) {
-                this->merge_group_update(std::move(group_msg.group));
+            if (!parsed.extract<process_group_update_message>(&group_msg)) {
+                // messaging.md "group/update": a group_id that is absent or not 43 base64url
+                // characters is a protocol error the client MUST close the connection on. Closed
+                // silently, like every other protocol error the receive path finds (see
+                // close_silently()). One the client had no memory to normalize closes it too,
+                // rather than applying the rest of the update under the previous group's id; on the
+                // next connection the server sends the group again after its first server/activate.
+                conn->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
+                break;
             }
+            if (group_msg.group_id_normalized && conn->note_group_id_normalized()) {
+                SS_LOGW(TAG, "Server sent a group_id that is not 43 base64url characters "
+                             "(messaging.md \"group/update\"); normalized, a future release "
+                             "closes the connection");
+            }
+            this->merge_group_update(group_msg.group);
             break;
         }
         case SendspinServerToClientMessageType::SERVER_PAIR_FINALIZE: {
@@ -714,8 +814,8 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             auto record = conn->take_pending_pairing_record();
             bool stored_record = false;
             if (record.has_value() && this->record_store_ != nullptr) {
-                // Logged before the store takes ownership of the record; a rejection warns
-                // from inside store_record_superseding().
+                // Logged before the store is asked; a rejection warns from inside
+                // store_record_superseding().
                 SS_LOGI(TAG, "server/pair-finalize: storing pairing record (psk_id=%s)",
                         record->psk_id.c_str());
                 // store_record_superseding() mutates RAM only. At capacity it evicts the
@@ -730,15 +830,14 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
                 // whatever this server held before, so the prior record for the same
                 // server_id must be retired or the old PSK stays valid forever.
                 if (this->record_store_->store_record_superseding(
-                        std::move(record.value()),
-                        this->connection_manager_->open_connection_psk_ids())) {
+                        record.value(), this->connection_manager_->open_connection_psk_ids())) {
                     stored_record = true;
                 }
             } else {
                 SS_LOGI(TAG, "server/pair-finalize: no pending pairing record to store");
             }
             if (stored_record) {
-                // Before on_pairing_succeeded, so the drain that fires it flushes the write
+                // Before on_paired, so the drain that fires it flushes the write
                 // first. Not fired for the capacity-rejection case.
                 this->request_persist();
                 this->connection_manager_->on_pairing_succeeded(conn);
@@ -764,7 +863,7 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             break;
         }
         case SendspinServerToClientMessageType::SERVER_UNPAIR: {
-            // server/unpair. Trust gating (LONG_TERM only) happens in handle_server_unpair.
+            // server/unpair. The LONG_TERM-only check happens in handle_server_unpair.
             parsed.release();
             SS_LOGI(TAG, "server/unpair received (psk_id=%s)", conn->get_psk_id().c_str());
             this->connection_manager_->on_server_unpair(conn);
@@ -811,11 +910,13 @@ void SendspinClient::process_json_message(SendspinConnection& connection, const 
             break;
         }
         default: {
-            // Nothing acts on an unhandled message, so its type is read in place.
-            const char* type = parsed.read([](JsonObject root) {
-                return root["type"].is<const char*>() ? root["type"].as<const char*>() : "unknown";
+            // messaging.md "Communication": a well-formed message of an unrecognized type is
+            // ignored. Nothing acts on it, so its type is read in place.
+            const std::string_view type = parsed.read([](JsonObject root) {
+                return peer_text_for_log(root["type"] | std::string_view("unknown"));
             });
-            SS_LOGW(TAG, "Unhandled server message type: %s", type);
+            SS_LOGW(TAG, "Unhandled server message type: %.*s", static_cast<int>(type.size()),
+                    type.data());
         }
     }
 }
@@ -847,7 +948,16 @@ SS_HOT void SendspinClient::process_binary_message(SendspinConnection& connectio
 #ifdef SENDSPIN_ENABLE_VISUALIZER
         if (this->visualizer_ &&
             role_accepts_traffic(*this->connection_manager_, conn, SendspinRole::VISUALIZER)) {
-            this->visualizer_->impl_->handle_binary(binary_type, message);
+            // roles/visualizer/v1.md reserves types 21-23, and messaging.md "Communication" has a
+            // binary ID the client does not implement ignored, so it gets none of the checks.
+            // Unlike the player, handle_binary() needs no carries_playback() verdict: no
+            // visualizer stream runs on a connection without 'playback' (the stream/start gate,
+            // SendspinClient::end_playback_streams()), and it discards a frame outside a stream.
+            if (binary_type > SENDSPIN_BINARY_VISUALIZER_LAST_DEFINED) {
+                SS_LOGW(TAG, "Unknown visualizer binary type %d", binary_type);
+            } else if (!this->visualizer_->impl_->handle_binary(binary_type, message)) {
+                close_on_malformed_binary(conn, SendspinRole::VISUALIZER);
+            }
         }
 #endif
         return;
@@ -861,13 +971,14 @@ SS_HOT void SendspinClient::process_binary_message(SendspinConnection& connectio
                 uint8_t slot = get_binary_slot(binary_type);
                 if (slot != 0) {
                     SS_LOGW(TAG, "Unknown player binary slot %d", slot);
-                } else if (!this->adopted_state_available()) {
-                    // roles/player/v1.md "Audio Chunks (Binary)": an unavailable client discards
-                    // audio. Read from the snapshot step 3 adopted, so the gate flips with the
-                    // client/state it sends.
-                    SS_LOGV(TAG, "Discarding audio chunk while unavailable");
                 } else {
-                    this->player_->impl_->handle_binary(message);
+                    // Availability is read from the snapshot step 3 adopted, so the discard
+                    // while unavailable flips with the client/state it sends.
+                    const bool takes_audio =
+                        this->adopted_state_available() && carries_playback(conn);
+                    if (!this->player_->impl_->handle_binary(message, takes_audio)) {
+                        close_on_malformed_binary(conn, SendspinRole::PLAYER);
+                    }
                 }
             }
 #endif
@@ -892,10 +1003,8 @@ SS_HOT void SendspinClient::process_binary_message(SendspinConnection& connectio
                 if (!this->artwork_->impl_->handle_binary(slot, message)) {
                     // roles/artwork/v1.md "Artwork (Binary)": a malformed artwork message, and a
                     // malformed sequence within an active artwork stream, are protocol errors the
-                    // client MUST close the connection on. Closed silently, like every other
-                    // protocol error the receive path finds (see close_silently()).
-                    SS_LOGW(TAG, "Malformed artwork message; closing connection");
-                    conn->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
+                    // client MUST close the connection on.
+                    close_on_malformed_binary(conn, SendspinRole::ARTWORK);
                 }
             }
 #endif

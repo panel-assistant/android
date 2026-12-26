@@ -38,7 +38,8 @@ namespace sendspin {
  * Every main-loop path that is about to act on something stamped with a generation calls
  * catch_up_teardown() with it first: the event drain with a stamped event's generation, and a
  * role drain with the role's current generation right after it has taken its GenerationSlot
- * payload (inbox.h). Several teardowns between two catch-ups collapse into one main-loop half.
+ * payload (inbox.h) or peeked at its ScheduledStateSlot (scheduled_state_slot.h). Several
+ * teardowns between two catch-ups collapse into one main-loop half.
  *
  * Main loop only: written and read on the main loop, so it needs no lock or atomic.
  */
@@ -67,8 +68,8 @@ private:
 };
 
 /**
- * @brief A role's teardown state, shared by every role's Impl: its teardown generation, the
- * check each drain makes against it, and its TeardownTracker
+ * @brief A role's teardown state, shared by every role's Impl: its teardown generation and its
+ * TeardownTracker
  *
  * cleanup() bumps cleanup_generation and stamps everything the role queues from then on with the
  * new value: its events, its slot payloads, the items it hands a role thread. Each protocol-task
@@ -76,17 +77,10 @@ private:
  * on the protocol task between two handlers, or from stop() once that task is joined, so the
  * generation stays current for the whole handler and the handler does not check it. The stamp
  * protects the threads that consume what the handler queued: the drains check a payload's stamp
- * with accepts() (event_is_current(), GenerationSlot), and a role thread an item's
- * (InboundConsumer::take()), so a teardown that runs before they take it discards it; a drain also
- * uses accepts() to detect a listener callback that re-entered teardown.
+ * (event_is_current(), keep_current_payload()), and a role thread an item's
+ * (InboundConsumer::take()), so a teardown that runs before they take it discards it.
  */
 struct RoleTeardown {
-    /// @brief Whether an effect stamped with `generation` may still be applied
-    /// @param generation The counter value the effect was stamped with.
-    bool accepts(uint32_t generation) const {
-        return generation == this->cleanup_generation.load(std::memory_order_acquire);
-    }
-
     TeardownTracker teardown;  ///< Main loop only.
     /// Written by cleanup() on the protocol task, or on the main loop in SendspinClient::stop()
     /// once the task is joined; read on the main loop, the protocol task, the role's own thread
@@ -104,15 +98,31 @@ void catch_up_teardown(RoleImpl& role, uint32_t generation) {
     }
 }
 
+/// @brief The second half of take_current_payload(), for a drain that peeks at its slot rather
+/// than taking it (drain_scheduled_state()): catches the role up to its current teardown
+/// generation, then keeps a payload stamped `stamp` only if it is that generation, dropping an
+/// older one with a debug log
+/// @param[in,out] have Whether there is a payload; false once an older one is dropped.
+/// @return The role's generation the catch-up ran to.
+template <typename RoleImpl>
+uint32_t keep_current_payload(RoleImpl& role, bool& have, uint32_t stamp, const char* tag,
+                              const char* what) {
+    const uint32_t generation = role.cleanup_generation.load(std::memory_order_acquire);
+    catch_up_teardown(role, generation);
+    if (have && stamp != generation) {
+        SS_LOGD(tag, "Dropping %s queued before the role was torn down", what);
+        have = false;
+    }
+    return generation;
+}
+
 /// @brief The head of every slot role's drain: takes the role's GenerationSlot payload, catches
 /// the role up to its current teardown generation (catch_up_teardown()), then keeps the payload
 /// only if it is stamped with that generation, dropping an older one with a debug log
 ///
 /// Taken before the catch-up: a teardown that ran before the take is caught up here (its clear
 /// fires first) and drops a payload stamped before it; one that runs after the take is caught up
-/// by the next drain, behind what this drain applies. The caller then checks
-/// `role.accepts(generation)`, which also catches a clear callback that re-entered teardown (a
-/// listener calling stop()). Main loop only.
+/// by the next drain, behind what this drain applies. Main loop only.
 /// @param[out] have Whether `out` holds a payload stamped with the returned generation.
 /// @param what What the payload is, for the drop's log line.
 /// @return The role's generation the catch-up ran to.
@@ -121,13 +131,7 @@ uint32_t take_current_payload(RoleImpl& role, GenerationSlot<T>& slot, T& out, b
                               const char* tag, const char* what) {
     uint32_t stamp = 0;
     have = slot.take(out, stamp);
-    const uint32_t generation = role.cleanup_generation.load(std::memory_order_acquire);
-    catch_up_teardown(role, generation);
-    if (have && stamp != generation) {
-        SS_LOGD(tag, "Dropping %s queued before the role was torn down", what);
-        have = false;
-    }
-    return generation;
+    return keep_current_payload(role, have, stamp, tag, what);
 }
 
 }  // namespace sendspin

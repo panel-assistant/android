@@ -18,12 +18,14 @@
 #include "constants.h"
 #include "platform/logging.h"
 #include "platform/thread.h"
+#include "platform/time.h"
 #include "player_role_impl.h"
 #include "protocol_messages.h"
 #include "sendspin/client.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -52,9 +54,15 @@ static constexpr uint32_t ENCODED_CHUNK_RECEIVE_TIMEOUT_MS = 15U;
 /// bound: the fill bails as soon as a chunk lands and is paced by sink backpressure.
 static constexpr uint32_t UNDERFLOW_SILENCE_KEEPALIVE_MS = 20U;
 
-/// @brief Timeout (ms) for on_audio_write pushes; bounds how long the sync task blocks on the
+/// @brief Timeout (ms) for on_audio_output pushes; bounds how long the sync task blocks on the
 /// sink before returning to its inner loop to re-check flags and drift.
 static constexpr uint32_t AUDIO_WRITE_TIMEOUT_MS = 20U;
+
+/// @brief Sleep (us) after a sink write that took nothing; on ESP-IDF it ends at the first tick
+/// after that.
+/// on_audio_output() waits up to its timeout for room, but one that returns 0 at once would
+/// otherwise spin the loops that retry it, above the consumer's main loop.
+static constexpr int64_t EMPTY_WRITE_BACKOFF_US = 1000;
 
 /// @brief Minimum sleep (ms) after an initial-sync push, to let the audio stack begin draining
 /// before the next push.
@@ -63,6 +71,9 @@ static constexpr uint32_t INITIAL_SYNC_SETTLE_MIN_MS = 2U;
 /// @brief Size of the shared silence scratch buffer. Bounds the bytes pushed to the sink per call;
 /// silence longer than this is sent over multiple iterations.
 static constexpr size_t SILENCE_SCRATCH_BYTES = 1024;
+// send_pending_silence() writes at least one whole frame from the scratch. The widest is PCM's:
+// 255 channels of 32-bit samples, the depth audio_formats_valid() caps a listed format at.
+static_assert(SILENCE_SCRATCH_BYTES >= UINT8_MAX * 4, "the widest PCM frame must fit the scratch");
 
 /// @brief Chunk of zeros streamed to the sink for initial-sync priming and hard-sync gap fills.
 /// Never written after zero-initialization (the sink only ever reads its input). Deliberately
@@ -81,6 +92,14 @@ static size_t frame_aligned_silence_bytes(const AudioStreamInfo& stream_info,
         stream_info.bytes_to_frames(stream_info.ms_to_bytes(duration_ms)));
 }
 
+/// @brief The format a sink write reports for PCM of `stream_info`: each sample at its container
+/// depth, the whole bytes it is stored in (PlayerRoleListener::on_audio_output())
+static AudioFormat audio_format_of(const AudioStreamInfo& stream_info) {
+    return {.sample_rate = stream_info.get_sample_rate(),
+            .channels = stream_info.get_channels(),
+            .bits_per_sample = static_cast<uint8_t>(stream_info.samples_to_bytes(1) * 8)};
+}
+
 static const char* const TAG = "sendspin.sync_task";
 
 /// @brief The commands that end a wait for a stream: the IDLE wait for a codec header leaves on
@@ -88,6 +107,55 @@ static const char* const TAG = "sendspin.sync_task";
 static constexpr uint32_t LEAVE_BITS = EventGroupBits::COMMAND_STOP |
                                        EventGroupBits::COMMAND_STREAM_END |
                                        EventGroupBits::COMMAND_STREAM_CLEAR;
+
+// ============================================================================
+// QueuedAudio
+// ============================================================================
+
+void QueuedAudio::add(uint32_t sample_rate, uint32_t frames) {
+    if (frames == 0) {
+        return;
+    }
+    if (!this->runs_.empty() && this->runs_[this->runs_.size() - 1].sample_rate == sample_rate) {
+        this->runs_[this->runs_.size() - 1].frames += frames;
+        return;
+    }
+    if (this->runs_.size() == MAX_RUNS) {
+        // Folded by count, so the queue stays in step with the sink's reports; only the folded
+        // frames' duration is off. The oldest run, the one the sink is playing, stays exact.
+        this->runs_[2].frames += this->runs_[1].frames;
+        this->runs_.erase(this->runs_.begin() + 1);
+    }
+    this->runs_.push_back({.sample_rate = sample_rate, .frames = frames});
+}
+
+bool QueuedAudio::remove(uint32_t frames) {
+    while (!this->runs_.empty() && frames >= this->runs_[0].frames) {
+        frames -= this->runs_[0].frames;
+        this->runs_.erase(this->runs_.begin());
+    }
+    if (this->runs_.empty()) {
+        return frames == 0;
+    }
+    this->runs_[0].frames -= frames;
+    return true;
+}
+
+uint32_t QueuedAudio::frames() const {
+    uint32_t frames = 0;
+    for (const Run& run : this->runs_) {
+        frames += run.frames;
+    }
+    return frames;
+}
+
+int64_t QueuedAudio::duration_us() const {
+    int64_t duration_us = 0;
+    for (const Run& run : this->runs_) {
+        duration_us += AudioStreamInfo::frames_to_microseconds(run.frames, run.sample_rate);
+    }
+    return duration_us;
+}
 
 // ============================================================================
 // Constructor / Destructor
@@ -164,6 +232,15 @@ void SyncTask::signal_stream_clear() {
     }
     this->event_flags_.set(EventGroupBits::COMMAND_STREAM_CLEAR);
     this->inbound_.items().wake_receiver();
+}
+
+void SyncTask::signal_stream_cut() {
+    if (!this->is_initialized()) {
+        return;
+    }
+    // No wake: a task waiting in a take holds no chunk to judge, and the inner loop checks the
+    // flag before each step that writes one. A flag a stream leaves unapplied is cleared on idle.
+    this->event_flags_.set(EventGroupBits::COMMAND_STREAM_CUT);
 }
 
 void SyncTask::signal_stream_start(uint16_t ordinal) {
@@ -264,7 +341,7 @@ SyncTaskState SyncTask::handle_load_chunk(SyncContext& sync_context) {
         this->abandon_stream(sync_context);
         return SyncTaskState::LOAD_CHUNK;
     }
-    if (sync_context.decode_buffer == nullptr || sync_context.decode_buffer->available() == 0) {
+    if (sync_context.decode_buffer.available() == 0) {
         // No decoded audio available yet, try again (probably just processed a header)
         return SyncTaskState::LOAD_CHUNK;
     }
@@ -272,6 +349,11 @@ SyncTaskState SyncTask::handle_load_chunk(SyncContext& sync_context) {
 }
 
 SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
+    // roles/player/v1.md "Large errors and startup": recovery from an underrun snaps to the chunk's
+    // timestamp, so measure from now rather than from where the last audio ended.
+    sync_context.new_audio_client_playtime =
+        starved_playtime_floor(sync_context.new_audio_client_playtime, platform_time_us());
+
     // Predicted error: positive means chunk should play later than our current buffer endpoint
     int64_t raw_error = sync_context.decoded_timestamp - sync_context.new_audio_client_playtime;
 
@@ -285,7 +367,10 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
         // A hard sync is needed. While aligning (initial-sync priming/alignment or post-seek
         // re-alignment) hard syncs are expected. Otherwise this is an unexpected loss of sync
         // (e.g. buffer underrun): log it once and keep filling with silence until we re-align.
-        if (!sync_context.aligning && !sync_context.sync_lost) {
+        // Settling on the first chunk past a stream/clear's from_timestamp is outside alignment,
+        // so there only an error past HARD_SYNC_THRESHOLD_US is a loss.
+        if (!sync_context.aligning && !sync_context.sync_lost &&
+            ((raw_error > HARD_SYNC_THRESHOLD_US) || (raw_error < -HARD_SYNC_THRESHOLD_US))) {
             sync_context.sync_lost = true;
             SS_LOGW(TAG, "Lost sync (%" PRId64 "us off)", raw_error);
         }
@@ -312,10 +397,11 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
                 silence_frames, raw_error);
     } else if (raw_error < -active_threshold) {
         // Chunk should have started playing already - drop only the late prefix from the front of
-        // the buffer and play the remainder. By the time we get here, silence has already been
-        // inserted to fill the gap (one audible discontinuity); a partial drop keeps the
-        // follow-up disturbance smaller than discarding the whole chunk would. Any sub-threshold
-        // residual is left for the next chunk's soft sync to absorb.
+        // the buffer and play the remainder. Usually the chunk is a few milliseconds late and
+        // nothing was inserted ahead of it; after an underrun, silence has already filled the gap
+        // (one audible discontinuity). Either way a partial drop keeps the disturbance smaller
+        // than discarding the whole chunk would. Any sub-threshold residual is left for the next
+        // chunk's soft sync to absorb.
         sync_context.hard_syncing = true;
 
         uint32_t late_frames = static_cast<uint32_t>(
@@ -323,8 +409,8 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
              static_cast<uint64_t>(sync_context.current_stream_info.get_sample_rate())) /
             static_cast<uint64_t>(US_PER_SECOND));
         size_t late_bytes = sync_context.current_stream_info.frames_to_bytes(late_frames);
-        size_t actual_drop = std::min(late_bytes, sync_context.decode_buffer->available());
-        sync_context.decode_buffer->decrease_buffer_length(actual_drop);
+        size_t actual_drop = std::min(late_bytes, sync_context.decode_buffer.available());
+        sync_context.decode_buffer.decrease_buffer_length(actual_drop);
         uint32_t dropped_frames = sync_context.current_stream_info.bytes_to_frames(actual_drop);
         sync_context.decoded_timestamp +=
             sync_context.current_stream_info.frames_to_microseconds(dropped_frames);
@@ -333,7 +419,7 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
                 "Hard sync: dropping %" PRIu32 " frames from start of chunk, %" PRId64 "us behind",
                 dropped_frames, -raw_error);
 
-        if (sync_context.decode_buffer->available() == 0) {
+        if (sync_context.decode_buffer.available() == 0) {
             // Entire chunk was late
             return SyncTaskState::LOAD_CHUNK;
         }
@@ -351,11 +437,11 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
         }
 
         if (raw_error > SOFT_SYNC_THRESHOLD_US) {
-            // Slightly behind - add one interpolated frame between the last two decoded frames
+            // Slightly behind: add one interpolated frame between the last two decoded frames
             // Playtime estimate is advanced by transfer_audio() when the extra frame is sent
             this->soft_sync_insert_frame(sync_context);
         } else if (raw_error < -SOFT_SYNC_THRESHOLD_US) {
-            // Slightly ahead - remove last frame, blend into second-to-last
+            // Slightly ahead: remove first frame, blend into second
             // Playtime estimate naturally reflects the removed frame: transfer_audio() sends
             // fewer bytes
             this->soft_sync_drop_frame(sync_context);
@@ -370,7 +456,7 @@ SyncTaskState SyncTask::handle_transfer_audio(SyncContext& sync_context) {
     if (!this->transfer_audio(sync_context)) {
         return SyncTaskState::TRANSFER_AUDIO;  // Not done transferring yet
     }
-    if (sync_context.decode_buffer != nullptr && sync_context.decode_buffer->available() > 0) {
+    if (sync_context.decode_buffer.available() > 0) {
         // Decoded audio still waiting (was held back while silence was sent) - re-sync it
         return SyncTaskState::SYNCHRONIZE_AUDIO;
     }
@@ -379,9 +465,35 @@ SyncTaskState SyncTask::handle_transfer_audio(SyncContext& sync_context) {
 
 void SyncTask::track_sent_audio(SyncContext& sync_context, size_t bytes_sent) {
     uint32_t frames_sent = sync_context.current_stream_info.bytes_to_frames(bytes_sent);
-    sync_context.buffered_frames += frames_sent;
+    sync_context.queued_audio.add(sync_context.current_stream_info.get_sample_rate(), frames_sent);
     sync_context.new_audio_client_playtime +=
         sync_context.current_stream_info.frames_to_microseconds(frames_sent);
+}
+
+size_t SyncTask::write_to_sink(const SyncContext& sync_context, const uint8_t* data,
+                               size_t length) {
+    if (this->player_impl_->listener == nullptr) {
+        return 0;
+    }
+    // Every byte handed here is in current_stream_info (see decode_chunk()).
+    return this->player_impl_->listener->on_audio_output(
+        std::span<const uint8_t>(data, length), audio_format_of(sync_context.current_stream_info),
+        AUDIO_WRITE_TIMEOUT_MS);
+}
+
+int64_t SyncTask::starved_playtime_floor(int64_t playtime_us, int64_t now_us) {
+    if (playtime_us < now_us - HARD_SYNC_THRESHOLD_US) {
+        return now_us;
+    }
+    return playtime_us;
+}
+
+bool SyncTask::chunk_is_unplayably_late(int64_t client_timestamp, int64_t expected_duration_us,
+                                        int64_t playtime_us) {
+    const int64_t duration_us = expected_duration_us > 0
+                                    ? expected_duration_us
+                                    : static_cast<int64_t>(MAX_AUDIO_CHUNK_MS) * US_PER_MS;
+    return client_timestamp + duration_us < playtime_us;
 }
 
 void SyncTask::send_pending_silence(SyncContext& sync_context) {
@@ -400,13 +512,12 @@ void SyncTask::send_pending_silence(SyncContext& sync_context) {
             chunk = std::min<size_t>(sync_context.silence_remaining, sync_context.bytes_per_frame);
         }
     }
-    size_t bytes_written = 0;
-    if (this->player_impl_->listener != nullptr) {
-        bytes_written = this->player_impl_->listener->on_audio_write(silence_scratch, chunk,
-                                                                     AUDIO_WRITE_TIMEOUT_MS);
-    }
+    const size_t bytes_written = this->write_to_sink(sync_context, silence_scratch, chunk);
     this->track_sent_audio(sync_context, bytes_written);
     sync_context.silence_remaining -= bytes_written;
+    if (bytes_written == 0) {
+        platform_sleep_blocking_us(EMPTY_WRITE_BACKOFF_US);
+    }
 
     if ((bytes_written > 0) && sync_context.initial_decode) {
         // Sent priming zeros - delay slightly to give the audio stack time to start consuming
@@ -442,14 +553,20 @@ bool SyncTask::transfer_audio(SyncContext& sync_context) {
     // Pending silence (priming or hard-sync gap fill) goes out before the decoded chunk
     this->send_pending_silence(sync_context);
 
-    if (sync_context.silence_remaining == 0 && sync_context.release_chunk) {
-        size_t decode_bytes_written =
-            sync_context.decode_buffer->transfer_data_to_sink(AUDIO_WRITE_TIMEOUT_MS);
+    if (sync_context.silence_remaining == 0 && sync_context.release_chunk &&
+        sync_context.decode_buffer.available() > 0) {
+        const size_t decode_bytes_written =
+            this->write_to_sink(sync_context, sync_context.decode_buffer.get_buffer_start(),
+                                sync_context.decode_buffer.available());
+        sync_context.decode_buffer.decrease_buffer_length(decode_bytes_written);
         this->track_sent_audio(sync_context, decode_bytes_written);
+        if (decode_bytes_written == 0) {
+            platform_sleep_blocking_us(EMPTY_WRITE_BACKOFF_US);
+        }
     }
 
     // When decode buffer fully consumed and released, mark done
-    if (sync_context.decode_buffer->available() == 0 && sync_context.release_chunk) {
+    if (sync_context.decode_buffer.available() == 0 && sync_context.release_chunk) {
         sync_context.release_chunk = false;
     }
 
@@ -457,7 +574,7 @@ bool SyncTask::transfer_audio(SyncContext& sync_context) {
     if (sync_context.silence_remaining > 0) {
         return false;
     }
-    if (sync_context.release_chunk && sync_context.decode_buffer->available() > 0) {
+    if (sync_context.release_chunk && sync_context.decode_buffer.available() > 0) {
         return false;
     }
 
@@ -488,32 +605,27 @@ bool SyncTask::load_next_chunk(SyncContext& sync_context) {
 
 int32_t SyncTask::soft_sync_drop_frame(SyncContext& sync_context) {
     // Small sync adjustment after getting slightly ahead.
-    // Removes the last frame in the chunk to get in sync. The second to last frame is replaced with
-    // the average of it and the removed frame to minimize audible glitches.
+    // Removes the first frame in the chunk to get in sync. The second frame is replaced with the
+    // average of it and the removed frame to minimize audible glitches.
 
     const uint32_t num_channels = sync_context.current_stream_info.get_channels();
     const uint32_t bytes_per_sample = sync_context.bytes_per_frame / num_channels;
 
-    if (sync_context.decode_buffer->available() >= 2 * sync_context.bytes_per_frame) {
+    if (sync_context.decode_buffer.available() >= 2 * sync_context.bytes_per_frame) {
+        uint8_t* first_frame = sync_context.decode_buffer.get_buffer_start();
+        uint8_t* second_frame = first_frame + sync_context.bytes_per_frame;
         for (uint32_t chan = 0; chan < num_channels; ++chan) {
             const size_t chan_offset =
                 static_cast<size_t>(chan) * static_cast<size_t>(bytes_per_sample);
             const int32_t first_sample =
-                unpack_audio_sample_to_q31(sync_context.decode_buffer->get_buffer_end() -
-                                               2 * sync_context.bytes_per_frame + chan_offset,
-                                           bytes_per_sample);
+                unpack_audio_sample_to_q31(first_frame + chan_offset, bytes_per_sample);
             const int32_t second_sample =
-                unpack_audio_sample_to_q31(sync_context.decode_buffer->get_buffer_end() -
-                                               sync_context.bytes_per_frame + chan_offset,
-                                           bytes_per_sample);
-            int32_t replacement_sample = first_sample / 2 + second_sample / 2;
-            pack_q31_as_audio_sample(replacement_sample,
-                                     sync_context.decode_buffer->get_buffer_end() -
-                                         2 * sync_context.bytes_per_frame + chan_offset,
-                                     bytes_per_sample);
+                unpack_audio_sample_to_q31(second_frame + chan_offset, bytes_per_sample);
+            const int32_t blended_sample = first_sample / 2 + second_sample / 2;
+            pack_q31_as_audio_sample(blended_sample, second_frame + chan_offset, bytes_per_sample);
         }
 
-        sync_context.decode_buffer->decrease_buffer_length(sync_context.bytes_per_frame);
+        sync_context.decode_buffer.decrease_buffer_length(sync_context.bytes_per_frame);
         return -1;
     }
     return 0;
@@ -526,8 +638,8 @@ int32_t SyncTask::soft_sync_insert_frame(SyncContext& sync_context) {
     // original last frame is moved into the spare frame the decode buffer reserves past the decoded
     // data, so no second buffer is needed.
 
-    if ((sync_context.decode_buffer->available() < 2 * sync_context.bytes_per_frame) ||
-        (sync_context.decode_buffer->free() < sync_context.bytes_per_frame)) {
+    if ((sync_context.decode_buffer.available() < 2 * sync_context.bytes_per_frame) ||
+        (sync_context.decode_buffer.free() < sync_context.bytes_per_frame)) {
         return 0;
     }
 
@@ -535,9 +647,9 @@ int32_t SyncTask::soft_sync_insert_frame(SyncContext& sync_context) {
     const uint32_t bytes_per_sample = sync_context.bytes_per_frame / num_channels;
 
     uint8_t* last_frame =
-        sync_context.decode_buffer->get_buffer_end() - sync_context.bytes_per_frame;
+        sync_context.decode_buffer.get_buffer_end() - sync_context.bytes_per_frame;
     uint8_t* second_last_frame = last_frame - sync_context.bytes_per_frame;
-    uint8_t* spare_frame = sync_context.decode_buffer->get_buffer_end();
+    uint8_t* spare_frame = sync_context.decode_buffer.get_buffer_end();
 
     // Move the original last frame into the spare slot, then blend the new frame into its old slot.
     std::memcpy(spare_frame, last_frame, sync_context.bytes_per_frame);
@@ -551,7 +663,7 @@ int32_t SyncTask::soft_sync_insert_frame(SyncContext& sync_context) {
         const int32_t blended_sample = second_last_sample / 2 + last_sample / 2;
         pack_q31_as_audio_sample(blended_sample, last_frame + chan_offset, bytes_per_sample);
     }
-    sync_context.decode_buffer->increase_buffer_length(sync_context.bytes_per_frame);
+    sync_context.decode_buffer.increase_buffer_length(sync_context.bytes_per_frame);
     return 1;
 }
 
@@ -566,7 +678,7 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
         return DecodeResult::SKIPPED;
     }
 
-    if (sync_context.decode_buffer != nullptr && sync_context.decode_buffer->available() > 0) {
+    if (sync_context.decode_buffer.available() > 0) {
         // Already have decoded audio
         return DecodeResult::SUCCESS;
     }
@@ -589,6 +701,9 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
             if (decoded_stream_info != sync_context.current_stream_info) {
                 sync_context.current_stream_info = decoded_stream_info;
                 sync_context.bytes_per_frame = sync_context.current_stream_info.frames_to_bytes(1);
+                // Pending silence is counted in the previous format's bytes, which need not be
+                // whole frames of this one; the next chunk's sync measures any gap anew.
+                sync_context.silence_remaining = 0;
             }
 
             // Create or resize the decode buffer using the decoder's current required size
@@ -596,20 +711,16 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
             // frame is reserved past the decoded data for soft-sync frame insertion.
             size_t needed =
                 sync_context.decoder->get_decode_buffer_size() + sync_context.bytes_per_frame;
-            if (sync_context.decode_buffer == nullptr) {
-                sync_context.decode_buffer = TransferBuffer::create(
-                    needed, this->player_impl_->config.decode_buffer_location);
-                if (sync_context.decode_buffer == nullptr) {
+            if (!sync_context.decode_buffer.is_allocated()) {
+                if (!sync_context.decode_buffer.allocate(
+                        needed, this->player_impl_->config.decode_buffer_location)) {
                     SS_LOGE(TAG, "Failed to allocate decode buffer; dropping the stream");
                     this->inbound_.return_item(sync_context.encoded_item);
                     sync_context.encoded_item = nullptr;
                     return DecodeResult::ALLOCATION_FAILED;
                 }
-                if (this->player_impl_->listener) {
-                    sync_context.decode_buffer->set_listener(this->player_impl_->listener);
-                }
-            } else if (needed > sync_context.decode_buffer->capacity()) {
-                if (!sync_context.decode_buffer->reallocate(needed)) {
+            } else if (needed > sync_context.decode_buffer.capacity()) {
+                if (!sync_context.decode_buffer.reallocate(needed)) {
                     SS_LOGE(TAG, "Failed to reallocate decode buffer; dropping the stream");
                     this->inbound_.return_item(sync_context.encoded_item);
                     sync_context.encoded_item = nullptr;
@@ -626,8 +737,8 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
             static_cast<int64_t>(this->player_impl_->get_effective_output_delay_ms()) * US_PER_MS -
             this->player_impl_->config.fixed_delay_us;
 
-        if (client_timestamp < sync_context.new_audio_client_playtime - HARD_SYNC_THRESHOLD_US) {
-            // This chunk will arrive too late to be played, skip it!
+        if (chunk_is_unplayably_late(client_timestamp, sync_context.last_chunk_duration_us,
+                                     sync_context.new_audio_client_playtime)) {
             this->inbound_.return_item(sync_context.encoded_item);
             sync_context.encoded_item = nullptr;
             return DecodeResult::SKIPPED;
@@ -640,6 +751,20 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
             return decoded;
         }
         sync_context.decoded_timestamp = client_timestamp;
+        sync_context.decoded_server_timestamp = server_timestamp(sync_context.encoded_item);
+        if (sync_context.decoded_server_timestamp >= sync_context.pending_cut_us) {
+            // roles/player/v1.md "stream/clear player": the first chunk from a cut on may overlap
+            // audio the sink already holds, which is dropped rather than soft-synced, so it is
+            // aligned against the settle threshold.
+            sync_context.hard_syncing = true;
+            sync_context.pending_cut_us = INT64_MAX;
+        }
+        // The buffer was empty on entry, so this is exactly this chunk's output, already capped at
+        // MAX_AUDIO_CHUNK_MS by decode_whole_chunk().
+        sync_context.last_chunk_duration_us =
+            sync_context.current_stream_info.frames_to_microseconds(
+                sync_context.current_stream_info.bytes_to_frames(
+                    sync_context.decode_buffer.available()));
     }
 
     // Return the encoded item to the ring
@@ -662,9 +787,9 @@ DecodeResult SyncTask::decode_whole_chunk(SyncContext& sync_context) {
         // Room for the decoder's next unit, plus the spare frame soft sync inserts into.
         const size_t unit_size = sync_context.decoder->get_decode_buffer_size();
         const size_t needed_free = unit_size + sync_context.bytes_per_frame;
-        if (sync_context.decode_buffer->free() < needed_free &&
-            !sync_context.decode_buffer->reallocate(sync_context.decode_buffer->available() +
-                                                    needed_free)) {
+        if (sync_context.decode_buffer.free() < needed_free &&
+            !sync_context.decode_buffer.reallocate(sync_context.decode_buffer.available() +
+                                                   needed_free)) {
             SS_LOGE(TAG, "Failed to grow decode buffer; dropping the stream");
             grow_failed = true;
             break;
@@ -673,12 +798,12 @@ DecodeResult SyncTask::decode_whole_chunk(SyncContext& sync_context) {
         size_t consumed = 0;
         size_t decoded_size = 0;
         if (!sync_context.decoder->decode_audio_chunk(
-                input, remaining, sync_context.decode_buffer->get_buffer_end(),
-                sync_context.decode_buffer->free() - sync_context.bytes_per_frame, &consumed,
+                input, remaining, sync_context.decode_buffer.get_buffer_end(),
+                sync_context.decode_buffer.free() - sync_context.bytes_per_frame, &consumed,
                 &decoded_size)) {
             break;
         }
-        sync_context.decode_buffer->increase_buffer_length(decoded_size);
+        sync_context.decode_buffer.increase_buffer_length(decoded_size);
         produced += decoded_size;
         input += consumed;
         remaining -= consumed;
@@ -694,7 +819,7 @@ DecodeResult SyncTask::decode_whole_chunk(SyncContext& sync_context) {
         return DecodeResult::SUCCESS;
     }
     // All or nothing. The buffer was empty on entry, so this drops just this chunk's output.
-    sync_context.decode_buffer->decrease_buffer_length(produced);
+    sync_context.decode_buffer.decrease_buffer_length(produced);
     if (grow_failed) {
         return DecodeResult::ALLOCATION_FAILED;
     }
@@ -761,8 +886,10 @@ bool SyncTask::wait_for_start_acknowledgement(SyncContext& sync_context) {
             }
         }
         const uint16_t header_ordinal = inbound_item_header(sync_context.encoded_item)->serial;
-        // Clear the wake before reading the ordinal (see signal_stream_start()).
-        this->event_flags_.clear(EventGroupBits::COMMAND_START);
+        // Clear the wake before reading the ordinal (see signal_stream_start()). Whether one
+        // arrived is read from the bits the clear took, not `flags`: one landing after that read
+        // still owes its idle note.
+        const uint32_t woken = this->event_flags_.clear(EventGroupBits::COMMAND_START);
         const uint16_t started = this->started_ordinal_.load(std::memory_order_acquire);
         // Reached: this stream's start, or a later one acknowledged behind it (a stream/start
         // that changed the format before playback began, whose header the active stream
@@ -770,7 +897,7 @@ bool SyncTask::wait_for_start_acknowledgement(SyncContext& sync_context) {
         if (!count_after<uint16_t>(header_ordinal, started)) {
             return true;
         }
-        if ((flags & EventGroupBits::COMMAND_START) != 0) {
+        if ((woken & EventGroupBits::COMMAND_START) != 0) {
             // The start of a stream this task already left (its stream/end overtook its
             // acknowledgement). The main loop holds that stream's STREAM_END until this task
             // reads idle, and this task never ran it, so note idle for it again.
@@ -784,7 +911,7 @@ bool SyncTask::wait_for_start_acknowledgement(SyncContext& sync_context) {
 void SyncTask::apply_stream_clear(SyncContext& sync_context) {
     // Drop in-flight decoded audio (it carries the pre-seek timestamp; appending post-seek audio to
     // it would mis-stamp the buffer) and any pending hard-sync gap-fill silence. Codec/decoder
-    // state, buffered_frames and new_audio_client_playtime are deliberately left intact: the audio
+    // state, queued_audio and new_audio_client_playtime are deliberately left intact: the audio
     // already handed to the sink keeps draining, and the next chunk's server timestamp lets the
     // sync logic re-align on its own. Force hard_syncing on so that re-alignment uses the tight
     // settle threshold (the post-seek timestamp jump would trigger it anyway, but this is
@@ -793,13 +920,41 @@ void SyncTask::apply_stream_clear(SyncContext& sync_context) {
     sync_context.silence_remaining = 0;
     sync_context.release_chunk = false;
     sync_context.hard_syncing = true;
+    sync_context.pending_cut_us = INT64_MAX;
     // Post-seek re-alignment hard syncs are expected, not a loss of sync. Leave sync_lost as-is
     // so a pre-seek loss of sync still logs its recovery once we re-align.
     sync_context.aligning = true;
-    if (sync_context.decode_buffer != nullptr) {
-        sync_context.decode_buffer->decrease_buffer_length(sync_context.decode_buffer->available());
-    }
+    sync_context.decode_buffer.decrease_buffer_length(sync_context.decode_buffer.available());
     this->event_flags_.clear(EventGroupBits::COMMAND_STREAM_CLEAR);
+}
+
+void SyncTask::apply_stream_cut(SyncContext& sync_context, SyncTaskState& sync_state) {
+    // Cleared before the cut is read: a cut made after the read sets the flag again.
+    this->event_flags_.clear(EventGroupBits::COMMAND_STREAM_CUT);
+    // The earliest cut not yet reached: the first chunk at or after it is the replacement's first.
+    const int64_t cut = std::min(sync_context.pending_cut_us, this->inbound_.items().last_cut());
+    sync_context.pending_cut_us = cut;
+    if (sync_context.decode_buffer.available() == 0) {
+        return;
+    }
+    if (sync_context.decoded_server_timestamp < this->inbound_.items().cut_since_take()) {
+        if (sync_context.decoded_server_timestamp >= cut) {
+            // Taken after the cut, so it is the replacement's first chunk; decode_chunk() ran
+            // before the cut was noted, so it is marked here while its sync is still ahead.
+            if (sync_state == SyncTaskState::SYNCHRONIZE_AUDIO) {
+                sync_context.hard_syncing = true;
+            }
+            sync_context.pending_cut_us = INT64_MAX;
+        }
+        return;
+    }
+    // roles/player/v1.md "stream/clear player": the chunk was listed before the clear and starts
+    // at or after its from_timestamp. What of it the sink already took still plays, and the next
+    // chunk's sync drops the start of the replacement up to where that ends.
+    sync_context.decode_buffer.decrease_buffer_length(sync_context.decode_buffer.available());
+    sync_context.silence_remaining = 0;
+    sync_context.release_chunk = false;
+    sync_state = SyncTaskState::LOAD_CHUNK;
 }
 
 void SyncTask::discard_to_clear_marker(SyncContext& sync_context) {
@@ -831,7 +986,7 @@ void SyncTask::discard_to_clear_marker(SyncContext& sync_context) {
 }
 
 void SyncTask::abandon_stream(SyncContext& sync_context) {
-    sync_context.decode_buffer.reset();
+    sync_context.decode_buffer.deallocate();
     sync_context.decoder->reset_decoders();
     sync_context.abandoned = true;
 }
@@ -853,8 +1008,11 @@ void SyncTask::reset_context(SyncContext& sync_context) {
     // Reset SyncContext between streams without deallocating buffers.
     sync_context.encoded_item = nullptr;
     sync_context.decoded_timestamp = 0;
+    sync_context.decoded_server_timestamp = 0;
+    sync_context.pending_cut_us = INT64_MAX;
     sync_context.new_audio_client_playtime = 0;
-    sync_context.buffered_frames = 0;
+    sync_context.last_chunk_duration_us = 0;
+    sync_context.queued_audio.clear();
     sync_context.current_stream_info = AudioStreamInfo{};
     sync_context.bytes_per_frame = sync_context.current_stream_info.frames_to_bytes(1);
     sync_context.release_chunk = false;
@@ -866,9 +1024,7 @@ void SyncTask::reset_context(SyncContext& sync_context) {
     sync_context.silence_remaining = 0;
 
     // Empty the decode buffer without deallocating
-    if (sync_context.decode_buffer) {
-        sync_context.decode_buffer->decrease_buffer_length(sync_context.decode_buffer->available());
-    }
+    sync_context.decode_buffer.decrease_buffer_length(sync_context.decode_buffer.available());
     if (sync_context.decoder) {
         sync_context.decoder->reset_decoders();
     }
@@ -889,18 +1045,15 @@ void SyncTask::process_playback_progress(SyncContext& sync_context) {
                                             this->player_impl_->config.extra_startup_silence_ms);
         }
 
-        if (frames_played > sync_context.buffered_frames) {
+        const uint32_t queued_frames = sync_context.queued_audio.frames();
+        if (!sync_context.queued_audio.remove(frames_played)) {
             SS_LOGW(TAG,
                     "Buffered frames underflow: played %" PRIu32 " but only %" PRIu32 " buffered",
-                    frames_played, sync_context.buffered_frames);
-            sync_context.buffered_frames = 0;
-        } else {
-            sync_context.buffered_frames -= frames_played;
+                    frames_played, queued_frames);
         }
 
-        int64_t unplayed_us =
-            sync_context.current_stream_info.frames_to_microseconds(sync_context.buffered_frames);
-        sync_context.new_audio_client_playtime = playback_progress.finish_timestamp + unplayed_us;
+        sync_context.new_audio_client_playtime =
+            playback_progress.finish_timestamp + sync_context.queued_audio.duration_us();
     }
 }
 
@@ -935,8 +1088,8 @@ void SyncTask::stop() {
 void SyncTask::thread_entry(void* params) {
     SyncTask* this_task = static_cast<SyncTask*>(params);
 
-    // Allocate SyncContext once on the task stack, reused across streams. The decode buffer is
-    // created lazily once the first codec header arrives.
+    // Allocate SyncContext once on the task stack, reused across streams. The decode buffer's
+    // storage is allocated lazily once the first codec header arrives.
     SyncContext sync_context;
     sync_context.bytes_per_frame = sync_context.current_stream_info.frames_to_bytes(1);
     sync_context.decoder = std::make_unique<SendspinDecoder>();
@@ -948,7 +1101,8 @@ void SyncTask::thread_entry(void* params) {
             EventGroupBits::TASK_RUNNING | EventGroupBits::COMMAND_STREAM_END |
             EventGroupBits::COMMAND_STREAM_CLEAR | EventGroupBits::COMMAND_START;
         const bool left_stream = (this_task->event_flags_.get() & STREAM_BITS) != 0;
-        this_task->event_flags_.clear(STREAM_BITS);
+        // A cut the stream left unapplied belongs to it, not to the next one.
+        this_task->event_flags_.clear(STREAM_BITS | EventGroupBits::COMMAND_STREAM_CUT);
         this_task->event_flags_.set(EventGroupBits::TASK_IDLE);
         // After TASK_RUNNING is cleared: the main loop holds a STREAM_END until is_running() reads
         // false and re-examines it when this note arrives (PlayerRole::Impl::drain_events()). Only
@@ -1002,7 +1156,7 @@ void SyncTask::thread_entry(void* params) {
         // Drain any stale playback progress from the previous stream's I2S callbacks
         // before setting TASK_RUNNING. The I2S hardware may still be draining its DMA
         // buffer from the old stream, and those callbacks would corrupt the new stream's
-        // buffered_frames tracking.
+        // queued_audio tracking.
         this_task->playback_progress_slot_.reset();
 
         this_task->event_flags_.set(EventGroupBits::TASK_RUNNING);
@@ -1030,6 +1184,9 @@ void SyncTask::thread_entry(void* params) {
                 this_task->discard_to_clear_marker(sync_context);
                 sync_state = SyncTaskState::INITIAL_SYNC;
                 continue;
+            }
+            if (flags & COMMAND_STREAM_CUT) {
+                this_task->apply_stream_cut(sync_context, sync_state);
             }
 
             this_task->process_playback_progress(sync_context);
