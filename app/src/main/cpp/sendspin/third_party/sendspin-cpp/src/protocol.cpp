@@ -12,10 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "application_role.h"
 #include "platform/base64.h"
+#include "platform/crypto.h"
 #include "platform/json_arena.h"
 #include "platform/logging.h"
-#include "platform/secure_zero.h"
 #include "protocol_messages.h"
 #include "sendspin/color_role.h"
 #include "sendspin/config.h"
@@ -27,6 +28,7 @@
 #include "sendspin/visualizer_role.h"
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -34,12 +36,23 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace sendspin {
 
 static const char* const TAG = "sendspin.protocol";
+
+/// @brief messaging.md "group/update": a group_id that is not 43 base64url characters is normalized
+/// until servers send that format, then this flips and a group/update whose group_id is absent or
+/// not in that format closes the connection.
+static constexpr bool GROUP_ID_STRICT = false;
+
+/// @brief roles/metadata/v1.md "server/state metadata object": a text field over its cap is cut to
+/// it until servers keep to the caps, then this flips and such a server/state is a protocol error
+/// that closes the connection (messaging.md "Out-of-range values").
+static constexpr bool METADATA_STRICT = false;
 
 // ============================================================================
 // Static helpers
@@ -86,14 +99,54 @@ static std::optional<bool> read_bool_field(JsonVariantConst var, const char* nam
     return var.as<bool>();
 }
 
-/// @brief Reads an optional enum field parsed from a wire string via `from_string`. Absent or null
-/// returns nullopt silently; a present non-string, or a string that `from_string` does not
-/// recognize, is logged and dropped. For enum fields whose policy is "apply if valid, otherwise
-/// leave the current value untouched" (not for fields that map unknown values to a sentinel or that
-/// reject the whole message).
+/// @brief Reads a stream/end or stream/clear `roles` list into `out`: nullopt when absent or null,
+/// otherwise the stream roles it names ('player', 'artwork', 'visualizer'), any other entry
+/// ignored.
+/// @return false (logged) when `roles` is present but not an array.
+static bool read_stream_roles(JsonVariantConst var, const char* type, StreamRoles* out) {
+    if (var.isNull()) {
+        *out = std::nullopt;
+        return true;
+    }
+    if (!var.is<JsonArrayConst>()) {
+        SS_LOGE(TAG, "Invalid %s message: roles is not an array", type);
+        return false;
+    }
+    EnumSet<SendspinRole> roles;
+    for (JsonVariantConst role : var.as<JsonArrayConst>()) {
+        const std::string_view name = role | std::string_view("");
+        if (name == "player") {
+            roles.insert(SendspinRole::PLAYER);
+        } else if (name == "artwork") {
+            roles.insert(SendspinRole::ARTWORK);
+        } else if (name == "visualizer") {
+            roles.insert(SendspinRole::VISUALIZER);
+        }
+    }
+    *out = roles;
+    return true;
+}
+
+/// @brief Reads a friendly name: messaging.md "server/hello" and "group/update" cap one at
+/// MAX_FRIENDLY_NAME_BYTES, and a longer one is truncated at a UTF-8 character boundary (logged),
+/// never rejected. `var` must hold a string.
+static std::string_view read_friendly_name(JsonVariantConst var, const char* field) {
+    const auto text = var.as<std::string_view>();
+    const std::string_view kept = utf8_truncate(text, MAX_FRIENDLY_NAME_BYTES);
+    if (kept.size() != text.size()) {
+        SS_LOGW(TAG, "Truncating %s: longer than %zu bytes", field, MAX_FRIENDLY_NAME_BYTES);
+    }
+    return kept;
+}
+
+/// @brief Reads an enum field parsed from a wire string via `from_string`. Absent or null returns
+/// nullopt silently; a present non-string, or a string that `from_string` does not recognize, is
+/// logged and returns nullopt. The caller picks the policy: an optional field leaves its current
+/// value untouched, a required field rejects the message. Not for fields that map unknown values to
+/// a sentinel.
 template <typename E>
 static std::optional<E> read_enum_field(JsonVariantConst var, const char* name,
-                                        std::optional<E> (*from_string)(const std::string&)) {
+                                        std::optional<E> (*from_string)(std::string_view)) {
     if (var.isUnbound() || var.isNull()) {
         return std::nullopt;
     }
@@ -101,19 +154,52 @@ static std::optional<E> read_enum_field(JsonVariantConst var, const char* name,
         SS_LOGW(TAG, "Ignoring field '%s': expected string", name);
         return std::nullopt;
     }
-    std::optional<E> value = from_string(var.as<std::string>());
+    const auto text = var.as<std::string_view>();
+    std::optional<E> value = from_string(text);
     if (!value) {
-        SS_LOGW(TAG, "Ignoring field '%s': unknown value '%s'", name, var.as<const char*>());
+        const std::string_view logged = peer_text_for_log(text);
+        SS_LOGW(TAG, "Ignoring field '%s': unknown value '%.*s'", name,
+                static_cast<int>(logged.size()), logged.data());
     }
     return value;
 }
 
-static bool process_player_stream_object(const JsonObject player_object,
-                                         ServerPlayerStreamObject* player_obj,
-                                         bool require_all_fields) {
-    if (player_obj == nullptr) {
+// roles/player/v1.md "Codec framing": a FLAC codec_header carries the fLaC marker followed by the
+// STREAMINFO block, in standard Base64, so it is exactly the bytes FlacCodecHeader holds. With no
+// block after it, STREAMINFO is the last metadata block, and RFC 9639 section 8.1 "Metadata Block
+// Header" requires its block header to say so; one with the flag clear claims blocks the header
+// does not carry (and leaves micro-flac waiting for them).
+static constexpr std::array<uint8_t, 8> FLAC_CODEC_HEADER_PREFIX = {
+    'f',  'L',  'a',  'C',
+    0x80,              // last-metadata-block flag, block type 0 (STREAMINFO)
+    0x00, 0x00, 0x22,  // block length 34, big-endian
+};
+// Four characters per three bytes; 42 bytes need no padding.
+static constexpr size_t FLAC_CODEC_HEADER_BASE64_CHARS = 4 * ((FLAC_CODEC_HEADER_BYTES + 2) / 3);
+
+static bool decode_flac_codec_header(std::string_view encoded, FlacCodecHeader* header) {
+    // Pins the one 56-character encoding, which the host decoder would otherwise loosen by
+    // skipping trailing '=' and whitespace.
+    if (encoded.size() != FLAC_CODEC_HEADER_BASE64_CHARS) {
         return false;
     }
+    size_t decoded = 0;
+    if (platform_base64_decode(header->data(), header->size(), &decoded,
+                               reinterpret_cast<const uint8_t*>(encoded.data()),
+                               encoded.size()) != 0 ||
+        decoded != header->size()) {
+        return false;
+    }
+    return std::equal(FLAC_CODEC_HEADER_PREFIX.begin(), FLAC_CODEC_HEADER_PREFIX.end(),
+                      header->begin());
+}
+
+static bool process_player_stream_object(const JsonObject player_object,
+                                         PlayerStreamPayload* player, bool require_all_fields) {
+    if (player == nullptr) {
+        return false;
+    }
+    PlayerStreamParams* player_obj = &player->params;
 
     if (require_all_fields) {
         if (!player_object["bit_depth"].is<JsonVariant>() ||
@@ -126,31 +212,31 @@ static bool process_player_stream_object(const JsonObject player_object,
     }
 
     if (player_object["codec"].is<JsonVariant>()) {
-        std::string codec_type = player_object["codec"].as<std::string>();
-        auto codec = codec_format_from_string(codec_type);
+        auto codec = codec_format_from_string(player_object["codec"].as<std::string_view>());
         player_obj->codec = codec.value_or(SendspinCodecFormat::UNSUPPORTED);
     }
 
-    if (auto v = read_uint_field<uint32_t>(player_object["sample_rate"], "sample_rate")) {
+    // Zero is no rate, channel count or depth, though any depth passes for opus, which ignores it
+    // (roles/player/v1.md "stream/start player object"); a field left unset fails the section as
+    // incomplete.
+    if (auto v = read_uint_field<uint32_t>(player_object["sample_rate"], "sample_rate", 1U)) {
         player_obj->sample_rate = v;
     }
 
-    if (auto v = read_uint_field<uint8_t>(player_object["channels"], "channels")) {
+    if (auto v = read_uint_field<uint8_t>(player_object["channels"], "channels", uint8_t{1})) {
         player_obj->channels = v;
     }
 
-    if (auto v = read_uint_field<uint8_t>(player_object["bit_depth"], "bit_depth")) {
+    const uint8_t min_bit_depth = player_obj->codec == SendspinCodecFormat::OPUS ? 0 : 1;
+    if (auto v = read_uint_field<uint8_t>(player_object["bit_depth"], "bit_depth", min_bit_depth)) {
         player_obj->bit_depth = v;
     }
 
-    if (player_object["codec_header"].is<JsonVariant>()) {
-        player_obj->codec_header = player_object["codec_header"].as<std::string>();
-    }
-
-    // For FLAC, codec_header is required
-    if (player_obj->codec.has_value() && player_obj->codec.value() == SendspinCodecFormat::FLAC &&
-        !player_obj->codec_header.has_value()) {
-        SS_LOGE(TAG, "Invalid player object: FLAC requires codec_header");
+    // codec_header is required for flac and absent for pcm and opus, so only FLAC's is read.
+    if (player_obj->codec == SendspinCodecFormat::FLAC &&
+        !decode_flac_codec_header(player_object["codec_header"].as<std::string_view>(),
+                                  &player->flac_header.emplace())) {
+        SS_LOGE(TAG, "Invalid player object: FLAC requires a codec_header of fLaC and STREAMINFO");
         return false;
     }
 
@@ -158,20 +244,9 @@ static bool process_player_stream_object(const JsonObject player_object,
 }
 
 static bool process_artwork_channel_object(const JsonObject channel_object,
-                                           ServerArtworkChannelObject* channel,
-                                           bool require_all_fields) {
+                                           ServerArtworkChannelObject* channel) {
     if (channel == nullptr) {
         return false;
-    }
-
-    if (require_all_fields) {
-        if (!channel_object["source"].is<JsonVariant>() ||
-            !channel_object["format"].is<JsonVariant>() ||
-            !channel_object["width"].is<JsonVariant>() ||
-            !channel_object["height"].is<JsonVariant>()) {
-            SS_LOGE(TAG, "Invalid artwork channel: missing required fields");
-            return false;
-        }
     }
 
     if (auto source =
@@ -201,11 +276,9 @@ static bool process_server_player_command_object(const JsonObject player_object,
         return false;
     }
 
-    std::string command_str = player_object["command"].as<std::string>();
-    auto command = player_command_from_string(command_str);
-
+    auto command = read_enum_field(player_object["command"], "command", player_command_from_string);
     if (!command.has_value()) {
-        SS_LOGE(TAG, "Invalid server player command type: %s", command_str.c_str());
+        SS_LOGE(TAG, "Invalid server player command");
         return false;
     }
     player_cmd->command = command.value();
@@ -224,17 +297,6 @@ static bool process_server_player_command_object(const JsonObject player_object,
     }
 
     return true;
-}
-
-// Parses a single string field of a server/state metadata object. A field the object does not
-// carry, or carries with the wrong type (logged), leaves `out` without a value.
-static void parse_metadata_string_field(JsonVariantConst var, const char* name,
-                                        std::optional<std::string>* out) {
-    if (var.is<const char*>()) {
-        *out = var.as<std::string>();
-    } else if (!var.isUnbound() && !var.isNull()) {
-        SS_LOGW(TAG, "Ignoring field '%s': expected string", name);
-    }
 }
 
 // Parses a single `[R, G, B]` color field of a server/state color object. A field the object does
@@ -277,60 +339,60 @@ static void parse_color_field(JsonVariantConst var, const char* name,
 
 // Message type determination
 
-SendspinServerToClientMessageType determine_message_type(JsonObject root) {
-    // Compared in place against the arena's NUL-terminated string: extracting an
-    // std::string here would heap-allocate for every type name longer than the SSO limit.
-    const char* type_str = root["type"].as<const char*>();
-    if (type_str == nullptr) {
-        return SendspinServerToClientMessageType::UNKNOWN;
-    }
+bool has_message_envelope(JsonObject root) {
+    return root["type"].is<const char*>() && root["payload"].is<JsonObject>();
+}
 
-    if (std::strcmp(type_str, "server/hello") == 0) {
+SendspinServerToClientMessageType determine_message_type(JsonObject root) {
+    // Read in place with its length, so a type with an escaped NUL matches no name below.
+    const std::string_view type = root["type"] | std::string_view("");
+
+    if (type == "server/hello") {
         return SendspinServerToClientMessageType::SERVER_HELLO;
     }
-    if (std::strcmp(type_str, "server/activate") == 0) {
+    if (type == "server/activate") {
         return SendspinServerToClientMessageType::SERVER_ACTIVATE;
     }
-    if (std::strcmp(type_str, "server/time") == 0) {
+    if (type == "server/time") {
         return SendspinServerToClientMessageType::SERVER_TIME;
     }
-    if (std::strcmp(type_str, "server/state") == 0) {
+    if (type == "server/state") {
         return SendspinServerToClientMessageType::SERVER_STATE;
     }
-    if (std::strcmp(type_str, "server/command") == 0) {
+    if (type == "server/command") {
         return SendspinServerToClientMessageType::SERVER_COMMAND;
     }
-    if (std::strcmp(type_str, "stream/start") == 0) {
+    if (type == "stream/start") {
         return SendspinServerToClientMessageType::STREAM_START;
     }
-    if (std::strcmp(type_str, "stream/end") == 0) {
+    if (type == "stream/end") {
         return SendspinServerToClientMessageType::STREAM_END;
     }
-    if (std::strcmp(type_str, "stream/clear") == 0) {
+    if (type == "stream/clear") {
         return SendspinServerToClientMessageType::STREAM_CLEAR;
     }
-    if (std::strcmp(type_str, "group/update") == 0) {
+    if (type == "group/update") {
         return SendspinServerToClientMessageType::GROUP_UPDATE;
     }
-    if (std::strcmp(type_str, "noise/handshake") == 0) {
+    if (type == "noise/handshake") {
         return SendspinServerToClientMessageType::NOISE_HANDSHAKE;
     }
-    if (std::strcmp(type_str, "server/pair-finalize") == 0) {
+    if (type == "server/pair-finalize") {
         return SendspinServerToClientMessageType::SERVER_PAIR_FINALIZE;
     }
-    if (std::strcmp(type_str, "pair/abort") == 0) {
+    if (type == "pair/abort") {
         return SendspinServerToClientMessageType::PAIR_ABORT;
     }
-    if (std::strcmp(type_str, "server/unpair") == 0) {
+    if (type == "server/unpair") {
         return SendspinServerToClientMessageType::SERVER_UNPAIR;
     }
-    if (std::strcmp(type_str, "server/pair-init") == 0) {
+    if (type == "server/pair-init") {
         return SendspinServerToClientMessageType::SERVER_PAIR_INIT;
     }
-    if (std::strcmp(type_str, "server/pair-auth") == 0) {
+    if (type == "server/pair-auth") {
         return SendspinServerToClientMessageType::SERVER_PAIR_AUTH;
     }
-    if (std::strcmp(type_str, "server/pair-confirm") == 0) {
+    if (type == "server/pair-confirm") {
         return SendspinServerToClientMessageType::SERVER_PAIR_CONFIRM;
     }
 
@@ -349,7 +411,8 @@ bool process_server_hello_message(JsonObject root, ServerHelloMessage* hello_msg
     if (hello_msg == nullptr) {
         return true;
     }
-    hello_msg->name = root["payload"]["name"].as<std::string>();
+    // read_friendly_name() cuts it to the name's capacity.
+    (void)hello_msg->name.assign(read_friendly_name(root["payload"]["name"], "server/hello name"));
 
     // roles/source/v1.md "server/hello source@v1 support object": supported_codecs is a required
     // list of strings that must include flac and pcm, and a source ignores the codec identifiers
@@ -360,22 +423,21 @@ bool process_server_hello_message(JsonObject root, ServerHelloMessage* hello_msg
         if (!codecs.is<JsonArrayConst>()) {
             SS_LOGW(TAG, "Ignoring server/hello source@v1_support: missing supported_codecs");
         } else {
-            constexpr uint8_t REQUIRED = source_codec_bit(SendspinCodecFormat::PCM) |
-                                         source_codec_bit(SendspinCodecFormat::FLAC);
-            uint8_t accepted = 0;
+            EnumSet<SendspinCodecFormat> accepted;
             bool all_strings = true;
             for (JsonVariantConst codec : codecs.as<JsonArrayConst>()) {
                 if (!codec.is<const char*>()) {
                     all_strings = false;
                     break;
                 }
-                if (auto format = codec_format_from_string(codec.as<std::string>())) {
-                    accepted |= source_codec_bit(*format);
+                if (auto format = codec_format_from_string(codec.as<std::string_view>())) {
+                    accepted.insert(*format);
                 }
             }
             if (!all_strings) {
                 SS_LOGW(TAG, "Ignoring server/hello source@v1_support: non-string codec entry");
-            } else if ((accepted & REQUIRED) != REQUIRED) {
+            } else if (!accepted.contains(SendspinCodecFormat::PCM) ||
+                       !accepted.contains(SendspinCodecFormat::FLAC)) {
                 SS_LOGW(TAG, "Ignoring server/hello source@v1_support: pcm or flac not listed");
             } else {
                 hello_msg->source_codecs = accepted;
@@ -396,28 +458,35 @@ bool process_server_activate_message(JsonObject root, ServerActivateMessage* act
         return true;
     }
 
-    activate_msg->activities.clear();
+    activate_msg->activities = ActivitySet{};
     JsonArrayConst activities_array = root["payload"]["activities"].as<JsonArrayConst>();
     for (JsonVariantConst act_var : activities_array) {
         if (act_var.is<const char*>()) {
-            auto act = activity_from_string(act_var.as<std::string>());
+            auto act = activity_from_string(act_var.as<std::string_view>());
             if (act.has_value()) {
-                activate_msg->activities.push_back(act.value());
+                activate_msg->activities.insert(act.value());
             }
         }
     }
 
-    // active_roles is optional and sticky (omitted = keep prior set).
+    // messaging.md "server/activate": active_roles is an optional string[] and sticky (omitted
+    // keeps the prior set). A present non-array rejects the message, as stream/end's roles does.
+    // A non-string entry elsewhere is skipped: in stream/end's roles it only narrows what the
+    // message applies to, and in activities it narrows the declared set, which admission reads,
+    // but every subset of an allowed set is allowed, so it cannot widen what is admitted. Here
+    // skipping it would hide a non-empty set ("Playback-capable connections"), so it counts.
     JsonVariantConst roles_var = root["payload"]["active_roles"];
-    if (roles_var.is<JsonArrayConst>()) {
-        activate_msg->active_roles = std::vector<std::string>{};
-        for (JsonVariantConst role_var : roles_var.as<JsonArrayConst>()) {
-            if (role_var.is<const char*>()) {
-                activate_msg->active_roles->push_back(role_var.as<std::string>());
-            }
-        }
-    } else {
+    if (roles_var.isNull()) {
         activate_msg->active_roles = std::nullopt;
+    } else if (roles_var.is<JsonArrayConst>()) {
+        ActiveRoles roles;
+        for (JsonVariantConst role_var : roles_var.as<JsonArrayConst>()) {
+            roles.add(role_var | std::string_view(""));
+        }
+        activate_msg->active_roles = roles;
+    } else {
+        SS_LOGE(TAG, "Invalid server/activate message: active_roles is not an array");
+        return false;
     }
 
     // pairing object: required when 'pairing' is in activities, ignored otherwise (the
@@ -475,6 +544,45 @@ void compute_time_exchange(const ServerTimeMessage& time_msg, int64_t client_sen
     }
 }
 
+GroupIdOutcome group_id_from_wire(JsonVariantConst var, bool strict, IdText* out) {
+    if (var.isUnbound()) {
+        return strict ? GroupIdOutcome::REJECTED : GroupIdOutcome::IGNORED;
+    }
+    if (!var.is<const char*>()) {
+        if (strict) {
+            return GroupIdOutcome::REJECTED;
+        }
+        if (var.isNull()) {
+            *out = IdText{};
+            return GroupIdOutcome::KEPT;
+        }
+        return GroupIdOutcome::IGNORED;
+    }
+    const auto raw = var.as<std::string_view>();
+    const bool conforming =
+        raw.size() == PEER_ID_SIZE && std::all_of(raw.begin(), raw.end(), [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                   c == '-' || c == '_';
+        });
+    if (conforming || (raw.empty() && !strict)) {
+        (void)out->assign(raw);  // at most PEER_ID_SIZE, so it fits
+        return GroupIdOutcome::KEPT;
+    }
+    if (strict) {
+        return GroupIdOutcome::REJECTED;
+    }
+    Sha256 hash;
+    hash.update(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
+    const std::array<uint8_t, SHA256_DIGEST_SIZE> digest = hash.finalize();
+    if (!hash.ok()) {
+        return GroupIdOutcome::FAILED;
+    }
+    std::array<char, b64url_encode_buffer_size(SHA256_DIGEST_SIZE)> text{};
+    // 32 bytes encode to PEER_ID_SIZE characters, so it fits
+    (void)out->assign(b64url_encode_into(text.data(), text.size(), digest.data(), digest.size()));
+    return GroupIdOutcome::NORMALIZED;
+}
+
 bool process_group_update_message(JsonObject root, GroupUpdateMessage* group_msg) {
     if (group_msg == nullptr) {
         return true;
@@ -490,22 +598,37 @@ bool process_group_update_message(JsonObject root, GroupUpdateMessage* group_msg
         group_msg->group.playback_state = state;
     }
 
-    // Parse optional group_id; use empty string to signal clearing
-    JsonVariantConst group_id_var = root["payload"]["group_id"];
-    if (group_id_var.is<const char*>()) {
-        group_msg->group.group_id = group_id_var.as<std::string>();
-    } else if (!group_id_var.isUnbound() && group_id_var.isNull()) {
-        // Field set to null: use empty string to clear
-        group_msg->group.group_id = "";
+    // Parse optional group_id; an empty one signals clearing
+    IdText group_id{};
+    switch (group_id_from_wire(root["payload"]["group_id"], GROUP_ID_STRICT, &group_id)) {
+        case GroupIdOutcome::NORMALIZED:
+            group_msg->group_id_normalized = true;
+            [[fallthrough]];
+        case GroupIdOutcome::KEPT:
+            group_msg->group.group_id = group_id;
+            break;
+        case GroupIdOutcome::IGNORED:
+            break;
+        case GroupIdOutcome::REJECTED:
+            SS_LOGW(TAG, "Invalid group/update: group_id is absent or not 43 base64url characters; "
+                         "closing connection");
+            return false;
+        case GroupIdOutcome::FAILED:
+            SS_LOGW(TAG, "Invalid group/update: no memory to normalize its group_id; closing "
+                         "connection");
+            return false;
     }
 
     // Parse optional group_name; use empty string to signal clearing
     JsonVariantConst group_name_var = root["payload"]["group_name"];
     if (group_name_var.is<const char*>()) {
-        group_msg->group.group_name = group_name_var.as<std::string>();
+        // read_friendly_name() cuts it to MAX_FRIENDLY_NAME_BYTES, so it fits
+        ServerName group_name{};
+        (void)group_name.assign(read_friendly_name(group_name_var, "group/update group_name"));
+        group_msg->group.group_name = group_name;
     } else if (!group_name_var.isUnbound() && group_name_var.isNull()) {
         // Field set to null: use empty string to clear
-        group_msg->group.group_name = "";
+        group_msg->group.group_name = ServerName{};
     }
 
     return true;
@@ -513,7 +636,7 @@ bool process_group_update_message(JsonObject root, GroupUpdateMessage* group_msg
 
 // State delta application
 
-void apply_group_update_deltas(GroupUpdateObject* current, const GroupUpdateObject& updates) {
+void apply_group_update_deltas(GroupUpdatePayload* current, const GroupUpdatePayload& updates) {
     if (current == nullptr) {
         return;
     }
@@ -563,16 +686,30 @@ bool process_server_command_source(JsonObject root, SourceCommand* source_cmd) {
     return true;
 }
 
-// server/state is parsed per section rather than into a single aggregate struct. Each section
-// here is an out-of-line function that fills a caller-owned struct directly, so no section's
-// fields are materialized twice (once in a parser frame, once in the caller's). The caller keeps
-// every section a role takes live together in its own frame for one parse of the document; that
-// combined frame is on the protocol task, whose stack is bounded on ESP-IDF and covers it (see
-// SendspinClientConfig::DEFAULT_PROTOCOL_TASK_STACK_SIZE).
+MetadataTextOutcome metadata_text_from_wire(JsonVariantConst var, const char* name, size_t cap,
+                                            bool strict, std::string_view* out) {
+    if (!var.is<const char*>()) {
+        if (!var.isUnbound() && !var.isNull()) {
+            SS_LOGW(TAG, "Ignoring field '%s': expected string", name);
+        }
+        return MetadataTextOutcome::ABSENT;
+    }
+    const auto text = var.as<std::string_view>();
+    if (text.size() <= cap) {
+        *out = text;
+        return MetadataTextOutcome::KEPT;
+    }
+    if (strict) {
+        return MetadataTextOutcome::REJECTED;
+    }
+    *out = utf8_truncate(text, cap);
+    return MetadataTextOutcome::CUT;
+}
 
-bool process_server_state_metadata(JsonObject root, ServerMetadataStateObject* metadata) {
+MetadataStateOutcome process_server_state_metadata(JsonObject root, EnumSet<MetadataField> kept,
+                                                   MetadataStateView* metadata) {
     if (metadata == nullptr || !root["payload"]["metadata"].is<JsonObject>()) {
-        return false;
+        return MetadataStateOutcome::IGNORED;
     }
     const JsonObject metadata_object = root["payload"]["metadata"];
 
@@ -580,26 +717,48 @@ bool process_server_state_metadata(JsonObject root, ServerMetadataStateObject* m
     const JsonVariantConst timestamp = metadata_object["timestamp"];
     if (!timestamp.is<int64_t>()) {
         SS_LOGE(TAG, "Invalid metadata state object: missing or non-integer timestamp");
-        return false;
+        return MetadataStateOutcome::IGNORED;
     }
     // messaging.md "server/state": every message carries the full state of each role object it
     // includes, so an included metadata object is parsed into a fresh state rather than overlaid
     // on what came before.
-    *metadata = ServerMetadataStateObject{};
-    metadata->timestamp = timestamp.as<int64_t>();
+    *metadata = MetadataStateView{};
+    MetadataStatePayload& payload = metadata->payload;
+    payload.timestamp = timestamp.as<int64_t>();
 
-    parse_metadata_string_field(metadata_object["title"], "title", &metadata->title);
-    parse_metadata_string_field(metadata_object["artist"], "artist", &metadata->artist);
-    parse_metadata_string_field(metadata_object["album_artist"], "album_artist",
-                                &metadata->album_artist);
-    parse_metadata_string_field(metadata_object["album"], "album", &metadata->album);
-    parse_metadata_string_field(metadata_object["artwork_url"], "artwork_url",
-                                &metadata->artwork_url);
+    // A field the role does not keep is still measured against its cap: the cap holds for every
+    // field of an active role's object, kept or not.
+    bool cut = false;
+    for (size_t i = 0; i < METADATA_FIELD_COUNT; ++i) {
+        const auto field = static_cast<MetadataField>(i);
+        const char* name = to_cstr(field);
+        std::string_view value;
+        switch (metadata_text_from_wire(metadata_object[name], name, metadata_field_cap(field),
+                                        METADATA_STRICT, &value)) {
+            case MetadataTextOutcome::ABSENT:
+                break;
+            case MetadataTextOutcome::CUT:
+                cut = true;
+                [[fallthrough]];
+            case MetadataTextOutcome::KEPT:
+                if (kept.contains(field)) {
+                    metadata->text[i] = value.data();
+                    payload.text_sizes[i] = static_cast<uint16_t>(value.size());
+                }
+                break;
+            case MetadataTextOutcome::REJECTED:
+                SS_LOGW(TAG,
+                        "Invalid server/state metadata: %s is longer than %zu bytes; closing "
+                        "connection",
+                        name, metadata_field_cap(field));
+                return MetadataStateOutcome::REJECTED;
+        }
+    }
     if (auto v = read_uint_field<uint16_t>(metadata_object["year"], "year")) {
-        metadata->year = v;
+        payload.year = v;
     }
     if (auto v = read_uint_field<uint16_t>(metadata_object["track"], "track")) {
-        metadata->track = v;
+        payload.track = v;
     }
 
     // roles/metadata/v1.md "server/state metadata object": omitting progress clears the client's
@@ -619,11 +778,18 @@ bool process_server_state_metadata(JsonObject root, ServerMetadataStateObject* m
                 read_uint_field<uint32_t>(progress_object["playback_speed"], "playback_speed")) {
             progress.playback_speed = *v;
         }
-        metadata->progress = progress;
+        payload.progress = progress;
     }
 
-    return true;
+    return cut ? MetadataStateOutcome::CUT : MetadataStateOutcome::PARSED;
 }
+
+// server/state is parsed per section rather than into a single aggregate struct. The color and
+// controller sections are out-of-line functions that each fill a caller-owned struct directly, so
+// no section's fields are materialized twice (once in a parser frame, once in the caller's). The
+// caller keeps both live together in its own frame for one parse of the document; that combined
+// frame is on the protocol task, whose stack is bounded on ESP-IDF and covers it (see
+// SendspinClientConfig::DEFAULT_PROTOCOL_TASK_STACK_SIZE).
 
 bool process_server_state_color(JsonObject root, ServerColorStateObject* color) {
     if (color == nullptr || !root["payload"]["color"].is<JsonObject>()) {
@@ -653,8 +819,7 @@ bool process_server_state_color(JsonObject root, ServerColorStateObject* color) 
     return true;
 }
 
-bool process_server_state_controller(JsonObject root,
-                                     ServerStateControllerObject* controller_state) {
+bool process_server_state_controller(JsonObject root, ControllerStatePayload* controller_state) {
     if (controller_state == nullptr || !root["payload"]["controller"].is<JsonObject>()) {
         return false;
     }
@@ -663,21 +828,22 @@ bool process_server_state_controller(JsonObject root,
     // messaging.md "server/state": every message carries the full state of each role object it
     // includes, so an included controller object is parsed into a fresh state rather than
     // overlaid on what came before (matching the metadata and color parsers).
-    *controller_state = ServerStateControllerObject{};
+    *controller_state = ControllerStatePayload{};
 
     // Parse supported_commands array. The controller role is frozen at v1, so an unrecognized
-    // command is a non-compliant value rather than a forward-compatible one: drop and log it.
+    // command is a non-compliant value rather than a forward-compatible one: drop and log it. The
+    // commands are held as a set, so the public list orders them by enumerator and collapses a
+    // repeat: roles/controller/v1.md "server/state controller object" makes them a subset, with
+    // no order.
     if (controller_object["supported_commands"].is<JsonArray>()) {
-        std::vector<SendspinControllerCommand> commands;
         JsonArrayConst commands_array =
             controller_object["supported_commands"].as<JsonArrayConst>();
         for (JsonVariantConst command_var : commands_array) {
             if (auto command = read_enum_field(command_var, "supported_commands",
                                                controller_command_from_string)) {
-                commands.push_back(*command);
+                controller_state->supported_commands.insert(*command);
             }
         }
-        controller_state->supported_commands = std::move(commands);
     }
 
     // Parse volume
@@ -710,153 +876,181 @@ bool process_server_state_controller(JsonObject root,
     return true;
 }
 
-bool process_stream_start_message(JsonObject root, StreamStartMessage* stream_msg) {
+// stream/start's sections, each parsed straight into the caller's optional rather than into a
+// local that is then moved in: both copies would otherwise be live at once in the protocol task's
+// frame. Each returns true when its section is absent or valid, and false when it is malformed.
+
+static bool process_stream_start_player(JsonObject payload,
+                                        std::optional<PlayerStreamPayload>* player) {
+    if (!payload["player"].is<JsonObject>()) {
+        return true;
+    }
+    PlayerStreamPayload& player_obj = player->emplace();
+    if (!process_player_stream_object(payload["player"], &player_obj, true)) {
+        return false;
+    }
+    if (!player_obj.params.is_complete()) {
+        SS_LOGE(TAG, "Invalid stream/start message: incomplete player object");
+        return false;
+    }
+    return true;
+}
+
+static bool process_stream_start_artwork(JsonObject payload,
+                                         std::optional<ServerArtworkStreamObject>* artwork) {
+    if (!payload["artwork"].is<JsonObject>()) {
+        return true;
+    }
+    // roles/artwork/v1.md "stream/start artwork object": the channels array is required, and never
+    // longer than 4, the slots a binary message's type byte can address.
+    if (!payload["artwork"]["channels"].is<JsonArray>()) {
+        SS_LOGE(TAG, "Invalid stream/start message: artwork object without a channels array");
+        return false;
+    }
+    JsonArray channels_array = payload["artwork"]["channels"].as<JsonArray>();
+    if (channels_array.size() > ARTWORK_MAX_SLOTS) {
+        SS_LOGE(TAG, "Invalid stream/start message: %zu artwork channels, at most %zu",
+                channels_array.size(), ARTWORK_MAX_SLOTS);
+        return false;
+    }
+    auto& channels = artwork->emplace().channels.emplace();
+    for (JsonObject channel_json : channels_array) {
+        ServerArtworkChannelObject channel{};
+        if (!process_artwork_channel_object(channel_json, &channel)) {
+            return false;
+        }
+        if (!channel.is_complete()) {
+            SS_LOGE(TAG, "Invalid stream/start message: incomplete artwork channel");
+            return false;
+        }
+        channels.push_back(channel);
+    }
+    return true;
+}
+
+static bool process_stream_start_visualizer(JsonObject payload,
+                                            std::optional<VisualizerStreamPayload>* visualizer) {
+    if (!payload["visualizer"].is<JsonObject>()) {
+        return true;
+    }
+    VisualizerStreamPayload& vis_obj = visualizer->emplace();
+    JsonObject vis_json = payload["visualizer"];
+
+    // roles/visualizer/v1.md "Server -> Client: stream/start visualizer object": types (a string[])
+    // and rate_max are required, and tracks_downbeats is required if types includes 'beat'. An
+    // unrecognized type string is skipped like any unrecognized enum value. The types are held as a
+    // set, so the public list orders them by enumerator and collapses a repeat: the same section
+    // makes them a subset of the requested types, with no order.
+    const auto rate_max = read_uint_field<uint16_t>(vis_json["rate_max"], "rate_max");
+    if (!vis_json["types"].is<JsonArray>() || !rate_max.has_value()) {
+        SS_LOGE(TAG, "Invalid stream/start message: incomplete visualizer object");
+        return false;
+    }
+    vis_obj.rate_max = *rate_max;
+    bool lists_beat = false;
+    bool lists_spectrum = false;
+    JsonArray types_array = vis_json["types"].as<JsonArray>();
+    for (JsonVariant type_var : types_array) {
+        if (!type_var.is<const char*>()) {
+            SS_LOGE(TAG, "Invalid stream/start message: a visualizer type that is not a string");
+            return false;
+        }
+        if (auto type = read_enum_field(type_var, "types", visualizer_data_type_from_string)) {
+            vis_obj.types.insert(*type);
+            lists_beat = lists_beat || *type == VisualizerDataType::BEAT;
+            lists_spectrum = lists_spectrum || *type == VisualizerDataType::SPECTRUM;
+        }
+    }
+
+    if (lists_beat) {
+        const auto tracks_downbeats =
+            read_bool_field(vis_json["tracks_downbeats"], "tracks_downbeats");
+        if (!tracks_downbeats.has_value()) {
+            SS_LOGE(TAG, "Invalid stream/start message: beat listed without tracks_downbeats");
+            return false;
+        }
+        vis_obj.tracks_downbeats = *tracks_downbeats;
+    }
+
+    // The same section sends the spectrum object "only if `types` includes 'spectrum'". Without a
+    // valid one the size of a binary spectrum message is indeterminate, so none could be
+    // validated: an absent or malformed field leaves the config unset, which rejects the stream
+    // rather than acting on a fabricated default.
+    if (vis_json["spectrum"].is<JsonObject>()) {
+        JsonObject spec_json = vis_json["spectrum"];
+        auto n_disp_bins = read_uint_field<uint8_t>(spec_json["n_disp_bins"], "n_disp_bins", 1);
+        auto scale =
+            read_enum_field(spec_json["scale"], "scale", visualizer_spectrum_scale_from_string);
+        auto f_min = read_uint_field<uint16_t>(spec_json["f_min"], "f_min");
+        auto f_max = read_uint_field<uint16_t>(spec_json["f_max"], "f_max");
+        if (n_disp_bins && scale && f_min && f_max) {
+            vis_obj.spectrum = VisualizerSpectrumConfig{*n_disp_bins, *scale, *f_min, *f_max};
+        }
+    }
+    if (lists_spectrum && !vis_obj.spectrum.has_value()) {
+        SS_LOGE(TAG, "Invalid stream/start message: SPECTRUM advertised without a valid "
+                     "spectrum config");
+        return false;
+    }
+    return true;
+}
+
+bool process_stream_start_message(JsonObject root, EnumSet<SendspinRole> roles,
+                                  StreamStartMessage* stream_msg) {
     if (stream_msg == nullptr) {
         return true;
     }
 
-    // Each section is parsed straight into the caller's struct rather than into a local that is
-    // then moved in. Both copies would otherwise be live at once in this frame, which matters on
-    // the ESP httpd task (4 KB stack); on a parse failure the section is reset instead.
-
-    if (root["payload"]["player"].is<JsonObject>()) {
-        ServerPlayerStreamObject& player_obj = stream_msg->player.emplace();
-        if (!process_player_stream_object(root["payload"]["player"], &player_obj, true)) {
-            stream_msg->player.reset();
-            return false;
-        }
-        if (!player_obj.is_complete()) {
-            SS_LOGE(TAG, "Invalid stream/start message: incomplete player object");
-            stream_msg->player.reset();
-            return false;
-        }
-    }
-
-    if (root["payload"]["artwork"]["channels"].is<JsonArray>()) {
-        std::vector<ServerArtworkChannelObject>& channels =
-            stream_msg->artwork.emplace().channels.emplace();
-
-        JsonArray channels_array = root["payload"]["artwork"]["channels"].as<JsonArray>();
-        for (JsonObject channel_json : channels_array) {
-            ServerArtworkChannelObject channel{};
-            if (process_artwork_channel_object(channel_json, &channel, true)) {
-                if (!channel.is_complete()) {
-                    SS_LOGE(TAG, "Invalid stream/start message: incomplete artwork channel");
-                    stream_msg->artwork.reset();
-                    return false;
-                }
-                channels.push_back(channel);
-            } else {
-                stream_msg->artwork.reset();
-                return false;
+    // Only the sections of `roles` are parsed, so a section no role takes is neither copied nor
+    // validated, as with server/state. A malformed section that is parsed rejects the whole
+    // message and resets every section, so a well-formed section beside it never starts half the
+    // stream the server asked for.
+    JsonObject payload = root["payload"];
+    const bool valid = (!roles.contains(SendspinRole::PLAYER) ||
+                        process_stream_start_player(payload, &stream_msg->player)) &&
+                       (!roles.contains(SendspinRole::ARTWORK) ||
+                        process_stream_start_artwork(payload, &stream_msg->artwork)) &&
+                       (!roles.contains(SendspinRole::VISUALIZER) ||
+                        process_stream_start_visualizer(payload, &stream_msg->visualizer));
+    if (!valid) {
+        stream_msg->player.reset();
+        stream_msg->artwork.reset();
+        stream_msg->visualizer.reset();
+        for (const auto& [role, section] : {std::pair{SendspinRole::PLAYER, "player"},
+                                            std::pair{SendspinRole::ARTWORK, "artwork"},
+                                            std::pair{SendspinRole::VISUALIZER, "visualizer"}}) {
+            if (roles.contains(role) && payload[section].is<JsonObject>()) {
+                stream_msg->rejected_roles.insert(role);
             }
         }
     }
-
-    if (root["payload"]["visualizer"].is<JsonObject>()) {
-        ServerVisualizerStreamObject& vis_obj = stream_msg->visualizer.emplace();
-        JsonObject vis_json = root["payload"]["visualizer"];
-
-        // Parse types array
-        if (vis_json["types"].is<JsonArray>()) {
-            JsonArray types_array = vis_json["types"].as<JsonArray>();
-            for (JsonVariant type_var : types_array) {
-                if (auto type =
-                        read_enum_field(type_var, "types", visualizer_data_type_from_string)) {
-                    vis_obj.types.push_back(*type);
-                }
-            }
-        }
-
-        if (auto v = read_uint_field<uint16_t>(vis_json["rate_max"], "rate_max")) {
-            vis_obj.rate_max = *v;
-        }
-
-        if (auto v = read_bool_field(vis_json["tracks_downbeats"], "tracks_downbeats")) {
-            vis_obj.tracks_downbeats = *v;
-        }
-
-        // Parse spectrum config if present. Every field is required by the spec; if any is
-        // absent or malformed, leave the config unset so the SPECTRUM validation below rejects
-        // the stream rather than acting on a fabricated default.
-        if (vis_json["spectrum"].is<JsonObject>()) {
-            JsonObject spec_json = vis_json["spectrum"];
-            auto n_disp_bins = read_uint_field<uint8_t>(spec_json["n_disp_bins"], "n_disp_bins", 1);
-            auto scale =
-                read_enum_field(spec_json["scale"], "scale", visualizer_spectrum_scale_from_string);
-            auto f_min = read_uint_field<uint16_t>(spec_json["f_min"], "f_min");
-            auto f_max = read_uint_field<uint16_t>(spec_json["f_max"], "f_max");
-            if (n_disp_bins && scale && f_min && f_max) {
-                vis_obj.spectrum = VisualizerSpectrumConfig{*n_disp_bins, *scale, *f_min, *f_max};
-            }
-        }
-
-        // If SPECTRUM is advertised, a fully valid spectrum config must be present; otherwise the
-        // expected size of binary spectrum messages is indeterminate and they could not be
-        // validated. The defect is local to the visualizer object, so drop only that object and
-        // let a well-formed player/artwork start in the same message go through.
-        bool advertises_spectrum = false;
-        for (auto type : vis_obj.types) {
-            if (type == VisualizerDataType::SPECTRUM) {
-                advertises_spectrum = true;
-                break;
-            }
-        }
-        if (advertises_spectrum && !vis_obj.spectrum.has_value()) {
-            SS_LOGE(TAG, "Ignoring visualizer stream config: SPECTRUM advertised without valid "
-                         "spectrum config");
-            stream_msg->visualizer.reset();
-        }
-    }
-
-    return true;
+    return valid;
 }
 
 bool process_stream_end_message(JsonObject root, StreamEndMessage* end_msg) {
     if (end_msg == nullptr) {
         return true;
     }
-
-    // Parse optional roles array
-    if (root["payload"]["roles"].is<JsonArray>()) {
-        std::vector<std::string> roles;
-        JsonArray roles_array = root["payload"]["roles"].as<JsonArray>();
-        for (JsonVariant role_var : roles_array) {
-            if (role_var.is<const char*>()) {
-                roles.push_back(role_var.as<std::string>());
-            }
-        }
-        end_msg->roles = std::move(roles);
-    }
-
-    return true;
+    return read_stream_roles(root["payload"]["roles"], "stream/end", &end_msg->roles);
 }
 
 bool process_stream_clear_message(JsonObject root, StreamClearMessage* clear_msg) {
     if (clear_msg == nullptr) {
         return true;
     }
-
-    // Parse optional roles array
-    if (root["payload"]["roles"].is<JsonArray>()) {
-        std::vector<std::string> roles;
-        JsonArray roles_array = root["payload"]["roles"].as<JsonArray>();
-        for (JsonVariant role_var : roles_array) {
-            if (role_var.is<const char*>()) {
-                roles.push_back(role_var.as<std::string>());
-            }
-        }
-        clear_msg->roles = std::move(roles);
+    const JsonVariantConst from = root["payload"]["from_timestamp"];
+    if (!from.isNull() && !from.is<int64_t>()) {
+        SS_LOGE(TAG, "Invalid stream/clear message: from_timestamp is not an integer");
+        return false;
     }
-
-    return true;
+    clear_msg->from_timestamp =
+        from.isNull() ? std::nullopt : std::optional<int64_t>(from.as<int64_t>());
+    return read_stream_roles(root["payload"]["roles"], "stream/clear", &clear_msg->roles);
 }
 
 // Message formatting
 
-std::string format_client_hello_message(const ClientHelloMessage* msg,
-                                        SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_hello_message(const ClientHelloMessage* msg, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/hello";
@@ -885,25 +1079,22 @@ std::string format_client_hello_message(const ClientHelloMessage* msg,
         JsonObject methods_obj = root["payload"]["supported_pair_methods"].to<JsonObject>();
         for (const auto& desc : msg->supported_pair_methods) {
             JsonObject method_obj = methods_obj[to_cstr(desc.method)].to<JsonObject>();
-            const auto& out_channels = desc.out_channels;
-            if (out_channels.has_value() && !out_channels->empty()) {
+            if (!desc.out_channels.empty()) {
                 JsonArray ch_arr = method_obj["out_channels"].to<JsonArray>();
-                for (const auto& ch : out_channels.value()) {
+                for (const auto& ch : desc.out_channels) {
                     ch_arr.add(to_cstr(ch));
                 }
             }
-            const auto& formats = desc.formats;
-            if (formats.has_value() && !formats->empty()) {
+            if (!desc.formats.empty()) {
                 JsonArray fmt_arr = method_obj["formats"].to<JsonArray>();
-                for (const auto& fmt : formats.value()) {
+                for (const auto& fmt : desc.formats) {
                     fmt_arr.add(to_cstr(fmt));
                 }
             }
-            const auto& locations = desc.locations;
-            if (locations.has_value() && !locations->empty()) {
+            if (!desc.locations.empty()) {
                 JsonArray loc_arr = method_obj["locations"].to<JsonArray>();
-                for (const auto& loc : locations.value()) {
-                    loc_arr.add(loc.c_str());
+                for (const auto& loc : desc.locations) {
+                    loc_arr.add(loc);
                 }
             }
         }
@@ -912,6 +1103,9 @@ std::string format_client_hello_message(const ClientHelloMessage* msg,
     JsonArray supported_roles_list = root["payload"]["supported_roles"].to<JsonArray>();
     for (const auto& role : msg->supported_roles) {
         supported_roles_list.add(to_cstr(role));
+    }
+    for (const auto& app_role : msg->application_roles) {
+        supported_roles_list.add(app_role.role);
     }
 
     if (msg->player_v1_support.has_value()) {
@@ -945,14 +1139,51 @@ std::string format_client_hello_message(const ClientHelloMessage* msg,
         }
     }
 
-    std::string output;
-    serializeJson(doc, output);
-    return output;
+    // messaging.md "client/hello": an application-specific role's support object is keyed
+    // "<role>_support". start() replaced the text with ArduinoJson's own serialization of one
+    // JSON object, so it is embedded without a second parse, and held the name to
+    // MAX_APPLICATION_ROLE_NAME_BYTES, so the key is built on the stack rather than in a
+    // std::string.
+    constexpr std::string_view SUPPORT_SUFFIX = "_support";
+    for (const SendspinApplicationRole& app_role : msg->application_roles) {
+        if (!app_role.support_json.has_value()) {
+            continue;
+        }
+        std::array<char, MAX_APPLICATION_ROLE_NAME_BYTES + SUPPORT_SUFFIX.size() + 1> key{};
+        const size_t role_size = app_role.role.copy(key.data(), MAX_APPLICATION_ROLE_NAME_BYTES);
+        SUPPORT_SUFFIX.copy(key.data() + role_size, SUPPORT_SUFFIX.size());
+        const std::string& support = app_role.support_json.value();
+        root["payload"][key.data()] = serialized(support.data(), support.size());
+    }
 }
 
-std::string format_client_state_message(const ClientStateMessage* msg,
-                                        SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+bool client_hello_fits(ClientHelloMessage& msg) {
+    // A MAC address as text, without its NUL
+    static constexpr std::string_view LONGEST_MAC = "00:00:00:00:00:00";
+    static_assert(LONGEST_MAC.size() + 1 == MAC_ADDRESS_TEXT_SIZE);
+    msg.unpaired_access_enabled = false;
+    if (msg.device_info.has_value() && !msg.device_info->mac_address.has_value()) {
+        msg.device_info->mac_address = LONGEST_MAC;
+    }
+
+    // Capacity 0: every block comes from the platform allocator, wiped and freed on return
+    SendspinArenaAllocator allocator(0);
+    JsonDocument doc = make_json_document(allocator);
+    build_client_hello_message(&msg, doc);
+    if (doc.overflowed()) {
+        SS_LOGE(TAG, "Out of memory measuring the client/hello");
+        return false;
+    }
+    const size_t size = measureJson(doc);
+    if (size > MAX_CLIENT_HELLO_BYTES) {
+        SS_LOGE(TAG, "client/hello would be %zu bytes, over the %zu messaging.md allows", size,
+                MAX_CLIENT_HELLO_BYTES);
+        return false;
+    }
+    return true;
+}
+
+void build_client_state_message(const ClientStateMessage* msg, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/state";
@@ -961,17 +1192,20 @@ std::string format_client_state_message(const ClientStateMessage* msg,
 
     if (msg->player.has_value()) {
         const ClientPlayerStateObject& player_state = msg->player.value();
-        root["payload"]["player"]["volume"] = player_state.volume;
-        root["payload"]["player"]["muted"] = player_state.muted;
+        if (player_state.volume.has_value()) {
+            root["payload"]["player"]["volume"] = player_state.volume.value();
+        }
+        if (player_state.muted.has_value()) {
+            root["payload"]["player"]["muted"] = player_state.muted.value();
+        }
         root["payload"]["player"]["output_delay_ms"] = player_state.output_delay_ms;
         root["payload"]["player"]["required_lead_time_ms"] = player_state.required_lead_time_ms;
         root["payload"]["player"]["min_buffer_ms"] = player_state.min_buffer_ms;
         // roles/player/v1.md "client/state player object": supported_commands is a required key
         // that is empty when the player accepts no commands, so the array is emitted even then.
         JsonArray commands_list = root["payload"]["player"]["supported_commands"].to<JsonArray>();
-        for (const auto& cmd : player_state.supported_commands) {
-            commands_list.add(to_cstr(cmd));
-        }
+        player_state.supported_commands.for_each(
+            [&commands_list](SendspinPlayerCommand cmd) { commands_list.add(to_cstr(cmd)); });
     }
 
     if (msg->artwork.has_value()) {
@@ -1015,15 +1249,9 @@ std::string format_client_state_message(const ClientStateMessage* msg,
             source_json["signal"] = to_cstr(msg->source.value().signal.value());
         }
     }
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_stream_start_message(const ClientStreamStartMessage* msg,
-                                               SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_stream_start_message(const ClientStreamStartMessage* msg, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     // roles/source/v1.md "client-stream/start": bit_depth is required even for opus, which ignores
@@ -1037,51 +1265,31 @@ std::string format_client_stream_start_message(const ClientStreamStartMessage* m
     if (msg->codec_header.has_value()) {
         source_json["codec_header"] = msg->codec_header.value();
     }
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_stream_end_message(SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_stream_end_message(JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client-stream/end";
     // roles/source/v1.md "client-stream/end": no payload fields, but the envelope carries a payload
     // object like every other message.
     root["payload"].to<JsonObject>();
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_leave_message(SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_leave_message(JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/leave";
     // messaging.md "client/leave": no payload fields, but the envelope carries a payload object
     // like every other message.
     root["payload"].to<JsonObject>();
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_goodbye_message(SendspinGoodbyeReason reason,
-                                          SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_goodbye_message(SendspinGoodbyeReason reason, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/goodbye";
     root["payload"]["reason"] = to_cstr(reason);
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
 namespace {
@@ -1200,9 +1408,7 @@ size_t format_client_time_message(char* buf, size_t cap, int64_t client_transmit
     return static_cast<size_t>(p - buf);
 }
 
-std::string format_client_command_message(const ClientCommandControllerObject& cmd,
-                                          SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_command_message(const ClientCommandControllerObject& cmd, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/command";
@@ -1220,68 +1426,38 @@ std::string format_client_command_message(const ClientCommandControllerObject& c
     if (cmd.command == SendspinControllerCommand::SEEK_RELATIVE && cmd.offset_ms.has_value()) {
         controller["offset_ms"] = cmd.offset_ms.value();
     }
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
 // ============================================================================
 // Pairing-PSK protocol messages
 // ============================================================================
 
-std::string format_client_pair_finalize_message(const std::array<uint8_t, 32>& psk,
-                                                SendspinArenaAllocator& arena) {
+void build_client_pair_finalize_message(const std::array<uint8_t, 32>& psk, JsonDocument& doc) {
     // The document holds the base64 long-term PSK, which admits a server permanently; the arena
-    // wipes every block it frees, and the caller wipes the returned string once it has been sent
-    // (see handle_enter_pairing_psk()). The encoded copy staged on the way is wiped here.
-    JsonDocument doc = make_json_document(arena);
+    // wipes every block it frees, and the text send_json() serializes is encrypted over in place
+    // or wiped (NoiseTransport::send_staged_json()).
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-finalize";
-    // Encode the 32-byte PSK as 43-char base64url (no padding).
-    std::string psk_b64 = b64url_encode(psk.data(), psk.size());
-    root["payload"]["long_term_psk"] = psk_b64;
-    secure_zero(psk_b64.data(), psk_b64.size());
-
-    // Reserved to the exact length so serializeJson() writes in place: a growing string would
-    // leave PSK-bearing copies behind in the heap blocks it outgrew, which nothing wipes.
-    std::string output;
-    output.reserve(measureJson(doc));
-    serializeJson(doc, output);
-    return output;
+    b64url_encode_to(root["payload"]["long_term_psk"], psk);
 }
 
-std::string format_client_pair_finalize_wrapped_message(const std::array<uint8_t, 48>& wrapped_psk,
-                                                        SendspinArenaAllocator& arena) {
-    // Wiped like format_client_pair_finalize_message(); see the note there.
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_finalize_wrapped_message(const std::array<uint8_t, 48>& wrapped_psk,
+                                                JsonDocument& doc) {
+    // Wiped like build_client_pair_finalize_message(); see the note there.
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-finalize";
     // Pairing-code flows only (pairing.md "Wrapping"); exactly one of long_term_psk/wrapped_psk
     // is present per message.
-    std::string wrapped_b64 = b64url_encode(wrapped_psk.data(), wrapped_psk.size());
-    root["payload"]["wrapped_psk"] = wrapped_b64;
-    secure_zero(wrapped_b64.data(), wrapped_b64.size());
-
-    // Reserved to the exact length, as in format_client_pair_finalize_message().
-    std::string output;
-    output.reserve(measureJson(doc));
-    serializeJson(doc, output);
-    return output;
+    b64url_encode_to(root["payload"]["wrapped_psk"], wrapped_psk);
 }
 
-std::string format_pair_abort_message(PairAbortReason reason, SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_pair_abort_message(PairAbortReason reason, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "pair/abort";
     root["payload"]["reason"] = to_cstr(reason);
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
 bool process_pair_abort_message(JsonObject root, PairAbortMessage* abort_msg) {
@@ -1294,10 +1470,12 @@ bool process_pair_abort_message(JsonObject root, PairAbortMessage* abort_msg) {
         return true;
     }
 
-    const std::string reason_str = root["payload"]["reason"].as<std::string>();
+    const auto reason_str = root["payload"]["reason"].as<std::string_view>();
     auto reason = pair_abort_reason_from_string(reason_str);
     if (!reason.has_value()) {
-        SS_LOGW(TAG, "pair/abort: unrecognized reason '%s'", reason_str.c_str());
+        const std::string_view logged = peer_text_for_log(reason_str);
+        SS_LOGW(TAG, "pair/abort: unrecognized reason '%.*s'", static_cast<int>(logged.size()),
+                logged.data());
         return false;
     }
 
@@ -1324,17 +1502,14 @@ bool process_server_pair_init_message(JsonObject root, ServerPairInitPayload* pa
         SS_LOGE(TAG, "server/pair-init: nonce_A is not a string");
         return false;
     }
-    auto decoded = b64url_decode(nonce_var.as<std::string>());
-    if (!decoded.has_value() || decoded->size() != 32) {
+    std::array<uint8_t, 32> nonce_a{};
+    if (!b64url_decode_exact(nonce_var.as<std::string_view>(), nonce_a)) {
         SS_LOGE(TAG, "server/pair-init: nonce_A is not 32 base64url-encoded bytes");
         return false;
     }
-    if (payload == nullptr) {
-        return true;
+    if (payload != nullptr) {
+        payload->nonce_a = nonce_a;
     }
-    std::array<uint8_t, 32> nonce_a{};
-    std::memcpy(nonce_a.data(), decoded->data(), nonce_a.size());
-    payload->nonce_a = nonce_a;
     return true;
 }
 
@@ -1344,17 +1519,14 @@ bool process_server_pair_auth_message(JsonObject root, ServerPairAuthPayload* pa
         return false;
     }
 
-    if (payload == nullptr) {
-        return true;
-    }
-
-    const std::string msg1_b64 = root["payload"]["pake_msg_1"].as<std::string>();
-    auto msg1_bytes = b64url_decode(msg1_b64);
-    if (!msg1_bytes.has_value() || msg1_bytes->size() != 32) {
+    std::array<uint8_t, 32> pake_msg_1{};
+    if (!b64url_decode_exact(root["payload"]["pake_msg_1"].as<std::string_view>(), pake_msg_1)) {
         SS_LOGE(TAG, "server/pair-auth: pake_msg_1 is not 32 bytes");
         return false;
     }
-    std::memcpy(payload->pake_msg_1.data(), msg1_bytes->data(), 32);
+    if (payload != nullptr) {
+        payload->pake_msg_1 = pake_msg_1;
+    }
     return true;
 }
 
@@ -1364,119 +1536,78 @@ bool process_server_pair_confirm_message(JsonObject root, ServerPairConfirmPaylo
         return false;
     }
 
-    if (payload == nullptr) {
-        return true;
-    }
-
-    const std::string kc_b64 = root["payload"]["server_kc"].as<std::string>();
-    auto kc_bytes = b64url_decode(kc_b64);
-    if (!kc_bytes.has_value() || kc_bytes->size() != 64) {
+    std::array<uint8_t, 64> server_kc{};
+    if (!b64url_decode_exact(root["payload"]["server_kc"].as<std::string_view>(), server_kc)) {
         SS_LOGE(TAG, "server/pair-confirm: server_kc is not 64 bytes");
         return false;
     }
-    std::memcpy(payload->server_kc.data(), kc_bytes->data(), 64);
+    if (payload != nullptr) {
+        payload->server_kc = server_kc;
+    }
     return true;
 }
 
-std::string format_client_pair_pending_message(uint32_t pairing_index,
-                                               SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_pending_message(uint32_t pairing_index, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-pending";
     root["payload"]["pairing_index"] = pairing_index;
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_pair_init_message(const std::array<uint8_t, 32>& commit_b,
-                                            uint32_t pairing_index, SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_init_message(const std::array<uint8_t, 32>& commit_b, uint32_t pairing_index,
+                                    JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-init";
-    root["payload"]["commit_B"] = b64url_encode(commit_b.data(), commit_b.size());
+    b64url_encode_to(root["payload"]["commit_B"], commit_b);
     root["payload"]["pairing_index"] = pairing_index;
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_pair_init_message(uint32_t pairing_index, SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_init_message(uint32_t pairing_index, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-init";
     // commit_B belongs to the dynamic pairing code flow only; pairing_index is required on
     // every client/pair-init (pairing.md "client/pair-init").
     root["payload"]["pairing_index"] = pairing_index;
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_pair_retry_message(SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_retry_message(JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-retry";
     // Empty payload, emitted explicitly so the message carries the object every other pairing
     // message does (pairing.md "Client -> Server: client/pair-retry").
     root["payload"].to<JsonObject>();
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
 }
 
-std::string format_client_pair_auth_message(const std::array<uint8_t, 32>& pake_msg_2,
-                                            SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_auth_message(const std::array<uint8_t, 32>& pake_msg_2, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-auth";
-    root["payload"]["pake_msg_2"] = b64url_encode(pake_msg_2.data(), pake_msg_2.size());
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
+    b64url_encode_to(root["payload"]["pake_msg_2"], pake_msg_2);
 }
 
-std::string format_client_pair_confirm_message(
+void build_client_pair_confirm_message(
     const std::array<uint8_t, 64>& client_kc,
-    const std::array<uint8_t, WRAPPED_VALUE_SIZE>& wrapped_nonce_b, SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+    const std::array<uint8_t, WRAPPED_VALUE_SIZE>& wrapped_nonce_b, JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-confirm";
-    root["payload"]["client_kc"] = b64url_encode(client_kc.data(), client_kc.size());
+    b64url_encode_to(root["payload"]["client_kc"], client_kc);
     // The commitment opening crosses the wire sealed under the CPace output, never in the clear
     // (pairing.md "Wrapping"): an observer that cannot complete the PAKE cannot reconstruct the
     // pairing code from the handshake it watched.
-    root["payload"]["wrapped_nonce_B"] =
-        b64url_encode(wrapped_nonce_b.data(), wrapped_nonce_b.size());
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
+    b64url_encode_to(root["payload"]["wrapped_nonce_B"], wrapped_nonce_b);
 }
 
-std::string format_client_pair_confirm_message(const std::array<uint8_t, 64>& client_kc,
-                                               SendspinArenaAllocator& arena) {
-    JsonDocument doc = make_json_document(arena);
+void build_client_pair_confirm_message(const std::array<uint8_t, 64>& client_kc,
+                                       JsonDocument& doc) {
     JsonObject root = doc.to<JsonObject>();
 
     root["type"] = "client/pair-confirm";
     // The static flow sends no commit_B, so it has no opening to wrap.
-    root["payload"]["client_kc"] = b64url_encode(client_kc.data(), client_kc.size());
-
-    std::string output;
-    serializeJson(doc, output);
-    return output;
+    b64url_encode_to(root["payload"]["client_kc"], client_kc);
 }
 
 }  // namespace sendspin

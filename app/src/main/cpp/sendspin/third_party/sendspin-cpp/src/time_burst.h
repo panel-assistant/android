@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "sendspin/config.h"
+
 #include <cstdint>
 #include <limits>
 
@@ -37,8 +39,9 @@ struct TimeResponse {
 
 /// @brief Result of a single SendspinTimeBurst::loop() call
 struct TimeBurstResult {
-    bool sent;             ///< A time message was sent this call.
-    bool burst_completed;  ///< The burst just finished (Kalman filter updated).
+    bool sent;  ///< A time message was sent this call.
+    /// A burst ended since the last call; the Kalman filter was updated if it got a measurement.
+    bool burst_completed;
 };
 
 /**
@@ -46,8 +49,15 @@ struct TimeBurstResult {
  *
  * Sends a rapid burst of time messages over a WebSocket connection, tracks each RTT
  * measurement, and feeds only the best sample (lowest round-trip delay) to the
- * connection's Kalman filter. Waiting for the inter-burst interval between rounds
- * reduces filter update frequency while still capturing clean measurements.
+ * connection's Kalman filter.
+ *
+ * A burst opens one interval after the last one opened. Each message waits for its reply at most
+ * interval / (burst size + 1) before the next is sent, so a burst that gets no reply still sends
+ * every message and ends a share before the next opens, letting the caller release its
+ * high-performance hold until then. Once late ticks have eaten into the time left before the next
+ * burst, each message waits at most an equal share of that among it and the messages after it,
+ * so the waits shorten rather than the burst; a burst still running when the next falls due ends
+ * there. messaging.md "Clock Synchronization" bounds both the burst size and the spacing.
  *
  * Each SendspinConnection owns one, beside its time filter, and drives it on the protocol task:
  * 1. Call loop() on each tick while the connection is admitted and operational, and wake again
@@ -64,8 +74,8 @@ struct TimeBurstResult {
  * // On the protocol task's tick:
  * const int64_t now_ms = platform_time_us() / US_PER_MS;
  * TimeBurstResult result = burst.loop(conn, now_ms, burst.starts_burst(now_ms));
- * if (result.burst_completed) {
- *     int64_t server_now = conn->get_time_filter()->compute_server_time(platform_time_us());
+ * if (result.burst_completed && conn->is_time_synced()) {
+ *     int64_t server_now = conn->time_filter().compute_server_time(platform_time_us());
  * }
  *
  * // When a SERVER_TIME response arrives:
@@ -80,34 +90,40 @@ public:
 
     /// @brief Drive the burst state machine. Protocol task only.
     ///
-    /// A time message the connection does not send counts as one that timed out, so a send that
-    /// keeps failing ends the burst instead of re-ticking the protocol task at once.
+    /// A time message the connection does not send counts as one that went unanswered, so a send
+    /// that keeps failing ends the burst instead of re-ticking the protocol task at once.
     /// @param conn The connection that owns this burst, to send time messages on; connected and
     ///        operational (ConnectionManager::run_time_sync() gates it; loop() does not recheck).
     /// @param now_ms platform_time_us() / US_PER_MS, read once by the caller for this call and
     ///        its starts_burst().
     /// @param may_open_burst Whether a burst that is due may be opened (its first time message
     ///        sent) by this call. A burst already open runs on regardless.
-    /// @return Result indicating whether a message was sent and/or the burst completed.
+    /// @return Result indicating whether a message was sent and/or a burst completed.
     TimeBurstResult loop(SendspinConnection* conn, int64_t now_ms, bool may_open_burst);
 
     /// @brief Called when a SERVER_TIME response arrives; ignored unless it answers the time
     /// message still pending
     /// @param conn The connection that received the response.
     /// @param response The measurement and the echo identifying the message it answers.
-    /// @return true if this completed the burst (Kalman filter was updated).
+    /// @return true if this completed the burst (the Kalman filter updated if the burst got a
+    ///         measurement).
     bool on_time_response(SendspinConnection* conn, const TimeResponse& response);
 
-    /// @brief Whether the next loop() starts a new burst: the previous one is complete and the
-    /// interval since it has elapsed, so loop() would send the burst's first time frame
+    /// @brief Whether the next loop() opens a new burst, which sends its first time frame: none is
+    /// running, or the one running is due to end, and the interval since the last opened has
+    /// elapsed
     /// @param now_ms platform_time_us() / US_PER_MS, the value the caller passes loop().
     [[nodiscard]] bool starts_burst(int64_t now_ms) const {
-        return this->burst_index_ >= this->burst_size_ && !this->pending_burst_completed_ &&
-               now_ms - this->last_burst_complete_time_ >= this->burst_interval_ms_;
+        return now_ms >= this->next_burst_due_time_;
+    }
+
+    /// @brief Whether a burst is open: its messages are not all sent and answered or retired
+    [[nodiscard]] bool burst_running() const {
+        return this->burst_index_ < this->burst_size_;
     }
 
     /// @brief Milliseconds until loop() has something to do: the next message of a burst (0),
-    /// the timeout of the message in flight, or the end of the inter-burst interval
+    /// the end of the wait of the message in flight, or the next burst's start
     /// @param now_ms platform_time_us() / US_PER_MS, as loop() reads it.
     /// @return 0 when loop() is due now.
     [[nodiscard]] uint32_t ms_until_due(int64_t now_ms) const;
@@ -116,14 +132,14 @@ public:
     // Lifecycle
     // ========================================
 
-    /// @brief Configures burst parameters. Call before the first loop() invocation.
-    /// Defaults match the library's built-in values if configure() is never called.
+    /// @brief Configures burst parameters and resets the burst. Call before the first loop()
+    /// invocation. Defaults match the library's built-in values if configure() is never called.
     /// @param burst_size Number of time messages per burst.
-    /// @param burst_interval_ms Milliseconds between bursts.
-    /// @param response_timeout_ms Milliseconds before an individual message times out.
-    void configure(uint8_t burst_size, int64_t burst_interval_ms, int64_t response_timeout_ms);
+    /// @param burst_interval_ms Milliseconds from one burst's start to the next's; at least
+    ///        burst_size + 1, so a message of a burst on time waits at least 1 ms.
+    void configure(uint8_t burst_size, int64_t burst_interval_ms);
 
-    /// @brief Reset state (call on connection loss/change)
+    /// @brief Reset state (call on connection loss/change); the next burst is due at once
     void reset();
 
 protected:
@@ -131,31 +147,34 @@ protected:
     // Internal helpers
     // ========================================
 
-    /// @brief Ends the current message without a measurement (timed out or not sent); at the
-    /// burst's last message, feeds the best measurement to the time filter.
+    /// @brief Ends the current message without a measurement (unanswered or not sent); at the
+    /// burst's last message, completes the burst.
     /// @param conn The connection that owns this burst.
-    /// @param now_ms The loop() call's clock, stamped as the completion time.
     /// @return true if this completed the burst.
-    bool retire_message(SendspinConnection* conn, int64_t now_ms);
+    bool retire_message(SendspinConnection* conn);
 
-    static constexpr int64_t DEFAULT_BURST_INTERVAL_MS = 10000;
-    static constexpr int64_t DEFAULT_RESPONSE_TIMEOUT_MS = 10000;
+    /// @brief Ends the burst, feeding its best measurement, if it has one, to the time filter
+    /// @param conn The connection that owns this burst.
+    void complete_burst(SendspinConnection* conn);
 
     // 64-bit fields
     int64_t best_max_error_{std::numeric_limits<int64_t>::max()};
     int64_t best_offset_{0};
     int64_t best_timestamp_{0};
-    int64_t current_message_sent_time_{0};
-    int64_t last_burst_complete_time_{0};
-    int64_t burst_interval_ms_{DEFAULT_BURST_INTERVAL_MS};
-    int64_t response_timeout_ms_{DEFAULT_RESPONSE_TIMEOUT_MS};
+    // When loop() gives up on the message awaiting a reply (see the class comment)
+    int64_t current_message_deadline_{0};
+    // When the next burst opens: one interval after the last opened, 0 (due at once on any clock
+    // reading) after reset()
+    int64_t next_burst_due_time_{0};
+    int64_t burst_interval_ms_{SendspinClientConfig::DEFAULT_BURST_INTERVAL_MS};
     // client_transmitted of the time message awaiting a reply, 0 when none is (see
     // on_time_response())
     int64_t pending_embedded_{0};
 
     // 8-bit fields
-    uint8_t burst_size_{8};
-    uint8_t burst_index_{8};  // starts "complete" so first loop triggers a burst
+    uint8_t burst_size_{SendspinClientConfig::DEFAULT_BURST_SIZE};
+    // Messages of the open burst answered or retired; burst_size_ when none is open
+    uint8_t burst_index_{SendspinClientConfig::DEFAULT_BURST_SIZE};
     // Flag set by on_time_response() when burst completes, consumed by loop()
     bool pending_burst_completed_{false};
 };

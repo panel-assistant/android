@@ -30,14 +30,12 @@ namespace micro_ogg {
  * @brief Ogg page header structure (per RFC 3533)
  */
 struct OggPageHeader {
-    uint8_t capture_pattern[4];  // "OggS"
-    uint8_t version;             // Stream structure version (0x00)
-    uint8_t header_type;         // Bitfield (continuation, bos, eos)
-    uint64_t granule_position;   // Codec-specific position info
-    uint32_t stream_serial;      // Logical bitstream serial number
-    uint32_t page_sequence;      // Page sequence number
-    uint32_t checksum;           // CRC checksum
-    uint8_t segment_count;       // Number of segments in page
+    uint8_t header_type;       // Bitfield (continuation, bos, eos)
+    int64_t granule_position;  // Codec-specific position info
+    uint32_t stream_serial;    // Logical bitstream serial number
+    uint32_t page_sequence;    // Page sequence number
+    uint32_t checksum;         // CRC checksum
+    uint8_t segment_count;     // Number of segments in page
 };
 
 /**
@@ -72,7 +70,11 @@ enum OggDemuxResult : int8_t {
     OGG_STREAM_CONTINUATION_ERROR = -8,  // Continued flag inconsistent with previous page
 
     // Resource errors
-    OGG_ALLOCATION_FAILED = -9  // Memory allocation failed
+    OGG_ALLOCATION_FAILED = -9,  // Memory allocation failed
+
+    // API usage errors
+    OGG_INVALID_MODE_SWITCH = -10,  // Switched between get_next_packet()/get_next_data() mid-packet
+    OGG_INVALID_INPUT = -11         // Null input pointer with a non-zero input_len
 };
 
 /**
@@ -317,6 +319,14 @@ private:
         PACKET_READY     // Packet is ready to return
     };
 
+    // Which public consumption method is currently driving the stream. Used to
+    // reject interleaving get_next_packet()/get_next_data() mid-packet.
+    enum class ConsumptionMode : uint8_t {
+        UNSET,   // No packet/data call since construction or reset()
+        PACKET,  // get_next_packet()
+        DATA     // get_next_data()
+    };
+
     // Parse Ogg page header from raw bytes
     OggDemuxResult parse_page_header(const uint8_t* data, size_t data_len, OggPageHeader& header,
                                      size_t& header_size);
@@ -327,8 +337,17 @@ private:
     // Grow internal buffer to accommodate needed_size bytes
     GrowBufferResult grow_buffer(size_t needed_size);
 
-    // Advance segment tracking by specified number of bytes
-    void advance_through_segments(size_t bytes_to_advance);
+    // Compute the span of the packet starting at the segment cursor into
+    // current_span_/span_remaining_. The span covers the packet's bytes on this
+    // page, whether it completes here, and every segment it occupies -- including
+    // a trailing zero-length lacing terminator (present when the packet size is
+    // an exact multiple of 255). Callers set span_active_ once consumption of the
+    // span actually begins.
+    void begin_packet_span();
+
+    // Deactivate the span and jump the segment cursor past all of its segments,
+    // so the cursor rests at the start of the next packet (or the page end).
+    void close_packet_span();
 
     // Scan segment table from start_segment_index to find next packet boundary
     PacketInfo scan_for_next_packet(uint8_t start_segment_index) const;
@@ -339,6 +358,10 @@ private:
 
     // Compare incremental CRC against stored page checksum
     OggDemuxResult validate_page_crc() const;
+
+    // Seed incremental_crc_ over the header with the checksum field zeroed. Does
+    // nothing when CRC is disabled. Stages the full header first if needed.
+    void seed_page_crc(const uint8_t* header_data, size_t header_size);
 
     // Lazily allocate internal_buffer_ on first use
     bool ensure_buffers_allocated(OggDemuxState& state);
@@ -355,14 +378,21 @@ private:
     void handle_assembling_packet(const uint8_t* input, size_t input_len, OggDemuxState& state);
 
     // Attempt zero-copy return, fall back to assembly mode if not possible
-    InternalResult handle_zero_copy_path(const uint8_t* input, size_t input_len,
-                                         OggDemuxState& state);
+    void handle_zero_copy_path(const uint8_t* input, size_t input_len, OggDemuxState& state);
+
+    // Offer raw body bytes (streaming mode) as a zero-copy pointer capped at the
+    // packet boundary, advancing segment tracking, CRC, and page finalization.
+    // header_bytes is added to bytes_consumed when the body follows a header
+    // parsed in the same call.
+    void offer_body_data(const uint8_t* body, size_t body_len, size_t header_bytes,
+                         OggDemuxState& state);
 
     // Return assembled packet from internal_buffer_ with state updates
     void return_assembled_packet(size_t bytes_consumed, OggDemuxState& state);
 
-    // Check if current segment position is at a packet boundary
-    bool is_at_packet_boundary() const;
+    // Check if the current page's last segment has lacing value 255, meaning a
+    // packet continues onto the next page
+    bool current_page_ends_with_continued_packet() const;
 
     // Validate CRC and transition to STATE_EXPECT_PAGE_HEADER when page is consumed
     OggDemuxResult finalize_page();
@@ -373,6 +403,15 @@ private:
 
     // Validate BOS/EOS flags, serial number, and page sequence per RFC 3533
     bool validate_stream_consistency(OggDemuxState& state);
+
+    // True when no packet is partially consumed, so the caller may safely switch
+    // between get_next_packet() and get_next_data().
+    bool between_packets() const;
+
+    // Enforce that get_next_packet()/get_next_data() are not interleaved
+    // mid-packet. Records the active mode and, on an illegal mid-packet switch,
+    // sets state.result to OGG_INVALID_MODE_SWITCH and returns false.
+    bool enforce_mode(ConsumptionMode requested, OggDemuxState& state);
 
     // Demuxer state
     enum State : uint8_t {
@@ -393,21 +432,21 @@ private:
 
     // 8-byte aligned: size_t
     size_t page_header_staging_size_{0};
-    size_t internal_buffer_capacity_{0};        // Current allocated buffer size
-    size_t min_buffer_size_{0};                 // Minimum/initial buffer size
-    size_t max_buffer_size_{0};                 // Maximum buffer size limit
-    size_t current_segment_bytes_consumed_{0};  // Bytes consumed from current segment
-    size_t page_body_bytes_consumed_{0};        // Total bytes consumed from current page body
-    size_t page_body_size_{0};                  // Total page body size (cached from segment table)
-    size_t packet_assembly_size_{0};            // Size of packet being assembled
-    size_t bytes_to_skip_{0};                   // Remaining bytes to skip in current packet
+    size_t internal_buffer_capacity_{0};  // Current allocated buffer size
+    size_t min_buffer_size_{0};           // Minimum/initial buffer size
+    size_t max_buffer_size_{0};           // Maximum buffer size limit
+    size_t page_body_bytes_consumed_{0};  // Total bytes consumed from current page body
+    size_t page_body_size_{0};            // Total page body size (cached from segment table)
+    size_t packet_assembly_size_{0};      // Size of packet being assembled
+    size_t span_remaining_{0};            // Unconsumed bytes of the current packet span
 
-    // 8-byte aligned: uint64_t
-    uint64_t granule_position_{0};  // Page-level granule position
+    // 8-byte aligned: int64_t
+    int64_t granule_position_{0};  // Page-level granule position
 
     // Structs (contain mixed sizes, place after 8-byte types)
     OggPageHeader current_page_{};
     OggDemuxerConfig config_;
+    PacketInfo current_span_{};  // Span of the packet at the segment cursor (see begin_packet_span)
 
     // 4-byte aligned: uint32_t
     uint32_t stream_serial_{0};
@@ -416,13 +455,15 @@ private:
 
     // 1-byte aligned: uint8_t and bool (grouped to minimize padding)
     State state_{STATE_EXPECT_PAGE_HEADER};
-    uint8_t current_segment_index_{0};  // Current segment being processed
+    ConsumptionMode active_mode_{
+        ConsumptionMode::UNSET};        // Active consumption method (mode-switch guard)
+    uint8_t current_segment_index_{0};  // Segment where the current/next packet span starts
+    bool span_active_{false};           // True while the current span is partially consumed
     bool assembling_packet_{false};     // True if currently assembling a packet
     bool skipping_packet_{false};       // True if skipping a packet that's too large to buffer
     bool previous_page_ended_with_continued_packet_{false};  // RFC 3533 tracking
     bool stream_initialized_{false};
     bool current_packet_is_bos_{false};
-    bool current_packet_is_eos_{false};
     bool bos_flag_used_{false};  // BOS flag only applies to first packet
     bool enable_crc_{false};     // Enable/disable CRC validation
 

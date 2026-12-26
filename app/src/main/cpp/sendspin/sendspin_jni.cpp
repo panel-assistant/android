@@ -27,7 +27,9 @@
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "bridge.h"
@@ -45,8 +47,6 @@ constexpr const char* kTag = "ha-paneld/sendspin";
 
 constexpr int kEventStreamStart = 1;
 constexpr int kEventStreamEnd = 2;
-constexpr int kEventTrustUser = 3;
-constexpr int kEventTrustNone = 4;
 
 // The formats the player declares, most preferred first (Panel Assistant decodes speech at its native rate
 // and does not upsample): mono 16-bit PCM at the common speech rates, then 44.1 and 48 kHz.
@@ -54,8 +54,8 @@ constexpr uint32_t kRates[] = {24000, 22050, 16000, 44100, 48000};
 constexpr uint32_t kMaxRate = 48000;
 constexpr size_t kFrameBytes = 2;  // mono, 16-bit
 
-std::string join_path(const std::string& dir, const std::string& name) {
-    return dir + "/" + name;
+std::string join_path(const std::string& dir, std::string_view name) {
+    return dir + "/" + std::string(name);
 }
 
 bool ensure_dir(const std::string& dir) {
@@ -101,11 +101,14 @@ bool write_file_atomic(const std::string& path, const uint8_t* data, size_t len)
 
 struct FileStore : SendspinPersistenceProvider {
     std::string dir;
-    std::optional<std::vector<uint8_t>> load_blob(const std::string& key) override {
-        return read_file(join_path(dir, key));
+    std::optional<size_t> read_blob(std::string_view key, std::span<uint8_t> out) override {
+        const auto stored = read_file(join_path(dir, key));
+        if (!stored || stored->size() > out.size()) return std::nullopt;
+        std::copy(stored->begin(), stored->end(), out.begin());
+        return stored->size();
     }
-    bool save_blob(const std::string& key, const uint8_t* data, size_t len) override {
-        return write_file_atomic(join_path(dir, key), data, len);
+    bool write_blob(std::string_view key, std::span<const uint8_t> data) override {
+        return write_file_atomic(join_path(dir, key), data.data(), data.size());
     }
     bool commit() override { return true; }
 };
@@ -181,14 +184,9 @@ struct Instance;
 
 struct PlayerListener : PlayerRoleListener {
     Instance* inst = nullptr;
-    size_t on_audio_write(uint8_t* data, size_t length, uint32_t timeout_ms) override;
+    size_t on_audio_output(std::span<const uint8_t> pcm, const AudioFormat& format, uint32_t timeout_ms) override;
     void on_stream_start_received(int64_t received_us) override;
     void on_stream_end() override;
-};
-
-struct ClientListener : SendspinClientListener {
-    Instance* inst = nullptr;
-    void on_trust_changed(ConnectionTrust trust) override;
 };
 
 struct Instance {
@@ -201,7 +199,6 @@ struct Instance {
     Net net;
     Ring ring;
     PlayerListener player_listener;
-    ClientListener client_listener;
     SendspinClient client;
     PlayerRole* player = nullptr;
     std::mutex events_mutex;
@@ -217,24 +214,20 @@ struct Instance {
     }
 };
 
-size_t PlayerListener::on_audio_write(uint8_t* data, size_t length, uint32_t timeout_ms) {
-    return inst->ring.write(data, length, timeout_ms);
+size_t PlayerListener::on_audio_output(std::span<const uint8_t> pcm, const AudioFormat&, uint32_t timeout_ms) {
+    return inst->ring.write(pcm.data(), pcm.size(), timeout_ms);
 }
 
 void PlayerListener::on_stream_start_received(int64_t received_us) {
-    const auto& p = inst->player->get_current_stream_params();
-    const int sr = static_cast<int>(p.sample_rate.value_or(0));
-    const int ch = static_cast<int>(p.channels.value_or(0));
+    const PlayerStreamInfo info = inst->player->stream_info().value_or(PlayerStreamInfo{});
+    const int sr = static_cast<int>(info.sample_rate);
+    const int ch = static_cast<int>(info.channels);
     inst->push_event(kEventStreamStart | ((ch & 0xF) << 4) | (sr << 8), received_us);
 }
 
 void PlayerListener::on_stream_end() {
     inst->ring.clear();
     inst->push_event(kEventStreamEnd);
-}
-
-void ClientListener::on_trust_changed(ConnectionTrust trust) {
-    inst->push_event(trust == ConnectionTrust::USER ? kEventTrustUser : kEventTrustNone);
 }
 
 Instance* from(jlong handle) {
@@ -263,20 +256,20 @@ extern "C" JNIEXPORT jlong JNICALL JNI_FN(nCreate)(JNIEnv* env, jclass, jstring 
     cfg.name = to_std(env, jName);
     cfg.product_name = "ha-paneld";
     cfg.software_version = to_std(env, jVersion);
-    cfg.server_port = 0;  // no inbound listener (PATCHES.md): only connect_to() reaches the client
+    cfg.accept_inbound_connections = false;  // only connect_to() reaches the client
+    // Home Assistant can stall for longer than the library's 30 s; the session has its own limit.
+    cfg.liveness_timeout_ms = 60000;
 
     const size_t ring_bytes = kMaxRate * kFrameBytes / 2;  // 500 ms at the highest rate
     auto* inst = new Instance(std::move(cfg), ring_bytes, kFrameBytes);
     inst->store.dir = dir;
     inst->player_listener.inst = inst;
-    inst->client_listener.inst = inst;
 
     PlayerRoleConfig pc;
     for (const uint32_t rate : kRates) pc.audio_formats.push_back({SendspinCodecFormat::PCM, 1, rate, 16});
     if (requiredLeadMs > 0) pc.required_lead_time_ms = static_cast<uint16_t>(std::min(requiredLeadMs, 65535));
     inst->player = &inst->client.add_player(std::move(pc));
     inst->player->set_listener(&inst->player_listener);
-    inst->client.set_listener(&inst->client_listener);
     inst->client.set_network_provider(&inst->net);
     inst->client.set_persistence_provider(&inst->store);
     inst->client.set_unpaired_access_enabled(false);
@@ -338,9 +331,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_FN(nServerId)(JNIEnv* env, jclass, jlon
     if (handle == 0) return nullptr;
     Instance* inst = from(handle);
     if (!inst->client.is_connected()) return nullptr;
-    auto info = inst->client.get_server_information();
+    const auto info = inst->client.server_information();
     if (!info.has_value()) return nullptr;
-    return env->NewStringUTF(info->server_id.c_str());
+    return env->NewStringUTF(std::string(info->server_id).c_str());
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_FN(nRead)(JNIEnv* env, jclass, jlong handle, jobject buffer, jint maxBytes,
@@ -359,16 +352,14 @@ extern "C" JNIEXPORT void JNICALL JNI_FN(nPlayed)(JNIEnv*, jclass, jlong handle,
 }
 
 extern "C" JNIEXPORT jlong JNICALL JNI_FN(nNowUs)(JNIEnv*, jclass) {
-    // steady_clock is CLOCK_MONOTONIC on bionic, the same base as System.nanoTime().
-    return std::chrono::duration_cast<std::chrono::microseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
+    // The library's clock: CLOCK_MONOTONIC here (PATCHES.md), the same base as System.nanoTime().
+    return SendspinClient::now_us();
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_FN(nDestroy)(JNIEnv*, jclass, jlong handle) {
     if (handle == 0) return;
     Instance* inst = from(handle);
-    inst->ring.close();  // releases a sync thread blocked in on_audio_write before stop() joins it
+    inst->ring.close();  // releases a sync thread blocked in on_audio_output before stop() joins it
     inst->client.stop();
     delete inst;
     sendspin_bridge::reset();
@@ -437,7 +428,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_FN(nWriteRecord)(JNIEnv* env, jclass, 
         std::fill(blob->begin(), blob->end(), 0);
         return JNI_FALSE;
     }
-    const std::string keep = persistence_keys::record_slot_key(0);
+    const std::string keep(persistence_keys::RecordSlotKey(0).view());
     const bool ok = write_file_atomic(join_path(dir, keep), blob->data(), blob->size());
     std::fill(blob->begin(), blob->end(), 0);
     if (!ok) return JNI_FALSE;

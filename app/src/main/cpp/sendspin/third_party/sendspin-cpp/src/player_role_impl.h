@@ -27,7 +27,6 @@
 #include <atomic>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 namespace sendspin {
@@ -36,6 +35,7 @@ class SendspinClient;
 class SendspinPersistenceProvider;
 struct ClientHelloMessage;
 struct ClientStateMessage;
+struct PlayerStreamPayload;
 
 /// @brief Deferred stream lifecycle callback types queued from the protocol task
 enum class PlayerStreamCallbackType : uint8_t {
@@ -74,7 +74,7 @@ struct PlayerRole::Impl : RoleTeardown {
     // ========================================
 
     struct EventState {
-        GenerationSlot<ServerPlayerStreamObject> stream_params_slot;
+        GenerationSlot<PlayerStreamParams> stream_params_slot;
         GenerationSlot<ServerCommandMessage> command_slot;
         /// Written by the sync task each time it returns to idle from a stream it was running or
         /// about to run, so a STREAM_END the drain holds for the sync task to go idle is
@@ -108,10 +108,17 @@ struct PlayerRole::Impl : RoleTeardown {
     /// @brief Hands an audio chunk to the sync task: by its ring item when it has one (clearing
     /// `message.item`), otherwise copied into an item the protocol task acquires.
     /// @param message The decrypted chunk; `data` points at its message type byte.
-    void handle_binary(InboundMessage& message);
-    void handle_stream_start(const ServerPlayerStreamObject& player_obj, int64_t received_us);
+    /// @param takes_audio Whether the adopted client/state snapshot reports the client available
+    /// and the connection declares 'playback'; otherwise the chunk is discarded.
+    /// @return false when the message is a protocol error per roles/player/v1.md "Audio Chunks
+    /// (Binary)" and the caller must close the connection; true when handed over or discarded.
+    bool handle_binary(InboundMessage& message, bool takes_audio);
+    void handle_stream_start(const PlayerStreamPayload& player, int64_t received_us);
     void handle_stream_end() const;
     void handle_stream_clear();
+    /// @brief A stream/clear with from_timestamp: discards the audio at or after `from_us` and
+    /// keeps the earlier audio playing.
+    void handle_stream_clear_from(int64_t from_us) const;
     void handle_server_command(const ServerCommandMessage& cmd) const;
     /// @brief Holds a PLAYER_STREAM event (code: PlayerStreamCallbackType; serial: a STREAM_START's
     /// stream ordinal) in awaiting_sync_idle_events. Main loop.
@@ -164,16 +171,9 @@ struct PlayerRole::Impl : RoleTeardown {
     // Helpers
     // ========================================
 
-    /// @brief Base64-decodes a FLAC codec header straight into a ring item (waiting up to
-    /// INBOUND_ACQUIRE_TIMEOUT_MS for space) and hands it to the sync task numbered with
-    /// `ordinal`. Protocol task only.
-    /// @return false when the sync task is not running, the header does not decode, or the ring
-    ///         had no room in time.
-    bool hand_flac_header(const std::string& codec_header, uint16_t ordinal,
-                          uint32_t generation) const;
     /// Queues a stream lifecycle event stamped with `generation`, which the drain compares
-    /// against the live counter before dispatching it. A STREAM_START carries its ordinal and
-    /// transport receipt.
+    /// against the live counter before dispatching it, and carrying a STREAM_START's `ordinal`
+    /// and transport receipt.
     void enqueue_stream_event(PlayerStreamCallbackType event, uint32_t generation,
                               uint16_t ordinal, int64_t received_us = 0) const;
     void load_output_delay();
@@ -186,7 +186,14 @@ struct PlayerRole::Impl : RoleTeardown {
 
     // Struct fields
     PlayerRoleConfig config;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    /// The deprecated get_current_stream_params() form of the latest STREAM_START's params. Main
+    /// loop only.
     ServerPlayerStreamObject current_stream_params{};
+#pragma GCC diagnostic pop
+    /// The stream the latest STREAM_START announced (stream_info()). Main loop only.
+    PlayerStreamInfo stream_info{};
     std::vector<InboxEvent> awaiting_sync_idle_events;
 
     // Pointer fields
@@ -217,6 +224,7 @@ struct PlayerRole::Impl : RoleTeardown {
     // to go idle; the drain then runs again when sync_idle_slot is written. Main loop only.
     bool awaiting_sync_idle{false};
     bool high_performance_requested_for_playback{false};
+    bool mute_adjustable{true};
     bool muted{false};
     // True between the drained STREAM_START and STREAM_END callbacks (main-thread only); keeps
     // on_stream_end() from firing without a matching on_stream_start()
@@ -225,6 +233,7 @@ struct PlayerRole::Impl : RoleTeardown {
     /// and the sync task.
     std::atomic<bool> output_delay_adjustable{false};
     uint8_t volume{0};
+    bool volume_adjustable{true};
 };
 
 }  // namespace sendspin

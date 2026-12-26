@@ -22,6 +22,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+#include <functional>
+#endif
 #include <limits>
 #include <optional>
 #include <string>
@@ -114,6 +117,59 @@ struct SendspinPsk {
     }
 };
 
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+/// @brief Which way a traced message crossed the connection
+enum class SendspinTraceDirection : uint8_t {
+    INBOUND,   // Received from the server
+    OUTBOUND,  // Sent to the server
+};
+
+/// @brief One protocol message as the message trace sees it (SendspinClientConfig::message_trace)
+struct SendspinTracedMessage {
+    /// Unique per connection while the process runs
+    uint64_t connection_id{0};
+    SendspinTraceDirection direction{SendspinTraceDirection::INBOUND};
+    /// False for a cleartext text frame (the handshake, or a message sent before the transport is
+    /// up); true for a transport message, type byte first. Inbound messages are traced once
+    /// reassembled; outbound ones always fit one frame.
+    bool binary{false};
+    /// Inbound: the receive stamp; outbound: just before encryption or the cleartext send. On the
+    /// clock SendspinClient::get_client_time() converts to.
+    int64_t stamp_us{0};
+    /// Valid only during the call. The pairing secrets (`long_term_psk`, `wrapped_psk`,
+    /// `wrapped_nonce_B`) read "<redacted>".
+    const uint8_t* plaintext{nullptr};
+    size_t plaintext_len{0};
+    /// Inbound player audio chunk: its bytes of encoded audio; 0 for any other message
+    size_t audio_bytes{0};
+};
+
+/// @brief Called on the protocol task for every message on every connection; must not block.
+/// Each connection holds its own copy.
+using SendspinMessageTraceFn = std::function<void(const SendspinTracedMessage& message)>;
+#endif
+
+/// @brief An application-specific role this client advertises in client/hello, beside the roles
+/// the library implements (README.md "Application-Specific Roles"). The library only announces
+/// it: the server may list it in active_roles, and the application defines what that means.
+struct SendspinApplicationRole {
+    /// @brief Versioned role name: a leading `_`, a name, `@`, and a version, in visible ASCII
+    /// other than `"` and `\`, at most 64 bytes, a library limit the specification does not set
+    /// (e.g. "_myapp_display@v1"). Include a vendor prefix to avoid collisions.
+    std::string role;
+
+    /// @brief The role's support object as serialized JSON (e.g. `{"port":8930}`), sent as
+    /// "<role>_support" as the library re-serializes it; unset sends none. It must be one JSON
+    /// object meeting the integration guide's rules, and the hello it is sent in must fit the
+    /// 16384 bytes messaging.md "client/hello" allows.
+    std::optional<std::string> support_json{};
+};
+
+// The implicit copy and move members touch the deprecated time_burst_response_timeout_ms; only a
+// consumer's own use of it should warn.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 /// @brief Configuration for a SendspinClient instance
 /// Filled in by the platform (e.g., ESPHome) before calling start()
 struct SendspinClientConfig {
@@ -121,8 +177,10 @@ struct SendspinClientConfig {
     // keypair (client_id = base64url(public_key)), generated on first boot and persisted via
     // SendspinPersistenceProvider. Read it back via SendspinClient::client_id() after
     // start().
-    std::string name;  ///< Friendly display name
+    /// @brief Friendly display name; start() cuts it to the 64 bytes of UTF-8 client/hello allows
+    std::string name;
 
+    // start() cuts each of these three the same way
     std::optional<std::string> product_name{};  ///< Device product name (optional)
     std::optional<std::string> manufacturer{};  ///< Manufacturer name, e.g., "ESPHome" (optional)
     std::optional<std::string> software_version{};  ///< Software version string (optional)
@@ -139,7 +197,7 @@ struct SendspinClientConfig {
     /// @brief Channels through which this device can emit a dynamic pairing code to the operator.
     /// Advertised as `out_channels` on the dynamic_pairing_code descriptor in client/hello
     /// (pairing.md "client/hello pair-method descriptor"). Set this alongside
-    /// `pairing_code_formats` when the application implements the on_display_pairing_code /
+    /// `pairing_code_formats` when the application implements the on_pairing_code /
     /// on_clear_pairing_code callbacks on its SendspinClientListener. Empty leaves
     /// dynamic_pairing_code unadvertised.
     std::vector<SendspinPairingCodeChannel> pairing_code_out_channels{};
@@ -150,13 +208,6 @@ struct SendspinClientConfig {
     /// listener receives. Empty leaves dynamic_pairing_code unadvertised.
     std::vector<SendspinPairingCodeFormat> pairing_code_formats{};
 
-    /// @brief When true, the platform implements the operator pairing-window gesture.
-    /// Set this to true when the application implements on_open_pairing_window /
-    /// on_close_pairing_window callbacks on its SendspinClientListener. When false,
-    /// static_pairing_code is not advertised even if `static_pairing_code` is set, and a dynamic
-    /// attempt held back by the round limit has no way to resume.
-    bool pairing_window_supported{false};
-
     /// @brief The Pairing PSK the device shipped with, for an application that provisions one
     /// itself (for example from a factory partition). pairing.md "Pairing PSK Flow" requires it
     /// to be drawn from a CSPRNG per device, never shared across devices. When set, it is the
@@ -164,15 +215,14 @@ struct SendspinClientConfig {
     /// derives its psk_id. An all-zero key or the published Sentinel PSK is rejected: start()
     /// logs an error and returns false. When unset, the library loads the one stored under
     /// `persistence_keys::PAIRING_PSK`, or generates one on first boot and stores it there.
-    /// SendspinClient::pairing_token() carries whichever is in use.
+    /// SendspinClient::client_pairing_token() carries whichever is in use.
     std::optional<SendspinPsk> pairing_psk{};
 
     /// @brief The static pairing code the device shipped with: exactly 8 decimal digits, drawn
     /// from a CSPRNG per device (pairing.md "Static Pairing Code Flow"). static_pairing_code is
-    /// advertised only when this is set, `pairing_window_supported` is true, and
-    /// dynamic_pairing_code is not advertised (messaging.md "client/hello" permits at most one
-    /// pairing-code method). A value that is not 8 decimal digits is rejected: start() logs an
-    /// error and returns false.
+    /// advertised only when this is set and dynamic_pairing_code is not advertised (messaging.md
+    /// "client/hello" permits at most one pairing-code method). A value that is not 8 decimal
+    /// digits is rejected: start() logs an error and returns false.
     std::optional<std::string> static_pairing_code{};
 
     /// @brief Where the operator can find the Pairing PSK the device shipped with (as a pairing
@@ -184,6 +234,12 @@ struct SendspinClientConfig {
     /// "device", "leaflet", "operator". Advertised as the informational `locations` hint on the
     /// static_pairing_code descriptor in client/hello; empty = omit the hint.
     std::vector<std::string> static_pairing_code_locations{};
+
+    /// @brief Application-specific roles listed in client/hello `supported_roles` after the
+    /// library's own, in this order. A name SendspinApplicationRole::role does not admit, a
+    /// repeated name, or a support object SendspinApplicationRole::support_json does not admit is
+    /// rejected: start() logs an error and returns false.
+    std::vector<SendspinApplicationRole> application_roles{};
 
     /// @brief Default maximum number of long-term pairing records the store retains. Each record
     /// occupies its own persistence key of `persistence_keys::RECORD_SLOT_SIZE` bytes, so the cap
@@ -197,7 +253,8 @@ struct SendspinClientConfig {
     /// requires room for at least 5, so a smaller value is raised to that floor; a value above
     /// 255 is lowered to that ceiling, so the highest slot is 254 and the record-order blob
     /// (`persistence_keys::RECORD_ORDER` in sendspin/persistence_keys.h) keeps byte value 255
-    /// free as its padding.
+    /// free as its padding. Each record of the clamped cap reserves about 123 B of internal RAM
+    /// at start().
     size_t max_pairing_records{DEFAULT_MAX_PAIRING_RECORDS};
 
     bool httpd_psram_stack{false};  ///< Allocate httpd task stack in PSRAM (ESP-IDF only)
@@ -256,6 +313,11 @@ struct SendspinClientConfig {
                                   ///< + 1 (avoids conflict with web_server component)
     uint16_t server_port{DEFAULT_SERVER_PORT};  ///< WebSocket server port
 
+    /// @brief Whether to run the WebSocket server that servers connect to. Off leaves connect_to()
+    /// as the only way a server reaches the client, for a client that dials one configured server
+    /// and must not be reachable by any other; `server_port` is then unused.
+    bool accept_inbound_connections{true};
+
     /// @brief Default maximum simultaneous inbound connections: one established connection, two
     /// unproven connections awaiting the hello handshake (the manager's nursery capacity), and
     /// one spare so a surplus peer can still be accepted long enough to receive a graceful
@@ -263,25 +325,39 @@ struct SendspinClientConfig {
     /// accept (on ESP the surplus peer waits unanswered in the TCP backlog instead).
     static constexpr uint8_t DEFAULT_SERVER_MAX_CONNECTIONS = 4U;
 
-    uint8_t server_max_connections{
-        DEFAULT_SERVER_MAX_CONNECTIONS};  ///< Maximum simultaneous connections
+    /// @brief Maximum simultaneous inbound connections, clamped to 7 on ESP
+    uint8_t server_max_connections{DEFAULT_SERVER_MAX_CONNECTIONS};
 
-    static constexpr int64_t DEFAULT_BURST_INTERVAL_MS = 10000;  ///< Default ms between bursts
-    static constexpr int64_t DEFAULT_BURST_TIMEOUT_MS = 10000;   ///< Default burst timeout ms
-
-    static constexpr uint8_t DEFAULT_BURST_SIZE = 8;  ///< Default messages per time sync burst
+    /// @brief messaging.md "Clock Synchronization": the fewest messages a burst may hold; start()
+    /// refuses a smaller time_burst_size
+    static constexpr uint8_t MIN_BURST_SIZE = 8;
+    /// @brief messaging.md "Clock Synchronization": the furthest apart consecutive bursts may start
+    static constexpr int64_t MAX_BURST_SPACING_MS = 10000;
+    /// @brief The longest time_burst_interval_ms start() accepts: a second under
+    /// MAX_BURST_SPACING_MS for the main loop's high-performance grant, which a burst's first
+    /// message waits for
+    static constexpr int64_t MAX_BURST_INTERVAL_MS = MAX_BURST_SPACING_MS - 1000;
+    /// @brief Default ms from one burst's start to the next's
+    static constexpr int64_t DEFAULT_BURST_INTERVAL_MS = MAX_BURST_INTERVAL_MS;
+    /// @deprecated Ignored with time_burst_response_timeout_ms. Removed in v0.11.0.
+    [[deprecated(
+        "ignored; removed in v0.11.0")]] static constexpr int64_t DEFAULT_BURST_TIMEOUT_MS = 10000;
+    static constexpr uint8_t DEFAULT_BURST_SIZE = MIN_BURST_SIZE;  ///< Default messages per burst
 
     uint8_t time_burst_size{DEFAULT_BURST_SIZE};  ///< Number of messages per time sync burst
-    int64_t time_burst_interval_ms{DEFAULT_BURST_INTERVAL_MS};  ///< Milliseconds between bursts
-    int64_t time_burst_response_timeout_ms{
-        DEFAULT_BURST_TIMEOUT_MS};  ///< Milliseconds before a burst message times out
+    /// Milliseconds from one burst's start to the next's, which also sets how long each message
+    /// waits for its reply (at most time_burst_interval_ms / (time_burst_size + 1))
+    int64_t time_burst_interval_ms{DEFAULT_BURST_INTERVAL_MS};
+    /// @deprecated Ignored; see time_burst_interval_ms. Removed in v0.11.0.
+    [[deprecated("ignored; delete the assignment, removed in v0.11.0")]]
+    int64_t time_burst_response_timeout_ms{0};
 
     static constexpr int64_t MAX_LIVENESS_TIMEOUT_MS = 30LL * 60 * 1000;  ///< Liveness timeout cap
 
     /// @brief Milliseconds of inbound silence before the established connection is dropped as
-    /// dead. Unset derives it from the time burst settings, tolerating two consecutive unanswered
-    /// time messages (60000 with the defaults); 0 disables. Set or derived, it is capped at
-    /// MAX_LIVENESS_TIMEOUT_MS.
+    /// dead. Unset is three times MAX_BURST_SPACING_MS (30000), tolerating two consecutive time
+    /// bursts with no reply at any interval start() accepts; 0 disables. Set or derived, it is
+    /// capped at MAX_LIVENESS_TIMEOUT_MS.
     std::optional<int64_t> liveness_timeout_ms{};
 
     /// @brief Memory placement for the shared inbound ring every admitted connection receives
@@ -293,8 +369,8 @@ struct SendspinClientConfig {
     /// Defaults to PREFER_EXTERNAL (SPIRAM), falling back to internal RAM.
     MemoryLocation inbound_ring_location{MemoryLocation::PREFER_EXTERNAL};
 
-    /// @brief Memory placement for the Noise transport's fragment reassembly buffer, the ~64 KB
-    /// fragmentation frame buffer, and the outbound send scratch buffer (ESP-IDF only; ignored on
+    /// @brief Memory placement for the Noise transport's fragment reassembly buffer and the
+    /// outbound send buffer every JSON message is serialized into (ESP-IDF only; ignored on
     /// host). The reassembly buffer grows with the largest fragmented message received (a player
     /// audio chunk, bounded by the buffer capacity the player role advertises) and retains its
     /// capacity, so PREFER_EXTERNAL keeps it out of internal RAM.
@@ -319,7 +395,14 @@ struct SendspinClientConfig {
     /// Set to 0 to send every document to PSRAM. On host there is no PSRAM distinction and the
     /// arena is a plain scratch buffer. Used by the protocol task only.
     size_t json_arena_size{DEFAULT_JSON_ARENA_SIZE};
+
+#ifdef SENDSPIN_ENABLE_MESSAGE_TRACE
+    /// @brief Opt-in plaintext trace of every protocol message; empty for none
+    SendspinMessageTraceFn message_trace;
+#endif
 };
+
+#pragma GCC diagnostic pop
 
 // ============================================================================
 // Player config types
@@ -344,12 +427,8 @@ struct AudioSupportedFormatObject {
 /// @brief Configuration for the player role
 struct PlayerRoleConfig {
     static constexpr size_t DEFAULT_AUDIO_BUFFER_CAPACITY = 1000000U;  ///< ~1MB default buffer
-    /// @brief Formats the player supports, in priority order (the first is preferred).
-    ///
-    /// Must list at least one flac or pcm entry: those are the codecs every server supports, and a
-    /// player is not told which others a server has (roles/player/v1.md "client/hello player@v1
-    /// support object"). Opus may be listed in addition, but only in a build with the Opus decoder
-    /// (SENDSPIN_ENABLE_OPUS, on by default). SendspinClient::start() fails and logs otherwise.
+    /// @brief Formats the player supports, in priority order (the first is preferred); start()
+    /// checks them and stream/start must name one (docs/integration-guide.md, PlayerRoleConfig).
     std::vector<AudioSupportedFormatObject> audio_formats{};
     /// @brief Bytes of the shared inbound ring the player may hold as encoded audio: its quota,
     /// which the ring is sized to include. The client advertises the two thirds of it that hold
@@ -358,6 +437,7 @@ struct PlayerRoleConfig {
     /// fits.
     size_t audio_buffer_capacity{DEFAULT_AUDIO_BUFFER_CAPACITY};
     int32_t fixed_delay_us{0};
+    /// @brief Output delay used until one is persisted, clamped to 5000 like update_output_delay()
     uint16_t initial_output_delay_ms{0};
 
     /// @brief Default extra silence (ms) inserted at stream start for decode-pipeline headroom
@@ -382,7 +462,8 @@ struct PlayerRoleConfig {
     /// whatever priming silence is still unsent, so those two terms overlap in part.
     /// @return Lead time in milliseconds, saturated at the field's maximum.
     static constexpr uint16_t pipeline_lead_time_ms(uint16_t extra_startup_silence_ms) {
-        constexpr uint32_t MAX = std::numeric_limits<uint16_t>::max();
+        // Parenthesized so the max() macro from a consumer's <windows.h> cannot expand it
+        constexpr uint32_t MAX = (std::numeric_limits<uint16_t>::max)();
         const uint32_t lead = static_cast<uint32_t>(INITIAL_SYNC_PRIMING_MS) +
                               extra_startup_silence_ms + PIPELINE_START_ALLOWANCE_MS;
         return static_cast<uint16_t>(lead < MAX ? lead : MAX);
@@ -392,7 +473,9 @@ struct PlayerRoleConfig {
     /// client/state player object, measured from the server's transmission of a stream/start or
     /// stream/clear to the playback timestamp of the first chunk that can be played in full
     /// (roles/player/v1.md "client/state player object"). The server treats it as a hint and may
-    /// give less.
+    /// give less, except for a stream/clear with from_timestamp; while a stream runs it must also
+    /// cover the audio the output holds past on_audio_output() (roles/player/v1.md "Timing
+    /// parameters").
     ///
     /// Unset reports `pipeline_lead_time_ms(extra_startup_silence_ms)`, so raising the startup
     /// silence raises the lead the server gives. Set it to cover an output whose own startup
@@ -410,7 +493,8 @@ struct PlayerRoleConfig {
     /// a stream to absorb network jitter and decode timing variance
     /// (roles/player/v1.md "client/state player object"). Mostly relevant for live streams, where
     /// the server has little audio in hand. The audio it represents must fit
-    /// `audio_buffer_capacity` at the highest-bitrate format in `audio_formats`.
+    /// `audio_buffer_capacity` at the highest-bitrate format in `audio_formats`. At most 5000;
+    /// start() fails and logs over it.
     uint16_t min_buffer_ms{DEFAULT_MIN_BUFFER_MS};
 
     bool psram_stack{false};  ///< Allocate sync task stack in PSRAM (ESP-IDF only)
@@ -430,6 +514,25 @@ struct PlayerRoleConfig {
     /// @brief Memory placement for the decode transfer buffer (ESP-IDF only; ignored on host).
     /// Defaults to PREFER_EXTERNAL (SPIRAM).
     MemoryLocation decode_buffer_location{MemoryLocation::PREFER_EXTERNAL};
+};
+
+// ============================================================================
+// Metadata config types
+// ============================================================================
+
+/// @brief Configuration for the metadata role: which text fields of TrackMetadata it keeps. A
+/// field set false reaches the listener without a value and costs no storage
+/// (docs/integration-guide.md, MetadataRoleConfig).
+struct MetadataRoleConfig {
+    bool title{true};         ///< Keep TrackMetadata::title
+    bool artist{true};        ///< Keep TrackMetadata::artist
+    bool album_artist{true};  ///< Keep TrackMetadata::album_artist
+    bool album{true};         ///< Keep TrackMetadata::album
+    bool artwork_url{true};   ///< Keep TrackMetadata::artwork_url
+
+    /// @brief Placement of the text blocks of the states in flight (ESP-IDF only). Read on the
+    /// main loop only as each state is delivered, so PSRAM-preferring.
+    MemoryLocation buffer_location{MemoryLocation::PREFER_EXTERNAL};
 };
 
 // ============================================================================
@@ -567,12 +670,15 @@ struct VisualizerSupportObject {
 
 /// @brief Visualization data the client asks the server to stream, reported in client/state
 struct VisualizerStreamConfig {
-    /// @brief Data types the client wants to receive. May be empty to request no data
+    /// @brief Data types the client wants to receive. May be empty to request no data. A type a
+    /// stream serves outside them is dropped (docs/integration-guide.md, VisualizerStreamConfig)
     std::vector<VisualizerDataType> types{};
     /// @brief Maximum periodic visualization frames per second (applies to LOUDNESS, F_PEAK,
     /// SPECTRUM). Event types (BEAT, PEAK) are not throttled. Set to the display refresh rate
     uint16_t rate_max{};
-    /// @brief Spectrum configuration, required if types includes SPECTRUM
+    /// @brief Spectrum configuration, required if types includes SPECTRUM. A served spectrum that
+    /// does not match it (fewer bins allowed) is dropped (docs/integration-guide.md,
+    /// VisualizerStreamConfig)
     std::optional<VisualizerSpectrumConfig> spectrum;
 };
 
@@ -649,6 +755,10 @@ struct SourceRoleConfig {
     /// tools/stack_usage/README.md.
     static constexpr size_t DEFAULT_OPUS_SOURCE_TASK_STACK_SIZE = 6656U;
 
+    /// @brief Source task stack size in bytes for a FLAC config (ESP-IDF only). Derived in
+    /// tools/stack_usage/README.md.
+    static constexpr size_t DEFAULT_FLAC_SOURCE_TASK_STACK_SIZE = 5120U;
+
     /// @brief Opus bitrate bounds in bit/s: the range opus.h documents for OPUS_SET_BITRATE (the
     /// encoder clamps anything outside it). Not named OPUS_BITRATE_*, which opus.h defines as
     /// macros.
@@ -673,8 +783,9 @@ struct SourceRoleConfig {
 
     /// @brief Chunk duration in milliseconds, within [CHUNK_MIN_MS, CHUNK_MAX_MS]. One chunk, with
     /// its 9-byte header, must also fit one Noise transport message (65519 bytes), which bounds
-    /// the duration for wide or deep formats. OPUS takes only 5, 10, 20, 40, or 60: a chunk is
-    /// one Opus frame.
+    /// the duration for wide or deep formats. FLAC needs at least 16 frames a chunk (one FLAC
+    /// block), and its worst-case frame, a little over the chunk's PCM, must fit the message too.
+    /// OPUS takes only 5, 10, 20, 40, or 60: a chunk is one Opus frame.
     uint32_t chunk_duration_ms{DEFAULT_CHUNK_MS};
 
     /// @brief Capture buffer in milliseconds of audio in the configured format; must be > 0.
@@ -684,7 +795,7 @@ struct SourceRoleConfig {
     uint32_t capture_buffer_ms{DEFAULT_CAPTURE_BUFFER_MS};
 
     /// @brief Opus bitrate in bit/s, within [MIN_OPUS_BITRATE, MAX_OPUS_BITRATE]. Ignored (and
-    /// not validated) for PCM.
+    /// not validated) for PCM and FLAC.
     uint32_t opus_bitrate{DEFAULT_OPUS_BITRATE};
 
     unsigned priority{DEFAULT_SOURCE_TASK_PRIORITY};  ///< FreeRTOS priority for the source task
@@ -695,18 +806,20 @@ struct SourceRoleConfig {
     MemoryLocation buffer_location{MemoryLocation::PREFER_EXTERNAL};
 
     // 8-bit fields
-    /// @brief Codec the role streams in: PCM (the capture bytes, untouched) or OPUS (each chunk
-    /// encoded into one CELT-only packet; needs SENDSPIN_ENABLE_OPUS). An OPUS role streams PCM
-    /// to a server whose server/hello does not list opus (roles/source/v1.md "server/hello
-    /// source@v1 support object"). OPUS costs the encoder state plus the source task's own
-    /// micro-opus scratch arena (about 120 KB, PSRAM-preferring, allocated before the first opus
-    /// chunk is encoded).
+    /// @brief Codec the role streams in: PCM (the capture bytes, untouched), FLAC (each chunk
+    /// encoded losslessly into one FLAC frame), or OPUS (each chunk encoded into one CELT-only
+    /// packet; needs SENDSPIN_ENABLE_OPUS). A FLAC or OPUS role streams PCM to a server whose
+    /// server/hello does not list its codec (roles/source/v1.md "server/hello source@v1 support
+    /// object"). FLAC costs the micro-flac encoder (about 2 KB) and a chunk of scratch. OPUS costs
+    /// the encoder state plus the source task's own micro-opus scratch arena (about 120 KB,
+    /// PSRAM-preferring, allocated before the first opus chunk is encoded).
     SendspinCodecFormat codec{SendspinCodecFormat::PCM};
 
     /// @brief Opus encoder complexity, at most MAX_OPUS_COMPLEXITY. Ignored (and not validated)
-    /// for PCM.
+    /// for PCM and FLAC.
     uint8_t opus_complexity{DEFAULT_OPUS_COMPLEXITY};
-    uint8_t channels{2};      ///< Capture channel count; must be > 0 (1 or 2 for OPUS)
+    uint8_t channels{2};      ///< Capture channel count; must be > 0 (at most 8 for FLAC, 1 or 2
+                              ///< for OPUS)
     uint8_t bit_depth{16};    ///< Bits per sample: 16, 24 (3 packed bytes), or 32 (16 for OPUS)
     bool line_sense{false};   ///< Advertise signal sensing (see SourceRole::set_signal())
     bool psram_stack{false};  ///< Allocate the source task stack in PSRAM (ESP-IDF only)

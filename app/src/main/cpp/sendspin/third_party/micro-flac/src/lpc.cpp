@@ -14,7 +14,8 @@
 
 #include "lpc.h"
 
-#include "xtensa/lpc_xtensa.h"
+#include "compiler.h"
+#include "xtensa/lpc_xtensa.h"  // IWYU pragma: keep (contents only visible on Xtensa builds)
 
 #include <cstdint>
 #include <cstdlib>
@@ -29,7 +30,7 @@ static FILE* lpc_dump_file() {
 }
 
 static void dump_lpc_vector(uint8_t is_64bit, uint32_t order, int32_t shift,
-                            uint32_t bits_per_sample, uint32_t num_samples, const int32_t* coefs,
+                            uint32_t bits_per_sample, uint32_t num_samples, const int16_t* coefs,
                             const int32_t* input_buffer, const int32_t* output_buffer) {
     const uint32_t max_dump_samples = 256;
     uint32_t dump_samples = (num_samples < max_dump_samples) ? num_samples : max_dump_samples;
@@ -45,7 +46,8 @@ static void dump_lpc_vector(uint8_t is_64bit, uint32_t order, int32_t shift,
     std::fwrite(&shift, 4, 1, f);
     std::fwrite(&bits_per_sample, 4, 1, f);
     std::fwrite(&dump_samples, 4, 1, f);
-    std::fwrite(coefs, 4, order, f);
+    // Coefs are int16_t in storage; downstream parsers must read 'order' int16_t values.
+    std::fwrite(coefs, sizeof(int16_t), order, f);
     std::fwrite(input_buffer, 4, dump_samples, f);
     std::fwrite(output_buffer, 4, dump_samples, f);
 }
@@ -53,7 +55,7 @@ static void dump_lpc_vector(uint8_t is_64bit, uint32_t order, int32_t shift,
 
 namespace micro_flac {
 
-static bool can_use_lpc_32bit(uint32_t bits_per_sample, const int32_t* coefs, uint32_t order,
+static bool can_use_lpc_32bit(uint32_t bits_per_sample, const int16_t* coefs, uint32_t order,
                               int32_t shift) {
     uint64_t max_abs_sample = static_cast<uint64_t>(1) << (bits_per_sample - 1);
 
@@ -72,15 +74,21 @@ static bool can_use_lpc_32bit(uint32_t bits_per_sample, const int32_t* coefs, ui
     }
 
     // Residual (sample + prediction after shift) must fit in 32-bit signed
-    // Arithmetic right shift of negative value gives worst-case (ceiling) magnitude
+    // Arithmetic right shift of negative value gives worst-case (ceiling) magnitude.
+    // Right-shifting a negative signed value is implementation-defined rather than truly
+    // undefined, and every target this library builds for (GCC/Clang on Xtensa and host)
+    // sign-extends; `shift` is always >= 0 (FLAC LPC quantization shift), so only the
+    // left-hand side is negative here.
     uint64_t max_pred_after_shift =
+        // cppcheck-suppress shiftNegativeLHS
         static_cast<uint64_t>(-((-static_cast<int64_t>(max_pred_before_shift)) >> shift));
     return (max_abs_sample + max_pred_after_shift) <= INT32_MAX;
 }
 
 template <uint32_t ORDER>
-static void restore_lpc_32bit_order(int32_t* sub_frame_buffer, size_t num_of_samples,
-                                    const int32_t* coefs, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW static void restore_lpc_32bit_order(int32_t* sub_frame_buffer,
+                                                              size_t num_of_samples,
+                                                              const int16_t* coefs, int32_t shift) {
     const size_t outer_loop_bound = num_of_samples - ORDER;
 
     for (size_t i = 0; i < outer_loop_bound; ++i) {
@@ -92,8 +100,9 @@ static void restore_lpc_32bit_order(int32_t* sub_frame_buffer, size_t num_of_sam
     }
 }
 
-static void restore_lpc_32bit(int32_t* sub_frame_buffer, size_t num_of_samples,
-                              const int32_t* coefs, uint32_t order, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW static void restore_lpc_32bit(int32_t* sub_frame_buffer,
+                                                        size_t num_of_samples, const int16_t* coefs,
+                                                        uint32_t order, int32_t shift) {
 #if (FLAC_LPC_XTENSA_ENABLED == 1)
     // Use optimized assembly version for Xtensa
     restore_lpc_32bit_asm(sub_frame_buffer, num_of_samples, coefs, order, shift);
@@ -115,7 +124,7 @@ static void restore_lpc_32bit(int32_t* sub_frame_buffer, size_t num_of_samples,
         case 12: restore_lpc_32bit_order<12>(sub_frame_buffer, num_of_samples, coefs, shift); break;
             // NOLINTEND(readability-magic-numbers)
         // clang-format on
-        default: {
+        default:
             const size_t outer_loop_bound = num_of_samples - order;
             for (size_t i = 0; i < outer_loop_bound; ++i) {
                 int32_t sum = 0;
@@ -125,14 +134,14 @@ static void restore_lpc_32bit(int32_t* sub_frame_buffer, size_t num_of_samples,
                 sub_frame_buffer[i + order] += (sum >> shift);
             }
             break;
-        }
     }
 #endif
 }
 
 template <uint32_t ORDER>
-static void restore_lpc_64bit_order(int32_t* sub_frame_buffer, size_t num_of_samples,
-                                    const int32_t* coefs, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW static void restore_lpc_64bit_order(int32_t* sub_frame_buffer,
+                                                              size_t num_of_samples,
+                                                              const int16_t* coefs, int32_t shift) {
     const size_t outer_loop_bound = num_of_samples - ORDER;
 
     for (size_t i = 0; i < outer_loop_bound; ++i) {
@@ -144,8 +153,9 @@ static void restore_lpc_64bit_order(int32_t* sub_frame_buffer, size_t num_of_sam
     }
 }
 
-static void restore_lpc_64bit(int32_t* sub_frame_buffer, size_t num_of_samples,
-                              const int32_t* coefs, uint32_t order, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW static void restore_lpc_64bit(int32_t* sub_frame_buffer,
+                                                        size_t num_of_samples, const int16_t* coefs,
+                                                        uint32_t order, int32_t shift) {
 #if (FLAC_LPC_XTENSA_ENABLED == 1)
     // Use optimized 64-bit assembly version for Xtensa
     restore_lpc_64bit_asm(sub_frame_buffer, num_of_samples, coefs, order, shift);
@@ -167,7 +177,7 @@ static void restore_lpc_64bit(int32_t* sub_frame_buffer, size_t num_of_samples,
         case 12: restore_lpc_64bit_order<12>(sub_frame_buffer, num_of_samples, coefs, shift); break;
             // NOLINTEND(readability-magic-numbers)
         // clang-format on
-        default: {
+        default:
             const size_t outer_loop_bound = num_of_samples - order;
             for (size_t i = 0; i < outer_loop_bound; ++i) {
                 int64_t sum = 0;
@@ -178,13 +188,13 @@ static void restore_lpc_64bit(int32_t* sub_frame_buffer, size_t num_of_samples,
                 sub_frame_buffer[i + order] += static_cast<int32_t>(sum >> shift);
             }
             break;
-        }
     }
 #endif
 }
 
-void restore_lpc(int32_t* sub_frame_buffer, size_t num_of_samples, uint32_t bits_per_sample,
-                 const int32_t* coefs, uint32_t order, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW void restore_lpc(int32_t* sub_frame_buffer, size_t num_of_samples,
+                                           uint32_t bits_per_sample, const int16_t* coefs,
+                                           uint32_t order, int32_t shift) {
 #ifdef MICRO_FLAC_DUMP_LPC_VECTORS
     const uint32_t max_dump = 256;
     uint32_t save_count = (static_cast<uint32_t>(num_of_samples) < max_dump)
@@ -208,8 +218,9 @@ void restore_lpc(int32_t* sub_frame_buffer, size_t num_of_samples, uint32_t bits
 #endif
 }
 
-void restore_lpc(int64_t* sub_frame_buffer, size_t num_of_samples, uint32_t /*bits_per_sample*/,
-                 const int32_t* coefs, uint32_t order, int32_t shift) {
+FLAC_NO_SANITIZE_OVERFLOW void restore_lpc(int64_t* sub_frame_buffer, size_t num_of_samples,
+                                           uint32_t /*bits_per_sample*/, const int16_t* coefs,
+                                           uint32_t order, int32_t shift) {
     const size_t outer_loop_bound = num_of_samples - order;
 
     for (size_t i = 0; i < outer_loop_bound; ++i) {

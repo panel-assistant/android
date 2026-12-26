@@ -8,7 +8,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 
 namespace sendspin {
 
@@ -18,7 +17,7 @@ public:
     void disconnect(SendspinGoodbyeReason /*reason*/) override {}
     void close_transport_now() override {}
     bool is_connected() const override { return false; }
-    SsErr send_text_message(const std::string& /*message*/) override { return SsErr::INVALID_STATE; }
+    SsErr send_text_message(const char* /*text*/, size_t /*len*/) override { return SsErr::INVALID_STATE; }
     SsErr send_binary_message(const uint8_t* /*data*/, size_t /*len*/) override { return SsErr::INVALID_STATE; }
 };
 

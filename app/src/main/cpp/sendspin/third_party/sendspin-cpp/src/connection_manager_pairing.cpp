@@ -24,19 +24,19 @@
 #include "crypto/pairing_token.h"
 #include "crypto/psk_wrap.h"
 #include "platform/crypto.h"
+#include "platform/json_arena.h"
 #include "platform/logging.h"
 #include "platform/time.h"
 #include "protocol_messages.h"
 #include "record_store.h"
 #include "sendspin/types.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <memory>
 #include <optional>
-#include <string>
-#include <utility>
-#include <vector>
+#include <span>
 
 namespace sendspin {
 
@@ -128,13 +128,20 @@ private:
 
 }  // namespace
 
-/// @brief Append `value` to `out` as a big-endian uint32, the encoding pairing.md "PAKE" gives
+/// @brief Size of a CPace sid (pairing.md "PAKE"): LABEL || h (32 bytes) || pairing_index ||
+/// round, each counter a big-endian uint32.
+static constexpr size_t PAKE_SID_SIZE = sizeof(PAKE_SID_LABEL) - 1 + 32 + 4 + 4;
+static_assert(PAKE_SID_SIZE <= CPACE_MAX_SID_SIZE, "the sid fits CPace's");
+
+/// @brief Write `value` at `out` as a big-endian uint32, the encoding pairing.md "PAKE" gives
 /// both of the sid's counters.
-static void append_be32(std::vector<uint8_t>& out, uint32_t value) {
-    out.push_back(static_cast<uint8_t>((value >> 24) & 0xFF));
-    out.push_back(static_cast<uint8_t>((value >> 16) & 0xFF));
-    out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
-    out.push_back(static_cast<uint8_t>(value & 0xFF));
+/// @return The byte after it.
+static uint8_t* write_be32(uint8_t* out, uint32_t value) {
+    *out++ = static_cast<uint8_t>((value >> 24) & 0xFF);
+    *out++ = static_cast<uint8_t>((value >> 16) & 0xFF);
+    *out++ = static_cast<uint8_t>((value >> 8) & 0xFF);
+    *out++ = static_cast<uint8_t>(value & 0xFF);
+    return out;
 }
 
 /// @brief Build the CPace sid for one round of a pairing attempt (pairing.md "PAKE"):
@@ -145,25 +152,21 @@ static void append_be32(std::vector<uint8_t>& out, uint32_t value) {
 /// @param pairing_index The pairing_index captured for this attempt
 ///        (SendspinConnection::PairingSession::pairing_index).
 /// @param round The round number within the attempt, 1 for the first.
-static std::vector<uint8_t> build_pake_sid(const std::array<uint8_t, 32>& handshake_hash,
-                                           uint32_t pairing_index, uint32_t round) {
-    std::vector<uint8_t> sid;
-    sid.reserve(sizeof(PAKE_SID_LABEL) - 1 + 32 + 4 + 4);
-    sid.insert(sid.end(), PAKE_SID_LABEL, PAKE_SID_LABEL + sizeof(PAKE_SID_LABEL) - 1);
-    sid.insert(sid.end(), handshake_hash.begin(), handshake_hash.end());
-    append_be32(sid, pairing_index);
-    append_be32(sid, round);
+static std::array<uint8_t, PAKE_SID_SIZE> build_pake_sid(
+    const std::array<uint8_t, 32>& handshake_hash, uint32_t pairing_index, uint32_t round) {
+    std::array<uint8_t, PAKE_SID_SIZE> sid{};
+    uint8_t* out =
+        std::copy(PAKE_SID_LABEL, PAKE_SID_LABEL + sizeof(PAKE_SID_LABEL) - 1, sid.data());
+    out = std::copy(handshake_hash.begin(), handshake_hash.end(), out);
+    out = write_be32(out, pairing_index);
+    write_be32(out, round);
     return sid;
 }
 
-/// @brief The client's own CPace associated data (ADb = "client"), as raw bytes.
-static std::vector<uint8_t> pake_ad_client() {
-    return std::vector<uint8_t>(PAKE_AD_CLIENT, PAKE_AD_CLIENT + sizeof(PAKE_AD_CLIENT) - 1);
-}
-
-/// @brief The peer's (server's) CPace associated data (ADa = "server"), as raw bytes.
-static std::vector<uint8_t> pake_ad_server() {
-    return std::vector<uint8_t>(PAKE_AD_SERVER, PAKE_AD_SERVER + sizeof(PAKE_AD_SERVER) - 1);
+/// @brief `text`'s bytes without its terminating NUL, the form CPace takes ADa and ADb in.
+template <size_t N>
+static std::span<const uint8_t> pake_ad(const char (&text)[N]) {
+    return {reinterpret_cast<const uint8_t*>(text), N - 1};
 }
 
 PairingUiSnapshot snapshot_pairing_ui(SendspinConnection* conn) {
@@ -191,7 +194,7 @@ void ConnectionManager::handle_enter_pairing(SendspinConnection* conn) {
     conn->set_pairing_in_progress(true);
     // Queued before any other note of the attempt, so the queue-order drain delivers it ahead of
     // the attempt's prompt or failure.
-    this->client_->note_pairing_started(conn->get_server_id());
+    this->client_->note_pairing_started(conn->get_server_id().view());
 
     // The pairing server/activate counter (pairing.md "Pairing index") was already bumped at the
     // point this activate was received (on_server_activate()). Do not bump again here: this
@@ -202,7 +205,7 @@ void ConnectionManager::handle_enter_pairing(SendspinConnection* conn) {
     // (sent as pairing_index and reused for the CPace sid).
     const uint32_t pairing_index = conn->get_pairing_index();
 
-    const std::string& server_id = conn->get_server_id();
+    const IdText& server_id = conn->get_server_id();
     const auto& selected_method = conn->get_pairing_method();
 
     if (selected_method.has_value() &&
@@ -216,7 +219,7 @@ void ConnectionManager::handle_enter_pairing(SendspinConnection* conn) {
 }
 
 void ConnectionManager::handle_enter_pairing_code(SendspinConnection* conn, uint32_t pairing_index,
-                                                  const std::string& server_id,
+                                                  const IdText& server_id,
                                                   SendspinPairMethod selected_method) {
     const bool is_dynamic = selected_method == SendspinPairMethod::DYNAMIC_PAIRING_CODE;
     const auto& static_code = this->client_->config_.static_pairing_code;
@@ -259,80 +262,78 @@ void ConnectionManager::handle_enter_pairing_code(SendspinConnection* conn, uint
         // CPace consumes the static code as PRS directly, so it is known here; a dynamic code
         // is only known once nonce_A arrives.
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above for the static method
-        ps.prs = pairing_code_digits_prs(static_code.value());
+        ps.set_prs(pairing_code_digits_prs(static_code.value()));
     }
 
-    // Gesture gating: the static pairing code gates every attempt on an operator gesture
-    // (pairing.md "Pairing Window"); the dynamic one runs ungated until the round limit stands,
-    // which holds attempts back until the same deliberate operator action clears it
-    // (pairing.md "Rounds"). Both wait the same way, sending client/pair-pending, which is what
+    // Gesture gating: the static pairing code gates every attempt on a pairing window
+    // (pairing.md "Pairing Window"). The dynamic one runs ungated until the round limit stands,
+    // and is then released only by the gesture that resets the count (pairing.md "Rounds"), not
+    // by a standing window. Both wait the same way, sending client/pair-pending, which is what
     // the limit asks a held-back attempt to send.
-    const bool gesture_gated = !is_dynamic || this->pairing_round_limit_reached();
+    const bool held_back =
+        is_dynamic ? this->pairing_round_limit_reached() : !this->pairing_window_admits(conn);
 
-    if (gesture_gated && !this->pairing_window_admits(conn)) {
-        // No window open: report the pending gesture with client/pair-pending and wait.
+    if (held_back) {
+        // Report the pending gesture with client/pair-pending and wait.
         // pair-pending does not start the attempt or its timeout (the server applies its
         // own timeout and cancels via server/activate), so no attempt deadline is armed
         // here (attempt_deadline_us == 0 disables the timeout check in scan_admitted()).
         ps.step = SendspinConnection::PairingStep::AWAIT_PAIRING_WINDOW;
         ps.attempt_deadline_us = 0;
         SS_LOGI(TAG,
-                "Sending client/pair-pending (%s, gesture-gated, no window open) for "
+                "Sending client/pair-pending (%s, awaiting the pairing-window gesture) for "
                 "server_id=%s",
                 to_cstr(ps.method), server_id.c_str());
-        conn->send_app_json(
-            format_client_pair_pending_message(ps.pairing_index, this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_pending_message(ps.pairing_index, json);
+        conn->send_json(json);
 
-        // Surface the pairing-window prompt to the operator, but only when the platform
-        // implements the gesture UI (on_open_pairing_window's contract is that it fires only
-        // when pairing_window_supported is true). A static_pairing_code attempt never gets here
-        // without that flag (see offers_static_pairing_code()); a dynamic attempt held back by
-        // the round limit does, and then has no way to proceed and waits for the server's own
-        // timeout to cancel it.
-        if (this->client_->config_.pairing_window_supported) {
-            this->client_->note_open_pairing_window();
-            ps.window_shown = true;
-        } else {
-            SS_LOGW(TAG,
-                    "Gesture-gated %s attempt for server_id=%s but "
-                    "pairing_window_supported=false: no operator prompt can be shown; "
-                    "waiting for the server to cancel the attempt",
-                    to_cstr(ps.method), server_id.c_str());
-        }
+        this->client_->note_open_pairing_window();
+        ps.window_shown = true;
         return;
     }
 
-    // Not gated, or a standing window is already open: start the attempt immediately
+    // Not held back: start the attempt immediately
     // (start_pairing_attempt binds an open window to this connection; it does not spend it).
     this->start_pairing_attempt(conn);
 }
 
 void ConnectionManager::handle_enter_pairing_psk(SendspinConnection* conn, uint32_t pairing_index,
-                                                 const std::string& server_id) {
-    // resolve_pairing_outcome mints the long-term PSK and the record that holds it. It cannot
-    // fail: a pairing never fails for lack of record storage (pairing.md "Pairing Records"),
-    // and room for the record is made where it is stored.
-    auto outcome = this->client_->record_store_->resolve_pairing_outcome(server_id);
+                                                 const IdText& server_id) {
+    // resolve_pairing_outcome mints the long-term PSK and the record that holds it. A pairing
+    // never fails for lack of record storage (pairing.md "Pairing Records"): room for the record
+    // is made where it is stored.
+    auto outcome = this->client_->record_store_->resolve_pairing_outcome(server_id.view());
+    if (!outcome.has_value()) {
+        SS_LOGE(TAG, "handle_enter_pairing_psk: minting the long-term PSK failed for server_id=%s",
+                server_id.c_str());
+        this->local_abort_pairing(conn, PairAbortReason::METHOD_NOT_SUPPORTED);
+        return;
+    }
 
     // pairing.md "Pairing PSK Flow": after the pairing server/activate the client sends
     // client/pair-init followed immediately by client/pair-finalize, without waiting for a
     // server response. pair-init starts the attempt and carries the pairing index alone; the
     // PSK flow has no PAKE round and so no commit_B.
     SS_LOGI(TAG, "Sending client/pair-init (pairing_psk) for server_id=%s", server_id.c_str());
-    conn->send_app_json(format_client_pair_init_message(pairing_index, this->json_arena()));
+    {
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_init_message(pairing_index, json);
+        conn->send_json(json);
+    }
     conn->pairing_session().attempt_deadline_us = platform_time_us() + PAIRING_ATTEMPT_TIMEOUT_US;
 
     // Send client/pair-finalize with the long-term PSK (base64url-encoded, 43 chars).
     SS_LOGI(TAG, "Sending client/pair-finalize for server_id=%s", server_id.c_str());
-    // Named local rather than a temporary so the serialized message, which carries the raw
-    // base64 long-term PSK, can be wiped once it has been handed to the transport.
-    std::string finalize_msg = format_client_pair_finalize_message(outcome.psk, this->json_arena());
-    conn->send_app_json(finalize_msg);
-    secure_zero(finalize_msg.data(), finalize_msg.size());
+    // The message carries the raw base64 long-term PSK: the arena wipes the document, and its
+    // serialized text is encrypted over in place or wiped (NoiseTransport::send_staged_json()).
+    JsonDocument json = make_json_document(this->json_arena());
+    build_client_pair_finalize_message(outcome->psk, json);
+    conn->send_json(json);
 
     // Hold the pending record: committed to the RecordStore by the server/pair-finalize handler
     // on ack.
-    conn->set_pending_pairing_record(std::move(outcome.record));
+    conn->set_pending_pairing_record(outcome->record);
 }
 
 void ConnectionManager::handle_pair_abort(SendspinConnection* conn, PairAbortReason reason) {
@@ -371,13 +372,14 @@ void ConnectionManager::abort_pairing_attempt(SendspinConnection* conn,
                                               SendspinPairAbortReason public_reason,
                                               SendspinGoodbyeReason goodbye_reason) {
     // server_id is copied so it survives any tear-down below.
-    const std::string server_id = conn->get_server_id();
+    const IdText server_id = conn->get_server_id();
     // Snapshot before clear_pairing_state()/drop_connection() clear it (see PairingUiSnapshot).
     const PairingUiSnapshot ui = snapshot_pairing_ui(conn);
 
     if (wire_abort_reason.has_value()) {
-        conn->send_app_json(
-            format_pair_abort_message(wire_abort_reason.value(), this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_pair_abort_message(wire_abort_reason.value(), json);
+        conn->send_json(json);
     }
 
     // On the admitted path drop_connection() -> cleanup_connection_state() clears the queued
@@ -392,7 +394,7 @@ void ConnectionManager::abort_pairing_attempt(SendspinConnection* conn,
     }
 
     // Queued after any drop_connection() so they survive to be dispatched on the main loop.
-    this->client_->note_pairing_failed(server_id, public_reason);
+    this->client_->note_pairing_failed(server_id.view(), public_reason);
     this->client_->note_pairing_ui_dismissals(ui);
 }
 
@@ -433,7 +435,7 @@ void ConnectionManager::handle_pairing_message(SendspinConnection* conn,
 
         case PairingMessageKind::MALFORMED: {
             auto& ps = conn->pairing_session();
-            const std::string& server_id = conn->get_server_id();
+            const IdText& server_id = conn->get_server_id();
 
             // A server pairing message (server/pair-init, server/pair-auth, or
             // server/pair-confirm) failed to parse. If no pairing-code session is active on this
@@ -475,7 +477,7 @@ void ConnectionManager::handle_pairing_message(SendspinConnection* conn,
 void ConnectionManager::handle_pair_init(SendspinConnection* conn,
                                          const ServerPairingMessage& message) {
     auto& ps = conn->pairing_session();
-    const std::string& server_id = conn->get_server_id();
+    const IdText& server_id = conn->get_server_id();
 
     // Step 1: server/pair-init received. This step belongs to the dynamic pairing code alone;
     // the static flow goes straight from client/pair-init to server/pair-auth (pairing.md
@@ -524,22 +526,20 @@ void ConnectionManager::handle_pair_init(SendspinConnection* conn,
         // The emission format decides both what the operator receives and what CPace consumes as
         // PRS: the six ASCII digits, or the 24 raw digest bytes the version-1 pairing token
         // carries (pairing.md "Pairing code derivation", "QR-code emission").
-        std::string emitted;
-        if (ps.format == SendspinPairingCodeFormat::QR_CODE) {
-            auto code = pairing_code_qr_bytes(digest.value());
-            ps.prs.assign(code.begin(), code.end());
-            emitted = format_pairing_code_token(code);
-        } else {
-            std::string digits = pairing_code_digits(digest.value());
-            ps.prs = pairing_code_digits_prs(digits);
-            emitted = std::move(digits);
-        }
-
         // Emit the code to the operator (queued for the main loop by note_display_pairing_code).
         // Record that one is being emitted so the abort/cleanup paths know to withdraw it. A
         // later round re-emits nothing: the code has not changed, so an emission that persists
         // (a display) is already showing the right one (pairing.md "Client verification").
-        this->client_->note_display_pairing_code(emitted, ps.format);
+        if (ps.format == SendspinPairingCodeFormat::QR_CODE) {
+            const auto code = pairing_code_qr_bytes(digest.value());
+            ps.set_prs(code);
+            this->client_->note_display_pairing_code(format_pairing_code_token(code).view(),
+                                                     ps.format);
+        } else {
+            const DynamicPairingCodeDigits digits = pairing_code_digits(digest.value());
+            ps.set_prs(pairing_code_digits_prs(digits.view()));
+            this->client_->note_display_pairing_code(digits.view(), ps.format);
+        }
         ps.code_emitted = true;
     }
 
@@ -557,7 +557,7 @@ void ConnectionManager::handle_pair_init(SendspinConnection* conn,
 void ConnectionManager::handle_pair_auth(SendspinConnection* conn,
                                          const ServerPairingMessage& message) {
     auto& ps = conn->pairing_session();
-    const std::string& server_id = conn->get_server_id();
+    const IdText& server_id = conn->get_server_id();
 
     // Step 2: server/pair-auth received. Expect step AWAIT_SERVER_PAIR_AUTH.
     if (ps.step != SendspinConnection::PairingStep::AWAIT_SERVER_PAIR_AUTH) {
@@ -567,7 +567,9 @@ void ConnectionManager::handle_pair_auth(SendspinConnection* conn,
 
     // Send client/pair-auth (pake_msg_2 = client CPace share) before deriving.
     const auto& client_share = ps.cpace.public_share();
-    conn->send_app_json(format_client_pair_auth_message(client_share, this->json_arena()));
+    JsonDocument json = make_json_document(this->json_arena());
+    build_client_pair_auth_message(client_share, json);
+    conn->send_json(json);
 
     // Derive the MAC key from the server's share (pake_msg_1).
     // A derive failure means the peer share has the wrong length or encodes a
@@ -599,7 +601,7 @@ void ConnectionManager::handle_pair_confirm(SendspinConnection* conn,
                                             const ServerPairingMessage& message) {
     auto& ps = conn->pairing_session();
     RecordStore& store = *this->client_->record_store_;
-    const std::string& server_id = conn->get_server_id();
+    const IdText& server_id = conn->get_server_id();
 
     // Step 3: server/pair-confirm received. Expect step AWAIT_SERVER_PAIR_CONFIRM.
     if (ps.step != SendspinConnection::PairingStep::AWAIT_SERVER_PAIR_CONFIRM) {
@@ -635,7 +637,9 @@ void ConnectionManager::handle_pair_confirm(SendspinConnection* conn,
                 "handle_pairing_message: server_kc verification failed (pairing-code mismatch) "
                 "for server_id=%s after round %u; sending client/pair-retry",
                 server_id.c_str(), static_cast<unsigned>(ps.round));
-        conn->send_app_json(format_client_pair_retry_message(this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_retry_message(json);
+        conn->send_json(json);
         ps.step = SendspinConnection::PairingStep::AWAIT_SERVER_PAIR_INIT;
         return;
     }
@@ -668,19 +672,21 @@ void ConnectionManager::handle_pair_confirm(SendspinConnection* conn,
     // commit_B, the static flow client_kc alone (pairing.md "Client -> Server:
     // client/pair-confirm").
     if (ps.method == SendspinPairMethod::STATIC_PAIRING_CODE) {
-        conn->send_app_json(
-            format_client_pair_confirm_message(client_kc_opt.value(), this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_confirm_message(client_kc_opt.value(), json);
+        conn->send_json(json);
     } else {
         auto wrapped_nonce =
-            wrap_value(NONCE_WRAP_LABEL, cipher_name, ps.cpace.sid(), isk.value(), ps.nonce_b);
+            wrap_value(NONCE_WRAP_LABEL, cipher_name, ps.cpace, isk.value(), ps.nonce_b);
         if (!wrapped_nonce.has_value()) {
             SS_LOGE(TAG, "handle_pairing_message: wrapping nonce_B failed for server_id=%s",
                     server_id.c_str());
             this->local_abort_pairing(conn, PairAbortReason::METHOD_NOT_SUPPORTED);
             return;
         }
-        conn->send_app_json(format_client_pair_confirm_message(
-            client_kc_opt.value(), wrapped_nonce.value(), this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_confirm_message(client_kc_opt.value(), wrapped_nonce.value(), json);
+        conn->send_json(json);
     }
 
     // Reset both flags immediately after dismissing: clear_pairing_state() does not run on this
@@ -691,14 +697,19 @@ void ConnectionManager::handle_pair_confirm(SendspinConnection* conn,
 
     // Now run the same resolve_pairing_outcome path as pairing_psk, then send
     // client/pair-finalize. The server will respond with server/pair-finalize.
-    auto outcome = store.resolve_pairing_outcome(server_id);
+    auto outcome = store.resolve_pairing_outcome(server_id.view());
+    if (!outcome.has_value()) {
+        SS_LOGE(TAG, "handle_pairing_message: minting the long-term PSK failed for server_id=%s",
+                server_id.c_str());
+        this->local_abort_pairing(conn, PairAbortReason::METHOD_NOT_SUPPORTED);
+        return;
+    }
 
     // The code-based flows carry the new PSK wrapped under the CPace output, not in the clear
     // (pairing.md "Wrapping"). K_wrap = SHA-256(PSK_WRAP_LABEL || sid || ISK); the PSK is
     // sealed with the connection's negotiated AEAD, a 12-byte all-zero nonce, and empty AD. The
     // label differs from the one nonce_B was sealed under, so the two fields never share a key.
-    auto wrapped =
-        wrap_value(PSK_WRAP_LABEL, cipher_name, ps.cpace.sid(), isk.value(), outcome.psk);
+    auto wrapped = wrap_value(PSK_WRAP_LABEL, cipher_name, ps.cpace, isk.value(), outcome->psk);
     if (!wrapped.has_value()) {
         SS_LOGE(TAG, "handle_pairing_message: wrapping the long-term PSK failed for server_id=%s",
                 server_id.c_str());
@@ -708,14 +719,12 @@ void ConnectionManager::handle_pair_confirm(SendspinConnection* conn,
 
     SS_LOGI(TAG, "Sending client/pair-finalize (%s) for server_id=%s", to_cstr(ps.method),
             server_id.c_str());
-    // Wiped after the send for the same reason as the unwrapped form above. The payload here is
-    // the AEAD-wrapped PSK rather than raw key bytes, so this is the weaker of the two cases,
-    // but the two finalize paths are kept identical so neither drifts.
-    std::string finalize_msg =
-        format_client_pair_finalize_wrapped_message(wrapped.value(), this->json_arena());
-    conn->send_app_json(finalize_msg);
-    secure_zero(finalize_msg.data(), finalize_msg.size());
-    conn->set_pending_pairing_record(std::move(outcome.record));
+    // Wiped like the unwrapped form above, though the payload here is the AEAD-wrapped PSK
+    // rather than raw key bytes.
+    JsonDocument json = make_json_document(this->json_arena());
+    build_client_pair_finalize_wrapped_message(wrapped.value(), json);
+    conn->send_json(json);
+    conn->set_pending_pairing_record(outcome->record);
 
     ps.step = SendspinConnection::PairingStep::AWAIT_SERVER_PAIR_FINALIZE;
 }
@@ -733,6 +742,21 @@ void ConnectionManager::local_abort_pairing(SendspinConnection* conn, PairAbortR
         reason == PairAbortReason::CONCURRENT_ATTEMPT ? PairingDropAction::CLOSE_WITH_GOODBYE
                                                       : PairingDropAction::KEEP_OPEN,
         to_public_abort_reason(reason), SendspinGoodbyeReason::CONCURRENT_ATTEMPT);
+}
+
+void ConnectionManager::close_on_malformed_message(SendspinConnection* conn) {
+    // pairing.md "Protocol Errors": the close is silent. An attempt it ends is reported as
+    // UNKNOWN, so the listener still hears it end; one the server acked pair-finalize for already
+    // ended at on_paired.
+    if (conn->is_pairing_in_progress() && !conn->is_pairing_finalized()) {
+        SS_LOGW(TAG, "Malformed message during pairing; aborting the attempt for server_id=%s",
+                conn->get_server_id().c_str());
+        this->abort_pairing_attempt(conn, /*wire_abort_reason=*/std::nullopt,
+                                    PairingDropAction::CLOSE_SILENTLY,
+                                    SendspinPairAbortReason::UNKNOWN);
+        return;
+    }
+    conn->close_silently(SendspinGoodbyeReason::UNAUTHORIZED);
 }
 
 void ConnectionManager::close_on_sequence_violation(SendspinConnection* conn,
@@ -771,7 +795,7 @@ void ConnectionManager::start_pairing_attempt(SendspinConnection* conn) {
     }
 
     auto& ps = conn->pairing_session();
-    const std::string& server_id = conn->get_server_id();
+    const IdText& server_id = conn->get_server_id();
 
     if (ps.method == SendspinPairMethod::DYNAMIC_PAIRING_CODE) {
         // Generate nonce_B and its commitment, then send client/pair-init with commit_B and
@@ -789,8 +813,9 @@ void ConnectionManager::start_pairing_attempt(SendspinConnection* conn) {
 
         SS_LOGI(TAG, "Sending client/pair-init (dynamic_pairing_code) for server_id=%s",
                 server_id.c_str());
-        conn->send_app_json(format_client_pair_init_message(commit_b.value(), ps.pairing_index,
-                                                            this->json_arena()));
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_init_message(commit_b.value(), ps.pairing_index, json);
+        conn->send_json(json);
 
         ps.step = SendspinConnection::PairingStep::AWAIT_SERVER_PAIR_INIT;
         ps.attempt_deadline_us = platform_time_us() + PAIRING_ATTEMPT_TIMEOUT_US;
@@ -799,7 +824,7 @@ void ConnectionManager::start_pairing_attempt(SendspinConnection* conn) {
 
     // Static pairing code: the PRS handle_enter_pairing_code() set. Empty means it was never set
     // (defensive; that path always sets it for a static attempt).
-    if (ps.prs.empty()) {
+    if (ps.prs_size == 0) {
         SS_LOGE(TAG, "start_pairing_attempt: no static pairing code captured for server_id=%s",
                 server_id.c_str());
         this->local_abort_pairing(conn, PairAbortReason::METHOD_NOT_SUPPORTED);
@@ -810,7 +835,12 @@ void ConnectionManager::start_pairing_attempt(SendspinConnection* conn) {
     // static flow carries no commit_B.
     SS_LOGI(TAG, "Sending client/pair-init (static_pairing_code) for server_id=%s",
             server_id.c_str());
-    conn->send_app_json(format_client_pair_init_message(ps.pairing_index, this->json_arena()));
+    {
+        // Released before CPace starts, whose failure path builds a pair/abort.
+        JsonDocument json = make_json_document(this->json_arena());
+        build_client_pair_init_message(ps.pairing_index, json);
+        conn->send_json(json);
+    }
 
     // The static flow has no rounds: its single CPace run is round 1 (pairing.md "PAKE").
     ps.round = 1;
@@ -826,11 +856,11 @@ bool ConnectionManager::start_pake_round(SendspinConnection* conn) {
     // rather than in each caller. The caller has already set ps.round to the number of the round
     // this run belongs to.
     auto& ps = conn->pairing_session();
-    std::vector<uint8_t> sid = build_pake_sid(ps.handshake_hash, ps.pairing_index, ps.round);
+    const auto sid = build_pake_sid(ps.handshake_hash, ps.pairing_index, ps.round);
 
     // ADb = "client" (our own AD), ADa = "server" (peer's AD): pairing.md "PAKE".
-    if (!ps.cpace.start(CPaceRole::RESPONDER, ps.prs, sid, {}, pake_ad_client(),
-                        pake_ad_server())) {
+    if (!ps.cpace.start(CPaceRole::RESPONDER, ps.prs_view(), sid, {}, pake_ad(PAKE_AD_CLIENT),
+                        pake_ad(PAKE_AD_SERVER))) {
         SS_LOGE(TAG, "start_pake_round: CPace::start failed for server_id=%s",
                 conn->get_server_id().c_str());
         this->local_abort_pairing(conn, PairAbortReason::METHOD_NOT_SUPPORTED);
@@ -854,10 +884,19 @@ void ConnectionManager::open_pairing_window() {
     // (pairing.md "Pairing Window"), so it is armed whether or not an attempt is waiting: with
     // none waiting it stands open for a pairing activate arriving within its lifetime.
     //
-    // The gesture is also the deliberate, manufacturer-defined operator action pairing.md
-    // "Rounds" requires to clear a standing round limit, so it resets the count before anything
-    // it admits can run.
-    this->pairing_rounds_since_verified_kc_ = 0;
+    // At a standing round limit with no attempt under way, the gesture is the deliberate,
+    // manufacturer-defined operator action that releases held-back attempts, so it resets the
+    // count before anything it admits can run; a gesture during an attempt does not
+    // (pairing.md "Rounds").
+    const bool attempt_under_way =
+        std::any_of(this->admitted_.begin(), this->admitted_.end(), [](const AdmittedEntry& entry) {
+            return entry.conn != nullptr && entry.conn->is_pairing_in_progress() &&
+                   entry.conn->pairing_session().step !=
+                       SendspinConnection::PairingStep::AWAIT_PAIRING_WINDOW;
+        });
+    if (this->pairing_round_limit_reached() && !attempt_under_way) {
+        this->pairing_rounds_since_verified_kc_ = 0;
+    }
     this->pairing_window_conn_ = nullptr;
     this->pairing_window_failed_attempts_ = 0;
     this->pairing_window_open_until_us_ = platform_time_us() + WINDOW_LIFETIME_US;
@@ -928,8 +967,8 @@ void ConnectionManager::handle_server_unpair(SendspinConnection* conn) {
         return;
     }
 
-    // Copied: the drops below release the connection that owns the string.
-    const std::string psk_id = conn->get_psk_id();
+    // Copied: the drops below release the connection that owns the id.
+    const IdText psk_id = conn->get_psk_id();
     SS_LOGI(TAG, "server/unpair: dropping record and disconnecting (server_id=%s, psk_id=%s)",
             conn->get_server_id().c_str(), psk_id.c_str());
 
@@ -937,7 +976,7 @@ void ConnectionManager::handle_server_unpair(SendspinConnection* conn) {
     // because a re-handshake on the revoked psk_id resolves against the store and must miss it
     // from this instant: deferring it would leave the credential usable until the flush. The slot
     // write is left to SendspinClient::flush_pending_persistence() on the main loop.
-    if (this->client_->record_store_->note_record_removed(psk_id)) {
+    if (this->client_->record_store_->note_record_removed(psk_id.view())) {
         this->client_->request_persist();
     }
 

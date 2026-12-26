@@ -13,7 +13,8 @@
 // limitations under the License.
 
 /// @file keys.h
-/// @brief Sendspin key helpers: PSK-ID derivation and X25519 Identity.
+/// @brief Sendspin key helpers: PSK-ID derivation, X25519 Identity, and IdText, a peer_id or psk_id
+/// held inline.
 ///
 /// Both values are fixed by connection.md "Pre-Shared Key" and "Identities":
 ///   - `psk_id_for(psk)` = base64url(SHA-256(PSK_ID_LABEL || psk))
@@ -22,29 +23,16 @@
 #pragma once
 
 #include "constants.h"
+#include "inline_text.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace sendspin {
-
-// ============================================================================
-// PSK-ID derivation
-// ============================================================================
-
-/// @brief Derive the psk_id for a 32-byte PSK.
-/// @param psk  Exactly NOISE_PSK_SIZE (32) bytes.
-/// @return base64url(SHA-256(PSK_ID_LABEL || psk)), a 43-char string with no `=`.
-/// Never throws; calls abort() if the underlying SHA-256 computation fails (e.g. a noise-c
-/// allocation failure), which is not expected to happen in practice.
-std::string psk_id_for(const std::array<uint8_t, NOISE_PSK_SIZE>& psk);
-
-/// @brief Derive the psk_id for an arbitrary-length PSK buffer.
-/// Returns std::nullopt if len != NOISE_PSK_SIZE.
-std::optional<std::string> psk_id_for(const uint8_t* psk, size_t len);
 
 // ============================================================================
 // X25519 Identity (long-term static keypair)
@@ -57,6 +45,16 @@ static constexpr size_t X25519_KEY_SIZE = 32;
 /// A 32-byte value encodes to ceil(32*8/6)=43 base64url characters.
 static constexpr size_t PEER_ID_SIZE = 43;
 
+/// @brief Buffer one peer_id is encoded into without a heap allocation: its characters, the `=`
+/// the padded encoding carries before it is stripped, and the NUL.
+using PeerIdText = std::array<char, PEER_ID_SIZE + 2>;
+
+/// @brief A peer_id or psk_id held inline, NUL-terminated
+///
+/// Both are PEER_ID_SIZE base64url characters (psk_id_for(), Identity::peer_id()), so either fits
+/// without a heap allocation; longer text names no id this client holds and is refused (assign()).
+using IdText = InlineText<PEER_ID_SIZE>;
+
 /// @brief Decode a peer_id to the X25519 public key it names.
 ///
 /// Accepts only the exact string `Identity::peer_id()` would produce for that key: 43 base64url
@@ -66,7 +64,7 @@ static constexpr size_t PEER_ID_SIZE = 43;
 /// @param peer_id The base64url `client_id` / `server_id`.
 /// @return The public key, or nullopt when peer_id is not that canonical encoding.
 std::optional<std::array<uint8_t, X25519_KEY_SIZE>> public_key_from_peer_id(
-    const std::string& peer_id);
+    std::string_view peer_id);
 
 /// @brief Sendspin static X25519 identity: a long-term keypair.
 ///
@@ -97,6 +95,10 @@ struct Identity {
     /// @brief The base64url-encoded public key (Sendspin client_id / server_id).
     [[nodiscard]] std::string peer_id() const;
 
+    /// @brief The same peer_id, encoded into `text`.
+    /// @return A view into `text`.
+    [[nodiscard]] std::string_view peer_id(PeerIdText& text) const;
+
     // ========================================
     // Factory methods
     // ========================================
@@ -117,5 +119,21 @@ struct Identity {
     static std::optional<Identity> from_private_bytes(
         const std::array<uint8_t, X25519_KEY_SIZE>& priv);
 };
+
+// ============================================================================
+// PSK-ID derivation
+// ============================================================================
+
+/// @brief Derive the psk_id for a 32-byte PSK.
+/// @param psk  Exactly NOISE_PSK_SIZE (32) bytes.
+/// @return base64url(SHA-256(PSK_ID_LABEL || psk)), a 43-char string with no `=`.
+/// Never throws; calls abort() if the underlying SHA-256 computation fails (e.g. a noise-c
+/// allocation failure), which is not expected to happen in practice.
+std::string psk_id_for(const std::array<uint8_t, NOISE_PSK_SIZE>& psk);
+
+/// @brief Derive the psk_id for an arbitrary-length PSK buffer, held inline.
+/// Returns std::nullopt if len != NOISE_PSK_SIZE or the SHA-256 cannot be computed (e.g. a
+/// noise-c allocation failure).
+std::optional<IdText> psk_id_for(const uint8_t* psk, size_t len);
 
 }  // namespace sendspin

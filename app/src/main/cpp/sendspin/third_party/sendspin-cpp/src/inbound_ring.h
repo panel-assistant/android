@@ -113,12 +113,15 @@ static constexpr uint32_t INBOUND_LIST_END = UINT32_MAX;
 /// nonce behind, so the connection could not continue past it); the protocol task's own acquires
 /// for a codec header or a marker wait the same bound. An acquire waits only while the protocol
 /// task is behind on taking items or ring-order reclamation holds space behind the oldest held item
-/// (see derive_inbound_ring_bytes()). Sized at the bottom of the 100-200 ms stall budget the
-/// library's threads are held to: longer than a tick running a Noise handshake's DH operations
-/// (tens of milliseconds on an ESP32), so a busy task does not cost a connection, and short enough
-/// that a stalled one costs the connection rather than a parked transport, which on ESP is the
-/// httpd task every inbound session shares.
-static constexpr uint32_t INBOUND_ACQUIRE_TIMEOUT_MS = 100;
+/// (see derive_inbound_ring_bytes()). Sized at the top of the 100-200 ms stall budget the
+/// library's threads are held to. It must outlast the longest audio chunk a server may send (150
+/// ms, roles/player/v1.md "Server Audio Send Constraints"): after a stream/clear with
+/// from_timestamp, the refill can fill the ring behind the kept chunks, and room then comes back
+/// one kept chunk at a time as the sync task decodes it. It is also longer than a tick running a
+/// Noise handshake's DH operations (tens of milliseconds on an ESP32), so a busy task does not cost
+/// a connection, and short enough that a stalled one costs the connection rather than a parked
+/// transport, which on ESP is the httpd task every inbound session shares.
+static constexpr uint32_t INBOUND_ACQUIRE_TIMEOUT_MS = 200;
 
 /// The largest WebSocket message a conforming peer sends: one Noise transport frame, plaintext
 /// plus the AEAD tag. Larger messages are fragmented inside the Noise transport (messaging.md
@@ -143,7 +146,8 @@ static constexpr size_t INBOUND_ITEM_STORED_OVERHEAD_BYTES =
  * receive_time_us and kind, and every other field stays zero until the protocol task fills it.
  * The protocol task fills the consumer fields (next, data_offset, data_len, generation, type) and,
  * through InboundRing::charge(), charge and holder, before it appends the item to a consumer's
- * InboundItemList; from then on only that consumer touches the item until it returns it. A
+ * InboundItemList; from then on only that consumer touches the item until it returns it, but for
+ * the charge InboundItemList::release_charges() clears while the item is still linked. A
  * chunk's or frame's server timestamp is not copied here: the consumer reads it from plaintext
  * bytes 1 to 8, where it arrived.
  *
@@ -165,7 +169,7 @@ struct InboundItemHeader {
     /// the current clock with widen_time_stamp_us().
     uint32_t receive_time_us;
     /// Ring-stored bytes charged to holder's quota, 0 for an uncharged item; released by
-    /// InboundRing::return_item().
+    /// InboundRing::return_item(), or while linked by InboundItemList::release_charges().
     uint32_t charge;
     /// Teardown generation the consumer's role was at when the item was appended; a consumer
     /// discards an item whose stamp no longer matches its role's generation.
@@ -193,7 +197,7 @@ struct InboundItemHeader {
     /// Non-zero once InboundRing::charge() assigned the item to `holder`; never cleared.
     uint8_t holder_set;
     /// Consumer-defined: the player's stream ordinal on a codec header item, the visualizer's
-    /// boundary sequence on a frame, the artwork channel (or, on a marker, the channel mask) on
+    /// lifecycle ordinal on a frame, the artwork channel (or, on a marker, the channel mask) on
     /// an artwork item, 0 on every other item.
     uint16_t serial;
 };
@@ -229,13 +233,14 @@ inline uint8_t* inbound_item_data(void* item) {
 /// InboundItemHeader::receive_time_us, against the current clock
 ///
 /// Exact while the stamped moment is less than 2^32 us (about 71 minutes) before `now`, which an
-/// inbound message's life never approaches. Shared by the protocol task (server/time keeps the
-/// transport stamp) and the visualizer drain thread (a frame's arrival).
+/// inbound message's life never approaches. The protocol task uses it for server/time, which
+/// keeps the transport stamp.
 /// @param stamp The low 32 bits of the earlier reading.
 /// @param now   The current platform_time_us().
 inline int64_t widen_time_stamp_us(uint32_t stamp, int64_t now) {
-    // Unsigned subtraction of the low words gives the age modulo 2^32 us.
-    return now - static_cast<uint32_t>(static_cast<uint32_t>(now) - stamp);
+    // ha-paneld: the nearest epoch, since the app may stamp a frame slightly ahead of the clock to keep
+    // frames within one microsecond distinct.
+    return now + static_cast<int32_t>(stamp - static_cast<uint32_t>(now));
 }
 
 // ============================================================================
@@ -247,8 +252,8 @@ inline int64_t widen_time_stamp_us(uint32_t stamp, int64_t now) {
  *
  * try_charge() and release() are lock-free atomic updates, so the charging thread (the protocol
  * task) and the releasing thread (a consumer returning an item, or the protocol task recalling
- * one) need no common lock. Charges are in ring-stored bytes (SharedRingLayout::stored_size()),
- * the cost an item actually has in the ring.
+ * one or releasing a stream's listed items) need no common lock. Charges are in ring-stored bytes
+ * (SharedRingLayout::stored_size()), the cost an item actually has in the ring.
  */
 class InboundQuota {
 public:
@@ -478,7 +483,8 @@ private:
     // Struct fields
     SharedRingBuffer ring_;
     PlatformBuffer storage_;
-    /// Charged by the protocol task, released by whichever thread returns a charged item.
+    /// Charged by the protocol task, released by whichever thread returns a charged item or by the
+    /// protocol task at a stream boundary (InboundItemList::release_charges()).
     std::array<InboundQuota, INBOUND_HOLDER_COUNT> quotas_{};
     /// Each holder's list (register_list()), whose mutex guards the return count of a LOCAL item
     /// charged to it. Written before any item is charged.
@@ -519,10 +525,11 @@ private:
  * thread, take()); recall()
  * may run on the protocol task, or on any thread once the consumer is joined.
  *
- * mutex_ guards head_, tail_ and every next link of a linked item, and the return count of a
- * LOCAL item charged to this list's holder (InboundRing::return_item()). It is a leaf: nothing
- * is called under it, and the ring's lock is taken only after it is released (recall() detaches
- * the chain first, then returns the items).
+ * mutex_ guards head_, tail_, cut_since_take_, last_cut_ and every next link and charge of a linked
+ * item, and the return count of a LOCAL item charged to this list's holder
+ * (InboundRing::return_item()). It is a leaf: nothing is called under it but discard_from()'s
+ * predicate, which only reads its item, and the ring's lock is taken only after it is released
+ * (recall() and discard_from() detach their chain first, then return the items).
  */
 class InboundItemList {
 public:
@@ -599,6 +606,26 @@ public:
     /// @return The number of items returned.
     size_t recall();
 
+    /// @brief Releases the quota charge of every item not yet taken, leaving each linked for the
+    /// consumer to take and return. Protocol task.
+    void release_charges();
+
+    /// @brief Unlinks every item not yet taken for which `at_or_after(item, cut)` holds and
+    /// returns each through InboundRing::return_item(), oldest first, releasing its charge; the
+    /// rest stay linked in order. Lowers cut_since_take() to `cut`. Protocol task.
+    /// @param at_or_after Called under mutex_: it may only read the item, taking no lock and
+    ///        making no call into the list.
+    /// @return The number of items returned.
+    size_t discard_from(int64_t cut, bool (*at_or_after)(void* item, int64_t cut));
+
+    /// @brief The earliest cut a discard_from() made since the consumer's latest take, or
+    /// INT64_MAX: the item that take returned was listed before each such cut, so the consumer
+    /// judges it against this as discard_from() judged the listed ones. Consumer only.
+    int64_t cut_since_take() const;
+
+    /// @brief The cut the latest discard_from() made, or INT64_MAX before any. Consumer only.
+    int64_t last_cut() const;
+
     /// @brief Whether no item is linked. Any thread.
     bool is_empty() const {
         std::lock_guard<std::mutex> lock(this->mutex_);
@@ -622,13 +649,20 @@ private:
     /// Set by append(), wake_receiver() and signal(); take() waits on the list's own bits,
     /// take_signals() on the consumer's.
     EventFlags flags_;
-    /// Guards head_, tail_ and the links of linked items; a leaf lock (see the class comment).
+    /// Guards head_, tail_ and the links and charges of linked items; a leaf lock (see the class
+    /// comment).
     mutable std::mutex mutex_;
 
     // Pointer fields
     /// Written once by create(), before the producer and consumer run.
     InboundRing* ring_{nullptr};
     uint8_t* storage_{nullptr};
+
+    // 64-bit fields
+    /// See cut_since_take(). Lowered by discard_from() and reset by each take, under mutex_.
+    int64_t cut_since_take_{INT64_MAX};
+    /// See last_cut(). Written by discard_from(), under mutex_.
+    int64_t last_cut_{INT64_MAX};
 
     // 8-bit fields
     /// The holder create() registered the list for. Written once by create().
@@ -713,24 +747,6 @@ public:
         this->ring()->return_item(item);
     }
 
-    /// @brief Fills `item`'s consumer fields, stamps it with `generation`, charges it to the
-    /// holder's quota and appends it. Over quota the item is returned to the ring with a
-    /// throttled warning: the server overran the buffer_capacity the role advertises, which the
-    /// quota covers at the role's smallest message. Protocol task, inside a run. Called directly
-    /// only for an item the caller acquired itself (a FLAC codec header decoded into its item).
-    /// @param item_len The item's message length (InboundMessage::item_len, or the length the
-    ///        item was acquired for).
-    /// @param exempt Hands the item over without charging the quota: a codec header, an artwork
-    ///        announce or a stream boundary marker the protocol task writes itself, one per
-    ///        stream/start, stream/clear or image, so refusing it would end or blur a stream over
-    ///        a quota the server's data overran. Under ring-order reclamation a clear pins both its
-    ///        JSON item and its marker until the consumer returns the marker; that is no more than
-    ///        a JSON flood from an authenticated server already holds, inside the pass-through
-    ///        budget derive_inbound_ring_bytes() holds.
-    /// @return false when the item was returned instead of handed over.
-    bool hand(void* item, size_t item_len, InboundItemFields fields, uint32_t generation,
-              bool exempt);
-
     /// @brief Hands a received message over, charged to the quota: its ring item in place
     /// (clearing message.item), or else a LOCAL copy of the whole message keeping its receive
     /// stamp. The copy does not wait; a message with no ring space, or longer than the ring's
@@ -752,20 +768,48 @@ public:
     /// SendspinClient::stop() finds the list already unbound.
     void recall();
 
+    /// @brief Releases the quota charge of every item the consumer has not taken, leaving them
+    /// listed for it to take and discard. For a stream boundary whose earlier items the consumer
+    /// discards when it reaches them: the server may refill the whole advertised buffer before
+    /// then. Protocol task, the thread that hands items over, so every item released
+    /// predates the boundary. A no-op outside a run.
+    void release_charges();
+
+    /// @brief InboundItemList::discard_from() on the consumer's list, for a stream/clear with
+    /// from_timestamp. Protocol task, the thread that hands items over, so every item judged
+    /// predates the clear. A no-op outside a run.
+    /// @return The number of items returned.
+    size_t discard_from(int64_t cut, bool (*at_or_after)(void* item, int64_t cut));
+
+private:
     /// @brief Why a message was dropped instead of handed over, which picks note_drop()'s warning
     enum class DropReason : uint8_t {
         OVER_QUOTA,  ///< hand(): the holder is over its quota
         TOO_LONG,    ///< hand_message(): longer than the ring's largest item
         NO_ROOM,     ///< hand_message(): no ring space for the copy
-        TOO_SHORT,   ///< The role's handler: too short for the holder's message header
     };
 
     /// @brief Counts a drop in the throttled run (InboundDropLog), logging `reason`'s warning
-    /// when the drop starts one. Protocol task: the hand-overs, and a role handler dropping a
-    /// malformed message. A no-op outside a run.
+    /// when the drop starts one. Protocol task: the hand-overs. A no-op outside a run.
     void note_drop(DropReason reason);
 
-private:
+    /// @brief Fills `item`'s consumer fields, stamps it with `generation`, charges it to the
+    /// holder's quota and appends it. Over quota the item is returned to the ring with a
+    /// throttled warning: the server overran the buffer_capacity the role advertises, which the
+    /// quota covers at the role's smallest message. Protocol task, inside a run.
+    /// @param item_len The item's message length (InboundMessage::item_len, or the length the
+    ///        item was acquired for).
+    /// @param exempt Hands the item over without charging the quota: a codec header, an artwork
+    ///        announce or a stream boundary marker the protocol task writes itself, one per
+    ///        stream/start, stream/clear or image, so refusing it would end or blur a stream over
+    ///        a quota the server's data overran. Under ring-order reclamation a clear pins both its
+    ///        JSON item and its marker until the consumer returns the marker; that is no more than
+    ///        a JSON flood from an authenticated server already holds, inside the pass-through
+    ///        budget derive_inbound_ring_bytes() holds.
+    /// @return false when the item was returned instead of handed over.
+    bool hand(void* item, size_t item_len, InboundItemFields fields, uint32_t generation,
+              bool exempt);
+
     /// @brief Acquires a LOCAL item (InboundRing::acquire_local()), copies `len` bytes into it
     /// and completes it. Protocol task, inside a run.
     /// @return The item, ready for hand(), or nullptr when the ring had no room in time.
@@ -847,8 +891,12 @@ public:
     /// The protocol tick consumes a pending message in its receive step, so the wait can cover the
     /// rest of a tick under way: its ring pass of up to MAX_ITEMS_PER_TICK items
     /// (SendspinClient::protocol_tick()), more than one of which may wait, and the steps after it.
-    /// Most items hand over in microseconds; what waits is the Noise DH operations of a handshake
-    /// message and the INBOUND_ACQUIRE_TIMEOUT_MS waits for ring space a message can make. A
+    /// An item costs its decrypt (over 10 ms for a large audio chunk on a slow chip) and its
+    /// handover; what waits is the Noise DH operations of a handshake message and the
+    /// INBOUND_ACQUIRE_TIMEOUT_MS waits for ring space a message can make. During a burst the pass
+    /// also ends where the protocol task's YieldPacer would sleep, so the wait then covers one
+    /// paced portion of the ring and the sleep after it (at most YIELD_WINDOW_LENGTH_US +
+    /// YIELD_MAX_UNIT_US, plus up to a tick of rounding), which counts against the bound too. A
     /// stream/start makes the most, two (the player's codec header and the artwork role's
     /// RECONFIGURE marker, 200 ms). An artwork announce, cancel, stream/end or a stream/clear
     /// makes one, as does an image part dropped over the artwork quota (the DISCARD marker in its
@@ -1254,7 +1302,7 @@ struct InboundRingBudget {
     size_t artwork_hold_bytes{0};
     /// SendspinClientConfig::time_burst_size: server/time replies per burst.
     size_t time_burst_size{SendspinClientConfig::DEFAULT_BURST_SIZE};
-    /// SendspinClientConfig::time_burst_interval_ms: milliseconds between bursts.
+    /// SendspinClientConfig::time_burst_interval_ms: milliseconds between burst starts.
     int64_t time_burst_interval_ms{SendspinClientConfig::DEFAULT_BURST_INTERVAL_MS};
     /// The longest message the enabled roles need in one ring item
     /// (inbound_largest_message_bytes()), which sets the ring's floor and its pass-through
@@ -1323,8 +1371,8 @@ static constexpr size_t inbound_hold_seconds(size_t held_bytes, size_t stored_by
  * configuration bounds.
  *
  * With the default configuration (a 1,000,000-byte player quota, no visualizer or artwork) this
- * is 1,000,000 + 111,552 held pass-through bytes (87 s at 1,024 B/s, plus 9 bursts of 8 time
- * replies at 312 stored bytes) + 131,152 for two maximal messages = 1,242,704 bytes, against
+ * is 1,000,000 + 116,544 held pass-through bytes (87 s at 1,024 B/s, plus 11 bursts of 8 time
+ * replies at 312 stored bytes) + 131,152 for two maximal messages = 1,247,696 bytes, against
  * separate buffers of 1,000,000 bytes of encoded audio plus one maximal payload buffer per open
  * connection (1,065,535 bytes with one connection).
  */
@@ -1334,9 +1382,11 @@ static constexpr size_t derive_inbound_ring_bytes(const InboundRingBudget& budge
     const size_t hold_seconds = std::max(
         player_hold_seconds, inbound_hold_seconds(budget.visualizer_hold_bytes,
                                                   budget.visualizer_stored_bytes_per_second));
+    // The bursts that start inside the window, plus the one before it, whose replies can still
+    // land inside (a reply later than its message's wait is beyond this budget).
     const size_t bursts =
         hold_seconds > 0 && budget.time_burst_interval_ms > 0
-            ? hold_seconds * 1000 / static_cast<size_t>(budget.time_burst_interval_ms) + 1
+            ? hold_seconds * 1000 / static_cast<size_t>(budget.time_burst_interval_ms) + 2
             : 0;
     const size_t held_passthrough =
         hold_seconds * INBOUND_STATE_BYTES_PER_SECOND +

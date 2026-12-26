@@ -53,8 +53,8 @@ void SendspinClientConnection::close_transport_now() {
     }
 }
 
-SsErr SendspinClientConnection::send_text_message(const std::string& message) {
-    return this->send_frame(false, reinterpret_cast<const uint8_t*>(message.data()), message.size());
+SsErr SendspinClientConnection::send_text_message(const char* text, size_t len) {
+    return this->send_frame(false, reinterpret_cast<const uint8_t*>(text), len);
 }
 
 SsErr SendspinClientConnection::send_binary_message(const uint8_t* data, size_t len) {
@@ -85,10 +85,10 @@ void SendspinClientConnection::on_bridge_open() {
 
 void SendspinClientConnection::on_bridge_message(const uint8_t* data, size_t len, bool is_text,
                                                  int64_t receive_time_us) {
-    const InboundTarget target = this->begin_inbound_message(len, is_text, receive_time_us);
+    const InboundTarget target = this->begin_inbound_message(len, is_text);
     if (target.route == InboundRoute::RECEIVE) {
         std::copy(data, data + len, target.data);
-        this->end_inbound_message(true);
+        this->end_inbound_message(true, receive_time_us);
     }
 }
 
