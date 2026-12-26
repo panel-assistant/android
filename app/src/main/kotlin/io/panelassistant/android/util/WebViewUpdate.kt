@@ -386,13 +386,17 @@ internal class WebViewUpdate(
             synchronized(lock) {
                 if (preparedRecord !== prep) return
                 val settled = WebViewOwnership.abortPrepared(prep, plan, mayHaveCommitted, live)
-                val saved = persistOwnershipOrHold(settled)
-                if (saved) runCatching { io.clearCompletionWitness() }
-                verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
-                    live != null && live.lastUpdateMs != null
-                ) {
-                    VerifiedOwnership(live.pkg, live.versionCode, live.versionName, live.signers, live.lastUpdateMs, live.sourcePath, live.apkSha256)
-                } else null
+                if (settled != null) {
+                    val saved = persistOwnershipOrHold(settled)
+                    if (saved) runCatching { io.clearCompletionWitness() }
+                    verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
+                        live != null && live.lastUpdateMs != null
+                    ) {
+                        VerifiedOwnership(live.pkg, live.versionCode, live.versionName, live.signers, live.lastUpdateMs, live.sourcePath, live.apkSha256)
+                    } else null
+                } else {
+                    verifiedOwnership = null
+                }
                 preparedRecord = null
                 preparedPlan = null
             }
@@ -469,8 +473,7 @@ internal class WebViewUpdate(
                             null
                         } catch (_: Exception) {
                             val live = runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
-                            val aborted = WebViewOwnership.abortPrepared(plan.record, plan, false, live)
-                            persistOwnershipOrHold(aborted)
+                            WebViewOwnership.abortPrepared(plan.record, plan, false, live)?.let(::persistOwnershipOrHold)
                             preparedPlan = null
                             preparedRecord = null
                             InstallOutcome.Retryable("receipt_unavailable")
@@ -492,7 +495,9 @@ internal class WebViewUpdate(
                         if (prep != null && plan != null) {
                             preparedRecord = null
                             preparedPlan = null
-                            if (hasWitness) {
+                            if (prep.optString("state") != WebViewOwnership.STATE_PREPARED) {
+                                verifiedOwnership = null
+                            } else if (hasWitness) {
                                 reconcileOwnership(io.observe())
                             } else {
                                 val settled = WebViewOwnership.commit(prep, plan, requestId, spec, snap)
