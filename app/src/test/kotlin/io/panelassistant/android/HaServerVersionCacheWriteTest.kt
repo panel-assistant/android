@@ -1,10 +1,14 @@
 package io.panelassistant.android
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -72,18 +76,8 @@ class HaServerVersionCacheWriteTest {
         holdConfigLock()
 
         val write = recordFromRendererThread(config, "https://ha.example", "2025.1.0")
-        val read = AtomicReference<String?>()
-        val answered = CountDownLatch(1)
-        thread(isDaemon = true, name = "renderer-retry") {
-            read.set(runBlocking { config.cachedHaServerVersionAfterWrites("https://ha.example") })
-            answered.countDown()
-        }
-
-        assertFalse("the fallback answered before the queued observation", answered.await(500, TimeUnit.MILLISECONDS))
-        release.countDown()
-        assertTrue(answered.await(5, TimeUnit.SECONDS))
-        assertTrue(write.isCompleted)
-        assertEquals("2025.1.0", read.get())
+        val read = readBehindWrite(write) { config.cachedHaServerVersionAfterWrites("https://ha.example") }
+        assertEquals("2025.1.0", read)
     }
 
     @Test fun onlyAnOutageThatAllowsTheCacheWaitsForQueuedObservations() {
@@ -91,7 +85,7 @@ class HaServerVersionCacheWriteTest {
         val config = Config(prefs.instance)
         assertTrue(config.setHaServerVersionIfOwned("https://ha.example", "2026.4.2"))
         holdConfigLock()
-        recordFromRendererThread(config, "https://ha.example", "2025.1.0")
+        val write = recordFromRendererThread(config, "https://ha.example", "2025.1.0")
 
         for (result in listOf(
             DashboardV2ProbeResult.UnsupportedHa("2025.1.0"),
@@ -106,16 +100,26 @@ class HaServerVersionCacheWriteTest {
             assertTrue("$result waited for the version cache", answered.await(5, TimeUnit.SECONDS))
         }
 
-        val read = AtomicReference<String?>()
-        val answered = CountDownLatch(1)
-        thread(isDaemon = true, name = "renderer-main") {
-            read.set(runBlocking { config.fallbackHaServerVersion(DashboardV2ProbeResult.Unavailable("offline"), "https://ha.example") })
-            answered.countDown()
+        val read = readBehindWrite(write) {
+            config.fallbackHaServerVersion(DashboardV2ProbeResult.Unavailable("offline"), "https://ha.example")
         }
-        assertFalse(answered.await(500, TimeUnit.MILLISECONDS))
+        assertEquals("2025.1.0", read)
+    }
+
+    private fun readBehindWrite(write: Job, read: suspend () -> String?): String? {
+        val started = CompletableFuture<Deferred<String?>>()
+        thread(isDaemon = true, name = "renderer-main") {
+            runBlocking {
+                // Publish only after the read suspends or returns. A synchronous lock wait times out below.
+                started.complete(async(start = CoroutineStart.UNDISPATCHED) { read() })
+            }
+        }
+        val answer = started.get(5, TimeUnit.SECONDS)
+        assertFalse("the fallback answered before the queued observation", answer.isCompleted)
         release.countDown()
-        assertTrue(answered.await(5, TimeUnit.SECONDS))
-        assertEquals("2025.1.0", read.get())
+        val version = runBlocking { withTimeout(5_000) { answer.await() } }
+        assertTrue(write.isCompleted)
+        return version
     }
 
     private fun holdConfigLock() {
