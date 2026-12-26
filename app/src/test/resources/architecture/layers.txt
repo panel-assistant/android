@@ -65,7 +65,6 @@ features control/BrightnessHardwareWriter.kt
 features control/BrightnessSettingObserver.kt
 features control/BrightnessWriteAttribution.kt
 features control/BuiltinDashboard.kt
-devices control/ControlApplyOutcome.kt
 features control/DensityController.kt
 foundation control/IdentifyChime.kt
 devices control/InteractiveController.kt
@@ -206,7 +205,6 @@ features platform/WakeTap.kt
 infrastructure platform/WifiStatus.kt
 infrastructure platform/ZigbeeReadings.kt
 foundation security/
-infrastructure security/LocalApprovalBroker.kt
 devices sensors/
 foundation sensors/HaCurrentUserClient.kt
 foundation sensors/HaExactEntityStreamOwner.kt
@@ -279,7 +277,6 @@ infrastructure util/HelperRetryPolicy.kt
 infrastructure util/HelperSocketProtocol.kt
 foundation util/HttpResponseBody.kt
 infrastructure util/InstallOutcome.kt
-infrastructure util/InstallPresentation.kt
 infrastructure util/InstallProgress.kt
 foundation util/Json.kt
 foundation util/LatestDispatcher.kt
