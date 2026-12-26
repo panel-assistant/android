@@ -263,6 +263,7 @@ class PanelAssistantTransportProtocolTest {
         val offering = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"), voiceStreamClientId = id))
         assertEquals(id, offering.getJSONObject("voice_stream_session").getString("client_id"))
         assertEquals(true, offering.getJSONObject("voice_stream_session").get("speaker_ready"))
+        assertEquals(true, offering.getJSONObject("voice_stream_session").get("playback_receipt"))
         assertFalse(offering.has("voice_stream"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice"), voiceStreamClientId = id)).has("voice_stream_session"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"))).has("voice_stream_session"))

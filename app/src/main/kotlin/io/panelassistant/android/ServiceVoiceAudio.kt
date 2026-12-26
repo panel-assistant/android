@@ -50,8 +50,11 @@ internal class ServiceVoiceAudio(
     /** Panel Assistant's synchronised voice stream, offered whenever the library loads. */
     val voiceStream by lazy {
         io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
-            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME),
+            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME) {
+                streamLevel(AudioManager.STREAM_MUSIC) > 0 && io.panelassistant.android.audio.SpeechGain.forStream() > 0
+            },
             requireAcceptance = true,
+            onSpeaker = { io.panelassistant.android.assist.VoiceAttention.broadcastFrom = it },
             log = { Log.i(TAG, it) },
         )
     }
@@ -221,6 +224,14 @@ internal class ServiceVoiceAudio(
         )
     }
 
+    /** The volume of [stream], 0..1; 0 while it is muted. */
+    private fun streamLevel(stream: Int): Double {
+        val audioManager = service.getSystemService(AudioManager::class.java)
+        if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
+        val max = audioManager.getStreamMaxVolume(stream)
+        return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
+    }
+
     /** The media player, the announcement lane and the voice-assistant coordinator. */
     fun buildPlayback() {
         // Home Assistant's media player. Announcements (speech, with the silent tail that keeps the last
@@ -241,13 +252,7 @@ internal class ServiceVoiceAudio(
             playbackActivity.set("media", media.sounding)
             runCatching { runtime().current().core.mediaChanged() }
         }
-        val audioManager = service.getSystemService(AudioManager::class.java)
         val notificationManager = service.getSystemService(NotificationManager::class.java)
-        fun streamLevel(stream: Int): Double {
-            if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
-            val max = audioManager.getStreamMaxVolume(stream)
-            return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
-        }
         val notificationAudioPolicy = NotificationAudioPolicy(
             interruptionAllowed = {
                 notificationManager?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL

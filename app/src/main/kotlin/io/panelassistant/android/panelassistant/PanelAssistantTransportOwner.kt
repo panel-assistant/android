@@ -79,6 +79,9 @@ internal interface PanelAssistantVoiceStreamPeer {
     /** This stream ended locally without successful speaker playback. */
     fun outputDeclined(streamId: String): Boolean = false
 
+    /** The speaker was muted or turned all the way down when it opened for this stream. */
+    fun outputSilent(streamId: String): Boolean = false
+
     /** The current native session has finished this stream, independently of the wire receipt. */
     fun nativeEnded(streamId: String): Boolean = false
 
@@ -618,8 +621,8 @@ internal class PanelAssistantTransportOwner(
                                         approvalTtlMs = approvalTtlMs,
                                         baseUrl = session.baseUrl,
                                         log = log,
-                                        acceptVoiceStream = { streamId ->
-                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId) == true
+                                        acceptVoiceStream = { streamId, from ->
+                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId, from) == true
                                         },
                                     )
                                 }

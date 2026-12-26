@@ -1,5 +1,6 @@
 # Panel screen texts (string resources) that still show English in every other language.
 # The translation pass that adds a text to every values-* folder removes its line.
+broadcast_from
 cannot_check_ha_detail
 config_page_not_opened
 dashboard_assist_cannot_choose_assistant

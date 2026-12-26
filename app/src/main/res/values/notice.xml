@@ -73,6 +73,8 @@
     <string name="voice_step_understood">Understood</string>
     <string name="voice_step_answered">Answered</string>
     <string name="voice_heard">“%1$s”</string>
+    <!-- Shown while a person's live broadcast plays; %1$s is the name they use in Home Assistant. -->
+    <string name="broadcast_from">Broadcast from %1$s</string>
     <string name="network_chip_echoes_lost">%1$d of %2$d network checks to Home Assistant lost across %3$d bursts</string>
     <string name="network_chip_echo_time">Most network checks to Home Assistant take up to %1$s</string>
 </resources>
