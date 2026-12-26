@@ -16,6 +16,7 @@ import io.panelassistant.android.audio.PageMicrophoneYield
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.VoiceTurn
+import io.panelassistant.android.panelassistant.WakeClaim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +80,8 @@ data class VoiceSettings(
 /**
  * A wake-word activation as the coordinator sees it: which model fired, the phrase it is trained on, the
  * capture time of the frame that completed it, which measures how soon the command audio attaches, and the
- * window mean that fired it against its cutoff, null where the engine reports none.
+ * window mean that fired it against its cutoff and how far the sound stood above the room, null where the
+ * engine reports none.
  */
 data class WakeWordActivation(
     val modelId: String,
@@ -87,6 +89,7 @@ data class WakeWordActivation(
     val heardAtNs: Long = 0L,
     val probability: Float? = null,
     val cutoff: Float? = null,
+    val aboveFloorDb: Float? = null,
 )
 
 /** Arms the microWakeWord engine on the bundled or imported models [load] can acquire. */
@@ -136,7 +139,11 @@ internal class MicroWakeWordEngineFactory(
                 { hit ->
                     val heard = hit.speech?.let { ", ${speechHeard(hit)}" }.orEmpty()
                     log("wake word ${hit.modelId} fired at ${score(hit.probability)} (cutoff ${score(hit.cutoff)}), ${level()}$heard")
-                    onActivation(WakeWordActivation(hit.modelId, hit.phrase, hit.timestampNs, hit.probability, hit.cutoff))
+                    onActivation(
+                        WakeWordActivation(
+                            hit.modelId, hit.phrase, hit.timestampNs, hit.probability, hit.cutoff, received.reading()?.aboveFloorDb,
+                        ),
+                    )
                 },
                 maxActive = models.size,
                 nearMiss = { id, mean -> log("wake word $id heard at ${score(mean)}, short of its cutoff, ${level()}") },
@@ -198,6 +205,10 @@ internal data class VoiceTurnRequest(
     val pipelineId: String? = null,
     /** Already taking command frames on the wake listener's delivery thread. */
     val verificationTurn: VoiceTurn? = null,
+    /** How well this panel heard a wake word that others in the room listen for; null when it answers without asking. */
+    val claim: WakeClaim? = null,
+    /** With a [claim]: this panel answers, so show and sound that it listens. False when it no longer may. */
+    val answer: () -> Boolean = { true },
 )
 
 /** An armed wake-word listener: a microphone consumer that reports activations until closed. */
@@ -392,6 +403,9 @@ class VoiceAssistantCoordinator internal constructor(
     private var lastCommand: LastCommand? = null
     private var lastAudio: CommandAudio? = null
 
+    /** The run in progress still waits to hear whether this panel answers its wake word. */
+    private var undecided = false
+
     // True from the moment a run is admitted until its capture attachment has been closed. The
     // microphone foreground-service type must outlive that attachment: dropping it while the run is
     // still unwinding tells the platform the microphone is closed while it is still being read.
@@ -442,7 +456,8 @@ class VoiceAssistantCoordinator internal constructor(
                 if (check != MicrophoneCheck.PASSED) abandonCheckLocked()
                 if (armed && runJob == null) state.set(VoiceState.IDLE)
                 // A turn sets LISTENING under this lock, so a turn starting now is either seen here or refused.
-                runJob?.takeIf { state.current() == VoiceState.LISTENING }
+                // One still waiting to hear which panel answers gives way to the others.
+                runJob?.takeIf { undecided || state.current() == VoiceState.LISTENING }
             }
             listeningRun?.cancel()
             return
@@ -790,11 +805,15 @@ class VoiceAssistantCoordinator internal constructor(
             // The stop word needs the microphone while nothing else hears it; the wake word's lease is what
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
-            // The next command starts here: a verified one is captured from this line on, before its run begins.
-            if (request == null) lastAudio = null
             // The detector fires inside the final pre-roll frame. Keep its queue, including any frames
             // already captured behind that one, and switch its single consumer before this callback returns.
-            val verification = activation?.let { resumeWatch?.beginVerification(it, current.micGainDb) }
+            val claim = activation?.takeIf { voice != null && it.modelId in voice.sharedWakeWords }
+                ?.let { WakeClaim(it.aboveFloorDb ?: 0f, it.probability ?: 0f) }
+            undecided = claim != null
+            // The next command starts here: a verified one is captured from this line on, before its run begins.
+            // One another panel may answer is not yet this panel's.
+            if (request == null && claim == null) lastAudio = null
+            val verification = activation?.let { resumeWatch?.beginVerification(it, current.micGainDb, claim) }
             if (verification == null) {
                 wakeLease?.pause()
             } else {
@@ -844,7 +863,7 @@ class VoiceAssistantCoordinator internal constructor(
                     if (listens && mic != null) {
                         // An announcement stopped as it ended must not go on to listen.
                         coroutineContext.ensureActive()
-                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId, verification) { turn ->
+                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId, verification, claim) { turn ->
                             if (!turn.heard.isNullOrBlank()) commandFollowed = true
                         }
                     }
@@ -875,6 +894,7 @@ class VoiceAssistantCoordinator internal constructor(
         synchronized(lock) {
             // This run owns the shared state until its cleanup drains.
             runJob = null
+            undecided = false
             if (pendingReconfigure) {
                 pendingReconfigure = false
                 // The run's foreground claim carries over to the listener it arms; it is released below if unused.
@@ -911,11 +931,11 @@ class VoiceAssistantCoordinator internal constructor(
         private var playbackGated = false
         private var request: PanelAssistantVoice.Verification? = null
 
-        fun beginVerification(hit: WakeWordActivation, gainDb: Int): VoiceTurn? {
+        fun beginVerification(hit: WakeWordActivation, gainDb: Int, claim: WakeClaim?): VoiceTurn? {
             val grant = request ?: return null
             if (grant.phrases[hit.modelId] != hit.phrase) return null
             val samples = tap?.preRoll(gainDb) ?: return null
-            return voice?.begin(hit.modelId, continued = false, preRoll = samples, requestedBy = grant)
+            return voice?.begin(hit.modelId, continued = false, preRoll = samples, requestedBy = grant, claim = claim)
         }
 
         override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
@@ -1025,29 +1045,38 @@ class VoiceAssistantCoordinator internal constructor(
         stop: StopWordListener?,
         pipelineId: String?,
         verification: VoiceTurn?,
+        claim: WakeClaim?,
         /** Hears the first turn's record, the one the wake word started. */
         onFirstTurn: (VoiceTurnRecord) -> Unit = {},
     ): Boolean {
         var request = VoiceTurnRequest(
             activation?.modelId, heardAtNs = activation?.heardAtNs ?: 0L, pipelineId = pipelineId,
-            verificationTurn = verification,
+            verificationTurn = verification, claim = claim,
         )
         var turns = 0
-        while (true) {
-            // The owner's mute ends the conversation before its next turn, and before the cue, which would
-            // promise a listen that does not come.
-            if (ownerMuted()) return true
-            conversing = currentCoroutineContext().job
+        var answering = false
+
+        // The owner's mute ends the conversation before its next turn, and before the cue, which would
+        // promise a listen that does not come.
+        fun answer(): Boolean {
+            if (ownerMuted()) return false
             // Cued first, so the listening tint that the state change raises already has this pipeline's colour.
             attention(request.wakeWordId ?: current.wakeWords.firstOrNull(), request.verificationTurn == null)
             synchronized(lock) {
                 // Again with the phase, which a mute arriving now reads to cancel a listening turn.
-                if (ownerMuted()) return true
+                if (ownerMuted()) return false
                 lastAudio = null
+                undecided = false
                 state.set(VoiceState.LISTENING)
             }
+            answering = true
+            return true
+        }
+        while (true) {
+            conversing = currentCoroutineContext().job
+            if (request.claim == null && !answer()) return true
             val outcome = runnerFactory().run(
-                request,
+                if (request.claim == null) request else request.copy(answer = ::answer),
                 // Closing the attachment is the panel's own signal that it has stopped listening and is
                 // waiting on Home Assistant, which is the only phase boundary observable from here.
                 attachAudio = { consumer ->
@@ -1058,7 +1087,7 @@ class VoiceAssistantCoordinator internal constructor(
                     }
                     AutoCloseable {
                         lease.close()
-                        state.set(VoiceState.PROCESSING)
+                        if (answering) state.set(VoiceState.PROCESSING)
                     }
                 },
                 playback = speaker,
@@ -1072,7 +1101,7 @@ class VoiceAssistantCoordinator internal constructor(
             if (error != null) return error.silent
             turns += 1
             if (!outcome.continueConversation || turns >= maxConversationTurns) return true
-            request = request.copy(continued = true, heardAtNs = 0L, verificationTurn = null)
+            request = request.copy(continued = true, heardAtNs = 0L, verificationTurn = null, claim = null)
         }
     }
 

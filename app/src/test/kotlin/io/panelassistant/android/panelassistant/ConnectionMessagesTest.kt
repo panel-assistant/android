@@ -347,6 +347,11 @@ class ConnectionMessagesTest {
                 assertTrue(name, voice.onFrame(event, 1))
                 assertEquals(name, 1, heard.size)
             }
+            PanelAssistantVoice.EVENT_VOICE_SHARED_WAKE_WORDS -> {
+                voice.open(NoConnection, SESSION, "https://ha.example")
+                assertTrue(name, voice.onFrame(event, 1))
+                assertEquals(name, raw.getJSONArray("wake_words").length(), voice.sharedWakeWords.size)
+            }
             "voice_verification" -> {
                 voice.open(NoConnection, SESSION, "https://ha.example")
                 assertTrue(name, voice.onFrame(event, 1))
@@ -527,6 +532,8 @@ class ConnectionMessagesTest {
         add("voice_run", voice.next(18))
         voice.begin(null, continued = true)
         add("voice_run, continued", voice.next(19))
+        voice.begin("okay_nabu", continued = false, claim = WakeClaim(level = 24.5f, score = 0.98f))
+        add("voice_run, shared wake word", voice.next(47))
         voice.played("announcement", stopped = true)
         add("voice_played, announcement stopped", voice.next(20))
         voice.played(null)
@@ -766,7 +773,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "f6d0f0dbc451b70ad891b453bd5258c93125a3c94db08d8aaeebe52470e3e0b1"
+        const val SHA256 = "7c2faf992115bdfb422ef12003e2b6ffe70e98959ba5b83d19e3f05ba59d9e8e"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

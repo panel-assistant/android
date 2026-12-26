@@ -404,6 +404,16 @@ class PanelAssistantVoiceTest {
         assertTrue("colours are not an announcement", rig.announcements.isEmpty())
     }
 
+    @Test fun `the wake words shared with another panel are forgotten with the session that named them`() = runTest {
+        val rig = rig()
+        val event = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", org.json.JSONArray(listOf("okay_nabu")))
+        rig.connection.inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString())
+        runCurrent()
+        assertEquals(setOf("okay_nabu"), rig.voice.sharedWakeWords)
+        rig.voice.close()
+        assertTrue("a panel with no session answers by itself", rig.voice.sharedWakeWords.isEmpty())
+    }
+
     @Test fun `the timers Home Assistant sends count down until it says otherwise or the session ends`() = runTest {
         val rig = rig()
         fun send(vararg timers: JSONObject) {
@@ -551,6 +561,30 @@ class PanelAssistantVoiceTest {
             ha.reply(continued, JSONObject().put("handler_id", 9))
             ha.event(continued, JSONObject().put("kind", "end"))
             runCurrent()
+
+            // Another panel in the room hears it too: the wake audio stays here, unsounded, unless this one is picked.
+            fun share(vararg words: String) {
+                val shared = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", JSONArray(words.toList()))
+                ha.event(JSONObject(ha.sent.first()), shared)
+                runCurrent()
+            }
+            share("okay_nabu")
+            val streamed = ha.binary.size
+            feed(309)
+            feed(309, wake = true)
+            runCurrent()
+            val claimed = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertTrue(claimed.has("wake_word_audio_ms"))
+            assertTrue(claimed.has("wake_claim"))
+            ha.inbound.trySend(
+                JSONObject().put("id", claimed.getLong("id")).put("type", "result").put("success", false)
+                    .put("error", JSONObject().put("code", "duplicate_wake_up_detected")).toString(),
+            )
+            runCurrent()
+            assertEquals(streamed, ha.binary.size)
+            assertEquals(listOf(false, false, true), chimes)
+            assertEquals(VoiceState.IDLE, state.current())
+            share()
 
             verify(JSONObject())
             feed(310, wake = true)

@@ -17,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** One wake word the panel can listen for, as Home Assistant's selector shows it. */
 internal data class PanelAssistantWakeWord(
@@ -84,6 +85,9 @@ internal data class PanelAssistantVoiceConfiguration(
         }
     }
 }
+
+/** How well the panel heard a wake word: dB over its own noise floor, and the detector's score. */
+internal data class WakeClaim(val level: Float, val score: Float)
 
 /** Home Assistant asked the panel to play something, and perhaps to listen afterwards. */
 internal data class PanelAssistantAnnouncement(
@@ -168,6 +172,13 @@ internal class PanelAssistantVoice(
     @Volatile var verification: Verification? = null
         private set
 
+    /**
+     * The wake words another panel in this one's area listens for too. Panel Assistant picks which panel answers
+     * them, so this one waits for its answer; empty with no session, when nobody else could be asked.
+     */
+    @Volatile var sharedWakeWords: Set<String> = emptySet()
+        private set
+
     private class Live(
         val connection: PanelAssistantTransportConnection,
         val token: String,
@@ -179,7 +190,12 @@ internal class PanelAssistantVoice(
 
     private sealed interface Outbound {
         data object Configure : Outbound
-        class Run(val turn: VoiceTurn, val pipelineId: String?, val broadcast: Boolean = false) : Outbound
+        class Run(
+            val turn: VoiceTurn,
+            val pipelineId: String?,
+            val broadcast: Boolean = false,
+            val claim: WakeClaim? = null,
+        ) : Outbound
         class Played(val announceId: String?, val stopped: Boolean) : Outbound
         class Cancel(val runId: Long) : Outbound
     }
@@ -200,14 +216,15 @@ internal class PanelAssistantVoice(
         pipelineId: String? = null,
         preRoll: ShortArray? = null,
         requestedBy: Verification? = null,
+        claim: WakeClaim? = null,
     ): VoiceTurn? {
         val turn = synchronized(lock) {
             val session = live ?: return null
             // A dashboard press can race a reconnect. Check the grant on the session that queues this turn.
             if (pipelineId != null && !session.voiceRunPipeline) return null
             if (preRoll != null && (requestedBy == null || verification !== requestedBy)) return null
-            VoiceTurn(scope, session.connection, wakeWordId, continued, preRoll, ::cancel).also {
-                outbound.addLast(Outbound.Run(it, pipelineId))
+            VoiceTurn(scope, session.connection, wakeWordId, continued, preRoll, ::cancel, held = claim != null).also {
+                outbound.addLast(Outbound.Run(it, pipelineId, claim = claim))
             }
         }
         wake.trySend(Unit)
@@ -278,6 +295,7 @@ internal class PanelAssistantVoice(
     ) {
         synchronized(lock) {
             verification = null
+            sharedWakeWords = emptySet()
             live = Live(connection, token, baseUrl, voiceRunPipeline, broadcastRoom)
             outbound.clear()
             outbound.addLast(Outbound.Configure)
@@ -351,6 +369,12 @@ internal class PanelAssistantVoice(
                 }
                 item.pipelineId?.let { message.put("pipeline_id", it) }
                 item.turn.wakeWordAudioMs?.let { message.put("wake_word_audio_ms", it) }
+                item.claim?.let {
+                    message.put(
+                        "wake_claim",
+                        JSONObject().put("level", (it.level * 10).roundToInt() / 10.0).put("score", (it.score * 100).roundToInt() / 100.0),
+                    )
+                }
             }
             is Outbound.Played -> {
                 message.put("type", COMMAND_VOICE_PLAYED)
@@ -384,6 +408,12 @@ internal class PanelAssistantVoice(
                 synchronized(lock) {
                     verification = if (live != null && phrases.isNotEmpty()) Verification(phrases) else null
                 }
+                return true
+            }
+            if (event?.optString("kind") == EVENT_VOICE_SHARED_WAKE_WORDS) {
+                val words = event.optJSONArray("wake_words")
+                val shared = (0 until (words?.length() ?: 0)).mapNotNullTo(HashSet()) { words?.opt(it) as? String }
+                synchronized(lock) { if (live != null) sharedWakeWords = shared }
                 return true
             }
             if (event?.optString("kind") == EVENT_VOICE_COLORS) {
@@ -432,6 +462,7 @@ internal class PanelAssistantVoice(
     fun close() {
         val ended = synchronized(lock) {
             verification = null
+            sharedWakeWords = emptySet()
             live = null
             // A broadcast that ended before it was answered is only in [requests].
             val all = turns.values + (outbound + requests.values).filterIsInstance<Outbound.Run>().map { it.turn }
@@ -502,6 +533,7 @@ internal class PanelAssistantVoice(
         const val COMMAND_BROADCAST_AUDIO = "panel_assistant/broadcast_audio"
         const val OUTCOME_STOPPED = "stopped"
         const val EVENT_VOICE_ANNOUNCE = "voice_announce"
+        const val EVENT_VOICE_SHARED_WAKE_WORDS = "voice_shared_wake_words"
         const val EVENT_VOICE_COLORS = "voice_colors"
         const val EVENT_VOICE_TIMERS = "voice_timers"
         private const val MAX_TIMER_SECONDS = 100L * 24 * 3_600
@@ -534,6 +566,8 @@ internal class VoiceTurn(
     val continued: Boolean,
     preRoll: ShortArray?,
     private val onCancel: (VoiceTurn) -> Unit,
+    /** Keep the sound on the panel until [release], even once Home Assistant has named the handler. */
+    held: Boolean = false,
 ) : PcmConsumer {
     /** Set by the session loop when it sends the turn's `voice_run`. */
     @Volatile
@@ -542,6 +576,7 @@ internal class VoiceTurn(
     val events = Channel<VoiceTurnEvent>(Channel.UNLIMITED)
 
     private val handler = CompletableDeferred<Int>()
+    private val released = CompletableDeferred<Unit>().apply { if (!held) complete(Unit) }
     private val audio = Channel<ByteArray>(MAX_BUFFERED_FRAMES, BufferOverflow.DROP_OLDEST)
 
     @Volatile
@@ -569,6 +604,7 @@ internal class VoiceTurn(
     private val sender = scope.launch {
         try {
             val id = handler.await().toByte()
+            released.await()
             // Keep the prefix out of the live queue so it can neither displace command frames nor be evicted.
             if (preRoll != null) connection.sendBinary(encode(preRoll).also { it[0] = id })
             for (frame in audio) {
@@ -619,9 +655,19 @@ internal class VoiceTurn(
         finished = true
     }
 
+    /** This panel answers, so its sound may go up. */
+    fun release() {
+        released.complete(Unit)
+    }
+
     internal fun attached(handlerId: Int) {
         handler.complete(handlerId)
     }
+
+    /** Why Home Assistant refused the turn or it was lost, once it has been. */
+    @Volatile
+    var failure: String? = null
+        private set
 
     /** Home Assistant has named the turn's handler, so its sound is going up. */
     val taken: Boolean get() = handler.isCompleted && !handler.isCancelled
@@ -638,6 +684,7 @@ internal class VoiceTurn(
     }
 
     internal fun fail(code: String) {
+        failure = code
         finished = true
         listening = false
         audio.close()
