@@ -806,6 +806,7 @@
     "/api/v1/auto-brightness/resume": {
       "post": { "summary": "Clear a manual brightness pause and resume full automatic control", "tags": ["display"], "responses": { "200": { "description": "Full automatic control resumed" }, "503": { "description": "Adaptive brightness runtime not connected" } } }
     },
+    "/api/v1/dashboard/card-costs": { "post": { "summary": "Time each card on the shown dashboard view, about ten seconds", "tags": ["performance"], "responses": { "200": { "description": "cards: up to ten rows of type, name and ms (one redraw: script and layout, without video decoding or painting), slowest first" }, "409": { "description": "error is not_shown (no built-in dashboard on the screen), busy (already measuring) or failed" } } } },
     "/api/v1/dashboard/entity-filter": {
       "get": { "summary": "Built-in-renderer entity-filter and automatic-learning status", "tags": ["performance"], "responses": { "200": { "description": "{enabled,entity_count,filter_hash,runtime,learning}" } } },
       "post": {

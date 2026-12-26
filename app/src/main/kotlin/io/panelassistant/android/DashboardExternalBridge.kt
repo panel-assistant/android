@@ -364,6 +364,8 @@ internal object HaPaneldV2Protocol {
         data class EntityLearningMetrics(val payload: String) : Incoming
         /** The Broadcast card: can this panel send, a press on its Talk button, and that button let go. */
         enum class Broadcast : Incoming { QUERY, TALK, STOP }
+        /** The answer to a request to time the cards on the shown view. */
+        data class CardCosts(val answer: io.panelassistant.android.dashboard.CardCosts.Answer) : Incoming
         data class Unknown(val type: String?) : Incoming
         data class Malformed(val reason: String) : Incoming
     }
@@ -406,6 +408,8 @@ internal object HaPaneldV2Protocol {
                 ?.let(Incoming::NotificationLive) ?: Incoming.Malformed("invalid-notification-live")
             "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
                 ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
+            "cardCosts" -> io.panelassistant.android.dashboard.CardCosts.parse(envelope.optJSONObject("payload"))
+                ?.let(Incoming::CardCosts) ?: Incoming.Malformed("invalid-card-costs")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
             "entityFilterTrafficMetrics" -> (envelope.opt("payload") as? String)
                 ?.let(Incoming::EntityFilterTrafficMetrics) ?: Incoming.Malformed("invalid-traffic-payload")

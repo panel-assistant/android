@@ -74,6 +74,7 @@ object BuiltinDashboard {
         pendingSettings = null
         backHandler = null
         snapshotCapture = null
+        pageRunner = null
         filterGrantListener = null
         shownRoute = null
         return owner
@@ -147,6 +148,7 @@ object BuiltinDashboard {
         foreground = false
         backHandler = null
         snapshotCapture = null
+        pageRunner = null
         filterGrantListener = null
         shownRoute = null
     }
@@ -191,6 +193,18 @@ object BuiltinDashboard {
     fun captureSnapshot(timeoutMs: Long): ByteArray? {
         val capture = synchronized(this) { if (foreground) snapshotCapture else null } ?: return null
         return capture(timeoutMs)
+    }
+
+    private var pageRunner: ((String) -> Boolean)? = null
+
+    @Synchronized fun setPageRunner(owner: Long, run: (String) -> Boolean) {
+        if (activityOwner == owner) pageRunner = run
+    }
+
+    /** Run [script] in the page the dashboard shows now; false when no dashboard is on the screen. */
+    fun runInPage(script: String): Boolean {
+        val run = synchronized(this) { if (foreground) pageRunner else null } ?: return false
+        return run(script)
     }
 
     /** Run [block] through [post] and wait up to [timeoutMs]; null when it did not start in time, and then it never

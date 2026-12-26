@@ -222,6 +222,7 @@ class SocketHttpParityMatrixTest {
             "action.dashboard" to "needs the remote control owner, which the read server leaves out; SocketDoorParityTest drives it",
             "apps" to "lists launchers through Android's PackageManager, absent on the JVM",
             "companion.repair_url" to "the fixture refuses a Companion repair",
+            "dashboard.card_costs" to "loads its page script from the app's assets, absent on the JVM; PerformanceRoutesTest and CardCostsTest drive it",
             "dashboard.entities" to "needs the entity catalogue store, which the fixture's entity learning manager is built without",
             "dashboard.entities.export" to "needs the entity catalogue store, which the fixture's entity learning manager is built without; the export streams, so HTTP has sent 200 before its writer fails",
             "dashboard.entities.issues" to "needs the entity catalogue store, which the fixture's entity learning manager is built without",

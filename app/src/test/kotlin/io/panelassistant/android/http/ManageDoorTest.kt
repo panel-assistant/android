@@ -347,7 +347,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "install.apk.discard", "install.apk.pending", "install.apk.commit", "install.apk.allow",
             "install.versions", "install.status", "backup", "updates.ignore", "packages", "uninstall",
             "webview.observe", "webview.install", "webview.ownership_ack",
-            "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
+            "dashboard.card_costs", "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
             "hand_back_home", "display", "display.density",
             "dashboard.entity_filter", "dashboard.entity_filter.set", "dashboard.entities",
             "dashboard.entities.evidence",

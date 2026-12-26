@@ -691,6 +691,8 @@ internal class DashboardFrontendBridge(
                 if (notificationAttachment != null) setWatched(WatchedCamera.CARD, incoming.live)
             is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
                 Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
+            is HaPaneldV2Protocol.Incoming.CardCosts ->
+                io.panelassistant.android.dashboard.CardCosts.answered(incoming.answer)
             is HaPaneldV2Protocol.Incoming.Launch -> {
                 val document = v2BridgeDocument ?: return
                 if (!document.committed || document.loaded || incoming.epoch != session.documentEpoch) return

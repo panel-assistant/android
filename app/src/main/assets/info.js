@@ -180,7 +180,7 @@ function perf(d,known){   // the transport pauses the `perf` family while the ta
   perfMode=dash&&dash.mode||'';var direct=perfMode==='builtin_direct';
   // Built-in renderer self-measurement (time-to-interactive + involuntary-reload churn). It runs
   // in-process, so — unlike the root/daemon main-thread metric below — it shows even with no root.
-  var bRows=[],b=d.builtin;
+  var bRows=[],b=d.builtin,costs=document.getElementById('cardcosts');if(costs)costs.hidden=!b;
   if(b){
    if(b.ttiColdMs>=0)bRows.push({label:i18nText('dashboard.responsiveness.time_to_interactive','Time to interactive'),val:i18nText('dashboard.responsiveness.cold_seconds','{seconds}s cold',{seconds:(b.ttiColdMs/1000).toFixed(1)}),suf:b.ttiWarmMedianMs>=0?i18nText('dashboard.responsiveness.reload_seconds','· reload {seconds}s',{seconds:(b.ttiWarmMedianMs/1000).toFixed(1)}):i18nText('dashboard.responsiveness.launch_ready','· launch → dashboard ready')});
    bRows.push({label:i18nText('dashboard.responsiveness.renderer_reloads','Renderer reloads (24h)'),val:''+b.reloads24h,col:b.reloads24h>0?'var(--fg-warn)':'var(--dim)',suf:b.reloads24h>0?i18nText('dashboard.responsiveness.heap_churn','· reloaded by itself'):i18nText('dashboard.common.stable','· stable')});
@@ -223,6 +223,19 @@ function perf(d,known){   // the transport pauses the `perf` family while the ta
  }catch(e){document.getElementById('perfage').textContent=i18nText('dashboard.common.unavailable','· unavailable');}
 }
 PT.subscribe('perf',perf);
+// The slowest cards on the shown view: a measurement that works the dashboard, so only the button starts one.
+function cardCosts(button){
+ var note=document.querySelector('#cardcosts .note'),table=document.getElementById('cardcosttbl');button.disabled=true;table.textContent='';
+ note.textContent=i18nText('dashboard.card_costs.measuring','Measuring. This takes about ten seconds, and the dashboard may respond slowly meanwhile.');
+ PT.request('dashboard.card_costs',{},{deadline_ms:60000}).then(function(reply){
+  if(restOff(reply)){note.textContent=viewOnlyText();return;}
+  if(reply.outcome!=='applied')throw new Error(reply.code||reply.outcome);
+  reply.result.cards.forEach(function(card){var tr=table.insertRow(),name=tr.insertCell(),ms=tr.insertCell();
+   name.textContent=[card.name,card.type].filter(Boolean).join(' · ');name.title=name.textContent;ms.className='num';ms.textContent=card.ms.toFixed(1)+' ms';});
+  note.textContent=reply.result.cards.length?i18nText('dashboard.card_costs.result','The time to redraw each card once, slowest first. Camera video is not in these figures.'):i18nText('dashboard.card_costs.none','The dashboard view on the panel has no cards to measure.');
+ }).catch(function(){note.textContent=i18nText('dashboard.card_costs.failed','The cards could not be measured. The dashboard must be showing on the panel with its screen on. Then try again.');})
+ .then(function(){button.disabled=false;settleCardSizeMemory();});
+}
 // Live Sensors card — REUSABLE: sensorsCard(tableId, ageId) mounts the same card on any tab that
 // includes a table + age element; rides the `sensors` family (2 s floor, paused while the tab is hidden).
 function formatBrightness(raw){

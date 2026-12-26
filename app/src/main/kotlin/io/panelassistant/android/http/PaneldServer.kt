@@ -35,6 +35,7 @@ import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.KioskAdminUi
+import io.panelassistant.android.dashboard.CardCosts
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.SuForm
@@ -529,6 +530,9 @@ class PaneldServer internal constructor(
                     performanceRoutes(
                         admit = { admitActiveRead(it) },
                         perf = { PerfReader.touch(); PerfReader.json() },
+                        cardCosts = {
+                            CardCosts.measure(appContext.assets.open(CardCosts.ASSET).bufferedReader().use { it.readText() })
+                        },
                         binding = { id -> performanceBindingJson(id, performanceBindingSecret, config.panelId, performanceWorkloadValues()) },
                     )
                     autoBrightnessRoutes(autoBrightnessHttpApi, { admitActiveRead(it) }, ::receiveEntityAdminJson)

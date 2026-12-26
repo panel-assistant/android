@@ -4173,6 +4173,36 @@
       "sourceHash": "c176917bb20cd5997638eed66e15bf50d0354d51dab563e1d015b6dab0ad0b43",
       "state": "machine-cross-checked"
     },
+    "dashboard.card_costs.failed": {
+      "text": "The cards could not be measured. The dashboard must be showing on the panel with its screen on. Then try again.",
+      "sourceHash": "c81ddd598e6eef6f1adcbdcbd93fe6ae8477ecb650aaf3206c46eca61a7f0d42",
+      "state": "english-fallback"
+    },
+    "dashboard.card_costs.measuring": {
+      "text": "Measuring. This takes about ten seconds, and the dashboard may respond slowly meanwhile.",
+      "sourceHash": "844bcdf1b22f7c155f49581fd77939cb4e0d3f8463bd6318dc0e7fb471acb409",
+      "state": "english-fallback"
+    },
+    "dashboard.card_costs.none": {
+      "text": "The dashboard view on the panel has no cards to measure.",
+      "sourceHash": "2f0a9d07211b3e52cf864b3d726caafc9327c0b45048b7a64e954297a89b9559",
+      "state": "english-fallback"
+    },
+    "dashboard.card_costs.note": {
+      "text": "Times each card on the dashboard view the panel shows now.",
+      "sourceHash": "65101508bc319f10eefbf8a6bb55c7d1792ddccf0702ef912f93bc80fd02f957",
+      "state": "english-fallback"
+    },
+    "dashboard.card_costs.result": {
+      "text": "The time to redraw each card once, slowest first. Camera video is not in these figures.",
+      "sourceHash": "37e38b42fd79d75c5f2db611df8f9e7c73baaad9fa71981678a605780a867840",
+      "state": "english-fallback"
+    },
+    "dashboard.card_costs.run": {
+      "text": "Find the slowest cards",
+      "sourceHash": "84c7f07691723d72849bcbf04031eaf530a446d8b7c172e832429386f8397e40",
+      "state": "english-fallback"
+    },
     "dashboard.cause.collecting": {
       "text": "Samlar in underlag",
       "sourceHash": "0e9bfc2f92df2a36fd2a3c5c2155b67977c1caf6e8a4deb1c0b773c7d65f546d",

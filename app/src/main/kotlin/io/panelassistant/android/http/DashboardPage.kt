@@ -127,7 +127,9 @@ ${tcard("captbl", strings.get("dashboard.card.capabilities"), rowHtml("captbl"),
 <div class="card" data-layout-key="responsiveness"><h2>${esc(strings.get("dashboard.card.responsiveness"))} <small id="smhdr"></small></h2>
 <canvas id="respchart" role="img" aria-label="${esc(listOf("interaction_latency", "state_updates", "main_thread_blocking").joinToString(", ") { strings.get("dashboard.chart.$it") })} · ~4 min" width="600" height="150" style="height:150px"></canvas>
 <div class="leg"><span style="color:var(--chart-interaction)">▬</span> ${esc(strings.get("dashboard.chart.interaction_latency"))}&nbsp;&nbsp;<span style="color:var(--chart-updates)">▬</span> ${esc(strings.get("dashboard.chart.state_updates"))}&nbsp;&nbsp;<span style="color:var(--chart-blocked)">▬</span> ${esc(strings.get("dashboard.chart.main_thread_blocking"))} · ~4 min</div>
-<table id="smtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.measuring"))}</td></tr></table></div>
+<table id="smtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.measuring"))}</td></tr></table>
+<div id="cardcosts" hidden><button type="button" class="pbtn" onclick="cardCosts(this)">${esc(strings.get("dashboard.card_costs.run"))}</button>
+<table class="dt" id="cardcosttbl"></table><p class="note" role="status">${esc(strings.get("dashboard.card_costs.note"))}</p></div></div>
 <div class="card" data-layout-key="ha-state-stream"><h2>${esc(strings.get("dashboard.card.ha_state_stream"))} <small>· ${esc(strings.get("dashboard.card.builtin_renderer"))}</small></h2>
 <table id="streamtbl"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.waiting_state_traffic"))}</td></tr></table>
 <table class="dt" id="noisyentities"><tr><td style="color:var(--dim)">${esc(strings.get("dashboard.status.waiting_entity_contributors"))}</td></tr></table>
