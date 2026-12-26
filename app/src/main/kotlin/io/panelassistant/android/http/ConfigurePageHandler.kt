@@ -23,11 +23,12 @@ internal class ConfigurePageHandler(
     private val panelAssistantNeedsUpdate: () -> Boolean,
 ) {
     /** [embedded]: rendered for the sidebar's embed link, whose document carries no panel address. */
-    fun body(strings: AppStrings, embedded: Boolean = false): String =
+    fun body(strings: AppStrings, embedded: Boolean = false, wifiLink: Boolean = false): String =
         configureBody(
             strings, sensors.hasProximity(), configureSetupBanners(strings),
             if (embedded) null else LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort),
             embedded = embedded,
+            wifiLink = wifiLink,
         )
 
     private fun configureSetupBanners(strings: AppStrings): String {
