@@ -56,12 +56,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class PanelLocalAccountCutoverTest {
+    // The check of the other addresses that follows a sign-in attempt has ended before the next attempt.
+    private val inBackground = HaConnectionRoutes.inBackground
+    @Before fun finishBackgroundChecksAtOnce() { HaConnectionRoutes.inBackground = Runnable::run }
+    @After fun restoreBackgroundChecks() { HaConnectionRoutes.inBackground = inBackground }
+
     @Test fun `accepted signed-in user replaces the entire stored connection with the serving route`() =
         withCutover { endpoint, database, config, oldRoute, reopened ->
             val oldAuth = config.haAuthSnapshot()
@@ -270,7 +277,7 @@ class PanelLocalAccountCutoverTest {
             val proofs = endpoint.instanceRequests.get()
             assertEquals(null, provider.resolve(force = false).accessToken)
             assertEquals(null, provider.resolve(force = true).accessToken)
-            assertEquals(proofs + 2, endpoint.instanceRequests.get())
+            assertEquals("asked for each attempt and once more behind each refusal", proofs + 4, endpoint.instanceRequests.get())
             assertEquals(1, endpoint.tokenArguments.size)
             assertTrue(endpoint.proofHeaders.all { (authorization, cookie) -> authorization == null && cookie == null })
 
@@ -324,6 +331,10 @@ class PanelLocalAccountCutoverTest {
                 assertTrue(peer.tokenArguments.isEmpty())
                 assertTrue(peer.webSocketArguments.isEmpty())
                 peer.instance = INSTANCE
+                // Never reached from this account, so it is asked behind the first refusal rather than during it.
+                if (managedHelloUrls == null) assertEquals(null, provider.resolve(force = true).accessToken)
+                assertTrue(peer.tokenArguments.isEmpty())
+                val proofs = peer.instanceRequests.get()
                 val session = provider.resolve(force = true)
                 assertEquals("Managed sign-in should recover on the learned HTTPS peer", CANDIDATE_ACCESS,
                     session.accessToken)
@@ -332,7 +343,7 @@ class PanelLocalAccountCutoverTest {
                 assertEquals(PANEL_USER, KtorHaCurrentUserTransport(includeLanguage = false, tls = configured.trust)
                     .read(session.baseUrl, checkNotNull(session.accessToken)).user?.getString("id"))
                 assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), peer.webSocketArguments)
-                assertEquals(2, peer.instanceRequests.get())
+                assertEquals(proofs + 1, peer.instanceRequests.get())
                 assertTrue(peer.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
                 val stored = reopened()
                 assertEquals(configured.url, stored.haAuthSnapshot().url)
@@ -353,6 +364,7 @@ class PanelLocalAccountCutoverTest {
                     HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(peer.url)), "setup-entry"))
                 // The owner could only reach the configured proxy's foreign Core during setup.
                 configured.instance = "e".repeat(32)
+                assertEquals(null, HaConnectionRoutes.resolve(config, configured.trust).route)
                 val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust).route)
                 assertEquals(peer.url, serving.url)
                 assertEquals(configured.url, serving.owner.url)
@@ -378,6 +390,7 @@ class PanelLocalAccountCutoverTest {
                 assertTrue(configured.webSocketArguments.isEmpty())
 
                 configured.instance = INSTANCE
+                val proofs = configured.instanceRequests.get()
                 val session = provider.resolve(force = true)
                 assertEquals("Managed sign-in should recover using the configured HTTPS origin",
                     CANDIDATE_ACCESS, session.accessToken)
@@ -386,7 +399,7 @@ class PanelLocalAccountCutoverTest {
                 assertEquals(PANEL_USER, KtorHaCurrentUserTransport(includeLanguage = false, tls = configured.trust)
                     .read(session.baseUrl, checkNotNull(session.accessToken)).user?.getString("id"))
                 assertEquals(listOf(CANDIDATE_ACCESS, "auth/current_user"), configured.webSocketArguments)
-                assertEquals(3, configured.instanceRequests.get())
+                assertEquals(proofs + 1, configured.instanceRequests.get())
                 assertTrue(configured.proofHeaders.all { (auth, cookie) -> auth == null && cookie == null })
                 val durable = reopened()
                 assertEquals(configured.url, durable.haAuthSnapshot().url)
@@ -407,6 +420,8 @@ class PanelLocalAccountCutoverTest {
         withCutover(origin = Endpoint::httpUrl) { configured, _, config, _, reopened ->
             // A transport failure demotes the owner's HTTP address in the actual route manager.
             HaConnectionRoutes.failed(config, HaConnectionRoutes.current(config))
+            // The only address known to work serves this attempt; the check behind it finds the HTTPS one.
+            assertEquals(configured.httpUrl, HaConnectionRoutes.resolve(config, configured.trust).route?.url)
             val serving = checkNotNull(HaConnectionRoutes.resolve(config, configured.trust).route)
             assertEquals(configured.url, serving.url)
             assertEquals(configured.httpUrl, serving.owner.url)
@@ -442,7 +457,7 @@ class PanelLocalAccountCutoverTest {
                 assertEquals(configured.url, reopened().haAuthSnapshot().url)
                 assertEquals(peer.url, reopened().haEffectiveUrl)
                 assertEquals(listOf("refresh_token" to CANDIDATE, "client_id" to CLIENT), peer.tokenArguments.single())
-                assertEquals(1, peer.instanceRequests.get())
+                assertEquals("once by the background check, once before the sign-in", 2, peer.instanceRequests.get())
                 assertEquals(2, configured.tokenArguments.size)
             }
         }
@@ -514,6 +529,8 @@ class PanelLocalAccountCutoverTest {
                 assertTrue(HaConnectionRoutes.learn(
                     config, initial, HaConnectionAdvertisement(INSTANCE, ADMIN_USER, listOf(endpoint.url)), "entry",
                 ))
+                // The address book is saved behind the hello; a test that counts writes starts after it.
+                writer.submit {}.get()
                 runBlocking { block(endpoint, persistence, config, HaConnectionRoutes.current(config), ::reopened) }
             }
         } finally {

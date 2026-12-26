@@ -214,6 +214,8 @@ internal fun Config.managedHaRefreshFingerprint(): String =
     prefs.getString(HaConnectionRoutes.MANAGED_REFRESH_KEY, "").orEmpty()
 
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
+internal fun Config.haAddressBook(): String = prefs.getString(HaAddressBook.KEY, "").orEmpty()
+internal fun Config.saveHaAddressBook(value: String) = prefs.edit().putString(HaAddressBook.KEY, value).apply()
 /** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
 internal fun Config.panelAssistantHaFactsRecord(): String =
     prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, "").orEmpty()
@@ -366,6 +368,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
         }
     }
     editor.remove(HaConnectionRoutes.RECORD_KEY)
+    editor.remove(HaAddressBook.KEY)
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
