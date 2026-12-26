@@ -160,4 +160,97 @@ class BrightnessZeroLevelRecordTest {
         assertTrue(sc.wake())
         assertEquals("the same process relights at the owner's level", 90, backlight.level)
     }
+
+    @Test fun initialOffSettlesDarkThroughAndroidRampAndRefusesWhenHelperCannotBlank() {
+        val working = SimulatedPanel(PanelTraits(route = ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 1_300L))
+        try {
+            val app = working.startApp()
+            val sc = ScreenController(
+                app.backlight, app.power, app.root, app.helper, app.wakeTap, ScreenOff.BRIGHTNESS_ZERO,
+                nap = app::nap, displacedTimeout = app.saved,
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            working.advance(5_000L)
+            assertFalse("panel must stay dark after initial off without waiting for a minute pass", working.lit)
+            assertEquals(0, working.level)
+        } finally {
+            working.letGo()
+        }
+
+        val helperless = SimulatedPanel(PanelTraits(route = ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 1_300L))
+        try {
+            helperless.happen(Happening.HelperIs(Helper.GONE))
+            val app = helperless.startApp()
+            val sc = ScreenController(
+                app.backlight, app.power, app.root, app.helper, app.wakeTap, ScreenOff.BRIGHTNESS_ZERO,
+                nap = app::nap, displacedTimeout = app.saved,
+            )
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertTrue("clamping panel without helper remains visibly lit", helperless.lit)
+            assertEquals(10, helperless.level)
+        } finally {
+            helperless.letGo()
+        }
+    }
+
+    @Test fun outsideWriteMidOffSettleExtendsWindowWhenSettingsUnwritableAndRespectsSaveFailure() {
+        val panel = SimulatedPanel(PanelTraits(route = ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 2_000L))
+        try {
+            val app = panel.startApp()
+            var injected = false
+            val sc = ScreenController(
+                app.backlight, app.power, app.root, app.helper, app.wakeTap, ScreenOff.BRIGHTNESS_ZERO,
+                nap = { ms ->
+                    if (!injected && panel.nowMs + ms >= 2_500L) {
+                        val before = 2_500L - panel.nowMs
+                        if (before > 0) app.nap(before)
+                        injected = true
+                        panel.happen(Happening.SettingsWritable(false))
+                        panel.happen(Happening.OtherAppBrightness(180))
+                        val after = ms - before
+                        if (after > 0) app.nap(after)
+                    } else {
+                        app.nap(ms)
+                    }
+                },
+                displacedTimeout = app.saved,
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue("mid-settle outside write must have been injected", injected)
+            panel.advance(5_000L)
+            assertFalse("panel must stay dark through the outside write's 2 s ramp (level=${panel.level})", panel.lit)
+            assertEquals(180, app.saved.displacedOnLevel)
+        } finally {
+            panel.letGo()
+        }
+
+        val unsaved = SimulatedPanel(PanelTraits(route = ScreenOff.BRIGHTNESS_ZERO, androidLowest = 10, rampMs = 1_300L))
+        try {
+            val app = unsaved.startApp()
+            var injected = false
+            val sc = ScreenController(
+                app.backlight, app.power, app.root, app.helper, app.wakeTap, ScreenOff.BRIGHTNESS_ZERO,
+                nap = { ms ->
+                    if (!injected && unsaved.nowMs + ms >= 500L) {
+                        val before = 500L - unsaved.nowMs
+                        if (before > 0) app.nap(before)
+                        injected = true
+                        unsaved.happen(Happening.SavesWork(false))
+                        unsaved.happen(Happening.OtherAppBrightness(180))
+                        val after = ms - before
+                        if (after > 0) app.nap(after)
+                    } else {
+                        app.nap(ms)
+                    }
+                },
+                displacedTimeout = app.saved,
+            )
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertTrue("mid-settle save failure must not re-blank over unsaved 180", injected)
+            assertEquals(180, unsaved.setting)
+            assertEquals(150, app.saved.displacedOnLevel)
+        } finally {
+            unsaved.letGo()
+        }
+    }
 }

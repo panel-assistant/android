@@ -323,6 +323,8 @@ class BrightnessController internal constructor(
         return if (elapsed in 0L until RAMP_SETTLE_MS) RAMP_SETTLE_MS - elapsed else 0L
     }
 
+    override fun readHardwareBrightness(): Int? = readEffective().takeIf { it >= 0 }
+
     /**
      * Prevent the vendor firmware's idle backlight dim. Some panel firmwares dim the hardware backlight at
      * the `SCREEN_OFF_TIMEOUT` mark even while the OS keeps the screen on (stay-on-while-plugged), so the

@@ -879,6 +879,7 @@ class ScreenController(
             }
             return outcome
         }
+        val outsideZeroRamp = backlight.getCommanded() <= 0 && backlight.getFreshBrightness() > 0
         backlight.setBrightnessRaw(0)
         heldAtFloor = false
         appliedOffRoute = ScreenOff.BRIGHTNESS_ZERO
@@ -896,7 +897,7 @@ class ScreenController(
             },
         )
         Log.d(TAG, "screen -> off (brightness fallback; saved=$rememberedLevel)")
-        return if (observedDark() == true) {
+        return if (settleBrightnessZeroOff(outsideZeroRamp)) {
             noteObservedDark(intendedOffGeneration)
             SleepOutcome.APPLIED
         } else {
@@ -904,6 +905,55 @@ class ScreenController(
             BuiltinDashboard.onScreenAwake(true)
             SleepOutcome.REFUSED
         }
+    }
+
+    /**
+     * Writing setting 0 over a positive brightness starts Android's smooth ramp down to its own
+     * minimum (often 10), overwriting the immediate hardware 0 write both mid-ramp and at the end.
+     * Wait through the active ramp window without mid-ramp strobing, re-blank once the node settles
+     * (or the window closes), and record any newer outside setting durably before re-blanking it.
+     */
+    private fun settleBrightnessZeroOff(outsideZeroRamp: Boolean): Boolean {
+        var deadline = maxOf(backlight.settleRemainingMs(), if (outsideZeroRamp) BRIGHTNESS_ZERO_SETTLE_MS else 0L)
+        if (deadline <= 0L) return observedDark() == true
+        var lastCommanded = backlight.getCommanded()
+        var prevFresh = backlight.getFreshBrightness()
+        var reblankedAt = -1
+        var waited = 0L
+        while (waited < deadline && waited < MAX_BRIGHTNESS_ZERO_SETTLE_MS && !admissionClosed.get()) {
+            val limit = minOf(deadline, MAX_BRIGHTNESS_ZERO_SETTLE_MS)
+            val step = minOf(BRIGHTNESS_ZERO_SETTLE_POLL_MS, limit - waited)
+            nap(step)
+            waited += step
+            if (admissionClosed.get()) return false
+            if (!power.isInteractive()) break
+            val commanded = backlight.getCommanded()
+            if (commanded > 0 && commanded != lastCommanded) {
+                noteLevel(commanded)
+                if (!recordOnLevel()) return false
+                backlight.setBrightnessRaw(0)
+                lastCommanded = backlight.getCommanded()
+                prevFresh = backlight.getFreshBrightness()
+                reblankedAt = -1
+                deadline = maxOf(deadline, waited + BRIGHTNESS_ZERO_SETTLE_MS)
+            } else {
+                val fresh = backlight.getFreshBrightness()
+                val atEnd = waited >= minOf(maxOf(deadline, waited + backlight.settleRemainingMs()), MAX_BRIGHTNESS_ZERO_SETTLE_MS)
+                if (fresh > 0 && (atEnd || (fresh == prevFresh && fresh != reblankedAt))) {
+                    backlight.setBrightnessRaw(0)
+                    lastCommanded = backlight.getCommanded()
+                    val after = backlight.getFreshBrightness()
+                    reblankedAt = if (after == fresh) fresh else -1
+                    prevFresh = after
+                } else {
+                    prevFresh = fresh
+                    if (fresh <= 0) reblankedAt = -1
+                }
+            }
+            val settleLeft = backlight.settleRemainingMs()
+            if (settleLeft > 0L) deadline = maxOf(deadline, waited + settleLeft)
+        }
+        return observedDark() == true
     }
 
     /**
@@ -1454,7 +1504,28 @@ class ScreenController(
         }
         val level = wakeRestoreLevel()
         backlight.setBrightness(level)
+        awaitBrightnessWakeLit()
         return completeWake("screen -> on (brightness fallback; $level)")
+    }
+
+    /**
+     * After raising the setting from 0 on a brightness-zero wake without a working hardware writer,
+     * Android's ramp may still leave the node at 0 for a moment. Wait until hardware reads lit (or,
+     * when hardware is unreadable, until the ramp window finishes) before disarming touch wake.
+     */
+    private fun awaitBrightnessWakeLit() {
+        var remaining = backlight.settleRemainingMs()
+        if (remaining <= 0L) return
+        var waited = 0L
+        while (remaining > 0L && waited < BRIGHTNESS_ZERO_SETTLE_MS && !admissionClosed.get()) {
+            val hw = backlight.readHardwareBrightness()
+            if (hw != null && hw > 0) return
+            val step = minOf(KEYEVENT_POLL_MS, remaining, BRIGHTNESS_ZERO_SETTLE_MS - waited)
+            nap(step)
+            waited += step
+            if (admissionClosed.get()) return
+            remaining = backlight.settleRemainingMs()
+        }
     }
 
     /**

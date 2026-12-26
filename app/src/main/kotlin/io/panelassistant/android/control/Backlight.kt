@@ -20,6 +20,9 @@ interface Backlight {
     /** Remaining ms while a recent setting-changing brightness write may still be ramping; 0 when settled. */
     fun settleRemainingMs(): Long = 0L
 
+    /** Direct hardware backlight reading (0–255), or null when hardware cannot be read directly. */
+    fun readHardwareBrightness(): Int? = getFreshBrightness().takeIf { it >= 0 }
+
     /** Set brightness, floored at a minimum-visible level — a dim command can never blank the panel. */
     fun setBrightness(level: Int)
 
