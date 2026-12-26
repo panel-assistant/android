@@ -623,10 +623,10 @@ static void test_perfdump_bridge_protocol(void) {
 
 static void test_dispatch_exact_match(void) {
     char out[64];
-    CHECK(strcmp(helper_identity(), "HELPER version=1.24.0 proto=1.24") == 0,
+    CHECK(strcmp(helper_identity(), "HELPER version=1.25.0 proto=1.25") == 0,
           "helper identity is stable (got '%s')\n", helper_identity());
     dispatch_reply("VERSION", out, sizeof out);
-    CHECK(strcmp(out, "HELPER version=1.24.0 proto=1.24\n") == 0,
+    CHECK(strcmp(out, "HELPER version=1.25.0 proto=1.25\n") == 0,
           "VERSION -> machine-readable identity (got '%s')\n", out);
     dispatch_reply("VERSION extra", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "VERSION rejects arguments (got '%s')\n", out);
@@ -2872,6 +2872,145 @@ static void test_grant_accessibility(void) {
           "GRANT ACCESSIBILITY fails closed when the list cannot be read (got '%s')\n", out);
 }
 
+static int read_entire_file(const char *path, char *buf, size_t cap) {
+    int fd = __real_open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    ssize_t n = __real_read(fd, buf, cap - 1);
+    close(fd);
+    if (n < 0) return -1;
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static int count_webview_temps(void) {
+    DIR *d = opendir(HAPANELD_TEST_TMP);
+    if (!d) return -1;
+    int count = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strncmp(ent->d_name, ".webview-command-line.tmp.", 26) == 0) count++;
+    }
+    closedir(d);
+    return count;
+}
+
+static void test_webviewflags(void) {
+    char out[64], content[256];
+    const char *target = HAPANELD_TEST_TMP "/webview-command-line";
+    const char *victim = HAPANELD_TEST_TMP "/webview-symlink-victim";
+    struct stat st;
+
+    unlink(target);
+    unlink(victim);
+    sysexec_stub_reset();
+
+    // App caller only: root or unknown callers are rejected even on valid arguments.
+    dispatch_reply_as(HELPER_CALLER_ROOT, "WEBVIEWFLAGS CLEAR", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "WEBVIEWFLAGS rejects root caller on CLEAR (got '%s')\n", out);
+    dispatch_reply_as(HELPER_CALLER_ROOT, "WEBVIEWFLAGS gpu_memory_mb=128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "WEBVIEWFLAGS rejects root caller on write (got '%s')\n", out);
+    CHECK(lstat(target, &st) != 0 && errno == ENOENT, "rejected root write creates no file\n");
+
+    // Idempotent CLEAR when the file does not exist.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "WEBVIEWFLAGS CLEAR", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "WEBVIEWFLAGS CLEAR succeeds when file is absent (got '%s')\n", out);
+
+    // TPA10 default pair: exact bytes, world-readable 0644 mode, no temp leftovers.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR,
+                      "WEBVIEWFLAGS gpu_memory_mb=128 gpu_program_cache_kb=16384", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "WEBVIEWFLAGS writes valid pair (got '%s')\n", out);
+    CHECK(lstat(target, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0777) == 0644,
+          "WEBVIEWFLAGS writes a 0644 regular file\n");
+    CHECK(read_entire_file(target, content, sizeof content) > 0 &&
+          strcmp(content, "_ --force-gpu-mem-available-mb=128 --gpu-program-cache-size-kb=16384\n") == 0,
+          "WEBVIEWFLAGS emits exact Chromium flags (got '%s')\n", content);
+    CHECK(count_webview_temps() == 0, "WEBVIEWFLAGS leaves no temp files behind\n");
+
+    // Lower bounds + all 4 keys (in reversed order) still emit canonical switch order.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR,
+                      "WEBVIEWFLAGS raster_threads=2 raster_mode=cpu gpu_program_cache_kb=4096 gpu_memory_mb=64",
+                      out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "WEBVIEWFLAGS accepts lower bounds and all 4 keys (got '%s')\n", out);
+    CHECK(read_entire_file(target, content, sizeof content) > 0 &&
+          strcmp(content, "_ --force-gpu-mem-available-mb=64 --gpu-program-cache-size-kb=4096 --disable-gpu-rasterization --num-raster-threads=2\n") == 0,
+          "WEBVIEWFLAGS canonicalizes flag order (got '%s')\n", content);
+
+    // Upper bounds.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR,
+                      "WEBVIEWFLAGS gpu_memory_mb=256 gpu_program_cache_kb=32768", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "WEBVIEWFLAGS accepts upper bounds (got '%s')\n", out);
+    CHECK(read_entire_file(target, content, sizeof content) > 0 &&
+          strcmp(content, "_ --force-gpu-mem-available-mb=256 --gpu-program-cache-size-kb=32768\n") == 0,
+          "WEBVIEWFLAGS writes upper bounds (got '%s')\n", content);
+
+    // Invalid inputs must fail closed and leave the existing valid file untouched.
+    static const char *const invalid[] = {
+        "WEBVIEWFLAGS",
+        "WEBVIEWFLAGS CLEAR extra",
+        "WEBVIEWFLAGS CLEAR ",
+        "WEBVIEWFLAGS gpu_memory_mb=128 ",
+        "WEBVIEWFLAGS gpu_memory_mb=128  gpu_program_cache_kb=16384",
+        "WEBVIEWFLAGS gpu_memory_mb=63",
+        "WEBVIEWFLAGS gpu_memory_mb=257",
+        "WEBVIEWFLAGS gpu_memory_mb=064",
+        "WEBVIEWFLAGS gpu_memory_mb=-1",
+        "WEBVIEWFLAGS gpu_program_cache_kb=4095",
+        "WEBVIEWFLAGS gpu_program_cache_kb=32769",
+        "WEBVIEWFLAGS raster_mode=gpu",
+        "WEBVIEWFLAGS raster_mode=CPU",
+        "WEBVIEWFLAGS raster_threads=0",
+        "WEBVIEWFLAGS raster_threads=3",
+        "WEBVIEWFLAGS gpu_memory_mb=128 gpu_memory_mb=128",
+        "WEBVIEWFLAGS --disable-web-security",
+        "WEBVIEWFLAGS --js-flags=--expose-gc",
+        "WEBVIEWFLAGS gpu_memory_mb=128 --ignore-gpu-blocklist",
+        "WEBVIEWFLAGS gpu_memory_mb=128 gpu_program_cache_kb=4096 raster_mode=cpu raster_threads=2 extra=1",
+    };
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, invalid[i], out, sizeof out);
+        CHECK(strcmp(out, "ERR\n") == 0, "'%s' -> ERR (got '%s')\n", invalid[i], out);
+    }
+    CHECK(read_entire_file(target, content, sizeof content) > 0 &&
+          strcmp(content, "_ --force-gpu-mem-available-mb=256 --gpu-program-cache-size-kb=32768\n") == 0,
+          "rejected WEBVIEWFLAGS requests leave existing file untouched (got '%s')\n", content);
+
+    // Pure default-equivalent options (auto / 1) remove the file instead of writing bare '_'.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR,
+                      "WEBVIEWFLAGS raster_mode=auto raster_threads=1", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "default-only WEBVIEWFLAGS succeeds by clearing (got '%s')\n", out);
+    CHECK(lstat(target, &st) != 0 && errno == ENOENT,
+          "default-only WEBVIEWFLAGS removes the command-line file\n");
+
+    // Re-create then CLEAR removes it cleanly.
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "WEBVIEWFLAGS raster_mode=cpu", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0 && lstat(target, &st) == 0, "single cpu flag creates file\n");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "WEBVIEWFLAGS CLEAR", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0 && lstat(target, &st) != 0 && errno == ENOENT,
+          "WEBVIEWFLAGS CLEAR removes regular file\n");
+
+    // Symlink at target path: both write and CLEAR refuse without following or unlinking.
+    int vfd = __real_open(victim, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(vfd >= 0, "create symlink victim\n");
+    if (vfd >= 0) {
+        CHECK(__real_write(vfd, "keep\n", 5) == 5, "seed symlink victim\n");
+        close(vfd);
+    }
+    CHECK(symlink(victim, target) == 0, "plant symlink at webview-command-line\n");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "WEBVIEWFLAGS gpu_memory_mb=128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "WEBVIEWFLAGS refuses symlink target on write (got '%s')\n", out);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "WEBVIEWFLAGS CLEAR", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "WEBVIEWFLAGS refuses symlink target on CLEAR (got '%s')\n", out);
+    CHECK(lstat(target, &st) == 0 && S_ISLNK(st.st_mode), "symlink itself is left intact\n");
+    CHECK(read_entire_file(victim, content, sizeof content) == 5 && strcmp(content, "keep\n") == 0,
+          "symlink victim bytes are untouched\n");
+    CHECK(count_webview_temps() == 0, "refused symlink write leaves no temp files\n");
+
+    unlink(target);
+    unlink(victim);
+    CHECK(sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
+          "WEBVIEWFLAGS never executes subprocesses\n");
+}
+
 #include "unit_pa_commands.c"
 #include "unit_grant.c"
 #include "unit_hardening.c"
@@ -2909,6 +3048,7 @@ int main(int argc, char **argv) {
     test_govread_read_failures();
     test_govread_no_exec();
     test_sysctl_execution_results();
+    test_webviewflags();
     test_bootchime_protocol();
     test_screencap_command();
     test_line_accumulator();

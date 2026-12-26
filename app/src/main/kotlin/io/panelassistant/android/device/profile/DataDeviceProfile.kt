@@ -83,6 +83,7 @@ class DataDeviceProfile internal constructor(
                 abis = it.abis.toSet(),
                 providers = it.providers.toSet(),
                 maxMajor = it.maxMajor,
+                launchOptions = it.launchOptions,
             )
         } ?: WebViewPolicy.EMPTY,
         companionMaxVersion = document.provisioning.software.companion?.maxVersion,

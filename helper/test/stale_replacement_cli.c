@@ -205,7 +205,7 @@ static int run_fake_incumbent(const char *mode) {
             char reply[320];
             if (settled) {
                 if (strcmp(line, "VERSION") == 0) {
-                    write_socket_str(cfd, "HELPER version=1.24.0 proto=1.24\n");
+                    write_socket_str(cfd, "HELPER version=1.25.0 proto=1.25\n");
                 } else if (strcmp(line, "BUILDID") == 0) {
                     snprintf(reply, sizeof reply, "BUILDID %s\n", helper_build_id());
                     write_socket_str(cfd, reply);

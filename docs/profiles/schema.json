@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "max_bytes": 131072,
-  "sha256": "0a6a7dcb7e698653bec322211cafeda846ce64269ba5abdc0906e21fab7487bd",
+  "sha256": "2a6d4a78ec436fff5f66535eba0e0ea161e33a189c7407e6568d295df8f33690",
   "required_blocks": ["metadata","requires","match","match.any","platform","hardware","hardware.led","provisioning"],
   "fields": [
     {"path": "schema", "type": "integer", "required": true, "description": "Profile schema version; schema 2 is the current preview."},
@@ -147,6 +147,10 @@
     {"path": "provisioning.software.webview.abis", "type": "string[]", "required": false, "values": ["arm64-v8a","armeabi-v7a","x86","x86_64"], "maximum_items": 4, "description": "Android ABIs this panel's userspace requires a WebView APK to provide."},
     {"path": "provisioning.software.webview.providers", "type": "package-name[]", "required": false, "maximum_items": 8, "pattern": "^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$", "description": "WebView provider package names accepted by this firmware's config_webview_packages.xml."},
     {"path": "provisioning.software.webview.max_major", "type": "integer", "required": false, "minimum": 1, "maximum": 9999, "description": "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27)."},
+    {"path": "provisioning.software.webview.launch_options.gpu_memory_mb", "type": "integer", "required": false, "minimum": 64, "maximum": 256, "description": "Override Chromium visible GPU tile memory ceiling in MiB on rooted userdebug/eng WebView builds."},
+    {"path": "provisioning.software.webview.launch_options.gpu_program_cache_kb", "type": "integer", "required": false, "minimum": 4096, "maximum": 32768, "description": "Override Chromium in-memory GL shader program cache size in KiB on rooted userdebug/eng WebView builds."},
+    {"path": "provisioning.software.webview.launch_options.raster_mode", "type": "enum", "required": false, "values": ["auto","cpu"], "description": "Tile rasterization mode on rooted userdebug/eng WebView builds: auto (Chromium default) or cpu."},
+    {"path": "provisioning.software.webview.launch_options.raster_threads", "type": "integer", "required": false, "minimum": 1, "maximum": 2, "description": "Renderer raster thread count on rooted userdebug/eng WebView builds: 1 (Android default) or 2."},
     {"path": "provisioning.software.companion.max_version", "type": "version", "required": true, "description": "Newest known-good Companion version."},
     {"path": "provisioning.software.renderers", "type": "string[]", "required": false, "values": ["webview","gecko"], "maximum_items": 2, "description": "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView."},
     {"path": "provisioning.display.density", "type": "integer|strategy", "required": false, "description": "Recommended fixed dpi or nspanel-variant strategy."},

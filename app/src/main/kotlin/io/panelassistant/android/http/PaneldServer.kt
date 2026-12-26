@@ -433,6 +433,10 @@ class PaneldServer internal constructor(
                     profileKnownPackages = { tameProfileCandidates.mapTo(hashSetOf()) { it.pkg } },
                     setHome = { system.setHomeActivity(it, restoringHome = true) },
                     ownPackage = { appContext.packageName },
+                    clearWebViewLaunchOptions = {
+                        io.panelassistant.android.util.WebViewLaunchOptions.clearIfManaged(appContext) !=
+                            io.panelassistant.android.util.WebViewLaunchOptionsCleanup.FAILED
+                    },
                 ))
                 controlPlaneRoutes(controlPlane())
                 guardDbBootstrapRoutes(

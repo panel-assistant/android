@@ -48,6 +48,11 @@ class WebViewRoutesTest {
         val unknown = webViewCommandLine("userdebug", file.toPath().resolve("child"))
         assertTrue(unknown.has("exists") && unknown.isNull("exists"))
         assertTrue(unknown.isNull("active_on_startup"))
+        assertEquals(
+            "ignored_gecko",
+            webViewCommandLine("userdebug", file.toPath(), launchOptionsState = "ignored_gecko")
+                .getString("launch_options_state"),
+        )
     }
 
     @Test fun `HTTP observation exposes typed candidate and install accepts JSON without caller URLs`() = testApplication {
@@ -60,7 +65,10 @@ class WebViewRoutesTest {
             assertEquals(HttpStatusCode.OK, read.status)
             assertEquals("no-store", read.headers[HttpHeaders.CacheControl])
             val status = JSONObject(read.bodyAsText())
-            assertEquals(setOf("exists", "debug_build", "active_on_startup"), status.getJSONObject("command_line").keys().asSequence().toSet())
+            assertEquals(
+                setOf("exists", "debug_build", "active_on_startup", "launch_options_state"),
+                status.getJSONObject("command_line").keys().asSequence().toSet(),
+            )
             assertTrue(status.getBoolean("eligible"))
             assertEquals(spec.apkSha256, status.getJSONObject("candidate").getString("sha256"))
             assertEquals("process", status.getJSONObject("process").getString("id"))

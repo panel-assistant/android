@@ -281,6 +281,7 @@ class PaneldService internal constructor(
     private lateinit var webViewRebindRestart: ProfileRestartCoordinator
     private lateinit var activeProfileIdentity: String
     private var profileActivationGeneration: Long? = null
+    @Volatile private var pendingLaunchOptionsForBoundary: io.panelassistant.android.device.profile.StagedWebViewLaunchOptions? = null
     // One-time-start guard for onStartCommand (see there for why). Reset in onDestroy.
     @Volatile private var started = false
     // This generation was created inside a process that had already committed to exiting, so it owns
@@ -462,11 +463,21 @@ class PaneldService internal constructor(
                 TAG, "root helper check: ${BundledHelperInstaller.diagnostics.summary()}",
             )
         }
+        var restartAfterLaunchRollback = false
         if (GuardDbProcessAdmission.ordinaryMutationsAllowed() && !teardownBoundary.isStopping) {
             PanelPermissionRepair.repair(
                 this@PaneldService, voiceAudio.microphonePresence(resolvedProfile.profile).offered,
                 camera.reason(resolvedProfile.profile),
             )
+            val launchResult = io.panelassistant.android.util.WebViewLaunchOptions.reconcile(
+                this@PaneldService,
+                resolvedProfile.profile.webViewPolicy.launchOptions,
+            )
+            if (launchResult.failed) {
+                Log.w(TAG, "webview launch options reconcile failed (state=${launchResult.state.wire})")
+            }
+            restartAfterLaunchRollback = (launchResult.changed || launchResult.failed) &&
+                resolvedProfile.issues.any { it.presentation?.code == "activation-unhealthy-rollback-complete" }
         }
         if (teardownBoundary.isStopping) return
         // Strip selection opens and configures the driver. Keep it on the startup IO lane.
@@ -479,6 +490,7 @@ class PaneldService internal constructor(
                 profileRegistry = preparedProfiles
                 initializeRuntimeAfterDatabase(resolvedProfile, wifiStore, preparedEntityLearning, preparedLed)
                 if (pendingStart) startInitializedRuntime()
+                if (restartAfterLaunchRollback) recoveryRestart.request()
             }
         } finally {
             if (!::runtime.isInitialized) preparedLed.close()
@@ -1292,6 +1304,9 @@ class PaneldService internal constructor(
         Thread {
             var shutdownFreeze: StateQuiescence? = null
             try {
+                pendingLaunchOptionsForBoundary = if (restartAfterInternalBoundary.get() && ::profileRegistry.isInitialized) {
+                    runCatching { profileRegistry.stagedWebViewLaunchOptions() }.getOrNull()
+                } else null
                 var rendererDrained = rendererAlreadyDrained
                 while (!rendererDrained) {
                     val waitMs = minOf(finalizerDeadline.remainingMs(), ASYNC_TEARDOWN_WAIT_MS)
@@ -1543,7 +1558,14 @@ class PaneldService internal constructor(
         runServiceBoundary(
             boundary = teardownBoundary,
             completed = completed,
-            prepare = { controls.prepareExternalBoundary() },
+            prepare = {
+                if (restartAfterInternalBoundary.get() && GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
+                    pendingLaunchOptionsForBoundary?.let { staged ->
+                        io.panelassistant.android.util.WebViewLaunchOptions.reconcile(this, staged.options)
+                    }
+                }
+                controls.prepareExternalBoundary()
+            },
             prove = { attempt ->
                 val kioskSafe = controls.proveKioskSafe()
                 val navbarSafe = controls.proveNavbarSafe()

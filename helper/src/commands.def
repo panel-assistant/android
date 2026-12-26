@@ -85,6 +85,9 @@ COMMAND(GFXINFO, cmd_gfxinfo)
 // Authenticated app-only compile of its own package from its use profile (protocol 1.24).
 COMMAND(COMPILE, cmd_compile)
 
+// Authenticated app-only typed WebView launch options writer (protocol 1.25).
+COMMAND(WEBVIEWFLAGS, cmd_webviewflags)
+
 // Fixed no-argument legacy recovery readiness probe (protocol 1.15).
 COMMAND(ADBRECOVERYENSURE, cmd_adbrecoveryensure)
 

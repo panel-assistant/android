@@ -23,6 +23,8 @@ import java.security.SecureRandom
 private const val EMERGENCY_PROFILE_VERSION = "capability-empty-emergency-v1"
 private val EMERGENCY_PROFILE_REF = ProfileRef("generic", ProfileYaml.sha256(EMERGENCY_PROFILE_VERSION))
 
+internal data class StagedWebViewLaunchOptions(val options: ProfileWebViewLaunchOptions?)
+
 internal fun interface EvdevDeviceInspector {
     /** True/false when capabilities are readable; null when the target cannot be classified safely. */
     fun isTouchscreen(node: String): Boolean?
@@ -827,6 +829,22 @@ class RuntimeProfileRegistry internal constructor(
     fun markResolvedStartupHealthy(): Boolean {
         val ref = resolvedStartupRef ?: return false
         return markStartupHealthy(ref)
+    }
+
+    /**
+     * When a profile activation is staged ([ProfileActivationPhase.PENDING]), returns the desired
+     * profile's typed WebView launch options (possibly null) so the process boundary can reconcile
+     * `/data/local/tmp/webview-command-line` before exit. Returns null when no switch is pending.
+     */
+    @Synchronized
+    internal fun stagedWebViewLaunchOptions(): StagedWebViewLaunchOptions? {
+        ensureHydrated()
+        val state = readActivation()
+        if (state.phase != ProfileActivationPhase.PENDING) return null
+        val staged = state.desired ?: readSelection()
+        val successor = (staged as? ProfileSelection.Pinned)?.let(::retiredBundledSuccessor)
+        val entry = successor ?: resolveSelection(staged).entry ?: return null
+        return StagedWebViewLaunchOptions(entry.document?.provisioning?.software?.webView?.launchOptions)
     }
 
     /** Cancels a staged restart when teardown could not release every restart-critical owner. */
