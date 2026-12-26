@@ -49,7 +49,8 @@ class DashboardNotificationLiveTest {
         ready()
         live(true)
         assertEquals("at once", 1, renewed)
-        SystemClock.advanceSensorTest(20_000)
+        // The eleventh is due at 20 s; this clock also adds real pauses, so stop between two renewals.
+        SystemClock.advanceSensorTest(21_000)
         assertEquals("inside the shortest delay, 5 s", 11, renewed)
         live(false)
         SystemClock.advanceSensorTest(20_000)
