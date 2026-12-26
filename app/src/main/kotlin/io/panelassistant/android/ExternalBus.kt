@@ -157,6 +157,11 @@ internal object ExternalBusProtocol {
             .put("payload", JSONObject().put("enable", enabled)),
     )
 
+    /** The frontend drops its WebSocket and opens another in the same page; it does nothing while it has none. */
+    fun restart(id: Int): String = script(
+        JSONObject().put("id", id).put("type", "command").put("command", "restart"),
+    )
+
     private fun script(message: JSONObject): String = InjectionScript.pageCall("externalBus", "$message")
 
     private fun boundedText(value: String?, maxChars: Int): String? = value
@@ -214,6 +219,7 @@ internal class ExternalBusController(
     sealed interface CommandKind {
         data class Navigate(val path: String, val replace: Boolean = true) : CommandKind
         data class KioskMode(val enabled: Boolean) : CommandKind
+        data object Restart : CommandKind
     }
 
     data class Outbound(
@@ -303,6 +309,9 @@ internal class ExternalBusController(
     }
 
     @Synchronized
+    fun restart(session: Session): Outbound? = if (owns(session) && connected) issue(session, CommandKind.Restart) else null
+
+    @Synchronized
     fun onResult(session: Session, result: ExternalBusProtocol.Incoming.Result): Completion {
         if (!owns(session)) return Completion(matched = false)
         val command = pending.remove(result.id)?.command ?: return Completion(matched = false)
@@ -375,6 +384,7 @@ internal class ExternalBusController(
         val script = when (kind) {
             is CommandKind.Navigate -> ExternalBusProtocol.navigate(id, kind.path, kind.replace)
             is CommandKind.KioskMode -> ExternalBusProtocol.setKioskMode(id, kind.enabled)
+            CommandKind.Restart -> ExternalBusProtocol.restart(id)
         }
         return Outbound(session, id, kind, script, evicted).also { pending[id] = Pending(it) }
     }

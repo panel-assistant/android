@@ -324,6 +324,11 @@ internal class DashboardFrontendBridge(
         dispatch(externalBus.navigate(session, path, replace))
     }
 
+    /** Have a page that believes it is connected open a fresh connection to Home Assistant, without a reload. */
+    fun reconnect() {
+        session?.let { session -> dispatch(externalBus.restart(session)) }
+    }
+
     fun updateKioskPreference(kiosk: Boolean) {
         session?.let { session -> dispatch(externalBus.updateKioskPreference(session, kiosk)) }
     }
@@ -817,6 +822,7 @@ internal class DashboardFrontendBridge(
         val kind = when (completion.kind) {
             is ExternalBusController.CommandKind.Navigate -> "navigate"
             is ExternalBusController.CommandKind.KioskMode -> "kiosk_mode/set"
+            ExternalBusController.CommandKind.Restart -> "restart"
             null -> "unknown"
         }
         val error = completion.error?.let { " error=${it.code.orEmpty()}:${it.message.orEmpty()}" }.orEmpty()
