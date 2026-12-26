@@ -195,6 +195,7 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false
     var afterVersion: (() -> Unit)? = null
+    /** Runs one command at a time (the helper refuses an overlapping one), so no caller sees a half-made change. */
     var onSupervision: ((String) -> ByteArray?)? = null
     /** Synchronized, so a test may change a reply while a runtime thread opens a session. */
     val replies: MutableMap<String, ByteArray?> = java.util.Collections.synchronizedMap(mutableMapOf())
@@ -222,7 +223,7 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
                 bytes += Triple(session, cmd, maxBytes)
                 onRead(cmd)
                 if (cmd.startsWith("ZIGBEESUPERVISE ")) {
-                    return if (onSupervision == null) "ERR\n".toByteArray() else onSupervision?.invoke(cmd)
+                    return if (onSupervision == null) "ERR\n".toByteArray() else synchronized(client) { onSupervision?.invoke(cmd) }
                 }
                 return synchronized(replies) { replies[cmd] }
             }
