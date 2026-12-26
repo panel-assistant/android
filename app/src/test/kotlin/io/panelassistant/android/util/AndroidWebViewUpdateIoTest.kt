@@ -930,31 +930,28 @@ class AndroidWebViewUpdateIoTest {
                 file.writeBytes(ByteArray(WebViewOwnership.MAX_OWNERSHIP_BYTES + 10) { 'a'.code.toByte() })
                 assertTrue("Oversized ownership.json must fail closed", runCatching { io.readOwnership() }.isFailure)
 
-                // 7. Failed `pm list users` leaves singleUser null (refused before submission);
-                // a verified single-user fallback (helper/UserManager) restores admission.
-                val noShellIo = AndroidWebViewUpdateIo(
-                    fixture.context,
-                    fakeProfile(),
-                    panelId = { panelId },
-                    shellRunner = { null },
+                // 7. Unknown user count admits non-removable updates (including updated-system without su);
+                // proved multi-user refuses; proved single-user prepares removable ownership.
+                fun noSuIo(singleUser: (Int) -> Boolean?) = AndroidWebViewUpdateIo(
+                    fixture.context, fakeProfile(), panelId = { panelId }, shellRunner = { null },
                     systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
-                    singleUserFallback = { null },
+                    singleUserFallback = singleUser,
                 )
-                val unverifiedScope = noShellIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                val unverifiedScope = noSuIo { null }.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
                 assertEquals(null, unverifiedScope.binding.singleUser)
-                assertEquals("multi_user_ambiguous", WebViewOwnership.preSubmitRefusal(unverifiedScope))
-
-                val fallbackScopeIo = AndroidWebViewUpdateIo(
-                    fixture.context,
-                    fakeProfile(),
-                    panelId = { panelId },
-                    shellRunner = { null },
-                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
-                    singleUserFallback = { userId -> userId == 0 },
-                )
-                val verifiedScope = fallbackScopeIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
-                assertEquals(true, verifiedScope.binding.singleUser)
+                assertEquals(null, WebViewOwnership.preSubmitRefusal(unverifiedScope))
+                val nonRemovable = WebViewOwnership.prepare(null, unverifiedScope, "req-unknown-scope", preparedSpec).record
+                assertEquals(WebViewOwnership.STATE_UNKNOWN, nonRemovable.getString("state"))
+                assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, nonRemovable.getString("reason"))
+                val multiUserScope = noSuIo { false }.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals("multi_user_ambiguous", WebViewOwnership.preSubmitRefusal(multiUserScope))
+                val verifiedScope = noSuIo { it == 0 }.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
                 assertEquals(null, WebViewOwnership.preSubmitRefusal(verifiedScope))
+                assertEquals(WebViewOwnership.STATE_PREPARED, WebViewOwnership.prepare(null, verifiedScope, "req-one-user", preparedSpec).record.getString("state"))
+                fixture.pm.installed!!.applicationInfo!!.flags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                val updatedNoSu = noSuIo { null }.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals(null, updatedNoSu.systemFallback)
+                assertEquals(null, WebViewOwnership.preSubmitRefusal(updatedNoSu))
             }
         } finally {
             factory.set(null, prevFactory)

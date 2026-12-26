@@ -113,6 +113,7 @@ internal object WebViewOwnership {
     internal const val STATE_UNKNOWN = "unknown"
     internal const val STATE_FOREIGN = "foreign"
     internal const val STATE_RESTORED = "restored"
+    internal const val REASON_USER_COUNT_UNKNOWN = "user_count_unknown"
 
     private val STATES = setOf(STATE_PREPARED, STATE_COMMITTED, STATE_UNKNOWN, STATE_FOREIGN, STATE_RESTORED)
     private val SHA256 = Regex("^[0-9a-f]{64}$")
@@ -236,14 +237,16 @@ internal object WebViewOwnership {
 
     internal data class PreparedPlan(
         val record: JSONObject,
-        val priorCommitted: JSONObject?,
+        val priorCommittedRecord: JSONObject?,
         val predecessorApkSha256: String,
         val predecessorVersionCode: Long,
     )
 
     /**
-     * Build the durable `prepared` ownership record written before asking PackageManager to install [spec].
-     * Preserves the original baseline and system fallback across continuous PA-owned upgrades.
+     * Build the durable pre-submission ownership record written before asking PackageManager to install [spec].
+     * When single-user scope is proved, writes `prepared` and preserves the original baseline and system fallback
+     * across continuous PA-owned upgrades. When the user count is unknown, allows the update to proceed and
+     * records it as non-removable (`unknown` / `user_count_unknown`).
      */
     internal fun prepare(
         existing: JSONObject?,
@@ -251,24 +254,43 @@ internal object WebViewOwnership {
         requestId: String,
         spec: WebViewSpec,
     ): PreparedPlan {
+        val baselineJson = baselineToJson(capture.activeBaseline)
+        val committedExisting = existing?.takeIf {
+            validRecord(it) &&
+                it.optString("state") == STATE_COMMITTED &&
+                it.optString("panel_id") == capture.binding.panelId &&
+                it.optString("provider_package") == spec.packageName &&
+                it.optString("build_fingerprint_sha256") == capture.binding.buildFingerprintSha256 &&
+                it.optInt("user_id") == capture.binding.userId &&
+                committedMatchesBaseline(it.optJSONObject("committed"), capture.activeBaseline)
+        }
+        val nextRevision = maxOf(1, (existing?.optInt("revision", 0) ?: 0) + 1)
+        val acked = existing?.optInt("mirror_acked_revision", 0)?.coerceIn(0, nextRevision - 1) ?: 0
+        if (capture.binding.singleUser == null) {
+            val priorRecord = committedExisting?.let { JSONObject(it.toString()) }
+            val record = baseRecord(
+                capture.binding, spec.packageName, STATE_UNKNOWN, nextRevision, acked, REASON_USER_COUNT_UNKNOWN,
+            )
+                .put("original_baseline", baselineJson)
+                .put("system_fallback", JSONObject.NULL)
+                .put("prepared", JSONObject.NULL)
+                .put("committed", JSONObject.NULL)
+            require(validRecord(record)) { "non-removable WebView ownership record exceeds schema bounds" }
+            return PreparedPlan(
+                record = record,
+                priorCommittedRecord = priorRecord,
+                predecessorApkSha256 = capture.activeBaseline.apkSha256,
+                predecessorVersionCode = capture.activeBaseline.versionCode,
+            )
+        }
+        require(capture.binding.singleUser == true)
         val fallback = requireNotNull(capture.systemFallback)
         require(fallback.enabled && fallback.installed && fallback.frameworkValid)
         val fallbackJson = fallbackToJson(fallback)
-        val baselineJson = baselineToJson(capture.activeBaseline)
-        val sameChain = existing != null &&
-            validRecord(existing) &&
-            existing.optString("state") == STATE_COMMITTED &&
-            existing.optString("panel_id") == capture.binding.panelId &&
-            existing.optString("provider_package") == spec.packageName &&
-            existing.optString("build_fingerprint_sha256") == capture.binding.buildFingerprintSha256 &&
-            existing.optInt("user_id") == capture.binding.userId &&
-            committedMatchesBaseline(existing.optJSONObject("committed"), capture.activeBaseline) &&
-            sameFallback(existing.optJSONObject("system_fallback"), fallback)
-        val keptBaseline = if (sameChain) JSONObject(existing.getJSONObject("original_baseline").toString()) else baselineJson
-        val keptFallback = if (sameChain) JSONObject(existing.getJSONObject("system_fallback").toString()) else fallbackJson
-        val priorCommitted = if (sameChain) JSONObject(existing.getJSONObject("committed").toString()) else null
-        val nextRevision = maxOf(1, (existing?.optInt("revision", 0) ?: 0) + 1)
-        val acked = existing?.optInt("mirror_acked_revision", 0)?.coerceIn(0, nextRevision - 1) ?: 0
+        val sameChainRecord = committedExisting?.takeIf { sameFallback(it.optJSONObject("system_fallback"), fallback) }
+        val keptBaseline = sameChainRecord?.let { JSONObject(it.getJSONObject("original_baseline").toString()) } ?: baselineJson
+        val keptFallback = sameChainRecord?.let { JSONObject(it.getJSONObject("system_fallback").toString()) } ?: fallbackJson
+        val priorRecord = sameChainRecord?.let { JSONObject(it.toString()) }
         val record = baseRecord(capture.binding, spec.packageName, STATE_PREPARED, nextRevision, acked, null)
             .put("original_baseline", keptBaseline)
             .put("system_fallback", keptFallback)
@@ -283,7 +305,7 @@ internal object WebViewOwnership {
         require(validRecord(record)) { "prepared WebView ownership record exceeds schema bounds" }
         return PreparedPlan(
             record = record,
-            priorCommitted = priorCommitted,
+            priorCommittedRecord = priorRecord,
             predecessorApkSha256 = capture.activeBaseline.apkSha256,
             predecessorVersionCode = capture.activeBaseline.versionCode,
         )
@@ -297,6 +319,7 @@ internal object WebViewOwnership {
         spec: WebViewSpec,
         installed: WebViewInstalledSnapshot?,
     ): JSONObject {
+        if (preparedRecord.optString("state") != STATE_PREPARED) return preparedRecord
         if (installed != null && installedMatchesSpec(installed, spec)) {
             val nextRevision = preparedRecord.getInt("revision") + 1
             val committed = JSONObject(preparedRecord.toString())
@@ -323,23 +346,24 @@ internal object WebViewOwnership {
     /**
      * Restore prior committed ownership only when PackageManager positively refused the new install without
      * mutating the package and live readback still confirms the prior committed APK bytes and signer.
+     * Returns null when [preparedRecord] is already a terminal non-removable record that needs no rewrite.
      */
     internal fun abortPrepared(
         preparedRecord: JSONObject,
         plan: PreparedPlan,
         mayHaveCommitted: Boolean,
         liveInstalled: WebViewInstalledSnapshot?,
-    ): JSONObject {
+    ): JSONObject? {
+        val isPrepared = preparedRecord.optString("state") == STATE_PREPARED
         if (mayHaveCommitted) {
-            return markTerminal(preparedRecord, STATE_UNKNOWN, "completion_unwitnessed")
+            return if (isPrepared) markTerminal(preparedRecord, STATE_UNKNOWN, "completion_unwitnessed") else null
         }
-        val prior = plan.priorCommitted
+        val priorRecord = plan.priorCommittedRecord
+        val prior = priorRecord?.optJSONObject("committed")
         if (prior != null && liveInstalled != null && installedMatchesCommitted(liveInstalled, prior)) {
-            val restored = JSONObject(preparedRecord.toString())
-                .put("state", STATE_COMMITTED)
+            val restored = JSONObject(priorRecord.toString())
                 .put("revision", preparedRecord.getInt("revision") + 1)
-                .put("prepared", JSONObject.NULL)
-                .put("committed", JSONObject(prior.toString()))
+                .put("mirror_acked_revision", preparedRecord.optInt("mirror_acked_revision", 0))
                 .put("reason", JSONObject.NULL)
             if (validRecord(restored)) return restored
         }
@@ -387,7 +411,8 @@ internal object WebViewOwnership {
 
     internal fun preSubmitRefusal(capture: WebViewPreSubmitCapture?): String? = when {
         capture == null || !capture.activeBaseline.systemApp -> "baseline_unavailable"
-        capture.binding.singleUser != true -> "multi_user_ambiguous"
+        capture.binding.singleUser == false -> "multi_user_ambiguous"
+        capture.binding.singleUser == null -> null
         capture.systemFallback == null || !capture.systemFallback.enabled ||
             !capture.systemFallback.installed || !capture.systemFallback.frameworkValid -> "fallback_unverified"
         else -> null

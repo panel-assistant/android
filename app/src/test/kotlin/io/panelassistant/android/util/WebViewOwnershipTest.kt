@@ -177,11 +177,19 @@ class WebViewOwnershipTest {
 
         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
             beforeSubmit()?.let { return it }
-            // Durable prepared ownership MUST already exist on disk before PackageManager is invoked.
             val persisted = readOwnership()
-            assertNotNull("Prepared ownership must be written before submission", persisted)
-            assertEquals(WebViewOwnership.STATE_PREPARED, persisted!!.getString("state"))
-            assertTrue("Prepared record must never carry committed ownership", persisted.isNull("committed"))
+            assertNotNull("Ownership record must be written before submission", persisted)
+            if (bindingSingleUser == null) {
+                assertEquals(WebViewOwnership.STATE_UNKNOWN, persisted!!.getString("state"))
+                assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, persisted.getString("reason"))
+                assertTrue("Unknown user count must record null single_user", persisted.isNull("single_user"))
+                assertTrue("Non-removable record must never carry prepared state", persisted.isNull("prepared"))
+                assertTrue("Non-removable record must never carry committed ownership", persisted.isNull("committed"))
+            } else {
+                // Durable prepared ownership MUST already exist on disk before PackageManager is invoked.
+                assertEquals(WebViewOwnership.STATE_PREPARED, persisted!!.getString("state"))
+                assertTrue("Prepared record must never carry committed ownership", persisted.isNull("committed"))
+            }
             submissions++
             if (reply == InstallOutcome.Succeeded || crashAfterSubmit) {
                 val digest = postInstallTamperedDigest ?: AppInstaller.sha256(file)
@@ -223,7 +231,6 @@ class WebViewOwnershipTest {
             "baseline_unavailable" to { it.captureReturnsNull = true },
             "baseline_unavailable" to { it.baselineSystemApp = false },
             "multi_user_ambiguous" to { it.bindingSingleUser = false },
-            "multi_user_ambiguous" to { it.bindingSingleUser = null },
             "fallback_unverified" to { it.fallbackMissing = true },
             "fallback_unverified" to { it.fallbackEnabled = false },
             "fallback_unverified" to { it.fallbackInstalled = false },
@@ -743,5 +750,134 @@ class WebViewOwnershipTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test fun `unknown user count lets WebView update go ahead as not removable while several users still refuses`() = runBlocking {
+        // 1. Helper-only panel on factory WebView (route="helper", singleUser=null): update proceeds and records non-removable.
+        val helperFresh = OwnershipFixture().apply {
+            observed = observed.copy(route = "helper")
+            bindingSingleUser = null
+        }
+        val helperFreshOwner = helperFresh.owner(this)
+        assertEquals(202, helperFreshOwner.install("req-helper-fresh", helperFresh.spec.apkSha256).status)
+        finishWork()
+        assertEquals(1, helperFresh.submissions)
+        val afterFresh = helperFreshOwner.observe()
+        assertEquals("installed", afterFresh.getJSONObject("transaction").getString("state"))
+        assertTrue(afterFresh.getJSONObject("transaction").isNull("reason"))
+        val ownFresh = afterFresh.getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, ownFresh.getString("state"))
+        assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, ownFresh.getString("reason"))
+        assertTrue(ownFresh.isNull("single_user"))
+        assertTrue(ownFresh.isNull("prepared"))
+        assertTrue(ownFresh.isNull("committed"))
+        assertTrue(ownFresh.isNull("system_fallback"))
+        assertEquals(1, ownFresh.getInt("revision"))
+        assertTrue(ownFresh.getBoolean("mirror_pending"))
+        assertEquals(200, helperFreshOwner.acknowledgeMirror(1, panelId).status)
+        assertFalse(helperFreshOwner.observe().getJSONObject("ownership").getBoolean("mirror_pending"))
+
+        // 2. Already-updated helper-only panel (updatedSystemApp=true, singleUser=null, fallbackMissing=true because no su for dumpsys):
+        // update still goes ahead as in 1.1.0-rc1 and records non-removable.
+        val helperUpdated = OwnershipFixture().apply {
+            observed = observed.copy(route = "helper")
+            baselineUpdated = true
+            installedSnapshot = installedSnapshot!!.copy(updatedSystemApp = true)
+            bindingSingleUser = null
+            fallbackMissing = true
+        }
+        val helperUpdatedOwner = helperUpdated.owner(this)
+        assertEquals(202, helperUpdatedOwner.install("req-helper-updated", helperUpdated.spec.apkSha256).status)
+        finishWork()
+        assertEquals(1, helperUpdated.submissions)
+        val afterUpdated = helperUpdatedOwner.observe()
+        assertEquals("installed", afterUpdated.getJSONObject("transaction").getString("state"))
+        val ownUpdated = afterUpdated.getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, ownUpdated.getString("state"))
+        assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, ownUpdated.getString("reason"))
+        assertTrue(ownUpdated.isNull("single_user"))
+        assertTrue(ownUpdated.isNull("committed"))
+
+        // 3. Previously committed one-user update followed by unknown-user-count update:
+        //    (a) PM rejection without mutating prior bytes preserves prior committed custody;
+        //    (b) successful update supersedes prior committed custody at a higher revision as non-removable.
+        val transition = OwnershipFixture()
+        val transitionOwner = transition.owner(this)
+        val spec1 = transition.spec
+        assertEquals(202, transitionOwner.install("req-one-user", spec1.apkSha256).status)
+        finishWork()
+        val committed1 = transitionOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, committed1.getString("state"))
+        assertEquals(true, committed1.getBoolean("single_user"))
+        val rev1 = committed1.getInt("revision")
+
+        // (a) Unknown user count + PM rejection preserves prior committed custody.
+        val spec2Reject = transition.nextCandidate("138.0.7204.64", 720406401L, byteArrayOf(1, 3, 8, 2))
+        transition.bindingSingleUser = null
+        transition.fallbackMissing = true
+        transition.reply = InstallOutcome.Rejected("rejected", null)
+        assertEquals(202, transitionOwner.install("req-unknown-reject", spec2Reject.apkSha256).status)
+        finishWork()
+        val afterReject = transitionOwner.observe().getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_COMMITTED, afterReject.getString("state"))
+        assertEquals(true, afterReject.getBoolean("single_user"))
+        assertEquals(spec1.apkSha256, afterReject.getJSONObject("committed").getString("apk_sha256"))
+        assertTrue(afterReject.getInt("revision") > rev1)
+        val revAfterReject = afterReject.getInt("revision")
+
+        // (b) Unknown user count + successful install supersedes prior committed custody as non-removable.
+        val spec2Ok = transition.nextCandidate("138.0.7204.65", 720406501L, byteArrayOf(1, 3, 8, 3))
+        transition.reply = InstallOutcome.Succeeded
+        assertEquals(202, transitionOwner.install("req-unknown-ok", spec2Ok.apkSha256).status)
+        finishWork()
+        val afterTransition = transitionOwner.observe()
+        assertEquals("installed", afterTransition.getJSONObject("transaction").getString("state"))
+        val ownTransition = afterTransition.getJSONObject("ownership")
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, ownTransition.getString("state"))
+        assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, ownTransition.getString("reason"))
+        assertTrue(ownTransition.isNull("single_user"))
+        assertTrue(ownTransition.isNull("committed"))
+        assertTrue(ownTransition.getInt("revision") > revAfterReject)
+        assertTrue(ownTransition.getBoolean("mirror_pending"))
+
+        // 4. Lost reply (mayHaveCommitted = true) with unknown user count still keeps user_count_unknown.
+        val lostUnknown = OwnershipFixture().apply {
+            observed = observed.copy(route = "helper")
+            bindingSingleUser = null
+            reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+            crashAfterSubmit = true
+        }
+        val lostOwner = lostUnknown.owner(this)
+        assertEquals(202, lostOwner.install("req-unknown-lost", lostUnknown.spec.apkSha256).status)
+        finishWork()
+        assertEquals(1, lostUnknown.submissions)
+        val afterLost = lostOwner.observe()
+        assertEquals("installed", afterLost.getJSONObject("transaction").getString("state"))
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, afterLost.getJSONObject("ownership").getString("state"))
+        assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, afterLost.getJSONObject("ownership").getString("reason"))
+        assertTrue(afterLost.getJSONObject("ownership").isNull("committed"))
+
+        // 5. Proved several users (singleUser = false) keeps today's refusal even on helper-only route.
+        val multiUser = OwnershipFixture().apply {
+            observed = observed.copy(route = "helper")
+            bindingSingleUser = false
+        }
+        val multiOwner = multiUser.owner(this)
+        assertEquals(202, multiOwner.install("req-multi-user", multiUser.spec.apkSha256).status)
+        finishWork()
+        assertEquals(0, multiUser.submissions)
+        val afterMulti = multiOwner.observe()
+        assertEquals("deferred", afterMulti.getJSONObject("transaction").getString("state"))
+        assertEquals("multi_user_ambiguous", afterMulti.getJSONObject("transaction").getString("reason"))
+
+        // 6. Calling commit() directly on a non-removable record never promotes it to committed.
+        val nonRemovableCapture = helperFresh.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+        val nonRemovablePlan = WebViewOwnership.prepare(null, nonRemovableCapture, "req-direct-commit", helperFresh.spec)
+        val afterDirectCommit = WebViewOwnership.commit(
+            nonRemovablePlan.record, nonRemovablePlan, "req-direct-commit", helperFresh.spec, helperFresh.installedSnapshot,
+        )
+        assertEquals(WebViewOwnership.STATE_UNKNOWN, afterDirectCommit.getString("state"))
+        assertEquals(WebViewOwnership.REASON_USER_COUNT_UNKNOWN, afterDirectCommit.getString("reason"))
+        assertTrue(afterDirectCommit.isNull("committed"))
     }
 }
