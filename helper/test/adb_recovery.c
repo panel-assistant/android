@@ -1561,7 +1561,7 @@ static void *canonical_standin_serve(void *arg) {
         pthread_mutex_lock(&st->lock);
         if (!strcmp(line, "VERSION")) {
             const char *v = (st->upgraded || st->preserving)
-                ? "HELPER version=1.25.0 proto=1.25\n"
+                ? "HELPER version=1.26.0 proto=1.26\n"
                 : "HELPER version=1.3.0 proto=1.3\n";
             (void)write_all(fd, v, strlen(v));
         } else if (!strcmp(line, "BUILDID")) {

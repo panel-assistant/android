@@ -17,12 +17,14 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.25.0 proto=1.25` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.26.0 proto=1.26` / `ERR` when arguments are supplied |
 | `BUILDID` | read the compiled helper binary build SHA-256 identity without touching hardware | `BUILDID <64-hex>` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (strict canonical decimal 0..255 each, no extra arguments) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
 | `BTN <0..255>` | button-backlight brightness (strict canonical decimal 0..255) | `OK` / `ERR` |
 | `LEDPROBE` | which RGB-LED backend this panel has (so the app gates the LED entity on a reachable node) | `ledjni` / `sysfs` / `none` |
+| `LED <node> <payload>` | write one bounded printable non-space ASCII payload (1..16 bytes, newline-terminated) to a direct regular attribute file under `/sys/class/leds/<device>/<attribute>`, refusing traversal, symlinks (`O_NOFOLLOW`), and non-channel/hazard attributes (`uevent`, `trigger`, `avsux_select`, `custom_animation`, etc.) (protocol 1.26) | `OK` / `ERR` |
+| `LEDCHECK <node>` | read-only presence check for one direct regular attribute file under `/sys/class/leds/<device>/<attribute>` under the same path and `O_NOFOLLOW` rules as `LED` (protocol 1.26) | `OK` / `ERR` |
 | `SCREEN ON` / `SCREEN OFF` | screen backlight power (`bl_power` 0/4; exact `ON` or `OFF` only) | `OK` / `ERR` |
 | `KEYEVENT SLEEP` / `KEYEVENT WAKEUP` | Android screen power for panels with no `/sys/class/backlight` device, by injecting the named key. Named keys only — there is no numeric form, so no caller or profile can select another keycode. `input` is an app_process wrapper and can wedge instead of failing, so the injection runs under a deadline; at it, the wrapper's whole process group is killed and reaped rather than holding the connection | `OK` (the request ran) / `ERR` |
 | `BLPOWER` | read physical screen-backlight power (`bl_power`) | `0`–`4` / `ERR` |
@@ -248,27 +250,21 @@ How well each capability meets that today:
 | **GPIO inputs** (`GPIOWATCH`/`GPIOSUBSCRIBE`) | the app passes a bounded GPIO number from its profile; daemon derives fixed sysfs paths and streams binary values | **profile only** — no daemon change |
 | **Screen** (`SCREEN`, `KEYEVENT`) | daemon auto-discovers `/sys/class/backlight`; `KEYEVENT` covers panels that have no backlight class at all | **profile only** — the app picks the route from `hardware.screen_off` |
 | **Reboot / reload / start** | generic `am`/`svc` | **none** |
-| **LED** (`RGB`/`OFF`/`BTN`) | **hardcoded** to the TPA10 sysfs node + its `avsux` write format | **core change** — see below |
+| **LED** (`LED`/`LEDCHECK`, legacy `RGB`/`OFF`/`BTN`) | for `/sys/class/leds/` nodes, the app passes the node path + bounded payload from its profile (`LED`/`LEDCHECK`); legacy `RGB`/`OFF`/`BTN` remain for the TPA10 `avsux` animation format | **profile only** for `/sys/class/leds/` nodes; core change only for a new non-sysfs protocol |
 
 > [!NOTE]
-> **Buttons are the reference pattern.** `WATCH` takes the target *as a parameter from the profile*, constrained to a `/dev/input/` prefix. A new panel with an unusual physical button needs **zero** daemon edits — just a validated `input.evdev_buttons` entry in its YAML profile. New capabilities should copy this shape.
+> **Buttons and generic LED writes are the reference pattern.** `WATCH` takes `/dev/input/` targets as a parameter from the profile, and `LED`/`LEDCHECK` take `/sys/class/leds/<device>/<attribute>` targets with bounded payloads and a forbidden-attribute blocklist. A new panel with an unusual physical button or root-only LED class node needs **zero** daemon edits — just a validated profile entry. New capabilities should copy this shape.
 
-### The one current seam: LED
+### Legacy LED seam (`RGB`/`OFF`/`BTN`)
 
-`RGB`/`OFF`/`BTN` hardcode the TPA10 node paths (`avs-pwm-led/avsux_animation`, `button-backlight/brightness`) and that panel's `HOLD_MS:RRGGBB` write format. A panel with a root-only LED at a *different* path or format can't be added without editing the shared `set_rgb`/`write_node` core. The intended fix is to **parameterise it like `WATCH`** (the TPA10 is the only daemon-LED panel; rk3576/px30 drive LEDs app-direct):
-
-```text
-LED <node> <payload>        # app supplies the target + payload from its DeviceProfile
-```
-
-constrained to a `/sys/class/leds/` prefix with bounded values. That moves per-panel LED specifics into the profile and returns the daemon to panel-blind. Until then, **LED-via-daemon is the one path that requires a core PR** — a contributor adding it should expect to touch shared C and have it reviewed for the safety model below.
+`LED` and `LEDCHECK` (protocol 1.26+) parameterise root-only LED access under `/sys/class/leds/<device>/<attribute>`, rejecting symlinks, traversal, non-regular files, and kernel metadata / firmware-trigger attributes (including `avsux_select` and `custom_animation`). The legacy `RGB`/`OFF`/`BTN` verbs remain for the TPA10 `avsux` `HOLD_MS:RRGGBB` animation format and its dedicated `LEDPROBE`.
 
 ### Adding a new device class (i2c, IR, haptics, …)
 
 The daemon is the right home for any capability that needs **root or system privilege a sandboxed app can't reach** — e.g. an i2c sensor whose sysfs is `system`-owned, an IR blaster `/dev` node, a PWM/haptic. The extension recipe:
 
 1. Add a small, self-contained handler in the module that owns the capability (a new `src/<name>.c` for a new device class), then **register the verb** with one `COMMAND(VERB, cmd_...)` row in `src/commands.def`. That's the whole wiring — `dispatch()` matches the verb *exactly* and hands your handler the argument string.
-2. **Take the target as a parameter** from the app (don't hardcode a panel's path), and **whitelist it by class prefix** — the way `WATCH` restricts to `/dev/input/` and a future `LED` would restrict to `/sys/class/leds/`. For a reader (i2c/sensor), stream values to `SUBSCRIBE`rs using the existing async-line mechanism in `src/input.c`.
+2. **Take the target as a parameter** from the app (don't hardcode a panel's path), and **whitelist it by class prefix** — the way `WATCH` restricts to `/dev/input/` and `LED`/`LEDCHECK` restrict to `/sys/class/leds/`. For a reader (i2c/sensor), stream values to `SUBSCRIBE`rs using the existing async-line mechanism in `src/input.c`.
 3. Keep the safety model intact: the peer-uid auth gates the whole socket, but still bound every buffer, validate/clamp inputs (the `src/util.c` validators), width-bound every `sscanf`, pass request-derived values only through structural `sysexec_*_argv()` calls or direct filesystem operations, and never write firmware-backed nodes (see the CAUTION above). Fixed-command shell programs are reserved for audited argument-free constants; the administrative `SHELL` operation in `adb_recovery.c` is the explicit exception.
 4. Publish the matching HA entity from the app per `DeviceProfile` capability — the daemon stays the privileged mechanism, the profile stays the policy.
 

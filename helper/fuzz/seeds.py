@@ -20,7 +20,9 @@ h = '1' * 64
 boot = hashlib.sha256(b'hapaneld-guard-boot-v1\0' + b'00000000-0000-0000-0000-000000000000').hexdigest()
 pkg = 'io.homeassistant.companion.android.minimal'
 args = {
-    'RGB': '1 2 3', 'BTN': '5', 'SCREEN': 'ON', 'KEYEVENT': 'SLEEP', 'BLSET': '127',
+    'RGB': '1 2 3', 'BTN': '5', 'LED': '/sys/class/leds/red/brightness 255',
+    'LEDCHECK': '/sys/class/leds/red/brightness',
+    'SCREEN': 'ON', 'KEYEVENT': 'SLEEP', 'BLSET': '127',
     'LOGCATDUMP': '300', 'RELOAD': 'com.example.app', 'START': 'com.example.app/.Main',
     'SETHOME': 'com.example.app/.Home', 'APPSTATE': 'com.example.app',
     'STOP': 'com.eWeLinkControlPanel', 'DISABLE': 'com.eWeLinkControlPanel',
@@ -55,6 +57,21 @@ def put(name, value):
     (out / name).write_bytes(value if isinstance(value, bytes) else value.encode())
 
 variants = {
+    'LED': [
+        '/sys/class/leds/led_r/brightness o',
+        '/sys/class/adw/adwdev/adwred o',
+        '/sys/class/leds/../backlight/brightness 0',
+        '/sys/class/leds/avs-pwm-led/avsux_select 1',
+        '/sys/class/leds/red/uevent change',
+        '/sys/class/leds/red/brightness ' + 'a' * 17,
+        '/sys/class/leds/red/brightness 1 extra',
+    ],
+    'LEDCHECK': [
+        '/sys/class/adw/adwdev/adwred',
+        '/sys/class/leds/../backlight/brightness',
+        '/sys/class/leds/avs-pwm-led/custom_animation',
+        '/sys/class/leds/red/brightness extra',
+    ],
     'ZIGBEESUPERVISE': ['RENEW', 'RELEASE', 'OFF'],
     'KEYEVENT': ['WAKEUP'], 'SCREEN': ['OFF'], 'DENSITY': ['', 'reset'],
     'FONTSCALE': ['', 'reset'], 'GOVREAD': ['AVAILABLE'], 'REBOOT': ['RECOVERY'],
