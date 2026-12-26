@@ -8269,9 +8269,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.fetch_failed.continue": {
-   "text": "To carry on without the list, choose “Follow the account’s default” below.",
+   "text": "Kies hieronder ‘Standaard van het account volgen’ om zonder de lijst verder te gaan.",
    "sourceHash": "fcb19eb4e77ffd8d950ea636f08627c8890bcbdae1692dc1776c8ac89943a3cc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.fetch_failed.explanation": {
    "text": "Dat kan direct na het inloggen gebeuren.",
@@ -8309,9 +8309,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.none_accessible.explanation": {
-   "text": "In Home Assistant, create a dashboard or give this account access to one, then reload this page.",
+   "text": "Maak in Home Assistant een dashboard aan of geef dit account toegang tot een bestaand dashboard. Laad daarna deze pagina opnieuw.",
    "sourceHash": "a420d4bb171bab1431ec52037dd3cefcd4ec7e6fa03b812ae3e3a39500eb5351",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.none_accessible.title": {
    "text": "Dit account heeft geen toegang tot Home Assistant-dashboards.",
@@ -8369,9 +8369,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.path.unknown": {
-   "text": "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.",
+   "text": "{root} staat niet in de lijst met Home Assistant-dashboards van dit paneel. Het paneel opent daarom mogelijk een ander dashboard. Kies een dashboard uit de lijst, maak dit dashboard aan in Home Assistant of geef er toegang toe.",
    "sourceHash": "5dbcba15fca983a68951e784fa43dd67844874c4dd1e9fbff663319ec7c22d48",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.state.fetching": {
    "text": "Je dashboards ophalen uit Home Assistant…",
@@ -8389,9 +8389,9 @@
    "state": "machine-cross-checked"
   },
   "setup.discovery.unavailable.generic": {
-   "text": "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way.",
+   "text": "Het paneel kon zojuist niet op je netwerk naar Home Assistant zoeken. Vul hieronder het adres ervan in. Het instellen werkt in beide gevallen hetzelfde.",
    "sourceHash": "87ff30e8c8791e83d23b5943299a8a7a9cbd0ce19c3c9b3e9f95e31f07dba745",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.done.action.configure": {
    "text": "Paneel configureren",
@@ -8439,44 +8439,44 @@
    "state": "machine-cross-checked"
   },
   "setup.done.voice_note": {
-   "text": "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.",
+   "text": "Spraakbediening staat aan. Het paneel luistert naar zijn activeringswoord en stuurt wat je daarna zegt naar Home Assistant. Open ‘Configureren → Spraak’ en schakel ‘Spraakassistent’ uit om de spraakbediening uit te zetten.",
    "sourceHash": "007ad0032603cc60e91992c1e9b066da5bb774b036759cd53e2572a2d4c5c3a6",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.busy": {
-   "text": "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again.",
+   "text": "Het paneel is bezig met een andere taak en kon deze stap daardoor niet volledig opslaan. Wacht tot die taak klaar is en probeer het opnieuw.",
    "sourceHash": "f1c716012d50847d75acdcd73a52f107889b9246c6c530b40ac2c76ace507010",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.changed": {
-   "text": "The panel’s settings changed while this step was being saved. Try again.",
+   "text": "De instellingen van het paneel zijn gewijzigd tijdens het opslaan van deze stap. Probeer het opnieuw.",
    "sourceHash": "aa0ea452f84451b6984a7ea8880e0c5f736f90bc9f7eb217fd524af000154709",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.http_refused": {
-   "text": "The panel did not accept this step. Reload this page and try again. Details: {status}",
+   "text": "Het paneel heeft deze stap niet geaccepteerd. Laad deze pagina opnieuw en probeer het nog eens. Details: {status}",
    "sourceHash": "127039e66a29a837dc48eeb20f568f6ba14ee14b4ef42a8faec50fdd70a09ff5",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.invalid_value": {
-   "text": "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}",
+   "text": "Het paneel kan deze invoer niet gebruiken en heeft die daarom niet opgeslagen. Corrigeer de invoer en probeer het opnieuw. Details: {detail}",
    "sourceHash": "4c8908ab57e334474d869b6446d5b8b70820f5e2d4091ee6e0f6f01b47d681f1",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.load_unreachable": {
-   "text": "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network.",
+   "text": "Deze pagina kan de instellingen nog niet van het paneel laden en blijft het proberen. Verandert er na een minuut niets, controleer dan of het paneel aanstaat en met je netwerk is verbonden.",
    "sourceHash": "c18f429db9256c358f2c5dc05cb13d339bc71f5747982aac7e15c00c8f6263b7",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.managed": {
-   "text": "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.",
+   "text": "Panel Assistant beheert dit paneel. Je kunt de instellingen daarom niet op deze pagina wijzigen. Ga verder via Panel Assistant in de zijbalk van Home Assistant of op het scherm van het paneel zelf.",
    "sourceHash": "68012e1f5296d3b07e7363f7376baa4eb4495fdcde975ca3a8bf23a690b147f9",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.not_finished": {
-   "text": "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}",
+   "text": "Het paneel kon deze stap niet voltooien. Probeer het opnieuw. Lukt het weer niet, laad deze pagina dan opnieuw om te zien welke stap je nog moet uitvoeren. Details: {detail}",
    "sourceHash": "1780918132ebc31b2cf3645560666cea4b0a14b4b89548a5879cd3dcf8c350bf",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.panel_unreachable": {
    "text": "Kon het paneel niet bereiken — controleer de verbinding en probeer het opnieuw.",
@@ -8529,9 +8529,9 @@
    "state": "machine-cross-checked"
   },
   "setup.filter.confidence.counting_explanation": {
-   "text": "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting.",
+   "text": "Je lijst met entiteiten wordt ingelezen. Het advies kan nog veranderen totdat alle entiteiten zijn geteld. Je kunt nu al een keuze maken.",
    "sourceHash": "c7d0f40cc210ea5bd18d2fdfdaf7c838bf1967f683089096157ad7a76d4e3a00",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.filter.confidence.estimated": {
    "text": "Geschat",
@@ -8689,9 +8689,9 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.explanation": {
-   "text": "Change the address below to the one you use to open Home Assistant on this network.",
+   "text": "Vervang het adres hieronder door het adres waarmee je Home Assistant op dit netwerk opent.",
    "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.unresolvable": {
    "text": "Dit paneel kon dat adres niet opzoeken op zijn netwerk.",
@@ -8704,14 +8704,14 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.tls": {
-   "text": "This panel could not make a secure connection to that address.",
+   "text": "Het paneel kon geen beveiligde verbinding met dat adres maken.",
    "sourceHash": "db8fb29a07f78e09d93126054b3bb010cb7acf9e7cee1b28dda09c438cd7a157",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.not_home_assistant": {
-   "text": "Something answered at that address, but not the way Home Assistant does.",
+   "text": "Er kwam een antwoord van dat adres, maar het was geen gebruikelijk antwoord van Home Assistant.",
    "sourceHash": "a16a796cf1a7fe2e956e36ee5319045b4ddd0a68a450c5e1f42891e9f2038f06",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.generic": {
    "text": "Dit paneel kon Home Assistant niet bereiken op dat adres.",
@@ -8734,9 +8734,9 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.error.name_required": {
-   "text": "Enter a Panel ID with at least one letter or digit.",
+   "text": "Voer een Paneel-ID in met minstens één letter of cijfer.",
    "sourceHash": "dc8d84481f9f23c2462c4a44a3b0168702b9b1b9b5470eb980099314938a5d6b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.help": {
    "text": "Alleen het label in Home Assistant. Je kunt dit op elk moment veilig aanpassen.",
@@ -8884,9 +8884,9 @@
    "state": "machine-cross-checked"
   },
   "setup.repair.title": {
-   "text": "This panel has a setup step to finish.",
+   "text": "Op dit paneel moet je nog een configuratiestap voltooien.",
    "sourceHash": "b0d1415c360f99e98a06ff92eac1f7e18481693ef10cbb349f6714bafe23794b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.revisit.continue": {
    "text": "Ga verder met instellen →",

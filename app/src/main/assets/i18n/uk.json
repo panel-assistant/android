@@ -8269,9 +8269,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.fetch_failed.continue": {
-   "text": "To carry on without the list, choose “Follow the account’s default” below.",
+   "text": "Щоб продовжити без списку, виберіть нижче «Використовувати типову інформаційну панель облікового запису».",
    "sourceHash": "fcb19eb4e77ffd8d950ea636f08627c8890bcbdae1692dc1776c8ac89943a3cc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.fetch_failed.explanation": {
    "text": "Це може статися одразу після входу в систему.",
@@ -8309,9 +8309,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.none_accessible.explanation": {
-   "text": "In Home Assistant, create a dashboard or give this account access to one, then reload this page.",
+   "text": "У Home Assistant створіть інформаційну панель або надайте цьому обліковому запису доступ до наявної, а потім перезавантажте цю сторінку.",
    "sourceHash": "a420d4bb171bab1431ec52037dd3cefcd4ec7e6fa03b812ae3e3a39500eb5351",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.none_accessible.title": {
    "text": "Цей обліковий запис не має доступу до жодної інформаційної панелі Home Assistant.",
@@ -8369,9 +8369,9 @@
    "state": "machine-cross-checked"
   },
   "setup.dashboard.path.unknown": {
-   "text": "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.",
+   "text": "У списку інформаційних панелей Home Assistant на цьому пристрої немає {root}, тому може відкритися інша інформаційна панель. Виберіть одну зі списку або створіть потрібну інформаційну панель у Home Assistant чи надайте до неї доступ.",
    "sourceHash": "5dbcba15fca983a68951e784fa43dd67844874c4dd1e9fbff663319ec7c22d48",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.dashboard.state.fetching": {
    "text": "Завантаження ваших інформаційних панелей з Home Assistant…",
@@ -8389,9 +8389,9 @@
    "state": "machine-cross-checked"
   },
   "setup.discovery.unavailable.generic": {
-   "text": "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way.",
+   "text": "Панелі не вдалося виконати пошук Home Assistant у вашій мережі. Введіть його адресу нижче. Подальше налаштування в обох випадках однакове.",
    "sourceHash": "87ff30e8c8791e83d23b5943299a8a7a9cbd0ce19c3c9b3e9f95e31f07dba745",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.done.action.configure": {
    "text": "Налаштувати панель",
@@ -8439,34 +8439,34 @@
    "state": "machine-cross-checked"
   },
   "setup.done.voice_note": {
-   "text": "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.",
+   "text": "Голосове керування ввімкнено. Панель слухає, чи прозвучить слово активації, і надсилає в Home Assistant те, що ви скажете після нього. Щоб вимкнути голосове керування, відкрийте «Налаштування» → «Голос» і вимкніть «Голосовий помічник».",
    "sourceHash": "007ad0032603cc60e91992c1e9b066da5bb774b036759cd53e2572a2d4c5c3a6",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.busy": {
-   "text": "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again.",
+   "text": "Панель виконує інше завдання, тому не змогла завершити збереження цього кроку. Дочекайтеся завершення завдання й повторіть спробу.",
    "sourceHash": "f1c716012d50847d75acdcd73a52f107889b9246c6c530b40ac2c76ace507010",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.changed": {
-   "text": "The panel’s settings changed while this step was being saved. Try again.",
+   "text": "Під час збереження цього кроку налаштування панелі змінилися. Повторіть спробу.",
    "sourceHash": "aa0ea452f84451b6984a7ea8880e0c5f736f90bc9f7eb217fd524af000154709",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.http_refused": {
-   "text": "The panel did not accept this step. Reload this page and try again. Details: {status}",
+   "text": "Панель не прийняла цей крок. Перезавантажте сторінку й повторіть спробу. Подробиці: {status}",
    "sourceHash": "127039e66a29a837dc48eeb20f568f6ba14ee14b4ef42a8faec50fdd70a09ff5",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.invalid_value": {
-   "text": "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}",
+   "text": "Панель не може використати це значення, тому його не збережено. Виправте його й повторіть спробу. Подробиці: {detail}",
    "sourceHash": "4c8908ab57e334474d869b6446d5b8b70820f5e2d4091ee6e0f6f01b47d681f1",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.load_unreachable": {
-   "text": "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network.",
+   "text": "Сторінка поки що не може завантажити налаштування з панелі. Спроби повторюються автоматично. Якщо за хвилину нічого не зміниться, перевірте, чи панель увімкнена й під’єднана до вашої мережі.",
    "sourceHash": "c18f429db9256c358f2c5dc05cb13d339bc71f5747982aac7e15c00c8f6263b7",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.managed": {
    "text": "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.",
@@ -8474,9 +8474,9 @@
    "state": "english-fallback"
   },
   "setup.error.not_finished": {
-   "text": "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}",
+   "text": "Панель не змогла завершити цей крок. Повторіть спробу. Якщо знову не вдасться, перезавантажте цю сторінку, щоб побачити, який крок ще потрібно виконати. Подробиці: {detail}",
    "sourceHash": "1780918132ebc31b2cf3645560666cea4b0a14b4b89548a5879cd3dcf8c350bf",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.error.panel_unreachable": {
    "text": "Не вдалося підключитися до панелі — перевірте з’єднання та спробуйте ще раз.",
@@ -8529,9 +8529,9 @@
    "state": "machine-cross-checked"
   },
   "setup.filter.confidence.counting_explanation": {
-   "text": "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting.",
+   "text": "Триває зчитування списку сутностей. До завершення підрахунку рекомендація може змінитися. Ви можете зробити вибір, не чекаючи.",
    "sourceHash": "c7d0f40cc210ea5bd18d2fdfdaf7c838bf1967f683089096157ad7a76d4e3a00",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.filter.confidence.estimated": {
    "text": "Оцінено",
@@ -8689,9 +8689,9 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.explanation": {
-   "text": "Change the address below to the one you use to open Home Assistant on this network.",
+   "text": "Замініть адресу нижче на ту, за якою ви відкриваєте Home Assistant у цій мережі.",
    "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.unresolvable": {
    "text": "Панелі не вдалося визначити мережеву адресу за іменем хоста у своїй мережі.",
@@ -8704,14 +8704,14 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.tls": {
-   "text": "This panel could not make a secure connection to that address.",
+   "text": "Панель не змогла встановити захищене з’єднання за цією адресою.",
    "sourceHash": "db8fb29a07f78e09d93126054b3bb010cb7acf9e7cee1b28dda09c438cd7a157",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.not_home_assistant": {
-   "text": "Something answered at that address, but not the way Home Assistant does.",
+   "text": "З цієї адреси надійшла відповідь, але вона відрізняється від типової відповіді Home Assistant.",
    "sourceHash": "a16a796cf1a7fe2e956e36ee5319045b4ddd0a68a450c5e1f42891e9f2038f06",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.generic": {
    "text": "Ця панель не змогла з’єднатися з Home Assistant за цією адресою.",
@@ -8734,9 +8734,9 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.error.name_required": {
-   "text": "Enter a Panel ID with at least one letter or digit.",
+   "text": "Введіть ідентифікатор панелі, що містить хоча б одну літеру або цифру.",
    "sourceHash": "dc8d84481f9f23c2462c4a44a3b0168702b9b1b9b5470eb980099314938a5d6b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.help": {
    "text": "Тільки мітка в Home Assistant. Можна безпечно змінювати в будь-який час.",
@@ -8884,9 +8884,9 @@
    "state": "machine-cross-checked"
   },
   "setup.repair.title": {
-   "text": "This panel has a setup step to finish.",
+   "text": "На цій панелі потрібно завершити ще один крок налаштування.",
    "sourceHash": "b0d1415c360f99e98a06ff92eac1f7e18481693ef10cbb349f6714bafe23794b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.revisit.continue": {
    "text": "Продовжити налаштування →",
