@@ -148,7 +148,7 @@
   async function post(action, owner) {
     // A read begun before this action must not undo the session state its reply establishes.
     var resume = action !== "heartbeat" && watch;
-    if (resume) { watch.close(); watch = null; }
+    if (resume) { watch.close(); watch = null; blind(); }
     var reply;
     try {
       reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
@@ -295,6 +295,10 @@
       stopPlaying(mine);
     }
   }
+
+  // A page that is not watching the panel cannot see it drop the recording, so it does not play it either.
+  function blind() { if (playing) stopPlaying(playing); }
+  document.addEventListener("visibilitychange", function () { if (document.hidden) blind(); });
 
   function stopPlaying(mine) {
     if (playing !== mine) return;
@@ -654,6 +658,7 @@
       watch = window.PaneldTransport.subscribe("voice", function (d, state) {
         if (!root.isConnected && !diagnosticsRoot.isConnected) { watch.close(); watch = null; return; }
         if (state === "known" && d && typeof d === "object") show(d);
+        else blind();
       });
     }
   }
