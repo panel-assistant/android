@@ -59,7 +59,7 @@ class EntityLearningAreaWriteTest {
         }.start(wait = false)
         try {
             val port = server.engine.resolvedConnectors().single().port
-            // Only the learned connection record is written: it carries the entry the hello named.
+            // Only the learned connection record, which carries the entry the hello named, and its address book are written.
             val stored = java.util.concurrent.ConcurrentHashMap<String, Any>()
             val prefs = Proxy.newProxyInstance(
                 SharedPreferences::class.java.classLoader,
@@ -120,6 +120,7 @@ class EntityLearningAreaWriteTest {
             when (method.name) {
                 "putString", "putLong" -> editor.also { pending[args!![0] as String] = args[1] as Any }
                 "commit" -> { stored.putAll(pending); true }
+                "apply" -> { stored.putAll(pending); null }
                 else -> error("unexpected preference write: ${method.name}")
             }
         } as SharedPreferences.Editor
