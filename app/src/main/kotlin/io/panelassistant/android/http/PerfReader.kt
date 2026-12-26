@@ -6,6 +6,7 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.DashboardTelemetry
 import io.panelassistant.android.dashboard.EntityLearningRuntime
+import io.panelassistant.android.dashboard.VideoCost
 import io.panelassistant.android.metrics.MetricParse
 import io.panelassistant.android.metrics.MetricRegistry
 import io.panelassistant.android.metrics.MetricSample
@@ -50,6 +51,7 @@ object PerfReader {
 
     private const val MAX = 120          // ~4 min at 2s
     private const val INTERVAL_MS = 2000L
+    private const val VIDEO_INTERVAL_MS = 60_000L // helper readings with no page open, while video plays
     private const val ACTIVE_MS = 30_000L // sample only within this window of the last page view
 
     // Internal history keys (also the future store's schema — see MetricRegistry). The /perf JSON still
@@ -69,6 +71,8 @@ object PerfReader {
     // "null" means the privileged snapshot or (for RAM) the helper's appended RSS field is unavailable.
     @Volatile private var topJson = "null"
     @Volatile private var topRamJson = "null"
+    @Volatile private var stackJson = "null"      // CPU of every process that draws the dashboard
+    private var lastDumpAt = 0L
     // The active dashboard renderer identity, an immutable snapshot the service resolves off the sampling
     // path (no PackageManager here) and installs under generation admission / updates at the applied-
     // config boundary / clears on stop. One value carries both the label attribution package
@@ -166,6 +170,9 @@ object PerfReader {
                 val now = elapsedRealtime()
                 if (withinActiveWindow(now, lastAccessAt)) {
                     runCatching { tick(runGeneration, now) }
+                } else if (VideoCost.playing(now)) {
+                    // The video warning must not need an open page: one helper reading a minute, only while video plays.
+                    if (now - lastDumpAt >= VIDEO_INTERVAL_MS) runCatching { samplePerfDump(runGeneration, now, null, viewed = false) }
                 } else {
                     ifCurrent(runGeneration) { resetLocalBaselines() }
                 }
@@ -199,6 +206,7 @@ object PerfReader {
     private fun resetStateLocked() {
         lastAccessAt = 0L
         tickCount = 0
+        lastDumpAt = 0L
         rendererIdentity = RendererIdentity()
         helperDump = ::fetchHelperDump
         helperGfx = { HelperClient.gfxInfo() }
@@ -209,6 +217,7 @@ object PerfReader {
             latestCpu = null
             topJson = "null"
             topRamJson = "null"
+            stackJson = "null"
             renderJson = "null"
             stutterHist.clear()
         }
@@ -246,7 +255,7 @@ object PerfReader {
         val identity = rendererIdentity
         val builtin = identity.target is RendererTarget.Builtin
         val sampled = synchronized(lock) {
-            """{"enabled":true,$latestFields,"top":$topJson,"topRam":$topRamJson,"render":$renderJson,"builtin":${builtinJson(builtin)},"network":${networkJson()},"entityFilter":${EntityFilterTelemetry.json()},"hist":{"cpu":${histInts(CPU_KEY)},"ram":${histInts(RAM_KEY)},"gpu":${histInts(GPU_KEY)}}}"""
+            """{"enabled":true,$latestFields,"top":$topJson,"topRam":$topRamJson,"stack":$stackJson,"video":${VideoCost.streamsJson()},"render":$renderJson,"builtin":${builtinJson(builtin)},"network":${networkJson()},"entityFilter":${EntityFilterTelemetry.json()},"hist":{"cpu":${histInts(CPU_KEY)},"ram":${histInts(RAM_KEY)},"gpu":${histInts(GPU_KEY)}}}"""
         }
         // Dashboard diagnostics allocate JSON. Keep the projection outside the sampler lock so
         // diagnostics readers cannot delay history publication on low-end panels. Feature costs are
@@ -362,6 +371,7 @@ object PerfReader {
      * the su/dumpsys/cat probes this page spawns are reaped children of this process, so their exact
      * cost (`cutime+cstime` from `/proc/self/stat`) is shown as a separate, dimmed "sampling probes"
      * row — the observer's overhead, attributed honestly instead of polluting the workload list.
+     * Returns what drawing the dashboard took in the interval, or null when this is the first reading.
      */
     private fun publishTop(
         runGeneration: Long,
@@ -369,22 +379,27 @@ object PerfReader {
         rssPages: Map<Int, Long>,
         comm: Map<Int, String>,
         total: Long,
-    ) {
+    ): VideoCost.Stack? {
         val identity = rendererIdentity
+        val attributionPkg = RendererResolver.attributionOf(identity.target, identity.ownPackage)
         val myPid = android.os.Process.myPid()
         val kidsNow = runCatching { java.io.File("/proc/self/stat").readText() }.getOrNull()?.let { childJiffiesOf(it) }
         var dTotal = 0L
         var cpuRanked = emptyList<Pair<Int, Long>>()
         var ramRanked = emptyList<Pair<Int, Long>>()
         var probePct: Double? = null
+        var stack: VideoCost.Stack? = null
         ifCurrent(runGeneration) {
             dTotal = total - prevTopTotal
             // A pid that vanished or changed comm since the last sample is a different process: give it no
             // interval delta against the dead process's counter.
             val sameProcess = { pid: Int -> comm[pid]?.let(::stableComm) == prevComm[pid]?.let(::stableComm) }
-            cpuRanked = if (prevTopTotal != 0L && dTotal > 0) {
-                rankCpuProcesses(cur.filterKeys(sameProcess), prevProc)
-            } else emptyList()
+            if (prevTopTotal != 0L && dTotal > 0) {
+                val same = cur.filterKeys(sameProcess)
+                cpuRanked = rankCpuProcesses(same, prevProc)
+                val deltas = same.mapNotNull { (pid, jiffies) -> prevProc[pid]?.let { pid to (jiffies - it).coerceAtLeast(0L) } }.toMap()
+                stack = VideoCost.stackOf(deltas, comm, attributionPkg, dTotal)
+            }
             ramRanked = rankRamProcesses(rssPages)
             probePct = if (kidsNow != null && prevSelf > 0L && dTotal > 0) {
                 Math.round((kidsNow - prevSelf) * 1000.0 / dTotal) / 10.0
@@ -393,10 +408,9 @@ object PerfReader {
             prevProc = HashMap(cur)
             prevComm = HashMap(comm)
             if (kidsNow != null) prevSelf = kidsNow
-        } ?: return
+        } ?: return null
 
         ifCurrent(runGeneration) {
-            val attributionPkg = RendererResolver.attributionOf(identity.target, identity.ownPackage)
             fun processName(pid: Int): String {
                 var name = trimProcName(comm[pid] ?: pid.toString())
                 if (pid == myPid) name = if (attributionPkg == name) "built-in dashboard (Panel Assistant)" else "$name (this app)"
@@ -412,12 +426,14 @@ object PerfReader {
                 """{"name":${Json.str(processName(pid))},"ramMb":${rssMb(pages, pageBytes)}}"""
             }
             synchronized(lock) {
+                stackJson = stack?.json() ?: "null"
                 if (cpuRows.isNotEmpty()) topJson = cpuRows.joinToString(",", "[", "]")
                 // Unlike CPU deltas, RSS can disappear when an older helper replaces a newer one. Clear
                 // the prior ranking immediately rather than presenting stale memory data as current.
                 topRamJson = if (ramRows.isEmpty()) "null" else ramRows.joinToString(",", "[", "]")
             }
         }
+        return stack
     }
 
     /** Reaped-children jiffies (cutime+cstime) from a `/proc/self/stat` line — the measurement probes
@@ -456,7 +472,7 @@ object PerfReader {
     private fun fetchHelperDump(): PerfDump? = helperSource.perfDump()?.let(MetricParse::parsePerfDump)
 
     /** Top-5 by CPU/RAM from the daemon's process table (name is supplied by the helper). */
-    private fun sampleTopDump(runGeneration: Long, dump: PerfDump) {
+    private fun sampleTopDump(runGeneration: Long, dump: PerfDump, now: Long) {
         val total = dump.stat.firstOrNull()?.sum() ?: return       // "cpu" aggregate line
         val cur = HashMap<Int, Long>()
         val rssPages = HashMap<Int, Long>()
@@ -466,7 +482,7 @@ object PerfReader {
             process.rssPages?.let { rssPages[process.pid] = it }
             comm[process.pid] = process.name
         }
-        publishTop(runGeneration, cur, rssPages, comm, total)
+        VideoCost.sampled(publishTop(runGeneration, cur, rssPages, comm, total), now)
     }
 
     /** Cumulative HWUI counts only form an interval within one reset epoch and renderer identity. */
@@ -492,7 +508,7 @@ object PerfReader {
         if (dump == null) {
             resetPerfDumpBaselines()
             synchronized(lock) {
-                topJson = "null"; topRamJson = "null"; renderJson = "null"; stutterHist.clear()
+                topJson = "null"; topRamJson = "null"; stackJson = "null"; renderJson = "null"; stutterHist.clear()
             }
             return@synchronized
         }
@@ -518,16 +534,7 @@ object PerfReader {
         // stat, which on a slow SoC is itself a visible slice of panel CPU, so the 2s chart above is
         // untouched and only top-5/render run at this cadence. Never su: with no helper they stay null.
         val phase = ifCurrent(runGeneration) { tickCount % 5 } ?: return
-        if (phase == 0) {
-            val identity = rendererIdentity
-            val fetch = helperDump
-            val fetchGfx = helperGfx
-            val dump = snap.dump ?: runCatching(fetch).getOrNull()
-            // SELF is meaningful only for our built-in renderer; a foreign target never borrows it.
-            val gfx = if (identity.target is RendererTarget.Builtin) runCatching(fetchGfx).getOrNull() else null
-            if (dump != null) runCatching { sampleTopDump(runGeneration, dump) }
-            sampleRenderDump(runGeneration, dump, now, identity, gfx)
-        }
+        if (phase == 0) samplePerfDump(runGeneration, now, snap.dump, viewed = true)
         ifCurrent(runGeneration) { tickCount++ } ?: return
 
         val projection = projectSnapshot(snap)
@@ -538,6 +545,18 @@ object PerfReader {
                 latestCpu = snap.cpuOverall
             }
         }
+    }
+
+    private fun samplePerfDump(runGeneration: Long, now: Long, shared: PerfDump?, viewed: Boolean) {
+        lastDumpAt = now
+        val identity = rendererIdentity
+        val fetch = helperDump
+        val fetchGfx = helperGfx
+        val dump = shared ?: runCatching(fetch).getOrNull()
+        // SELF is meaningful only for our built-in renderer; a foreign target never borrows it. Only the page shows it.
+        val gfx = if (viewed && identity.target is RendererTarget.Builtin) runCatching(fetchGfx).getOrNull() else null
+        if (dump != null) runCatching { sampleTopDump(runGeneration, dump, now) } else VideoCost.sampled(null, now)
+        sampleRenderDump(runGeneration, dump, now, identity, gfx)
     }
 
     internal data class Projection(val fields: String, val samples: List<MetricSample>)

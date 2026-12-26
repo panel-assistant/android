@@ -139,6 +139,14 @@ internal fun DashboardSurface.installDashboardDocument(
             Log.w(TAG, "no document-start support — dashboard calls that ask for the camera get no audio")
         }
     }.onFailure { Log.w(TAG, "dashboard page media script unavailable", it) }
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
+                view.resources.assets.open("video-streams.js").bufferedReader().use { it.readText() },
+                documentStartOrigins,
+            )
+        }
+    }.onFailure { Log.w(TAG, "dashboard video figures unavailable", it) }
     // The colour-scheme policy runs on every panel and every Android version, and the signature is
     // recorded HERE rather than at the call site because this is the WebView it is baked into:
     // onNewIntent compares that signature against config to decide whether to rebuild.

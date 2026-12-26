@@ -4763,6 +4763,16 @@
       "sourceHash": "7cf7929922571f9bf33bd65763d4d4288423e524b7f516a9ba72a7c692c6bc5c",
       "state": "machine-cross-checked"
     },
+    "dashboard.performance.drawing": {
+      "text": "Drawing the dashboard",
+      "sourceHash": "966772bf6a53291d1ecfafefa478f682249c8f4d027fa5e0f8c504634be923c7",
+      "state": "english-fallback"
+    },
+    "dashboard.performance.drawing_parts": {
+      "text": "· app {app}% · web page {page}% · video decoding {codec}% · screen {screen}%",
+      "sourceHash": "f771348a4f3fe54d7ccc56c80debb16f8bc6d563ab663776ee0fa5c354cb8c80",
+      "state": "english-fallback"
+    },
     "dashboard.performance.load_average": {
       "text": "Keskikuorma",
       "sourceHash": "a20ac7d5a5f4c5023c42f68c89b941e681b5758606047a5381f59ef6a19c6640",
@@ -4782,6 +4792,11 @@
       "text": "Lämpötila",
       "sourceHash": "b958ce8b871ab36b3ceee0e0f012b6182962b2db7926be0a670149f9fbd00b84",
       "state": "machine-cross-checked"
+    },
+    "dashboard.performance.video_stream": {
+      "text": "Dashboard video",
+      "sourceHash": "89d4c201c0bcd0b350b29fc460c21003b0186d9df43c1b1861dfce4cbc0cfbf7",
+      "state": "english-fallback"
     },
     "dashboard.performance.waiting_sample": {
       "text": "odotetaan näytettä",
@@ -9156,6 +9171,16 @@
     "runtime.renderer_recovery.external": {
       "text": "The dashboard app does not stay open — Panel Assistant reopened it four times and now waits 30 minutes before trying again. Press Reload on the Dashboard tab to try now. If it closes again, update the app or choose another Dashboard app in Configure → Dashboard.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
+      "state": "english-fallback"
+    },
+    "runtime.video_cost.detail": {
+      "text": "Drawing the dashboard while its camera video plays takes {percent}% of this panel's processor, so taps and updates can lag. A camera stream with a smaller picture or fewer frames a second costs less.",
+      "sourceHash": "83ee8b2765eafc30dde9891914e58bbef79315cfdf7ffbdba5f8e6de8cc3bc17",
+      "state": "english-fallback"
+    },
+    "runtime.video_cost.title": {
+      "text": "Video is keeping this panel busy",
+      "sourceHash": "30d8948f11bcd1552ab8109d85a15333627deaaf3530dd9080a0ff36f213c360",
       "state": "english-fallback"
     },
     "runtime.zigbee.warning.contained": {

@@ -172,7 +172,9 @@ function perf(d,known){   // the transport pauses the `perf` family while the ta
    opt('gpu','GPU',d.gpu!=null,d.gpu+'%',d.gpuMhz?d.gpuMhz+' MHz':''),
    {label:'RAM',val:ramOk?d.memUsedMb+' / '+d.memTotalMb+' MB ('+ramPct+'%)':'–'},
    opt('load',i18nText('dashboard.performance.load_average','Load avg'),!!(d.load&&d.load.length),d.load?d.load.join('  '):''),
-   opt('temp',i18nText('dashboard.performance.temperature','Temperature'),d.tempC!=null,d.tempC!=null?d.tempC.toFixed(1)+' °C':'')];
+   opt('temp',i18nText('dashboard.performance.temperature','Temperature'),d.tempC!=null,d.tempC!=null?d.tempC.toFixed(1)+' °C':''),
+   opt('drawing',i18nText('dashboard.performance.drawing','Drawing the dashboard'),!!d.stack,d.stack?d.stack.total+'%':'',d.stack?i18nText('dashboard.performance.drawing_parts','· app {app}% · web page {page}% · video decoding {codec}% · screen {screen}%',d.stack):'')];
+  (d.video||[]).forEach(function(v){rows.push({label:i18nText('dashboard.performance.video_stream','Dashboard video'),val:v.width+'×'+v.height+' · '+v.fps+' fps',suf:'· '+[v.codec,fmtBytes(v.kbps*125),v.card].filter(Boolean).join(' · ')});});
   paint('perf',rows.filter(Boolean));
   topCpu=d.top;topRam=d.topRam;perfSeen=true;perfRender=d.render!=null;paintTop(topMode==='ram'?topRam:topCpu);
   topProcessMemoryReady(topCpu);

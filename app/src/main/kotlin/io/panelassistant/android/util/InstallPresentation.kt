@@ -178,6 +178,7 @@ class InstallPresentation(
             "status-power-unknown",
             "status-ha-time-zone",
             "status-ha-time-clock",
+            "status-video-cost",
             "status-mdns-not-running",
             "status-mdns-stale-address",
             "status-mdns-unresponsive",
@@ -217,6 +218,7 @@ class InstallPresentation(
             "status-companion-url-missing" to setOf("count"),
             "status-ha-time-zone" to setOf("zone", "ha_zone"),
             "status-ha-time-clock" to setOf("minutes"),
+            "status-video-cost" to setOf("percent"),
             "status-mdns-stale-address" to setOf("bound_ip", "lan_ip"),
             "status-mdns-unresponsive" to setOf("attempts", "reason_code"),
             "status-mdns-recovering" to setOf("reason_code"),
@@ -278,7 +280,7 @@ class InstallPresentation(
             "component" -> value in COMPONENTS
             "install_reason" -> value in INSTALL_REASONS
             "channel" -> value in CHANNELS
-            "count", "from_schema", "to_schema", "attempts", "minutes" -> COUNT.matches(value)
+            "count", "from_schema", "to_schema", "attempts", "minutes", "percent" -> COUNT.matches(value)
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)

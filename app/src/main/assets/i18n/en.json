@@ -13501,6 +13501,35 @@
       "softMaxChars": 13,
       "hardMaxChars": 18
     },
+    "dashboard.performance.drawing": {
+      "text": "Drawing the dashboard",
+      "sourceHash": "966772bf6a53291d1ecfafefa478f682249c8f4d027fa5e0f8c504634be923c7",
+      "surface": "dashboard",
+      "context": "Dashboard page, Performance card: row label. The value is the share of the whole panel's processor that drawing the dashboard and its video takes.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 44
+    },
+    "dashboard.performance.drawing_parts": {
+      "text": "· app {app}% · web page {page}% · video decoding {codec}% · screen {screen}%",
+      "sourceHash": "f771348a4f3fe54d7ccc56c80debb16f8bc6d563ab663776ee0fa5c354cb8c80",
+      "surface": "dashboard",
+      "context": "Dashboard page, Performance card: after the share of the processor that drawing the dashboard takes, how it divides between this app, the web page, decoding video, and putting the result on the screen.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{app}",
+        "{page}",
+        "{codec}",
+        "{screen}"
+      ],
+      "frozen": [],
+      "softMaxChars": 110,
+      "hardMaxChars": 150
+    },
     "dashboard.performance.load_average": {
       "text": "Load avg",
       "sourceHash": "a20ac7d5a5f4c5023c42f68c89b941e681b5758606047a5381f59ef6a19c6640",
@@ -13552,6 +13581,18 @@
       "frozen": [],
       "softMaxChars": 16,
       "hardMaxChars": 22
+    },
+    "dashboard.performance.video_stream": {
+      "text": "Dashboard video",
+      "sourceHash": "89d4c201c0bcd0b350b29fc460c21003b0186d9df43c1b1861dfce4cbc0cfbf7",
+      "surface": "dashboard",
+      "context": "Dashboard page, Performance card: row label for one camera stream playing on the dashboard now. The value is its picture size and frames a second.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 32,
+      "hardMaxChars": 44
     },
     "dashboard.performance.waiting_sample": {
       "text": "waiting for sample",
@@ -27009,6 +27050,32 @@
       "frozen": [],
       "softMaxChars": 333,
       "hardMaxChars": 477
+    },
+    "runtime.video_cost.detail": {
+      "text": "Drawing the dashboard while its camera video plays takes {percent}% of this panel's processor, so taps and updates can lag. A camera stream with a smaller picture or fewer frames a second costs less.",
+      "sourceHash": "83ee8b2765eafc30dde9891914e58bbef79315cfdf7ffbdba5f8e6de8cc3bc17",
+      "surface": "dashboard",
+      "context": "Banner detail under the title \"Video is keeping this panel busy\", and Install tab Health audit row, where it stands alone.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{percent}"
+      ],
+      "frozen": [],
+      "softMaxChars": 240,
+      "hardMaxChars": 340
+    },
+    "runtime.video_cost.title": {
+      "text": "Video is keeping this panel busy",
+      "sourceHash": "30d8948f11bcd1552ab8109d85a15333627deaaf3530dd9080a0ff36f213c360",
+      "surface": "dashboard",
+      "context": "Banner title: camera video on the built-in dashboard has used much of the panel's processor for some minutes.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 60,
+      "hardMaxChars": 90
     },
     "runtime.zigbee.warning.contained": {
       "text": "The Zigbee router was turned off — its gateway kept restarting or was overloading the panel. The rest of the panel still works. To try again, turn on Zigbee router in Configure → System.",
