@@ -641,6 +641,7 @@ class ScreenController(
         currentRoute = resolveRoute()
         val repeatsVendorOff = intendedOff && (appliedOffRoute == ScreenOff.VENDOR_RPC || vendorOverlayPossible)
         val priorBlPowerRoute = appliedOffRoute?.takeIf { intendedOff && it.isBlPower() }
+        val priorBrightnessZeroOff = intendedOff && brightnessZeroOff
         val unresolvedLitVendorOff =
             repeatsVendorOff && observedDarkGeneration == 0L && lastSelectionReason == REASON_VENDOR_UNRESOLVED
         // Never go dark without a guaranteed way back. Which guarantee applies is a property of the
@@ -673,20 +674,69 @@ class ScreenController(
                 }
             ) null else "no touch-to-wake"
         }
-        if (refusal != null && route.isBlPower()) {
-            if (priorBlPowerRoute != null || observedBlPower() != 0 || backlight.getBrightness() <= 0) {
-                // Keep any earlier off or unowned dark/uncertain bl_power panel intact: only a
-                // panel proven lit (bl_power == 0 and positive brightness) may dim to floor, so an
-                // unowned bl_power=4 panel (e.g. post-restart while helper is absent) stays unowned
-                // and recovers when the helper returns.
-                Log.w(TAG, "bl_power screen-off with $refusal while dark or power uncertain — keeping current state")
-                return SleepOutcome.REFUSED
+        var alreadyDimmedToFloor = false
+        var keepWakeTapGeneration = false
+        if (refusal != null) {
+            when {
+                route.isBlPower() -> {
+                    if (priorBlPowerRoute != null || observedBlPower() != 0 || backlight.getFreshBrightness() <= 0) {
+                        // Keep any earlier off or unowned dark/uncertain bl_power panel intact: only a
+                        // panel proven lit (bl_power == 0 and positive brightness) may dim to floor, so an
+                        // unowned bl_power=4 panel (e.g. post-restart while helper is absent) stays unowned
+                        // and recovers when the helper returns.
+                        Log.w(TAG, "bl_power screen-off with $refusal while dark or power uncertain — keeping current state")
+                        return SleepOutcome.REFUSED
+                    }
+                    // Panel is proven lit (bl_power == 0, brightness > 0): disarm any stale wake overlay
+                    // left by an earlier clamped brightness-zero fallback before advancing stateGeneration.
+                    wakeTap.disarm()
+                }
+                route == ScreenOff.BRIGHTNESS_ZERO -> {
+                    if (intendedOff && (!power.isInteractive() || backlight.getFreshBrightness() <= 0)) {
+                        if (!power.isInteractive()) {
+                            Log.w(TAG, "brightness-zero screen-off with $refusal while asleep — keeping earlier off")
+                            return SleepOutcome.REFUSED
+                        }
+                        noteOffStartLevel(offStartReading(effective = false))
+                        backlight.setBrightness(NO_WAKE_DIM)
+                        if (backlight.getFreshBrightness() <= 0) {
+                            if (backlight.getCommanded() <= 0) {
+                                Log.w(TAG, "brightness-zero screen-off with $refusal could not light floor — keeping earlier off")
+                                return SleepOutcome.REFUSED
+                            }
+                            // Setting accepted on a ramping panel whose node still reads 0: keep the
+                            // earlier generation so its armed wake tap stays valid while ramping.
+                            keepWakeTapGeneration = true
+                        } else {
+                            wakeTap.disarm()
+                        }
+                        alreadyDimmedToFloor = true
+                    } else {
+                        wakeTap.disarm()
+                    }
+                }
+                route == ScreenOff.VENDOR_RPC -> {
+                    if (repeatsVendorOff || inheritedOff) {
+                        // Dismiss any active or inherited vendor off before falling back to Android
+                        // sleep or floor dim; if the vendor refuses or the panel stays dark, keep
+                        // the earlier off and its valid wake tap intact.
+                        if (!undoVendorOffToLit()) {
+                            Log.w(TAG, "vendor screen-off with $refusal could not dismiss earlier off — keeping earlier off")
+                            return SleepOutcome.REFUSED
+                        }
+                    } else if (vendor.lit() == false) {
+                        // Never invalidate an armed retryVendorWake tap on a known-dark panel.
+                        Log.w(TAG, "vendor screen-off with $refusal while dark — keeping current state")
+                        return SleepOutcome.REFUSED
+                    } else {
+                        wakeTap.disarm()
+                    }
+                }
             }
-            // Panel is proven lit (bl_power == 0, brightness > 0): disarm any stale wake overlay
-            // left by an earlier clamped brightness-zero fallback before advancing stateGeneration.
-            wakeTap.disarm()
         }
-        intendedOffGeneration = stateGeneration.incrementAndGet()
+        if (!keepWakeTapGeneration) {
+            intendedOffGeneration = stateGeneration.incrementAndGet()
+        }
         pendingExplicitVendorLevel = null
         intendedOffOrder = PanelEventOrder.next()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
@@ -694,7 +744,9 @@ class ScreenController(
         brightnessZeroOff = false
         intendedOff = true
         refreshHeldAtFloor()
-        if (refusal != null && route != ScreenOff.VENDOR_RPC) return dimToFloor(refusal)
+        if (refusal != null && route != ScreenOff.VENDOR_RPC) {
+            return dimToFloor(refusal, dimmed = alreadyDimmedToFloor)
+        }
         // Guaranteed locally wakeable: arm the tap, then power the backlight off for real. Every route below
         // that powers the display off freezes the WebView. Brightness zero needs readback first:
         // a panel that clamps a visible minimum must keep its renderer awake.
@@ -768,7 +820,7 @@ class ScreenController(
                 }
             } else if (
                 poweredOffRoute != ScreenOff.VENDOR_RPC &&
-                !(repeatsVendorOff && refusal != null)
+                !(repeatsVendorOff && refusal != null && hasPossibleVendorOverlay())
             ) {
                 val commanded = backlight.getCommanded()
                 if (commanded > 0) {
@@ -799,11 +851,19 @@ class ScreenController(
         // Durable before dark: a process replacing this one would otherwise relight at a default level.
         // The next off retries the write.
         if (!recordOnLevel()) {
+            if (priorBrightnessZeroOff && backlight.getFreshBrightness() <= 0) {
+                appliedOffRoute = ScreenOff.BRIGHTNESS_ZERO
+                brightnessZeroOff = true
+                recordSelection(ScreenOff.BRIGHTNESS_ZERO, "the on level could not be saved; kept the earlier off, already dark")
+                noteObservedDark(intendedOffGeneration)
+                Log.w(TAG, "repeat brightness-zero screen-off could not save on level — kept the earlier off")
+                return SleepOutcome.REFUSED
+            }
             // Keep the touch wake armed until the panel is actually proven lit after the dim:
             // on a bl_power route where bl_power is uncertain, or after an earlier brightness-0
             // fallback when the dim write itself fails, disarming before lit proof strands touch.
             val outcome = dimToFloor("the on level could not be saved")
-            if ((!route.isBlPower() || blPower == 0) && backlight.getBrightness() > 0) {
+            if ((!route.isBlPower() || blPower == 0) && backlight.getFreshBrightness() > 0) {
                 wakeTap.disarm()
             }
             return outcome
@@ -842,9 +902,11 @@ class ScreenController(
      * built-in renderer must not be frozen here: a frozen WebView on a still-lit dashboard would show
      * stale, un-tappable cards.
      */
-    private fun dimToFloor(reason: String): SleepOutcome {
-        noteOffStartLevel(offStartReading(effective = false))
-        backlight.setBrightness(NO_WAKE_DIM)
+    private fun dimToFloor(reason: String, dimmed: Boolean = false): SleepOutcome {
+        if (!dimmed) {
+            noteOffStartLevel(offStartReading(effective = false))
+            backlight.setBrightness(NO_WAKE_DIM)
+        }
         heldAtFloor = true
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)
@@ -951,25 +1013,34 @@ class ScreenController(
         // Unconfirmed, and perhaps applied with its reply lost: dismiss the vendor overlay first.
         // Never fall back to an Android-only relight or sleep while the vendor is still reachable
         // and did not confirm its overlay dismissed, or its minute tick will re-blank the backlight.
-        val targetLevel = savedLevel.coerceAtLeast(MIN_ON)
-        val undoAnswered = vendor.set(true)
-        if (!undoAnswered && vendor.reachable()) {
-            return VendorOff.Dark(REASON_VENDOR_UNRESOLVED)
+        return if (undoVendorOffToLit()) {
+            VendorOff.Refused(if (answered) "the backlight did not read dark" else "it did not answer")
+        } else {
+            // Darkness may remain: only the armed touch wake is sure to let a person out, so keep it.
+            VendorOff.Dark(REASON_VENDOR_UNRESOLVED)
         }
+    }
+
+    /**
+     * Dismiss an active or unconfirmed vendor screen-off overlay and confirm the panel is lit
+     * before handing over to Android sleep or a floor dim. Disarms the wake tap on confirmed light;
+     * returns false when the vendor refused dismissal while reachable or the node did not relight.
+     */
+    private fun undoVendorOffToLit(): Boolean {
+        val targetLevel = wakeRestoreLevel()
+        val undoAnswered = vendor.set(true)
+        if (!undoAnswered && vendor.reachable()) return false
         if (undoAnswered && !awaitVendorLit(true)) {
             vendor.relight(targetLevel)
         }
         stepSettingTo(targetLevel)
-        if (vendor.lit() == true) {
-            wakeTap.disarm()
-            if (undoAnswered) {
-                vendorOverlayPossible = false
-                inheritedOff = false
-            }
-            return VendorOff.Refused(if (answered) "the backlight did not read dark" else "it did not answer")
+        if (vendor.lit() != true) return false
+        wakeTap.disarm()
+        if (undoAnswered) {
+            vendorOverlayPossible = false
+            inheritedOff = false
         }
-        // Darkness may remain: only the armed touch wake is sure to let a person out, so keep it.
-        return VendorOff.Dark(REASON_VENDOR_UNRESOLVED)
+        return true
     }
 
     private sealed interface VendorOff {
@@ -1227,7 +1298,7 @@ class ScreenController(
         restoreDisplacedTimeout()
         val wakingRoute = when {
             route.isBlPower() -> route
-            route == ScreenOff.VENDOR_RPC && isVisibleFloorDim() && (vendor.lit() != true || hasPossibleVendorOverlay()) -> route
+            route == ScreenOff.VENDOR_RPC && (hasPossibleVendorOverlay() || (isVisibleFloorDim() && vendor.lit() != true)) -> route
             else -> appliedOffRoute ?: route
         }
         when (wakingRoute) {
