@@ -447,8 +447,15 @@ def app_renewal(fixture):
 
 def service_recovery(fixture):
     fixture.takeover()
-    for role in ("gateway", "broker"):
-        signal_process(next(iter(fixture.original[role])), signal.SIGKILL)
+    custodian = wait_for(fixture.custodian, "could not identify the independent custodian")
+    # The custodian may not look before both have exited: it rightly restarts a missing gateway at once.
+    signal_process(custodian, signal.SIGSTOP)
+    wait_for(lambda: process_state(custodian) == "T", "custodian did not stop")
+    services = [next(iter(fixture.original[role])) for role in ("gateway", "broker")]
+    for service in services:
+        signal_process(service, signal.SIGKILL)
+    wait_for(lambda: not any(map(process_state, services)), "vendor services survived SIGKILL")
+    signal_process(custodian, signal.SIGCONT)
 
     def repaired():
         assert fixture.app_request("RENEW") == zigbee("ACTIVE"), "service failure lost custody"
