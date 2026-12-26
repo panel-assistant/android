@@ -65,7 +65,7 @@ internal fun dashboardHeaderControls(config: Config, strings: AppStrings): Strin
 }
 
 /**
- * The Support dialog, the same page as Support in Home Assistant Repairs: Automatic sends this panel's report,
+ * Ask the developer, the same page as in Home Assistant Repairs: Automatic sends this panel's report,
  * Manual (`support-copy`, one step of its own) shows the diagnostics dump to copy. info.js drives it.
  */
 private fun supportDialog(strings: AppStrings): String {

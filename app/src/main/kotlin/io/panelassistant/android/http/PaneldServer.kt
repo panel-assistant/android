@@ -217,7 +217,7 @@ class PaneldServer internal constructor(
         withLiveZigbeeHealthLine(managementObservations.diagStaleOk(), radioStatus()?.diagnosticLine())
             .trimEnd('\n') + "\n" + goneCounts.text()
 
-    /** The report Support uploads: this panel, its diagnostics dump and its recent app log. */
+    /** The report Ask the developer uploads: this panel, its diagnostics dump and its recent app log. */
     private fun supportReport(): String = PanelSupportReport.render(
         PanelSupportReport.details(
             appVersion = io.panelassistant.android.BuildConfig.VERSION_NAME,
