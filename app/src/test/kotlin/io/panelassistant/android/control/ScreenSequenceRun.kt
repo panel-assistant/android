@@ -34,6 +34,7 @@ internal class ScreenSequenceRun(
     private var nextVendorCheck = 0L
     private var nextDarkCheck = 0L
     private var nextStatePass = 0L
+    private var nextBaselineCapture = Long.MAX_VALUE
     private var adoptionTriesLeft = 0
     private var nextAdoption = Long.MAX_VALUE
 
@@ -125,6 +126,7 @@ internal class ScreenSequenceRun(
                 nextVendorCheck = now + FIRST_CHECK_MS
                 nextDarkCheck = now + FIRST_CHECK_MS
                 nextStatePass = now + STATE_PASS_MS
+                nextBaselineCapture = Long.MAX_VALUE
                 adoptionTriesLeft = ADOPTION_RETRIES
                 reportScreen()
                 adopt()
@@ -222,11 +224,12 @@ internal class ScreenSequenceRun(
         val until = panel.nowMs + ms
         val process = app
         while (true) {
-            val next = minOf(nextVendorCheck, nextDarkCheck, nextStatePass, nextAdoption)
+            val next = minOf(nextVendorCheck, nextDarkCheck, nextStatePass, nextAdoption, nextBaselineCapture)
             if (next > until) break
             if (next > panel.nowMs) panel.advance(next - panel.nowMs)
             when {
                 nextAdoption <= panel.nowMs -> adopt()
+                nextBaselineCapture <= panel.nowMs -> { nextBaselineCapture = Long.MAX_VALUE; captureSettledBaseline() }
                 nextVendorCheck <= panel.nowMs -> { nextVendorCheck = panel.nowMs + VENDOR_CHECK_MS; screen.holdAgainstVendor() }
                 nextDarkCheck <= panel.nowMs -> { nextDarkCheck = panel.nowMs + DARK_CHECK_MS; darkCheck() }
                 else -> { nextStatePass = panel.nowMs + STATE_PASS_MS; statePass() }
@@ -258,26 +261,55 @@ internal class ScreenSequenceRun(
             val level = app.backlight.getCommanded()
             if (SyncGate.settled(level, previousPassLevel, lastLevel, LEVEL_DEADBAND, SETTLE_BAND)) publishLevel(level.coerceAtLeast(1))
             previousPassLevel = level
-            if (!app.backlight.isSettling() && level > 0 && kotlin.math.abs(level - lastLevel) <= LEVEL_DEADBAND) {
-                val backlight = app.backlight.getBrightness()
-                if (backlightBaseline < 0) backlightBaseline = backlight
-                else if (kotlin.math.abs(backlight - backlightBaseline) > BACKLIGHT_DRIFT) {
-                    publishLevel(reportedBacklightDrift(curved = false, lastLevel, backlight, backlightBaseline))
-                    backlightBaseline = backlight
+            if (level > 0 && kotlin.math.abs(level - lastLevel) <= LEVEL_DEADBAND) {
+                val remaining = app.backlight.settleRemainingMs()
+                if (remaining > 0L) {
+                    if (backlightBaseline < 0) nextBaselineCapture = panel.nowMs + remaining
+                } else {
+                    val backlight = app.backlight.getBrightness()
+                    if (backlightBaseline < 0) backlightBaseline = backlight
+                    else if (kotlin.math.abs(backlight - backlightBaseline) > BACKLIGHT_DRIFT) {
+                        publishLevel(reportedBacklightDrift(curved = false, lastLevel, backlight, backlightBaseline))
+                        backlightBaseline = backlight
+                    }
                 }
             }
         }
         reportScreen()
     }
 
-    private fun publishOff() { lastLevel = -1; backlightBaseline = -1; reportScreen() }
+    private fun captureSettledBaseline() {
+        val remaining = app.backlight.settleRemainingMs()
+        if (remaining > 0L) {
+            nextBaselineCapture = panel.nowMs + remaining
+            return
+        }
+        val expectedLast = lastLevel
+        if (backlightBaseline >= 0 || expectedLast < 0) return
+        if (screen.isIntendedOff() && screen.isConfirmedDark()) return
+        val level = app.backlight.getCommanded()
+        if (level <= 0 || kotlin.math.abs(level - expectedLast) > LEVEL_DEADBAND) return
+        app.backlight.invalidateCache()
+        if (screen.observedDark() != false) return
+        val backlight = app.backlight.getBrightness()
+        if (backlight >= 0 && backlightBaseline < 0 && lastLevel == expectedLast && app.backlight.settleRemainingMs() == 0L) {
+            backlightBaseline = backlight
+        }
+    }
+
+    private fun publishOff() { nextBaselineCapture = Long.MAX_VALUE; lastLevel = -1; backlightBaseline = -1; reportScreen() }
 
     private fun publishOn() = publishLevel(app.backlight.getCommanded().coerceAtLeast(1))
 
     private fun publishLevel(level: Int) {
-        if (level != lastLevel) backlightBaseline = -1
+        val changed = level != lastLevel
+        if (changed) backlightBaseline = -1
         lastLevel = level
         reportScreen()
+        if (changed) {
+            val remaining = app.backlight.settleRemainingMs()
+            if (remaining > 0L) nextBaselineCapture = panel.nowMs + remaining
+        }
     }
 
     private fun publishState() = if (screen.isIntendedOff()) publishOff() else publishOn()

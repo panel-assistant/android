@@ -35,6 +35,7 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.RetirableMutationGate
 import java.util.Locale
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -78,6 +79,7 @@ internal class PanelStateCore(
     // The Bluetooth proxy's status; null on a panel without BLE hardware, which describes no channel.
     private val bluetoothStatus: (() -> io.panelassistant.android.panelassistant.PanelBleStatus)? = null,
     private val processDiagnostics: AppProcessDiagnostics? = null,
+    private val scheduleDelayed: (Long, () -> Unit) -> Future<*> = StateConverger::schedule,
 ) {
     private val brightness = display.brightness
     private val screen = display.screen
@@ -808,6 +810,7 @@ internal class PanelStateCore(
 
     /** Report screen=OFF and reset the brightness baseline used by local-state reconciliation. */
     fun publishScreenOff() {
+        cancelPendingBaselineCapture()
         lastScreenBrightness = -1
         screenEffectiveBaseline = -1
         reconcile("screen")
@@ -816,9 +819,61 @@ internal class PanelStateCore(
     /** Report screen=ON at [level] and remember it as the last-reported brightness (the reconcile
      *  in [syncLocalState] compares the effective backlight against this). */
     fun publishScreenBrightness(level: Int) {
-        if (level != lastScreenBrightness) screenEffectiveBaseline = -1   // re-capture on the next tick, after the framework settles
+        val changed = level != lastScreenBrightness
+        if (changed) screenEffectiveBaseline = -1   // re-capture once the framework settles
         lastScreenBrightness = level
         reconcile("screen")
+        if (changed) {
+            val remaining = brightness.settleRemainingMs()
+            if (remaining > 0L) scheduleSettledBaselineCapture(remaining)
+        }
+    }
+
+    @Volatile private var pendingBaselineCapture: Future<*>? = null
+
+    private fun cancelPendingBaselineCapture() {
+        val previous = synchronized(this) {
+            pendingBaselineCapture.also { pendingBaselineCapture = null }
+        }
+        previous?.cancel(false)
+    }
+
+    private fun scheduleSettledBaselineCapture(delayMs: Long) {
+        if (!lifecycle.isOpen()) return
+        val scheduled = scheduleDelayed(delayMs) {
+            lifecycle.runIfOpen(Unit) { runCatching { captureSettledBaseline() } }
+        }
+        val previous = synchronized(this) {
+            if (!lifecycle.isOpen()) {
+                scheduled.cancel(false)
+                pendingBaselineCapture.also { pendingBaselineCapture = null }
+            } else {
+                pendingBaselineCapture.also { pendingBaselineCapture = scheduled }
+            }
+        }
+        if (previous !== scheduled) previous?.cancel(false)
+    }
+
+    private fun captureSettledBaseline() {
+        val remaining = brightness.settleRemainingMs()
+        if (remaining > 0L) {
+            scheduleSettledBaselineCapture(remaining)
+            return
+        }
+        val expectedLast = lastScreenBrightness
+        if (screenEffectiveBaseline >= 0 || expectedLast < 0) return
+        if (screen.isIntendedOff() && screen.isConfirmedDark()) return
+        val cur = brightness.getCommanded()
+        if (cur <= 0 || kotlin.math.abs(cur - expectedLast) > 3) return
+        brightness.invalidateCache()
+        if (screen.observedDark() != false) return
+        val eff = brightness.getBrightness()
+        if (
+            eff >= 0 && screenEffectiveBaseline < 0 &&
+            lastScreenBrightness == expectedLast && brightness.settleRemainingMs() == 0L
+        ) {
+            screenEffectiveBaseline = eff
+        }
     }
 
     // ---- local observation ----
@@ -908,25 +963,27 @@ internal class PanelStateCore(
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
             // setting is positive, hasn't moved, and no recent app write is still ramping (else
-            // capturing a mid-ramp node as baseline would report a bogus drift on the next pass).
+            // defer baseline capture until settling completes rather than waiting a full minute).
             // Catches firmware node-dims. On a panel whose framework maps the setting through its
             // own curve the node scale differs, so drift is back-mapped proportionally; a profile
             // curve already reads back on the HA scale.
-            if (
-                !brightness.isSettling() &&
-                cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)
-            ) {
-                val eff = brightness.getBrightness()
-                if (eff >= 0) {
-                    val base = screenEffectiveBaseline
-                    if (base < 0) {
-                        screenEffectiveBaseline = eff   // command settled — remember its hardware level
-                    } else if (kotlin.math.abs(eff - base) > SCREEN_DRIFT) {
-                        val reported = reportedBacklightDrift(brightness.curved, lastScreenBrightness, eff, base)
-                        Log.i(TAG, "screen backlight moved externally: baseline $base -> $eff — reporting $reported")
-                        syncLog.record(SystemClock.elapsedRealtime(), "backlight →$reported (firmware dim)")
-                        publishScreenBrightness(reported)
-                        screenEffectiveBaseline = eff
+            if (cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)) {
+                val remaining = brightness.settleRemainingMs()
+                if (remaining > 0L) {
+                    if (screenEffectiveBaseline < 0) scheduleSettledBaselineCapture(remaining)
+                } else {
+                    val eff = brightness.getBrightness()
+                    if (eff >= 0) {
+                        val base = screenEffectiveBaseline
+                        if (base < 0) {
+                            screenEffectiveBaseline = eff   // command settled — remember its hardware level
+                        } else if (kotlin.math.abs(eff - base) > SCREEN_DRIFT) {
+                            val reported = reportedBacklightDrift(brightness.curved, lastScreenBrightness, eff, base)
+                            Log.i(TAG, "screen backlight moved externally: baseline $base -> $eff — reporting $reported")
+                            syncLog.record(SystemClock.elapsedRealtime(), "backlight →$reported (firmware dim)")
+                            publishScreenBrightness(reported)
+                            screenEffectiveBaseline = eff
+                        }
                     }
                 }
             }
@@ -1010,6 +1067,7 @@ internal class PanelStateCore(
     fun stop(deadline: MonotonicDeadline): Boolean {
         BuiltinDashboard.setShownListener(null)
         lifecycle.closeAdmission()
+        cancelPendingBaselineCapture()
         converger.close()
         val lifecycleDrained = lifecycle.awaitDrained(deadline)
         val stateDrained = converger.closeAndDrain(deadline)

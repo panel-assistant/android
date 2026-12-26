@@ -305,7 +305,7 @@ class BrightnessController internal constructor(
      *  firmware dimming that bypasses SCREEN_BRIGHTNESS; falls back to the Android setting. Reads taken
      *  while a recent brightness write is still ramping bypass the cache so pre-ramp levels are never pinned. */
     override fun getBrightness(): Int {
-        val eff = if (isSettling()) readEffective() else effective.get()
+        val eff = if (settleRemainingMs() > 0L) readEffective() else effective.get()
         if (eff >= 0) return eff
         return setting.read()?.let(::levelFromSetting) ?: -1
     }
@@ -314,12 +314,13 @@ class BrightnessController internal constructor(
         effective.invalidate()
     }
 
-    override fun isSettling(): Boolean {
+    override fun settleRemainingMs(): Long {
         val last = rampWrites.snapshot()
-        if (last == Long.MIN_VALUE) return false
+        if (last == Long.MIN_VALUE) return 0L
         val now = elapsedRealtimeMs()
-        if (now <= 0L) return false
-        return (now - last) in 0L until RAMP_SETTLE_MS
+        if (now <= 0L) return 0L
+        val elapsed = now - last
+        return if (elapsed in 0L until RAMP_SETTLE_MS) RAMP_SETTLE_MS - elapsed else 0L
     }
 
     /**

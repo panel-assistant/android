@@ -282,7 +282,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
         val backlight = object : Backlight {
             override fun getBrightness(): Int {
                 call()
-                if (isSettling()) return readBacklight() ?: setting
+                if (settleRemainingMs() > 0L) return readBacklight() ?: setting
                 if (readAtMs + READING_KEPT_MS <= nowMs || reading == null) {
                     reading = readBacklight() ?: UNREADABLE
                     readAtMs = nowMs
@@ -290,8 +290,11 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 return reading?.takeIf { it != UNREADABLE } ?: setting
             }
             override fun invalidateCache() { reading = null }
-            override fun isSettling(): Boolean =
-                lastWriteMs != Long.MIN_VALUE && (nowMs - lastWriteMs) in 0L until BrightnessController.RAMP_SETTLE_MS
+            override fun settleRemainingMs(): Long {
+                if (lastWriteMs == Long.MIN_VALUE) return 0L
+                val elapsed = nowMs - lastWriteMs
+                return if (elapsed in 0L until BrightnessController.RAMP_SETTLE_MS) BrightnessController.RAMP_SETTLE_MS - elapsed else 0L
+            }
             override fun getCommanded(): Int { call(); return setting }
             override fun setBrightness(level: Int) { trySetBrightness(level) }
             override fun setBrightnessRaw(level: Int) { write(level.coerceIn(0, 255)) }
