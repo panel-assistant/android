@@ -404,6 +404,16 @@ class PanelAssistantVoiceTest {
         assertTrue("colours are not an announcement", rig.announcements.isEmpty())
     }
 
+    @Test fun `the wake words shared with another panel are forgotten with the session that named them`() = runTest {
+        val rig = rig()
+        val event = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", org.json.JSONArray(listOf("okay_nabu")))
+        rig.connection.inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString())
+        runCurrent()
+        assertEquals(setOf("okay_nabu"), rig.voice.sharedWakeWords)
+        rig.voice.close()
+        assertTrue("a panel with no session answers by itself", rig.voice.sharedWakeWords.isEmpty())
+    }
+
     @Test fun `the timers Home Assistant sends count down until it says otherwise or the session ends`() = runTest {
         val rig = rig()
         fun send(vararg timers: JSONObject) {

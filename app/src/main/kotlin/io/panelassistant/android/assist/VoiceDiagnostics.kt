@@ -17,9 +17,21 @@ data class VoiceLevel(
     /** Samples at full scale in the window: the input clipped. */
     val clipped: Int,
 ) {
+    /**
+     * How far the window stands above the room as this panel hears it, in dB, so a panel is not preferred for a
+     * loud microphone alone. A microphone that gates silence to nothing reports no real floor, so none counts as
+     * quieter than [QUIETEST_FLOOR_DBFS].
+     */
+    val aboveFloorDb: Float get() = rmsDbfs - floorDbfs.coerceAtLeast(QUIETEST_FLOOR_DBFS)
+
     /** As the wake-word log lines carry it. */
     fun describe(): String =
         String.format(Locale.ROOT, "level rms %.1f dBFS peak %.1f dBFS clipped %d", rmsDbfs, peakDbfs, clipped)
+
+    private companion object {
+        /** About the quietest floor a panel's microphone has shown in a silent room. */
+        const val QUIETEST_FLOOR_DBFS = -70f
+    }
 }
 
 /**

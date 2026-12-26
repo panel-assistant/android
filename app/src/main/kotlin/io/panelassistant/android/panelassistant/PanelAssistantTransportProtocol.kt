@@ -387,6 +387,9 @@ internal object PanelAssistantTransportProtocol {
     /** This app counts down the Assist timers running for it; Panel Assistant sends them to no other. */
     const val FEATURE_VOICE_TIMERS = "voice_timers_v1"
 
+    /** This app can wait, silent, while Panel Assistant picks which panel in the room answers a wake word. */
+    const val FEATURE_WAKE_CLAIM = "wake_claim_v1"
+
     /**
      * Every hello feature this build states: one list, so a new feature joins it rather than a second `features`.
      * Not in [CAPABILITIES]: every released Panel Assistant refuses a hello listing more than [MAX_CAPABILITIES],
@@ -394,7 +397,10 @@ internal object PanelAssistantTransportProtocol {
      * costs nothing on one that does not.
      */
     val FEATURES: List<String> =
-        listOf(FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES, FEATURE_NOTIFICATION_CAMERA, FEATURE_VOICE_TIMERS)
+        listOf(
+            FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES, FEATURE_NOTIFICATION_CAMERA, FEATURE_VOICE_TIMERS,
+            FEATURE_WAKE_CLAIM,
+        )
 
     /**
      * Every command this app can send, wherever its sender lives. A command missing here fails

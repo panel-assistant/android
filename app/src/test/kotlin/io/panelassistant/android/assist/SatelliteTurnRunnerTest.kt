@@ -4,6 +4,7 @@ import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import io.panelassistant.android.panelassistant.WakeClaim
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -215,6 +216,35 @@ class SatelliteTurnRunnerTest {
         assertEquals("microphone source is shut down", refused.exceptionOrNull()?.message)
         val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
         assertEquals(runId, link.sent.single { it.optString("type") == "unsubscribe_events" }.getLong("subscription"))
+    }
+
+    @Test fun `a panel Home Assistant does not answer about a shared wake word answers it by itself`() = runTest {
+        val link = link()
+        var answering = 0
+        var capture: PcmConsumer? = null
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { answering++; true }),
+                { consumer -> capture = consumer; AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        capture!!.onFrame(PcmFrame(shortArrayOf(1), timestampNs = 2L))
+        advanceTimeBy(SatelliteTurnRunner.MAX_CLAIM_MS - 1)
+        runCurrent()
+        assertEquals(0, answering)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, answering)
+
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        link.event(runId, "end")
+        runCurrent()
+        assertNull(turn.await().error)
+        assertEquals("what was said while it waited still arrives", 3, link.binary.first().size)
     }
 
     @Test fun `a turn started within four seconds keeps every frame heard before it started`() = runTest {

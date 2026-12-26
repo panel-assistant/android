@@ -46,7 +46,9 @@ internal class SatelliteTurnRunner(
         playback: AssistPlayback,
         onReply: (String) -> Unit,
     ): AssistOutcome {
-        val turn = request.verificationTurn ?: voice.begin(request.wakeWordId, request.continued, request.pipelineId)
+        val turn = request.verificationTurn ?: voice.begin(
+            request.wakeWordId, request.continued, request.pipelineId, claim = request.claim,
+        )
             ?: return AssistOutcome(
                 error = AssistError(CODE_UNAVAILABLE, "Panel Assistant is not connected"),
                 turn = VoiceTurnRecord(null, null, VoiceTurnRecord.ERROR, CODE_UNAVAILABLE, null),
@@ -65,6 +67,7 @@ internal class SatelliteTurnRunner(
         var reply: String? = null
         var replyFinal = false
         var ended: VoiceTurnEvent.End? = null
+        // Nothing of a turn that ends this way is shown or sounded.
         var rejected = false
         var continueConversation = false
         var error: AssistError? = null
@@ -73,6 +76,17 @@ internal class SatelliteTurnRunner(
         try {
             attachment = attachAudio(measured(withoutChime(turn), request.heardAtNs))
             withTimeout(maxTurnMs) {
+                if (request.claim != null) {
+                    // Heard here too, so silent until Panel Assistant says which panel answers. With no word
+                    // from it the panel answers by itself.
+                    withTimeoutOrNull(MAX_CLAIM_MS) { turn.awaitStart() }
+                    val elsewhere = turn.failure == AssistError.DUPLICATE_WAKE_UP
+                    log(if (elsewhere) "wake word left to another panel in the room" else "wake word answered here")
+                    if (elsewhere || !request.answer()) {
+                        rejected = true
+                        return@withTimeout
+                    }
+                }
                 var listenDeadline: Long? = nanoTime() + maxListenMs * 1_000_000L
                 if (!withinStart(turn)) {
                     error = AssistError(CODE_NOT_STARTED, "Home Assistant did not start the voice turn")
@@ -209,6 +223,9 @@ internal class SatelliteTurnRunner(
         const val CODE_TIMEOUT = "timeout"
         const val CODE_NOT_STARTED = "not_started"
         const val MAX_START_MS = 4_000L
+
+        /** Panel Assistant decides within 250 ms of the first panel's claim; the rest is the network's. */
+        const val MAX_CLAIM_MS = 1_000L
         const val MAX_LISTEN_MS = 15_000L
         const val MAX_TURN_MS = 120_000L
     }

@@ -198,6 +198,7 @@ class VoiceAssistantCoordinatorTest {
         wakeEngineFactory: WakeWordEngineFactory = engineFactory,
         platformAecArmed: () -> Boolean = { false },
         playbackActive: () -> Boolean = { false },
+        voice: PanelAssistantVoice? = null,
     ) = VoiceAssistantCoordinator(
         scope = on,
         settings = { settings },
@@ -220,6 +221,7 @@ class VoiceAssistantCoordinatorTest {
         clock = { 1_700_000_000_000L },
         platformAecArmed = platformAecArmed,
         playbackActive = playbackActive,
+        voice = voice,
     )
 
     @Test
@@ -1407,21 +1409,36 @@ class VoiceAssistantCoordinatorTest {
             while (true) add(JSONObject(voice.next(nextId++) ?: return@buildList))
         }
 
-        /** Wait for the panel to ask for a turn, give it a handler, and return the turn's id. */
-        fun turn(): Long = runBlocking {
+        /** Wait for the panel to ask for a turn. */
+        fun asked(): JSONObject = runBlocking {
             withTimeout(2_000) {
-                var id: Long? = null
-                while (id == null) {
-                    id = drain().lastOrNull { it.optString("type") == PanelAssistantVoice.COMMAND_VOICE_RUN }?.getLong("id")
-                    if (id == null) kotlinx.coroutines.delay(5)
+                var run: JSONObject? = null
+                while (run == null) {
+                    run = drain().lastOrNull { it.optString("type") == PanelAssistantVoice.COMMAND_VOICE_RUN }
+                    if (run == null) kotlinx.coroutines.delay(5)
                 }
-                voice.onFrame(
-                    JSONObject().put("id", id).put("type", "result").put("success", true)
-                        .put("result", JSONObject().put("handler_id", 5)),
-                    helloId,
-                )
-                id
+                run
             }
+        }
+
+        /** Let the panel take the turn, or say that another panel answers it. */
+        fun answer(id: Long, elsewhere: Boolean = false) {
+            val result = JSONObject().put("id", id).put("type", "result").put("success", !elsewhere)
+            if (elsewhere) {
+                result.put("error", JSONObject().put("code", "duplicate_wake_up_detected").put("message", "Another panel answers."))
+            } else {
+                result.put("result", JSONObject().put("handler_id", 5))
+            }
+            voice.onFrame(result, helloId)
+        }
+
+        /** Wait for the panel to ask for a turn, give it a handler, and return the turn's id. */
+        fun turn(): Long = asked().getLong("id").also { answer(it) }
+
+        /** Panel Assistant names the wake words another panel in the room listens for. */
+        fun share(vararg words: String) {
+            val event = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", org.json.JSONArray(words.toList()))
+            voice.onFrame(JSONObject().put("id", helloId).put("type", "event").put("event", event), helloId)
         }
 
         fun event(id: Long, kind: String, vararg fields: Pair<String, Any>) {
@@ -1434,7 +1451,83 @@ class VoiceAssistantCoordinatorTest {
     /** A coordinator running the service's own turn runner against [side], with the card following it. */
     private fun shownCoordinator(side: PanelAssistantSide): VoiceAssistantCoordinator {
         state.setChangeListener { conversation.state(state.current()) }
-        return coordinator(runner = { satelliteTurnRunner(side.voice, {}, conversation) }).also { it.start() }
+        return coordinator(runner = { satelliteTurnRunner(side.voice, {}, conversation) }, voice = side.voice).also { it.start() }
+    }
+
+    private val sharedWake = WakeWordActivation("okay_nabu", "okay nabu", probability = 0.98f, aboveFloorDb = 24.53f)
+
+    @Test
+    fun `a wake word another panel in the room listens for is answered only once this panel is picked`() {
+        val side = PanelAssistantSide()
+        val phases = CopyOnWriteArrayList<VoiceState>()
+        val c = shownCoordinator(side)
+        state.setChangeListener { phases += state.current() }
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+
+        val run = side.asked()
+        assertEquals(24.5, run.getJSONObject("wake_claim").getDouble("level"), 0.0)
+        assertEquals(0.98, run.getJSONObject("wake_claim").getDouble("score"), 0.0)
+        assertTrue("the panel sounds nothing while it waits: $cues", cues.isEmpty())
+        assertTrue("and shows nothing: $phases", phases.isEmpty())
+
+        side.answer(run.getLong("id"))
+        awaitState(VoiceState.LISTENING)
+        assertEquals(listOf("okay_nabu"), cues.map { it.first })
+        side.event(run.getLong("id"), "end")
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a panel that is not picked goes back to listening without a sign of it`() {
+        val side = PanelAssistantSide()
+        val phases = CopyOnWriteArrayList<VoiceState>()
+        val c = shownCoordinator(side)
+        state.setChangeListener { phases += state.current() }
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        side.answer(side.asked().getLong("id"), elsewhere = true)
+        awaitRunFinished(c)
+
+        assertTrue("it sounded: $cues", cues.isEmpty())
+        assertTrue("it showed: $phases", phases.isEmpty())
+        assertNull("another panel's command is not this panel's last", c.diagnostics().lastCommand)
+        assertTrue("none of the room's sound left the panel", side.heard.isEmpty())
+
+        // The next one is this panel's: it is listening again.
+        engines.single().fireAfterTurn(sharedWake)
+        side.answer(side.asked().getLong("id"))
+        awaitState(VoiceState.LISTENING)
+    }
+
+    @Test
+    fun `a wake word no other panel shares is answered at once`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        side.share("hey_jarvis")
+        engines.single().onActivation(sharedWake)
+        awaitState(VoiceState.LISTENING)
+        assertEquals(1, cues.size)
+        val run = side.asked()
+        assertFalse(run.has("wake_claim"))
+        side.answer(run.getLong("id"))
+        side.event(run.getLong("id"), "end")
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a microphone muted while the panel waits does not start listening`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        val run = side.asked()
+        ownerMute = true
+        c.microphoneMuteChanged()
+        side.answer(run.getLong("id"))
+        awaitRunFinished(c)
+        assertTrue("it cued a listen that does not come", cues.isEmpty())
+        assertEquals(VoiceState.IDLE, state.current())
     }
 
     /**
