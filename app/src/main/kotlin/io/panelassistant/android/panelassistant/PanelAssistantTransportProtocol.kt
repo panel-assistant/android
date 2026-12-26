@@ -382,13 +382,17 @@ internal object PanelAssistantTransportProtocol {
     /** This app plays the camera a notification names on its card; Panel Assistant sends it to no other. */
     const val FEATURE_NOTIFICATION_CAMERA = "notification_camera_v1"
 
+    /** This app counts down the Assist timers running for it; Panel Assistant sends them to no other. */
+    const val FEATURE_VOICE_TIMERS = "voice_timers_v1"
+
     /**
      * Every hello feature this build states: one list, so a new feature joins it rather than a second `features`.
      * Not in [CAPABILITIES]: every released Panel Assistant refuses a hello listing more than [MAX_CAPABILITIES],
      * and drops an unknown top-level hello field, so a feature here reaches a Panel Assistant that reads it and
      * costs nothing on one that does not.
      */
-    val FEATURES: List<String> = listOf(FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES, FEATURE_NOTIFICATION_CAMERA)
+    val FEATURES: List<String> =
+        listOf(FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES, FEATURE_NOTIFICATION_CAMERA, FEATURE_VOICE_TIMERS)
 
     /**
      * Every command this app can send, wherever its sender lives. A command missing here fails

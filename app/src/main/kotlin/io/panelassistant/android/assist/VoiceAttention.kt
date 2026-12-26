@@ -45,6 +45,9 @@ internal object VoiceAttention {
     /** The exchange on screen: what was heard and answered. */
     val conversation = VoiceConversation(android.os.SystemClock::uptimeMillis)
 
+    /** The Assist timers running for this panel, counted down over the dashboard. */
+    val timers = VoiceTimers(android.os.SystemClock::elapsedRealtime)
+
     /** The assistant's phase changed; the dashboard shows whether it is still attending, and the step. */
     fun phase(state: VoiceState) {
         conversation.state(state)

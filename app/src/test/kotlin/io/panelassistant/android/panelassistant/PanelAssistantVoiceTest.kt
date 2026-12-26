@@ -10,6 +10,7 @@ import io.panelassistant.android.assist.VoiceSettings
 import io.panelassistant.android.assist.VoiceState
 import io.panelassistant.android.assist.VoiceStateAuthority
 import io.panelassistant.android.assist.VoiceTestTrigger
+import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.assist.WakeClips
 import io.panelassistant.android.assist.WakeWordActivation
 import io.panelassistant.android.assist.WakeWordEngine
@@ -403,6 +404,28 @@ class PanelAssistantVoiceTest {
         assertTrue("colours are not an announcement", rig.announcements.isEmpty())
     }
 
+    @Test fun `the timers Home Assistant sends count down until it says otherwise or the session ends`() = runTest {
+        val rig = rig()
+        fun send(vararg timers: JSONObject) {
+            val event = JSONObject().put("kind", "voice_timers").put("timers", org.json.JSONArray(timers.toList()))
+            rig.connection.inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString())
+            runCurrent()
+        }
+        val eggs = JSONObject().put("name", "eggs").put("seconds_left", 240)
+        send(eggs, JSONObject().put("name", JSONObject.NULL).put("seconds_left", 90), JSONObject().put("name", "broken"))
+        assertEquals("1:30", rig.timers.shown()?.time)
+        assertEquals(1, rig.timers.shown()?.more)
+        testScheduler.advanceTimeBy(31_000)
+        assertEquals("0:59", rig.timers.shown()?.time)
+
+        send(eggs)
+        assertEquals("4:00", rig.timers.shown()?.time)
+        assertEquals("eggs", rig.timers.shown()?.name)
+
+        rig.voice.close()
+        assertEquals("a timer whose changes can no longer be heard is not shown", null, rig.timers.shown())
+    }
+
     @Test fun `leaving a turn Home Assistant has not ended cancels it there`() = runTest {
         val rig = rig()
         val turn = rig.voice.begin("okay_nabu", continued = false)!!
@@ -546,6 +569,7 @@ class PanelAssistantVoiceTest {
         val connection: ScriptedHa,
         val announcements: MutableList<PanelAssistantAnnouncement>,
         val colors: MutableList<Map<String, Int>>,
+        val timers: VoiceTimers,
         val owner: PanelAssistantTransportOwner,
     )
 
@@ -558,8 +582,9 @@ class PanelAssistantVoiceTest {
         val sockets = ArrayDeque(listOfNotNull(connection, reconnectTo))
         val announcements = mutableListOf<PanelAssistantAnnouncement>()
         val colors = mutableListOf<Map<String, Int>>()
+        val timers = VoiceTimers { testScheduler.currentTime }
         val voice = PanelAssistantVoice(
-            backgroundScope, { configuration }, { announcements += it }, onColors = { colors += it },
+            backgroundScope, { configuration }, { announcements += it }, onColors = { colors += it }, onTimers = timers::set,
         )
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
@@ -573,7 +598,7 @@ class PanelAssistantVoiceTest {
         )
         owner.replaceDemand(PanelAssistantTransportDemand(OWNER, IDENTITY))
         runCurrent()
-        return Rig(voice, connection, announcements, colors, owner)
+        return Rig(voice, connection, announcements, colors, timers, owner)
     }
 
     /** Home Assistant's side of one socket: accepts hello and voice configuration, records the rest. */

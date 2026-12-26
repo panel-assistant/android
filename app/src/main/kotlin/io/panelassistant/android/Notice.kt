@@ -703,6 +703,7 @@ internal class CompactNotice(
         setTextSize(TypedValue.COMPLEX_UNIT_PX, (if (inline) 15f else 17f) * textScale)
         setTextColor(colours.text)
         typeface = PanelFont.medium(context)
+        fontFeatureSettings = "tnum"
         maxLines = 1
     }
     val detail: TextView = TextView(context).apply {

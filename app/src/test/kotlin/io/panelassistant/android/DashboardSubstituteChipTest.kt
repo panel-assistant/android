@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.panelassistant.android.assist.VoiceTimerChip
+import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardResolution
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardSource
 import io.panelassistant.android.testsupport.packagedCatalogues
@@ -19,17 +21,7 @@ class DashboardSubstituteChipTest {
         // The mockable Android jar cannot construct views. Only framework leaves are stand-ins;
         // DashboardSubstituteChip.update and CompactNotice.show and hide all execute unchanged.
         val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java)
-        val notice = DashboardRendererRig.allocate(CompactNotice::class.java)
-        val mark = DashboardRendererRig.allocate(RecordingMark::class.java).apply {
-            params = DashboardRendererRig.allocate(LinearLayout.LayoutParams::class.java)
-        }
-        fun fill(name: String, value: Any) = CompactNotice::class.java.getDeclaredField(name)
-            .apply { isAccessible = true }.set(notice, value)
-        fill("view", view)
-        fill("title", DashboardRendererRig.allocate(TextView::class.java))
-        fill("detail", DashboardRendererRig.allocate(TextView::class.java))
-        fill("mark", mark)
-        fill("scale", 1f)
+        val notice = notice(view)
         val strings = packagedCatalogues().strings("en")
         val chip = DashboardSubstituteChip::class.java.getDeclaredConstructor(
             CompactNotice::class.java, String::class.java, String::class.java,
@@ -56,6 +48,53 @@ class DashboardSubstituteChipTest {
         assertEquals("a notice that comes back is told again", 2, view.announcements)
         chip.update("/missing", null)
         assertEquals("a missing resolution hides the previous notice", View.GONE, view.visibility)
+    }
+
+    @Test fun `the timer chip counts down the next timer while the dashboard shows and leaves with the last one`() {
+        var now = 0L
+        val timers = VoiceTimers { now }
+        val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java)
+        val chip = VoiceTimerChip::class.java.getDeclaredConstructor(CompactNotice::class.java, VoiceTimers::class.java)
+            .apply { isAccessible = true }.newInstance(notice(view), timers)
+        timers.changed = chip::render
+
+        timers.set(listOf(VoiceTimers.Timer(null, 3_700), VoiceTimers.Timer("pasta", 61)))
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals("1:01  +1. pasta", view.contentDescription)
+        now += view.delay
+        view.next?.run()
+        assertEquals("1:00  +1. pasta", view.contentDescription)
+        now = 61_000
+        view.next?.run()
+        assertEquals("1:00:39", view.contentDescription)
+
+        view.next = null
+        timers.rest()
+        assertEquals("a paused dashboard shows no timer that may since be cancelled", View.GONE, view.visibility)
+        chip.render()
+        assertEquals("nor does an update already on its way", View.GONE, view.visibility)
+        assertEquals("and the count stops", null, view.next)
+        timers.changed = chip::render
+        chip.render()
+        assertEquals("1:00:39", view.contentDescription)
+        assertEquals(View.VISIBLE, view.visibility)
+        timers.set(emptyList())
+        assertEquals(View.GONE, view.visibility)
+    }
+
+    private fun notice(view: View): CompactNotice {
+        val notice = DashboardRendererRig.allocate(CompactNotice::class.java)
+        val mark = DashboardRendererRig.allocate(RecordingMark::class.java).apply {
+            params = DashboardRendererRig.allocate(LinearLayout.LayoutParams::class.java)
+        }
+        fun fill(name: String, value: Any) = CompactNotice::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.set(notice, value)
+        fill("view", view)
+        fill("title", DashboardRendererRig.allocate(TextView::class.java))
+        fill("detail", DashboardRendererRig.allocate(TextView::class.java))
+        fill("mark", mark)
+        fill("scale", 1f)
+        return notice
     }
 
     @Test fun `held notification buttons stay below bottom notices including notices shown later`() {
@@ -159,6 +198,13 @@ class DashboardSubstituteChipTest {
         var params: FrameLayout.LayoutParams? = null
         var notice: CompactNotice? = null
         var announcements = 0
+        var next: Runnable? = null
+        var delay = 0L
+        override fun postDelayed(action: Runnable?, delayMillis: Long): Boolean {
+            next = action
+            delay = delayMillis
+            return true
+        }
         override fun announceForAccessibility(text: CharSequence?) { announcements++ }
         override fun getLayoutParams(): ViewGroup.LayoutParams? = params
         override fun setLayoutParams(params: ViewGroup.LayoutParams?) { this.params = params as? FrameLayout.LayoutParams }
