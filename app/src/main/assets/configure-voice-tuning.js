@@ -84,12 +84,12 @@
   // The settings the optional comparison step can try, one value at a time against where the wizard started:
   // the audio source and, where the panel offers them, the capture route's rate, channels and channel mix.
   var COMPARED = ["voice_audio_source", "voice_capture_rate", "voice_capture_channels", "voice_capture_downmix"];
-  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500;
+  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500, HELD_ASK_MS = 500, HELD_ANSWER_MS = 1000;
   // getRandomValues, unlike randomUUID, also works on the panel's plain-HTTP page.
   var session = "tab-" + Array.prototype.map.call(crypto.getRandomValues(new Uint32Array(2)), function (n) { return n.toString(36); }).join("") + Date.now().toString(36);
   var latest = null, watch = null, heartbeat = null;
   var metering = false, testing = false;
-  // The last command as this tab plays it: its command, and the browser audio playing it.
+  // The browser audio this tab plays the last command with, or null.
   var playing = null;
   // The wizard: null when idle, else its step and what it has measured.
   var wizard = null;
@@ -148,7 +148,7 @@
   async function post(action, owner) {
     // A read begun before this action must not undo the session state its reply establishes.
     var resume = action !== "heartbeat" && watch;
-    if (resume) { watch.close(); watch = null; blind(); }
+    if (resume) { watch.close(); watch = null; }
     var reply;
     try {
       reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
@@ -256,18 +256,13 @@
       lastReply.textContent = last.reply ? L("last_reply", { text: last.reply }) : "";
       lastResult.textContent = resultText(last);
     }
-    // The panel drops the recording as the next command starts, and so does this page.
-    if (playing && !(last && last.audio && last.at === playing.at)) { stopPlaying(playing); return; }
-    playRow.style.display = last && last.audio ? "" : "none";
+    playRow.style.display = playing || (last && last.audio) ? "" : "none";
     playButton.textContent = L(playing ? "last_play_stop" : "last_play");
   }
 
   // Plays the last command's audio, fetched from the panel in parts and held only while it plays.
   async function playLast() {
-    var mine = playing = { at: latest.last_command.at, context: new AudioContext() };
-    // Voice turned off or the Advanced view left takes the Stop button away, so the sound goes with it.
-    mine.shown = new MutationObserver(function () { if (!playRow.isConnected) stopPlaying(mine); });
-    mine.shown.observe(document.body, { childList: true, subtree: true });
+    var mine = playing = { context: new AudioContext() }, at = latest.last_command.at;
     status.textContent = "";
     paint();
     try {
@@ -276,7 +271,7 @@
         var reply = await window.PaneldTransport.request("voice.diagnostics.audio", { part: part }).catch(function () { return null; });
         if (playing !== mine) return;
         if (!reply || reply.outcome === "failed") throw new Error(L("unreachable"));
-        if (reply.outcome !== "applied" || reply.result.at !== mine.at) throw new Error(L("last_play_gone"));
+        if (reply.outcome !== "applied" || reply.result.at !== at) throw new Error(L("last_play_gone"));
         text += atob(reply.result.pcm);
         rate = reply.result.rate_hz;
         parts = reply.result.parts;
@@ -289,21 +284,33 @@
       source.buffer = buffer;
       source.connect(mine.context.destination);
       source.onended = function () { stopPlaying(mine); };
-      source.start();
+      // It sounds only on the panel's fresh word that it still holds the recording, and while Stop is on the page.
+      for (var started = false; ; started = true) {
+        await stillHeld(at);
+        if (playing !== mine || !playRow.isConnected) break;
+        if (!started) source.start();
+        await after(HELD_ASK_MS);
+      }
     } catch (error) {
       if (playing === mine) status.textContent = error.message;
-      stopPlaying(mine);
     }
+    stopPlaying(mine);
   }
 
-  // A page that is not watching the panel cannot see it drop the recording, so it does not play it either.
-  function blind() { if (playing) stopPlaying(playing); }
-  document.addEventListener("visibilitychange", function () { if (document.hidden) blind(); });
+  // The panel drops the recording as the next command starts. This asks it now, because what the card last read
+  // can be old: a hidden tab, a lost panel and a tuning action each pause that reading.
+  async function stillHeld(at) {
+    var reply = await Promise.race([
+      window.PaneldTransport.request("voice.diagnostics").catch(function () { return null; }), after(HELD_ANSWER_MS)]);
+    if (!reply || reply.outcome !== "applied") throw new Error(L("unreachable"));
+    var last = reply.result.last_command;
+    if (!last || !last.audio || last.at !== at) throw new Error(L("last_play_gone"));
+  }
+  function after(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
 
   function stopPlaying(mine) {
     if (playing !== mine) return;
     playing = null;
-    mine.shown.disconnect();
     mine.context.close();
     paint();
   }
@@ -658,7 +665,6 @@
       watch = window.PaneldTransport.subscribe("voice", function (d, state) {
         if (!root.isConnected && !diagnosticsRoot.isConnected) { watch.close(); watch = null; return; }
         if (state === "known" && d && typeof d === "object") show(d);
-        else blind();
       });
     }
   }

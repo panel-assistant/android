@@ -210,7 +210,7 @@ for (const engine of engines) {
     assert.equal(await sound(), '1,0', 'drawing the page again leaves it playing');
     assert.equal(await play.textContent(), 'Stop playing');
     await p.evaluate(() => window.cfgTab(false));
-    assert.equal(await sound(), '1,1', 'the Basic view has no Stop button');
+    await eventually('the Basic view has no Stop button', async () => (await sound()) === '1,1' || await sound(), 2500);
 
     await p.evaluate(() => window.cfgTab(true));
     h.replies.holdNext.push('audio');
@@ -218,55 +218,77 @@ for (const engine of engines) {
     await eventually('the panel is still answering', async () => h.holding('audio'));
     await p.evaluate(() => { window.ConfigurePage.values.voice_enabled = 'false'; window.ConfigurePage.render(); });
     assert.equal(await play.count(), 0);
-    assert.equal(await sound(), '1,2');
-    const answered = p.waitForResponse((r) => r.url().includes('/voice/diagnostics/audio'));
     h.answer('audio');
-    await (await answered).finished();
-    await p.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    assert.equal(await sound(), '1,2', 'an answer that arrives after voice is off is never played');
+    await eventually('an answer that arrives after voice is off is never played', async () => (await sound()) === '1,2' || await sound());
     assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
   });
 
-  test(`${engine.name}: the page plays the last command only while it can see the panel drop it`, async (t) => {
+  test(`${engine.name}: the page plays the last command only while the panel says it still holds it`, async (t) => {
     const { p, h } = await open(t);
     await recordSound(p);
-    h.voice.last = { at: 1, wake_word: 'okay_nabu', wake_score: 0.98, heard: 'turn on the light', reply: 'Done', outcome: 'action_done', code: null, listen_ms: 900, audio: true };
-    h.voice.audio = [[0x00, 0x40]];
     const play = p.locator('#voice-last-play');
     const sound = () => p.evaluate(() => [window.__sound.played.length, window.__sound.closed].join());
     const hide = (hidden) => p.evaluate((value) => {
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
-    await play.waitFor();
+    let at = 0;
+    const hold = async () => {
+      h.voice.last = { at: ++at, wake_word: 'okay_nabu', wake_score: 0.98, heard: `command ${at}`, reply: 'Done', outcome: 'action_done', code: null, listen_ms: 900, audio: true };
+      h.voice.audio = [[0x00, 0x40]];
+      await eventually('the page shows the command', async () => (await text(p, 'voice-last-heard')).includes(`command ${at}`));
+    };
+    const drop = () => { h.voice.last = { ...h.voice.last, audio: false }; h.voice.audio = null; };
+    const press = () => p.evaluate(() => document.getElementById('voice-last-play').click());
 
+    // Each way the card's own reading pauses as the panel drops the recording: a hidden tab, then a tuning action.
+    await hold();
     h.replies.holdNext.push('audio');
     await play.click();
     await eventually('the panel is still answering', async () => h.holding('audio'));
     await hide(true);
-    const answered = p.waitForResponse((r) => r.url().includes('/voice/diagnostics/audio'));
+    drop();
     h.answer('audio');
-    await (await answered).finished();
-    await p.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    assert.equal(await sound(), '0,1', 'an answer that arrives in a hidden tab is never played');
+    await eventually('dropped behind a hidden tab', async () => (await sound()) === '0,1' || await sound());
     await hide(false);
 
-    await play.click();
-    await eventually('it plays', async () => (await sound()) === '1,1');
-    await hide(true);
-    assert.equal(await sound(), '1,2', 'hiding the tab stops it');
-    await hide(false);
-
-    await play.click();
-    await eventually('it plays again', async () => (await sound()) === '2,2');
-    await p.route('**/api/v1/voice/diagnostics', (route) => route.abort());
-    await eventually('losing the panel stops it', async () => (await sound()) === '2,3');
-    await p.unroute('**/api/v1/voice/diagnostics');
-
-    await play.click();
-    await eventually('it plays once more', async () => (await sound()) === '3,3');
+    await hold();
+    h.replies.holdNext.push('level');
     await p.click('#voice-level-toggle');
-    await eventually('starting the level stops it', async () => (await sound()) === '3,4');
+    await eventually('the action is in flight', async () => h.holding('level'));
+    drop();
+    // Its first part was read before the drop.
+    h.voice.audio = [[0x00, 0x40]];
+    await press();
+    await eventually('dropped during a tuning action', async () => (await sound()) === '0,2' || await sound());
+    h.answer('level');
+    await eventually('the page says it is gone', async () => (await text(p, 'voice-tuning-status')).startsWith('That recording is gone.'));
+
+    // A yes that took too long is no fresh yes, however late it arrives.
+    await hold();
+    await hide(true);
+    h.replies.holdNext.push('read');
+    await press();
+    await eventually('the yes is held', async () => h.holding('read'));
+    drop();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    h.answer('read');
+    await eventually('a yes over a second old', async () => (await sound()) === '0,3' || await sound());
+    await hide(false);
+
+    await hold();
+    await play.click();
+    await eventually('it plays', async () => (await sound()) === '1,3' || await sound());
+    await hide(true);
+    drop();
+    await eventually('dropped while it plays in a hidden tab', async () => (await sound()) === '1,4' || await sound(), 2500);
+    await hide(false);
+
+    await hold();
+    await play.click();
+    await eventually('it plays again', async () => (await sound()) === '2,4' || await sound());
+    await p.route('**/api/v1/voice/diagnostics', (route) => route.abort());
+    await eventually('the panel is lost while it plays', async () => (await sound()) === '2,5' || await sound(), 2500);
     assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
   });
 
