@@ -108,6 +108,8 @@ internal class ServiceNetworkLane(
     private val deviceName: ServiceDeviceName,
     private val diagnostics: () -> ServiceDiagnostics,
     private val camera: () -> ServiceCamera,
+    /** Has the Bluetooth scan look at its switch again. The service owns the scan, whatever runtime is current. */
+    private val refreshBluetoothScan: () -> Unit,
 ) {
     private val reconfigureKeysLock = Any()
     private val pendingReconfigureKeys = linkedSetOf<String>()
@@ -596,7 +598,11 @@ internal class ServiceNetworkLane(
             ConfigDiscoverySuggestions(haUrl = haDiscovery.value, haDiscovery = haDiscovery)
         },
         door = { runCatching { runtime().current().commands }.getOrNull() },
-        republishState = { channel -> runtime().observe()?.value?.core?.reconcile(channel) },
+        storedOutsideCommand = { channel ->
+            // Not through the runtime: a rename replaces it, and nothing would tell the scan again afterwards.
+            if (channel == "bluetooth_proxy") refreshBluetoothScan()
+            runtime().observe()?.value?.core?.reconcile(channel)
+        },
     )
 
     private companion object {

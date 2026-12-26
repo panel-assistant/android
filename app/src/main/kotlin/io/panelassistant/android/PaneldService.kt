@@ -293,7 +293,7 @@ class PaneldService internal constructor(
     private val network: ServiceNetworkLane = ServiceNetworkLane(
         this, scope, teardownBoundary, { config }, { runtime }, ::buildCore, ::buildCommands, { recoveryRestart },
         { mainHandler }, { server }, { haLinks }, { displayPower }, { controls }, deviceName,
-        { diagnostics }, { camera },
+        { diagnostics }, { camera }, refreshBluetoothScan = { bluetoothProxy?.refresh() },
     )
     // Screen, brightness, adaptive and ambient inputs, auto-sleep and power: built, started and closed
     // at the points below. Not named `display`, which Context already answers.

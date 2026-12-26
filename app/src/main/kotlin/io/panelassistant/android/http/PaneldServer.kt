@@ -195,7 +195,7 @@ class PaneldServer internal constructor(
     private val mdnsWarningProjection = network.mdnsWarningProjection
     private val configDiscoverySuggestions = network.configDiscoverySuggestions
     private val door = network.door
-    private val republishState = network.republishState
+    private val storedOutsideCommand = network.storedOutsideCommand
     private val effectiveBrightness = display.effectiveBrightness
     private val powerSafety = display.powerSafety
     private val freshPowerSafetyRepairCapability = display.freshPowerSafetyRepairCapability
@@ -1128,8 +1128,8 @@ class PaneldServer internal constructor(
      * check is made at that commit; the live lane then stores the same value again before the handler runs. Every
      * other live key (dashboard theme, idle return, Hide Android system bars) takes effect from the stored value alone,
      * as Home Assistant's commands for them do (the renderer's preference listener; the idle check reads the minutes on
-     * every tick), so it is committed here, guarded, and its entity state reported again: the live-apply lane would
-     * write it after the check, unguarded.
+     * every tick), or once the scan is told (the Bluetooth proxy), so it is committed here, guarded, and its entity
+     * state reported again: the live-apply lane would write it after the check, unguarded.
      */
     private suspend fun writeRendererFleetValue(
         group: io.panelassistant.android.panelassistant.CentralGroup,
@@ -1175,7 +1175,7 @@ class PaneldServer internal constructor(
         } finally {
             io.panelassistant.android.util.InstallProgress.finishConfigMutation(ticket)
         }
-        if (result is ApplyAcceptedResult.Applied) republishState(io.panelassistant.android.settingConflationKey(key))
+        if (result is ApplyAcceptedResult.Applied) storedOutsideCommand(io.panelassistant.android.settingConflationKey(key))
         return result
     }
 

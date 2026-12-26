@@ -83,8 +83,8 @@ internal class ServerNetworkInputs(
     val configDiscoverySuggestions: () -> ConfigDiscoverySuggestions = { ConfigDiscoverySuggestions() },
     /** The current runtime generation's dispatcher, which the stub's pages and `/ui` door enter (section 20.7). */
     val door: () -> io.panelassistant.android.ManageDoor? = { null },
-    /** Report one state channel's stored value to Home Assistant again, after a write made outside its command. */
-    val republishState: (String) -> Unit = {},
+    /** Act on one channel's stored value and report it to Home Assistant, after a write made outside its command. */
+    val storedOutsideCommand: (String) -> Unit = {},
 )
 
 /** What the HTTP surface drives on the panel's screen owner. */
