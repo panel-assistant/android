@@ -247,6 +247,27 @@ class SatelliteTurnRunnerTest {
         assertEquals("what was said while it waited still arrives", 3, link.binary.first().size)
     }
 
+    @Test fun `a panel picked once it may no longer listen sends none of what it heard`() = runTest {
+        // The sound's sender hears of the pick before the turn does, as it can on a panel.
+        val link = link(CoroutineScope(Dispatchers.Unconfined))
+        var capture: PcmConsumer? = null
+        var sentBeforeAnswering = -1
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { sentBeforeAnswering = link.binary.size; false }),
+                { consumer -> capture = consumer; AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        capture!!.onFrame(PcmFrame(shortArrayOf(1), timestampNs = 2L))
+        link.answer(link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id"), JSONObject().put("handler_id", 5))
+        assertTrue(turn.isCompleted)
+        assertEquals("the pick alone sends nothing", 0, sentBeforeAnswering)
+        assertEquals(0, link.binary.size)
+    }
+
     @Test fun `a session lost while the panel waits ends the turn without answering`() = runTest {
         val link = link()
         var answering = 0
