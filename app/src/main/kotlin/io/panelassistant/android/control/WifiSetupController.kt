@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -702,12 +703,14 @@ private class AndroidWifiSetupPlatform(
     override fun startScan(): Boolean =
         runCatching { wifiManager()?.startScan() == true }.getOrDefault(false)
 
+    @SuppressLint("MissingPermission") // A thrown refusal is reported as restricted; Android may return an empty list instead.
     @Suppress("DEPRECATION")
     override fun scanResults(): List<WifiRawScanEntry> {
         val results = wifiManager()?.scanResults ?: return emptyList()
         return results.map { WifiRawScanEntry(ssid = it.SSID, rssiDbm = it.level, capabilities = it.capabilities) }
     }
 
+    @SuppressLint("MissingPermission") // The caller catches a refusal and then never treats the network as its own.
     @Suppress("DEPRECATION")
     override fun configuredNetworkIds(): Set<Int>? {
         val list = wifiManager()?.configuredNetworks ?: return null
