@@ -485,6 +485,40 @@ test('read-time A ownership is preserved across a B arm and mixed callback is re
     {handle: 'entity-load-2', error: 'unqualified_read_ownership'}]);
 });
 
+test('cards of the old view that draw while a saved dashboard is fetched do not silence the new load', async () => {
+  let f, pending = {accessed: {}, missing: new Set()};
+  const read = (owner, id, present) => {
+    f.port.read(owner, id, present);
+    if (present) pending.accessed[id] = (pending.accessed[id] ?? 0) + 1; else pending.missing.add(id);
+  };
+  // As the collector does: hand over what it holds, if anything.
+  const flush = () => {
+    const {accessed, missing} = pending; pending = {accessed: {}, missing: new Set()};
+    if (Object.keys(accessed).length || missing.size) f.port.flush(raw(accessed, [...missing]));
+  };
+  f = fixture({flush, native: {
+    async begin(input) {
+      if (input.request === 'entity-load-2') read(f.owners[1], 'light.old_view', true);
+      return {...input, handle: input.request, nonce: `nonce-${input.request}`, life: 1};
+    },
+    async capture(input) {
+      if (input.handle === 'entity-load-2') read(f.owners[1], 'light.old_view', true);
+      return {accepted: true, handle: input.handle};
+    },
+  }});
+  await f.panel._fetchConfig();
+  f.config = {title: 'D'}; await f.panel._fetchConfig();
+  for (let batch = 0; batch < 2; batch++) {
+    read(f.owners[1], 'media_player.added', false);
+    flush(); await f.port.settled();
+  }
+  const report = {handle: 'entity-load-2', raw: raw({}, ['media_player.added'])};
+  assert.deepEqual(f.callbacks, [report, report]);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'}]);
+  assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 2); assert.equal(f.port.losses.missing, 0);
+  assert.deepEqual(f.port.losses.last.owners.map(row => row.owner), [null]);
+});
+
 test('a retained old proxy cannot be relabelled as the new load', async () => {
   const f = fixture();
   await f.panel._fetchConfig(); const old = f.owners[0];

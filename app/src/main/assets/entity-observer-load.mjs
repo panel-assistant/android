@@ -473,6 +473,15 @@ export function installEntityObserverLoad(options) {
       });
     } catch (error) { fail(error); }
   }
+  // Hands over the reads held so far as a loss, so they never share a batch with the reads that follow.
+  function drainAsLoss() {
+    loadBoundary = true;
+    try {
+      const flushed = flushCollector?.();
+      if (flushed && typeof flushed.then === 'function') throw Error('Collector flush must be synchronous');
+    } finally { loadBoundary = false; }
+    if (!active) throw Error('Collector stopped at load boundary');
+  }
   function wrapConnection(connection) {
     if (connections.has(connection)) {
       if (connection.sendMessagePromise !== connections.get(connection).wrapper) throw Error('Config method changed');
@@ -534,8 +543,12 @@ export function installEntityObserverLoad(options) {
                 const result = await native.capture({handle: load.ready.handle, source});
                 if (!clean(load)) throw Error('Late captured source');
                 if (result?.accepted !== true || result.handle !== load.ready.handle) load.refusals = 1;
-                else load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
-                  dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
+                else {
+                  // Cards of the view being replaced can draw while the source loads. Those reads belong to no load.
+                  drainAsLoss();
+                  load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
+                    dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
+                }
               }
               load.source = source;
               if (!raw || typeof raw !== 'object' || responses.has(raw)) throw Error('Ambiguous config response');
@@ -557,12 +570,7 @@ export function installEntityObserverLoad(options) {
     try {
       if (!arm || inflight.size >= 16 || sequence >= Number.MAX_SAFE_INTEGER) throw Error('Collector not armed or too many loads');
       // Drain the old collector while its read-time ownership is still intact, before a new load.
-      loadBoundary = true;
-      try {
-        const flushed = flushCollector?.();
-        if (flushed && typeof flushed.then === 'function') throw Error('Collector flush must be synchronous');
-      } finally { loadBoundary = false; }
-      if (!active) throw Error('Collector stopped at load boundary');
+      drainAsLoss();
       if (current) retire(current, 'new_config_load');
       const route = host.location.pathname, path = this.urlPath, dashboard = path || 'lovelace';
       const view = viewForLoad({panel: this, dashboard, route});
