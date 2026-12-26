@@ -8,7 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
-/** A command completes after the ordinary helper socket's 500 ms reply deadline. */
+/** Model a 650 ms reply, beyond the ordinary helper socket's 500 ms deadline. */
 @RunWith(Parameterized::class)
 class ExecHelperReplyTest(private val operation: String) {
     @Test fun completedHelperCommandRemainsAuthoritative() {
@@ -16,7 +16,6 @@ class ExecHelperReplyTest(private val operation: String) {
         val helper = object : Daemon by FakeDaemon() {
             private fun answer(command: String, budgetMs: Long): String? {
                 commands += command
-                Thread.sleep(minOf(budgetMs, 650L))
                 if (budgetMs < 650L) return null
                 return when (command) {
                     "DENSITY" -> "PHYS=320 OVER=240"

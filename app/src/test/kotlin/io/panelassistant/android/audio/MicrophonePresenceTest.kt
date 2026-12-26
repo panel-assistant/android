@@ -1,5 +1,6 @@
 package io.panelassistant.android.audio
 
+import java.lang.management.ManagementFactory
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -44,8 +45,17 @@ class MicrophonePresenceTest {
         mute = MicrophoneMute(read = { reading }, publish = { value, _ ->
             if (value && other == null) {
                 reading = false
-                other = Thread { mute.refresh() }.also { it.start() }
-                Thread.sleep(300) // B runs now if nothing holds it back
+                val worker = Thread { mute.refresh() }
+                other = worker
+                worker.start()
+                // Keep A's publication open until B either finishes or waits on A.
+                val threads = ManagementFactory.getThreadMXBean()
+                val deadline = System.nanoTime() + 5_000_000_000L
+                @Suppress("DEPRECATION") // Thread.threadId() is unavailable on JDK 17.
+                while (worker.isAlive && threads.getThreadInfo(worker.id)?.lockOwnerId != Thread.currentThread().id) {
+                    check(System.nanoTime() < deadline) { "second refresh never reached the publisher" }
+                    worker.join(1)
+                }
             }
             published += value
         })

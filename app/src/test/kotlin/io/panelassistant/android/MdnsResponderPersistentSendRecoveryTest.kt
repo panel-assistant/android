@@ -28,6 +28,7 @@ class MdnsResponderPersistentSendRecoveryTest {
     @Test fun persistentFailedResponseSendRecoversAfterCompletedTeardown() {
         val remainingFailures = AtomicInteger(0)
         val failedSends = CountDownLatch(2)
+        val released = CountDownLatch(1)
         val advertiser = MdnsAdvertiser(
             context = ContextWrapper(null),
             config = Config(readOnlyPreferences()),
@@ -35,8 +36,13 @@ class MdnsResponderPersistentSendRecoveryTest {
             runtimeFriendlyName = "Responder Recovery Panel",
             runtimeHttpPort = 8888,
             acquireMulticastLock = {
-                // Model a close that finishes after the 2-second worker-drain budget.
-                { Thread.sleep(2_100) }
+                // Only the original responder needs to outlast the two-second drain budget.
+                {
+                    if (released.count != 0L) {
+                        Thread.sleep(2_100)
+                        released.countDown()
+                    }
+                }
             },
             discoveryId = { "responder-recovery-did" },
             // About the cadence these timings were written for, when a 3 s peer listing ran before each probe.
@@ -86,6 +92,7 @@ class MdnsResponderPersistentSendRecoveryTest {
             }
             assertNotNull("three missing IPv4 probes must recreate the responder", replacement)
             assertNotEquals(oldToken, replacement!!.getPropertyString("probe"))
+            assertEquals("replacement advertised before the original lock was released", 0L, released.count)
         } finally {
             advertiser.stop()
             ipv4Browser.close()
