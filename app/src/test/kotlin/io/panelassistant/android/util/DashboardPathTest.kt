@@ -86,7 +86,9 @@ class DashboardPathTest {
     @Test fun onlyADashboardsPathMayLeaveThePanel() {
         assertEquals("/lovelace/kitchen", DashboardPath.shareable("/lovelace/kitchen"))
         assertEquals("/", DashboardPath.shareable("/"))
-        for (kept in listOf(null, "", "about:blank", "/api/webhook/secret", "/api/hassio_ingress/session/", "/auth/authorize", "/a\nb", "/" + "a".repeat(255))) {
+        assertEquals("/ha/lovelace/api-status", DashboardPath.shareable("/ha/lovelace/api-status"))
+        for (kept in listOf(null, "", "about:blank", "/api/webhook/secret", "/api/hassio_ingress/session/", "/auth/authorize",
+            "/ha/api/webhook/secret", "/home/ha/auth/authorize", "//api/webhook/secret", "/a\nb", "/" + "a".repeat(255))) {
             assertNull("$kept must stay on the panel", DashboardPath.shareable(kept))
         }
     }

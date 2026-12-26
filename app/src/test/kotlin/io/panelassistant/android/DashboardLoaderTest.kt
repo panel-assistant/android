@@ -132,6 +132,8 @@ class DashboardLoaderTest {
             engine.historyChanged(page, "$HA/other/kitchen?edit=1")
             engine.historyChanged(page, "$HA/other/kitchen")
             engine.historyChanged(page, "$HA/api/webhook/secret")
+            engine.historyChanged(page, "$HA/ha/api/webhook/secret")
+            engine.historyChanged(page, "$HA/ha/%61pi/webhook/secret")
             engine.historyChanged(page, "$HA/other/hall")
             engine.pageShown(page, "data:text/html,")
             assertEquals("each change once", listOf("/other", "/other/kitchen", null, "/other/hall", null), reports)

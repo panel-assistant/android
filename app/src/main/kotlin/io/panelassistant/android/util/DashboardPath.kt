@@ -61,15 +61,16 @@ object DashboardPath {
     /**
      * The part of a page's address that may leave the panel: its path alone, never a query or a fragment.
      * Null for Home Assistant's own endpoints, whose paths can carry a secret (a webhook, an add-on session,
-     * a sign-in), and for one too long or malformed to be a Home Assistant state.
+     * a sign-in), and for one too long or malformed to be a Home Assistant state. An endpoint is known by any
+     * segment, not the first: a proxy can serve Home Assistant under a prefix (`/ha/api/webhook/...`).
      */
     fun shareable(path: String?): String? = path?.takeIf {
         it.startsWith("/") && it.length <= MAX_SHARED_PATH && it.none(Char::isISOControl) &&
-            firstSegment(it) !in PRIVATE_ROOTS
+            it.split('/').none(PRIVATE_SEGMENTS::contains)
     }
 
     private const val MAX_SHARED_PATH = 255
-    private val PRIVATE_ROOTS = setOf("api", "auth")
+    private val PRIVATE_SEGMENTS = setOf("api", "auth")
 
     /** Chromium canonicalizes percent-encoded dot/slash segments before navigation; reject them here. */
     private fun safeSuffixSegment(segment: String): Boolean {
