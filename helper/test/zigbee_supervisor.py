@@ -291,12 +291,15 @@ class Fixture:
 
     def assert_handback(self, seconds=7):
         def restored():
+            # Count the starts before looking at the processes: a guard that starts in between would otherwise
+            # be counted against a snapshot that still shows the original one.
+            starts = self.starts("guard")
             running = self.roles_running()
             self.assert_original_services(running)
-            if len(running["guard"]) == 1 and self.starts("guard") == 2:
+            if len(running["guard"]) == 1 and starts == 2:
                 assert not running["guard"] & self.original["guard"], "handback retained the old guard"
                 return True
-            assert len(running["guard"]) <= 1 and self.starts("guard") <= 2, "handback ran multiple guards"
+            assert len(running["guard"]) <= 1 and starts <= 2, "handback ran multiple guards"
             return False
 
         wait_for(restored, "handback did not launch one new guard", seconds)
@@ -449,9 +452,10 @@ def service_recovery(fixture):
 
     def repaired():
         assert fixture.app_request("RENEW") == zigbee("ACTIVE"), "service failure lost custody"
+        starts = {role: fixture.starts(role) for role in ("broker", "gateway")}
         running = fixture.roles_running()
         assert not running["guard"], "service repair brought back the guard"
-        if all(len(running[role]) == 1 and fixture.starts(role) == 2 for role in ("broker", "gateway")):
+        if all(len(running[role]) == 1 and starts[role] == 2 for role in starts):
             return running
         return None
 
@@ -672,11 +676,11 @@ def pause_broker_recovery(fixture):
 
     def repaired():
         assert fixture.app_request("RENEW") == zigbee("ACTIVE"), "broker failure lost custody"
+        starts = fixture.starts("broker")
         running = fixture.roles_running()
         fixture.assert_original_services(running, roles=("gateway",))
         assert fixture.guard_state(running) == "T", "broker repair resumed the guard"
         brokers = running["broker"]
-        starts = fixture.starts("broker")
         assert len(brokers) <= 1 and starts <= 2, "supervisor started duplicate brokers"
         if len(brokers) == 1 and starts == 2:
             assert not brokers & fixture.original["broker"], "broker repair retained the old broker"
