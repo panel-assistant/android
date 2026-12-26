@@ -657,6 +657,7 @@ internal class PanelAssistantTransportOwner(
                                     )
                                     speaking?.open(
                                         opened, outcome.session.token, session.baseUrl, outcome.session.voiceRunPipeline,
+                                        broadcastRoom = outcome.session.entryId.takeIf { outcome.session.broadcastAudio },
                                     )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)

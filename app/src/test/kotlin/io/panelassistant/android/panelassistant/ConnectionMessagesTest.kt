@@ -240,6 +240,7 @@ class ConnectionMessagesTest {
                 stated("bluetooth", session.bluetooth)
                 assertEquals("$name: bluetooth.gatt", raw.optJSONObject("bluetooth")?.has("gatt") == true, session.bluetoothConnections)
                 stated("voice_run_pipeline", session.voiceRunPipeline)
+                stated("broadcast_audio", session.broadcastAudio)
                 stated("rest_api_fallback_key", session.restApiFallbackKey)
                 stated("ha_certificate_recovery", session.haCertificateRecovery)
                 stated("managed_profiles", session.managedProfiles)
@@ -280,6 +281,13 @@ class ConnectionMessagesTest {
             "reply to voice_run" -> {
                 voice.open(NoConnection, SESSION, "https://ha.example")
                 val turn = requireNotNull(voice.begin(null, continued = false))
+                while (turn.runId == null) voice.next(1)
+                assertTrue(name, voice.onFrame(result, 5))
+            }
+            "reply to broadcast_audio" -> {
+                voice.open(NoConnection, SESSION, "https://ha.example", broadcastRoom = "entry")
+                val turn = requireNotNull(voice.beginBroadcast())
+                voice.sendBroadcast(turn)
                 while (turn.runId == null) voice.next(1)
                 assertTrue(name, voice.onFrame(result, 5))
             }
@@ -509,7 +517,7 @@ class ConnectionMessagesTest {
             central = true, missing = listOf("hey_jarvis"),
         )
         val voice = PanelAssistantVoice(scope, { configuration }, {})
-        voice.open(NoConnection, SESSION, "https://ha.example", voiceRunPipeline = true)
+        voice.open(NoConnection, SESSION, "https://ha.example", voiceRunPipeline = true, broadcastRoom = "entry")
         add("voice_configuration", voice.next(16))
         configuration = PanelAssistantVoiceConfiguration(false, emptyList(), emptyList(), emptyMap())
         voice.configurationChanged()
@@ -523,6 +531,8 @@ class ConnectionMessagesTest {
         add("voice_played, announcement stopped", voice.next(20))
         voice.played(null)
         add("voice_played, reply", voice.next(21))
+        voice.sendBroadcast(requireNotNull(voice.beginBroadcast()))
+        add("broadcast_audio", voice.next(46))
     }
 
     private fun voiceStream(add: (String, String?) -> Unit) {
@@ -756,7 +766,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "fb32c822df385ba8b85580e66f5ac34e40e7e64e832de799147489b84c44e72f"
+        const val SHA256 = "a25401330b08e2d5de590bc403dcf176dce2c971e7ea429626db03cc035fb9a1"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

@@ -9,6 +9,7 @@ import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -148,10 +149,12 @@ internal class InteractiveController(
         if (!validCoordinates(x, y)) return null
         val xi = x.toInt()
         val yi = y.toInt()
-        return routeInput(
-            su = { root.run("input tap $xi $yi") },
-            accessibility = { accessibility.tap(xi, yi) },
-        )
+        return issuingTap {
+            routeInput(
+                su = { root.run("input tap $xi $yi") },
+                accessibility = { accessibility.tap(xi, yi) },
+            )
+        }
     }
 
     /** Select one input transport and make one side-effecting attempt. This deliberately gives up
@@ -165,7 +168,12 @@ internal class InteractiveController(
         } else {
             EffectAttempt(PrivilegeRoute.ACCESSIBILITY) { accessibility.tap(xi, yi) }
         }
-        return ShortOperationRouter.effect(attempt)
+        return issuingTap { ShortOperationRouter.effect(attempt) }
+    }
+
+    private inline fun <T> issuingTap(tap: () -> T): T {
+        tapsInFlight.incrementAndGet()
+        return try { tap() } finally { tapsInFlight.decrementAndGet() }
     }
 
     private fun validCoordinates(x: Float, y: Float): Boolean =
@@ -188,8 +196,12 @@ internal class InteractiveController(
         else ShortOperationRouter.effect(accessibilityAttempt)
     }
 
-    private companion object {
-        const val MAX_SCREENSHOT_BYTES = 32L * 1024 * 1024
-        const val ACCESSIBILITY_CAPTURE_TIMEOUT_MS = 3_000L
+    companion object {
+        private const val MAX_SCREENSHOT_BYTES = 32L * 1024 * 1024
+        private const val ACCESSIBILITY_CAPTURE_TIMEOUT_MS = 3_000L
+        private val tapsInFlight = AtomicInteger()
+
+        /** A tap this app issued, for Home Assistant or a navigation bar, is on its way: a touch now may be no person's. */
+        val tapping: Boolean get() = tapsInFlight.get() > 0
     }
 }

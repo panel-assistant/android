@@ -16,10 +16,11 @@ import io.panelassistant.android.R
 
 /**
  * The voice assistant's marks over the dashboard: the listening ripple and edge glow, the conversation card,
- * the timer countdown, the microphone mute chip and the name of whoever is broadcasting. Each is a child of the decor view, so
- * every content swap keeps it on top; only the card takes a touch, which closes it and ends the exchange.
- * [show] attaches them once per window (the card and the name afresh, in the dashboard's current theme) and
- * connects [VoiceAttention] to them while the dashboard is resumed; [hide] disconnects them when it pauses.
+ * the timer countdown, the microphone mute chip and the broadcast notice: who is speaking, or that this panel's
+ * own microphone is on. Each is a child of the decor view, so every content swap keeps it on top; only the card
+ * takes a touch, which closes it and ends the exchange. [show] attaches them once per window (the card and the
+ * notice afresh, in the dashboard's current theme) and connects [VoiceAttention] to them while the dashboard is
+ * resumed; [hide] disconnects them when it pauses.
  */
 internal object VoiceOverlays {
     private const val RIPPLE_TAG = "voice-ripple"
@@ -95,8 +96,10 @@ internal object VoiceOverlays {
     }
 
     private fun renderBroadcast(activity: Activity, notice: CompactNotice) {
-        val from = VoiceAttention.broadcastFrom ?: return notice.hide()
-        notice.show(activity.getString(R.string.broadcast_from, from))
+        val text = if (VoiceAttention.microphoneOn) activity.getString(R.string.microphone_on)
+            else VoiceAttention.broadcastFrom?.let { activity.getString(R.string.broadcast_from, it) }
+        if (text == null) return notice.hide()
+        notice.show(text)
         notice.view.bringToFront()
     }
 

@@ -3,6 +3,7 @@ package io.panelassistant.android
 import android.os.Handler
 import android.util.Log
 import androidx.webkit.WebViewFeature
+import io.panelassistant.android.assist.PanelBroadcast
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -119,6 +120,8 @@ internal class DashboardFrontendBridge(
         fun nativeAssist(): Boolean = false
         /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
         fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) {}
+        /** The panel's own microphone for a broadcast spoken here; null while the service offers none. */
+        fun broadcast(): PanelBroadcast? = null
         /** The frontend answered, or timed out, a bus navigate to [path]. */
         fun onNavigateCompleted(path: String, success: Boolean) {}
         /** The bridge itself chose a navigation to [path] (a notification card's link). */
@@ -180,7 +183,7 @@ internal class DashboardFrontendBridge(
     ): ExternalBusController.Session {
         // A late navigation callback cannot certify that document's earlier config load.
         retireObserver()
-        retireNotifications()
+        retirePage()
         clearBusTimeouts()
         authQueue.clear()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
@@ -217,7 +220,7 @@ internal class DashboardFrontendBridge(
     fun openDocumentForCreate(config: Config, generation: Long) {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
         this.session = session
         v2Handshake.begin(session)
@@ -242,7 +245,7 @@ internal class DashboardFrontendBridge(
     fun abandonCreate() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -260,7 +263,7 @@ internal class DashboardFrontendBridge(
     /** Local recovery documents never need credentials or the external bus. */
     fun suspend(view: DashboardSurface) {
         retireObserver()
-        retireNotifications()
+        retirePage()
         clearBusTimeouts()
         authQueue.clear()
         externalBus.invalidate()
@@ -272,7 +275,7 @@ internal class DashboardFrontendBridge(
     fun teardown() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -286,7 +289,7 @@ internal class DashboardFrontendBridge(
     fun invalidateForCrash() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -376,8 +379,8 @@ internal class DashboardFrontendBridge(
         }
         try {
             view.addMessageListener(HaPaneldV2Protocol.OBJECT_NAME, allowedOrigins) {
-                    callbackView, message, sourceOrigin, isMainFrame, _ ->
-                onPanelMessage(callbackView, message, sourceOrigin.toString(), isMainFrame)
+                    callbackView, message, sourceOrigin, isMainFrame, reply ->
+                onPanelMessage(callbackView, message, sourceOrigin.toString(), isMainFrame) { reply.postMessage(it) }
             }
             v2ListenerView = view
         } catch (error: Throwable) {
@@ -551,12 +554,33 @@ internal class DashboardFrontendBridge(
         }
     }
 
-    internal fun onPanelMessage(callbackView: DashboardSurface, raw: String?, sourceOrigin: String?, isMainFrame: Boolean) {
+    internal fun onPanelMessage(
+        callbackView: DashboardSurface,
+        raw: String?,
+        sourceOrigin: String?,
+        isMainFrame: Boolean,
+        reply: (String) -> Unit = {},
+    ) {
         val document = v2BridgeDocument ?: return
         if (!v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) return
-        handleHaPaneldV2(
-            HaPaneldV2Protocol.parse(raw), document.config, document.generation, document.session, document.filterLease,
-        )
+        val incoming = HaPaneldV2Protocol.parse(raw)
+        if (incoming is HaPaneldV2Protocol.Incoming.Broadcast) {
+            // Posted, so what the page hears keeps the order it was said in from any thread, and only while it is still this page.
+            handleBroadcast(incoming) { text ->
+                main.post { if (v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) runCatching { reply(text) } }
+            }
+            return
+        }
+        handleHaPaneldV2(incoming, document.config, document.generation, document.session, document.filterLease)
+    }
+
+    private fun handleBroadcast(incoming: HaPaneldV2Protocol.Incoming.Broadcast, page: (String) -> Unit) {
+        val broadcast = host.broadcast()
+        when (incoming) {
+            HaPaneldV2Protocol.Incoming.Broadcast.QUERY -> page(PanelBroadcast.state(broadcast?.room()))
+            HaPaneldV2Protocol.Incoming.Broadcast.TALK -> broadcast?.talk(page) ?: page(PanelBroadcast.refused(PanelBroadcast.UNAVAILABLE))
+            HaPaneldV2Protocol.Incoming.Broadcast.STOP -> broadcast?.close(PanelBroadcast.Cause.LET_GO)
+        }
     }
 
     private fun markV2Observed(session: ExternalBusController.Session) {
@@ -704,6 +728,7 @@ internal class DashboardFrontendBridge(
             is HaPaneldV2Protocol.Incoming.Malformed ->
                 Log.w(TAG, "ignored malformed haPaneldV2 envelope (${incoming.reason})")
             is HaPaneldV2Protocol.Incoming.Unknown -> Unit
+            is HaPaneldV2Protocol.Incoming.Broadcast -> Unit // answered in [onPanelMessage], which holds the reply
         }
     }
 
@@ -741,6 +766,12 @@ internal class DashboardFrontendBridge(
         if (now == before) return
         if (now) renewScreenDelay.run() else main.removeCallbacks(renewScreenDelay)
         host.onCameraWatched(now)
+    }
+
+    /** The document is going: nothing it asked the panel for outlives it. */
+    private fun retirePage() {
+        retireNotifications()
+        host.broadcast()?.close(PanelBroadcast.Cause.OVER)
     }
 
     private fun retireNotifications() {

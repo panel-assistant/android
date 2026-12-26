@@ -74,13 +74,21 @@ internal object VoiceAttention {
         muteShown?.invoke(now, announce)
     }
 
-    /** Set by the dashboard while it is resumed: [broadcastFrom] changed. */
+    /** Set by the dashboard while it is resumed: [broadcastFrom] or [microphoneOn] changed. */
     @Volatile
     var broadcastShown: (() -> Unit)? = null
 
     /** Who is speaking in the broadcast playing now, or null while none plays. */
     @Volatile
     var broadcastFrom: String? = null
+        set(value) {
+            field = value
+            broadcastShown?.invoke()
+        }
+
+    /** This panel's microphone is open for a broadcast spoken here. */
+    @Volatile
+    var microphoneOn = false
         set(value) {
             field = value
             broadcastShown?.invoke()

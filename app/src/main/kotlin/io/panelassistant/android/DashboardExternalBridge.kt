@@ -362,6 +362,8 @@ internal object HaPaneldV2Protocol {
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
         data class EntityLearningAccesses(val payload: String) : Incoming
         data class EntityLearningMetrics(val payload: String) : Incoming
+        /** The Broadcast card: can this panel send, a press on its Talk button, and that button let go. */
+        enum class Broadcast : Incoming { QUERY, TALK, STOP }
         data class Unknown(val type: String?) : Incoming
         data class Malformed(val reason: String) : Incoming
     }
@@ -411,6 +413,9 @@ internal object HaPaneldV2Protocol {
                 ?.let(Incoming::EntityLearningAccesses) ?: Incoming.Malformed("invalid-learning-payload")
             "entityLearningMetrics" -> envelope.optJSONObject("payload")?.toString()
                 ?.let(Incoming::EntityLearningMetrics) ?: Incoming.Malformed("invalid-learning-payload")
+            "broadcastQuery" -> Incoming.Broadcast.QUERY
+            "broadcastTalk" -> Incoming.Broadcast.TALK
+            "broadcastStop" -> Incoming.Broadcast.STOP
             else -> Incoming.Unknown(type.take(128))
         }
     }

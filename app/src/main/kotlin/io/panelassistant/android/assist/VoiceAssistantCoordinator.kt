@@ -619,6 +619,9 @@ class VoiceAssistantCoordinator internal constructor(
         return true
     }
 
+    /** As [yieldToPage], for a broadcast spoken at this panel, which also waits its turn behind a page that is recording. */
+    fun yieldToBroadcast(): Boolean = synchronized(lock) { !pageHeld && yieldToPage() }
+
     /**
      * The page has stopped recording: once no page holds the microphone, arm again from the settings now
      * current. Arming loads the wake-word model, so it runs on the coordinator's scope, never on the
