@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.os.StatFs
+import android.os.UserManager
 import android.util.AtomicFile
 import android.webkit.WebView
 import io.panelassistant.android.control.Su
@@ -26,8 +27,9 @@ internal class AndroidWebViewUpdateIo(
     private val context: Context,
     private val profile: DeviceProfile,
     private val panelId: () -> String? = { null },
-    private val shellRunner: (String) -> String? = { command -> if (Su.observedUsable()) Su.runOutput(command) else null },
+    private val shellRunner: (String) -> String? = { command -> if (Su.availableCachedIsolated()) Su.runOutput(command) else null },
     private val systemPathPrefixes: List<String> = listOf("/system/", "/product/", "/system_ext/", "/vendor/", "/apex/"),
+    private val singleUserFallback: (Int) -> Boolean? = { userId -> querySingleUserFromUserManager(context, userId) },
 ) : WebViewUpdateIo {
     override val directory = File(context.filesDir, "webview-install")
     private val receipt = AtomicFile(File(directory, "receipt.json"))
@@ -150,6 +152,7 @@ internal class AndroidWebViewUpdateIo(
         val snapshot = readInstalledPackageSnapshot(pkg) ?: return@runCatching null
         val singleUser = runCatching { shellRunner("pm list users") }.getOrNull()
             ?.let { WebViewOwnership.parseSingleUser(it, baseBinding.userId) }
+            ?: runCatching { singleUserFallback(baseBinding.userId) }.getOrNull()
         val binding = baseBinding.copy(singleUser = singleUser)
         val baseline = WebViewPackageBaseline(
             pkg = snapshot.pkg,
@@ -297,6 +300,16 @@ internal class AndroidWebViewUpdateIo(
 
     companion object {
         private val PROCESS_ID = UUID.randomUUID().toString()
+
+        internal fun querySingleUserFromUserManager(context: Context, expectedUserId: Int): Boolean? {
+            val um = runCatching { context.getSystemService(UserManager::class.java) }.getOrNull() ?: return null
+            val profiles = runCatching { um.userProfiles }.getOrNull()
+            if (profiles != null && profiles.size > 1) return false
+            if (expectedUserId == 0 && runCatching { !um.isSystemUser }.getOrDefault(false)) return false
+            val count = runCatching { um.userCount }.getOrNull() ?: return null
+            if (count > 1) return false
+            return count == 1 && expectedUserId == 0 && profiles?.size == 1 && runCatching { um.isSystemUser }.getOrDefault(false)
+        }
 
         /** Cheap provider-package lookup that does not load the WebView engine into this process. */
         internal fun currentWebViewPackage(): String? =

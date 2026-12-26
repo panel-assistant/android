@@ -387,7 +387,7 @@ internal object WebViewOwnership {
 
     internal fun preSubmitRefusal(capture: WebViewPreSubmitCapture?): String? = when {
         capture == null || !capture.activeBaseline.systemApp -> "baseline_unavailable"
-        capture.binding.singleUser == false -> "multi_user_ambiguous"
+        capture.binding.singleUser != true -> "multi_user_ambiguous"
         capture.systemFallback == null || !capture.systemFallback.enabled ||
             !capture.systemFallback.installed || !capture.systemFallback.frameworkValid -> "fallback_unverified"
         else -> null

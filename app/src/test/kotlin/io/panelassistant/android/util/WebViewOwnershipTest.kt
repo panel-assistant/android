@@ -223,6 +223,7 @@ class WebViewOwnershipTest {
             "baseline_unavailable" to { it.captureReturnsNull = true },
             "baseline_unavailable" to { it.baselineSystemApp = false },
             "multi_user_ambiguous" to { it.bindingSingleUser = false },
+            "multi_user_ambiguous" to { it.bindingSingleUser = null },
             "fallback_unverified" to { it.fallbackMissing = true },
             "fallback_unverified" to { it.fallbackEnabled = false },
             "fallback_unverified" to { it.fallbackInstalled = false },
@@ -624,6 +625,12 @@ class WebViewOwnershipTest {
             assertEquals(WebViewOwnership.STATE_UNKNOWN, unavailable.getString("state"))
             assertEquals("readback_unavailable", unavailable.getString("reason"))
             assertEquals(WebViewOwnership.STATE_COMMITTED, JSONObject(fixture.ownershipFile.readText()).getString("state"))
+
+            // Acknowledging mirror while readback is unavailable preserves readback_unavailable in the reply.
+            val ackDuringOutage = owner.acknowledgeMirror(committedRev, panelId)
+            assertEquals(200, ackDuringOutage.status)
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, ackDuringOutage.body.getJSONObject("ownership").getString("state"))
+            assertEquals("readback_unavailable", ackDuringOutage.body.getJSONObject("ownership").getString("reason"))
 
             // Once positive readback resumes, committed custody is intact at the same revision.
             fixture.observed = savedObserved

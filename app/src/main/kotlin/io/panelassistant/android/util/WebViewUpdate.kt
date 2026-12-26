@@ -172,7 +172,7 @@ internal class WebViewUpdate(
         if (revision > currentAcked) {
             val updated = JSONObject(current.toString()).put("mirror_acked_revision", revision)
             try {
-                saveOwnership(updated)
+                saveOwnership(updated, clearReadbackUnavailable = false)
             } catch (_: Exception) {
                 return@synchronized answer(503, false, "ownership_unavailable")
             }
@@ -597,12 +597,12 @@ internal class WebViewUpdate(
 
     private fun save(value: JSONObject) { io.writeReceipt(value); receipt = value }
 
-    private fun saveOwnership(value: JSONObject) {
+    private fun saveOwnership(value: JSONObject, clearReadbackUnavailable: Boolean = true) {
         require(WebViewOwnership.validRecord(value)) { "invalid WebView ownership record" }
         io.writeOwnership(value)
         ownership = JSONObject(value.toString())
         ownershipUnreadable = false
-        ownershipReadbackUnavailable = false
+        if (clearReadbackUnavailable) ownershipReadbackUnavailable = false
         pendingOwnershipTransition = null
     }
 

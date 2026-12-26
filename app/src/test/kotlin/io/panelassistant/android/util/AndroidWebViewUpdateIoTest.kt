@@ -929,6 +929,32 @@ class AndroidWebViewUpdateIoTest {
                 assertEquals(record.toString(), io.readOwnership()?.toString())
                 file.writeBytes(ByteArray(WebViewOwnership.MAX_OWNERSHIP_BYTES + 10) { 'a'.code.toByte() })
                 assertTrue("Oversized ownership.json must fail closed", runCatching { io.readOwnership() }.isFailure)
+
+                // 7. Failed `pm list users` leaves singleUser null (refused before submission);
+                // a verified single-user fallback (helper/UserManager) restores admission.
+                val noShellIo = AndroidWebViewUpdateIo(
+                    fixture.context,
+                    fakeProfile(),
+                    panelId = { panelId },
+                    shellRunner = { null },
+                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
+                    singleUserFallback = { null },
+                )
+                val unverifiedScope = noShellIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals(null, unverifiedScope.binding.singleUser)
+                assertEquals("multi_user_ambiguous", WebViewOwnership.preSubmitRefusal(unverifiedScope))
+
+                val fallbackScopeIo = AndroidWebViewUpdateIo(
+                    fixture.context,
+                    fakeProfile(),
+                    panelId = { panelId },
+                    shellRunner = { null },
+                    systemPathPrefixes = listOf(File(fixture.root, "sys").canonicalPath + "/"),
+                    singleUserFallback = { userId -> userId == 0 },
+                )
+                val verifiedScope = fallbackScopeIo.captureOwnershipPreSubmit(AppInstaller.WEBVIEW_PKG)!!
+                assertEquals(true, verifiedScope.binding.singleUser)
+                assertEquals(null, WebViewOwnership.preSubmitRefusal(verifiedScope))
             }
         } finally {
             factory.set(null, prevFactory)
