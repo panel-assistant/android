@@ -66,6 +66,18 @@ internal fun haTimeNotice(
     )
 }
 
+/** Live video on the dashboard has kept this panel's CPU busy, shared by page and status. */
+internal fun videoCostNotice(percent: Int?, strings: AppStrings): NoticeSpec? = percent?.let {
+    NoticeSpec(
+        NoticeSeverity.WARNING,
+        title = esc(strings.get("runtime.video_cost.title")),
+        detail = esc(formattedString(strings, "runtime.video_cost.detail", "percent" to it.toString())),
+    )
+}
+
+internal fun videoCostPresentation(percent: Int?): InstallPresentation? =
+    percent?.let { InstallPresentation.create("status-video-cost", mapOf("percent" to it.toString())) }
+
 /** A wrong timezone also shifts the shown time, so it is named before a clock difference. */
 internal fun haTimePresentation(snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot): InstallPresentation? {
     if (!snapshot.warning) return null

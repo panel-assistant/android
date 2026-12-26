@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 class InstallPresentationTest {
     @Test fun frozenVocabularyAndCanonicalEnvelopeAreExact() {
-        assertEquals(121, InstallPresentation.SUPPORTED_CODES.size)
+        assertEquals(122, InstallPresentation.SUPPORTED_CODES.size)
         val presentation = InstallPresentation(
             "status-update-available",
             mapOf(

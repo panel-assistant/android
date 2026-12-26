@@ -689,6 +689,8 @@ internal class DashboardFrontendBridge(
             }
             is HaPaneldV2Protocol.Incoming.NotificationLive ->
                 if (notificationAttachment != null) setWatched(WatchedCamera.CARD, incoming.live)
+            is HaPaneldV2Protocol.Incoming.VideoStreams ->
+                io.panelassistant.android.dashboard.VideoCost.report(incoming.streams)
             is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
                 Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
             is HaPaneldV2Protocol.Incoming.Launch -> {

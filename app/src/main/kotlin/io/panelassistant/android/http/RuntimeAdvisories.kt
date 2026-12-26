@@ -42,6 +42,7 @@ internal fun adHocWarnings(
     )
     recoveryNotice(dashboardRecoveryState(), strings)?.let { append(it.html(strings)) }
     haTimeNotice(config.haTimeSyncEnabled, haTime(), strings)?.let { append(it.html(strings)) }
+    videoCostNotice(io.panelassistant.android.dashboard.VideoCost.warning(), strings)?.let { append(it.html(strings)) }
     // Shared companion internal-URL decision (CompanionDb.warning); this surface renders it as a banner
     // with the one-tap repair button ([inlineRepair], Install tab) or an Install-tab link (dashboard).
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, directSuReady)) {

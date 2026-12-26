@@ -129,6 +129,8 @@ internal fun managementStatusJson(
     addNotice(recoveryNotice(recoveryState, english), dashboardRecoveryPresentation(recoveryState))
     val timeSnapshot = haTime()
     addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), haTimePresentation(timeSnapshot))
+    val videoPercent = io.panelassistant.android.dashboard.VideoCost.warning()
+    addNotice(videoCostNotice(videoPercent, english), videoCostPresentation(videoPercent))
     // Same companion internal-URL decision as the dashboard/Install banner (CompanionDb.warning); this
     // surface presents it as bare JSON strings (no Ignore/repair buttons), so the copy stays distinct.
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, management.privilege.directSuReady)) {
