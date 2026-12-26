@@ -28,6 +28,8 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.Route
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
 import org.json.JSONObject
 import io.panelassistant.android.http.ConfigValueProjection.Companion.ENTITY_REVISION_PREFIX
 
@@ -200,6 +202,10 @@ internal class ConfigBundleRoutes(
         }
         if (dryRun) {
             val current = values.currentValues()
+            // As the import does: imported gesture choices decide the wave switch, not the exported switch.
+            accepted[PanelGestures.OVERRIDES_KEY]?.takeIf { "wake_on_wave" in accepted }?.let { own ->
+                accepted["wake_on_wave"] = PanelGestureRuntime.waveEnabled(config, PanelGestures.fromJson(own)).toString()
+            }
             call.respondText(
                 configDryRunJson(
                     configPreviewDiff(current, HaTrustedCertificatesAdmission.withOriginChange(accepted, certificateState)),

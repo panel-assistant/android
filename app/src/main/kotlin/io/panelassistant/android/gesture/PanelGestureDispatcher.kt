@@ -137,8 +137,9 @@ internal object PanelGestureRuntime {
         // A wave takes no touch from the dashboard, so catching it to ignore it is the same as not catching it.
         else action(config, PanelGestures.WAVE).takeUnless { it == PanelGestures.IGNORE } ?: PanelGestures.NONE
 
-    /** Whether the wave acts at all. */
-    fun waveEnabled(config: Config): Boolean = waveAction(config, proximityReady = true) != PanelGestures.NONE
+    /** Whether the wave acts at all, or would if [own] were this panel's own choices. */
+    fun waveEnabled(config: Config, own: Map<String, String> = overrides(config)): Boolean =
+        PanelGestures.effective(PanelGestures.WAVE, fleet(config), own) !in setOf(PanelGestures.NONE, PanelGestures.IGNORE)
 
     private fun page(): PanelGestureDispatcher.Page? = page?.second ?: null.also { Log.i(TAG, "no dashboard for the gesture") }
     private fun service(): PanelGestureDispatcher.Service? = service ?: null.also { Log.i(TAG, "no service for the gesture") }

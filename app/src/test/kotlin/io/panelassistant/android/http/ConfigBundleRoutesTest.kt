@@ -1064,6 +1064,7 @@ class ConfigBundleRoutesTest {
             set(value) = fixture.config.setRaw(spec, value)
 
         val wave get() = PanelGestureRuntime.waveAction(fixture.config, proximityReady = true)
+        val switch get() = fixture.config.wakeOnWave.toString()
     }
 
     private suspend fun ApplicationTestBuilder.applied(path: String, bundle: ConfigBundle? = null): JSONObject {
@@ -1112,6 +1113,38 @@ class ConfigBundleRoutesTest {
             assertEquals("{}", panel.own)
             assertEquals("none", panel.wave)
         }
+
+    /** The panel's gesture choices decide the switch, so a changed All panels default outweighs the exported one. */
+    @Test fun `an import preview shows the wave switch the import leaves`() {
+        suspend fun ApplicationTestBuilder.previewed(bundle: ConfigBundle) =
+            applied("/api/v1/config/import?dry_run=1", bundle).getJSONArray("changes").let { changes ->
+                (0 until changes.length()).map(changes::getJSONObject).firstOrNull { it.getString("key") == "wake_on_wave" }
+                    ?.let { it.getString("from") to it.getString("to") }
+            }
+        for (exportedUnder in listOf(null, "wake")) for (importedUnder in listOf(null, "wake")) {
+            for (saved in listOf("{}", """{"wave":"event"}""", """{"wave":"none"}""")) for (current in listOf("{}", """{"wave":"wake"}""", """{"wave":"none"}""")) {
+                withWavePanel(exportedUnder) { panel ->
+                    val case = "All panels $exportedUnder then $importedUnder, saved $saved, now $current"
+                    panel.own = saved
+                    val export = exported()
+                    panel.allPanels(importedUnder)
+                    panel.own = current
+                    val before = panel.switch
+                    val preview = previewed(export)
+                    applied("/api/v1/config/import", export)
+                    assertEquals(case, saved, panel.own)
+                    assertEquals(case, (before to panel.switch).takeIf { before != panel.switch }, preview)
+                }
+            }
+        }
+        // A bundle with only the switch moves it as written.
+        withWavePanel(null) { panel ->
+            val on = ConfigBundle.fromValues(mapOf("wake_on_wave" to "true"))
+            assertEquals("false" to "true", previewed(on))
+            applied("/api/v1/config/import", on)
+            assertEquals("true", panel.switch)
+        }
+    }
 
     /** A fleet-mode import carries the switch but not the source's gesture choices. */
     @Test fun `a fleet import that agrees with the wave switch leaves the panel's own wave alone`() {
