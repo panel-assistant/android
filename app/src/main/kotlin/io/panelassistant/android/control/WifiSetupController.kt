@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.location.LocationManager
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
+import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -86,8 +87,35 @@ internal data class WifiStatusSnapshot(
     val wrongPassword: Boolean,
 )
 
+internal enum class WifiJoinMode(val wireValue: String) {
+    LEGACY("legacy"),
+    SUGGESTION("suggestion"),
+}
+
+internal enum class WifiSuggestionOutcome {
+    SUCCESS,
+    DUPLICATE,
+    APP_DISALLOWED,
+    FAILED,
+}
+
+/**
+ * Non-secret Android 10 suggestion identity. Android 10's `WifiNetworkSuggestion.equals()`
+ * matches on `(SSID, BSSID, allowedKeyManagement, interaction flags)` and ignores passphrases,
+ * so storing only `(ssid, security)` lets `/forget` and typo retries target a single network
+ * without ever retaining Wi-Fi passwords in memory.
+ */
+internal data class WifiSuggestionIdentity(
+    val ssid: String,
+    val security: WifiSecurity,
+)
+
 internal sealed class WifiJoinOutcome {
-    data class Initiated(val netId: Int, val added: Boolean) : WifiJoinOutcome()
+    data class Initiated(
+        val netId: Int?,
+        val added: Boolean,
+        val mode: WifiJoinMode = WifiJoinMode.LEGACY,
+    ) : WifiJoinOutcome()
     data class Invalid(val code: String) : WifiJoinOutcome()
     data object Unsupported : WifiJoinOutcome()
     data object UnsupportedSecurity : WifiJoinOutcome()
@@ -116,6 +144,10 @@ internal interface WifiSetupPlatform {
     fun addLegacyNetwork(request: WifiJoinRequest): Int
     fun enableAndReconnect(netId: Int): Boolean
     fun removeNetwork(netId: Int): Boolean
+    /** Android 10 (API 29) suggestion API; password stays strictly local to this call. */
+    fun addNetworkSuggestion(request: WifiJoinRequest): WifiSuggestionOutcome
+    /** Removes only the suggestion matching [identity] (non-secret SSID + security) on Android 10. */
+    fun removeNetworkSuggestion(identity: WifiSuggestionIdentity): Boolean
     fun connectionObservation(): WifiConnectionObservation
     /** Register a receiver for authentication failures; returns an idempotent close handle. */
     fun startAuthErrorMonitor(onAuthError: () -> Unit): Closeable
@@ -129,8 +161,10 @@ internal interface WifiSetupPlatform {
  * Passwords stay strictly ephemeral in the local call frame of [join] and are never logged, stored
  * in app state/config/database, or returned by any API.
  *
- * Supports Android 8–9 (API 26–28) via [WifiManager.addNetwork]; later slices extend to
- * Android 10 (API 29) via [android.net.wifi.WifiNetworkSuggestion].
+ * Supports Android 8–9 (API 26–28) via [WifiManager.addNetwork] and Android 10 (API 29) via
+ * [WifiManager.addNetworkSuggestions] (targeting only the session's non-secret `(ssid, security)`
+ * identity on retry or forget so credentials are never retained in memory and other suggestions
+ * remain untouched).
  */
 internal class WifiSetupController(
     private val platform: WifiSetupPlatform,
@@ -140,8 +174,10 @@ internal class WifiSetupController(
 ) : Closeable {
 
     private class ActiveJoinSession(
-        val netId: Int,
+        val mode: WifiJoinMode,
+        val netId: Int?,
         val addedNetId: Int?,
+        val suggestionIdentity: WifiSuggestionIdentity?,
         val startedAtMs: Long,
         @Volatile var authFailed: Boolean = false,
         var monitor: Closeable? = null,
@@ -150,7 +186,7 @@ internal class WifiSetupController(
 
     private val stateLock = Any()
     private var closed = false
-    private var joinInProgress = false
+    private var mutationInProgress = false
     private var activeSession: ActiveJoinSession? = null
 
     fun capabilities(): WifiCapabilities = capabilitiesForSdk(platform.sdkInt)
@@ -183,8 +219,8 @@ internal class WifiSetupController(
         val priorExpiry: Closeable?
         synchronized(stateLock) {
             if (closed) return WifiJoinOutcome.Failed("closed")
-            if (joinInProgress) return WifiJoinOutcome.Busy
-            joinInProgress = true
+            if (mutationInProgress) return WifiJoinOutcome.Busy
+            mutationInProgress = true
             priorMonitor = activeSession?.monitor
             priorExpiry = activeSession?.expiryTask
             activeSession?.monitor = null
@@ -199,6 +235,9 @@ internal class WifiSetupController(
             }
             if (synchronized(stateLock) { closed }) {
                 return WifiJoinOutcome.Failed("closed")
+            }
+            if (caps.sdkInt == ANDROID_10_SDK) {
+                return joinWithSuggestion(request)
             }
             val preExistingIds = runCatching { platform.configuredNetworkIds() }.getOrNull()
             val netId = runCatching { platform.addLegacyNetwork(request) }.getOrDefault(-1)
@@ -242,8 +281,10 @@ internal class WifiSetupController(
                     closedDuringJoin = true
                 } else {
                     val session = ActiveJoinSession(
+                        mode = WifiJoinMode.LEGACY,
                         netId = netId,
                         addedNetId = if (added) netId else null,
+                        suggestionIdentity = null,
                         startedAtMs = nowMs(),
                         authFailed = authFailedEarly,
                         monitor = monitor,
@@ -286,8 +327,61 @@ internal class WifiSetupController(
             logInfo("wifi setup: join initiated netId=$netId added=$added security=${request.security.wireValue}")
             return WifiJoinOutcome.Initiated(netId = netId, added = added)
         } finally {
-            synchronized(stateLock) { joinInProgress = false }
+            synchronized(stateLock) { mutationInProgress = false }
         }
+    }
+
+    private fun joinWithSuggestion(request: WifiJoinRequest): WifiJoinOutcome {
+        val identity = WifiSuggestionIdentity(ssid = request.ssid, security = request.security)
+        var outcome = runCatching { platform.addNetworkSuggestion(request) }
+            .getOrDefault(WifiSuggestionOutcome.FAILED)
+        if (outcome == WifiSuggestionOutcome.DUPLICATE) {
+            if (synchronized(stateLock) { closed }) {
+                return WifiJoinOutcome.Failed("closed")
+            }
+            // Android 10 WifiNetworkSuggestion.equals ignores passwords, so retrying the same
+            // (ssid, security) with a corrected passphrase returns DUPLICATE until the prior
+            // suggestion for that identity is removed first. Tie ownership release to removal.
+            val removed = runCatching { platform.removeNetworkSuggestion(identity) }.getOrDefault(false)
+            if (removed) {
+                synchronized(stateLock) {
+                    if (activeSession?.mode == WifiJoinMode.SUGGESTION &&
+                        activeSession?.suggestionIdentity == identity
+                    ) {
+                        activeSession = null
+                    }
+                }
+            }
+            outcome = runCatching { platform.addNetworkSuggestion(request) }
+                .getOrDefault(WifiSuggestionOutcome.FAILED)
+        }
+        when (outcome) {
+            WifiSuggestionOutcome.APP_DISALLOWED -> return WifiJoinOutcome.Failed("suggestions_disallowed")
+            WifiSuggestionOutcome.DUPLICATE,
+            WifiSuggestionOutcome.FAILED,
+            -> return WifiJoinOutcome.Failed("add_network_failed")
+            WifiSuggestionOutcome.SUCCESS -> Unit
+        }
+        var closedDuringJoin = false
+        synchronized(stateLock) {
+            if (closed) {
+                closedDuringJoin = true
+            } else {
+                activeSession = ActiveJoinSession(
+                    mode = WifiJoinMode.SUGGESTION,
+                    netId = null,
+                    addedNetId = null,
+                    suggestionIdentity = identity,
+                    startedAtMs = nowMs(),
+                )
+            }
+        }
+        if (closedDuringJoin) {
+            runCatching { platform.removeNetworkSuggestion(identity) }
+            return WifiJoinOutcome.Failed("closed")
+        }
+        logInfo("wifi setup: suggestion initiated added=true security=${request.security.wireValue}")
+        return WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION)
     }
 
     fun status(requestedNetId: Int? = null): WifiStatusSnapshot {
@@ -310,11 +404,11 @@ internal class WifiSetupController(
         synchronized(stateLock) {
             val session = activeSession
             if (session != null) {
-                val joinedTarget = connected && connectedNetId == session.netId
+                val joinedTarget = connected && session.netId != null && connectedNetId == session.netId
                 if (joinedTarget) {
                     session.authFailed = false
                 }
-                val matchesTarget = requestedNetId == null || session.netId == requestedNetId
+                val matchesTarget = requestedNetId == null || (session.netId != null && session.netId == requestedNetId)
                 if (matchesTarget && session.authFailed) {
                     wrongPassword = true
                 }
@@ -341,25 +435,70 @@ internal class WifiSetupController(
         )
     }
 
-    fun forget(netId: Int): WifiForgetOutcome {
-        if (!capabilities().supported) return WifiForgetOutcome.UNSUPPORTED
-        if (netId < 0) return WifiForgetOutcome.NOT_OWNED
-        val monitorToClose: Closeable?
-        val expiryToClose: Closeable?
+    fun forget(netId: Int?): WifiForgetOutcome {
+        val caps = capabilities()
+        if (!caps.supported) return WifiForgetOutcome.UNSUPPORTED
+        if (caps.sdkInt == ANDROID_10_SDK) {
+            if (netId != null) return WifiForgetOutcome.NOT_OWNED
+            val session: ActiveJoinSession
+            val identity: WifiSuggestionIdentity
+            synchronized(stateLock) {
+                if (mutationInProgress) return WifiForgetOutcome.FAILED
+                val current = activeSession
+                val ownedIdentity = current?.suggestionIdentity
+                if (current == null || current.mode != WifiJoinMode.SUGGESTION || ownedIdentity == null) {
+                    return WifiForgetOutcome.NOT_OWNED
+                }
+                mutationInProgress = true
+                session = current
+                identity = ownedIdentity
+            }
+            val removed = try {
+                runCatching { platform.removeNetworkSuggestion(identity) }.getOrDefault(false)
+            } finally {
+                synchronized(stateLock) { mutationInProgress = false }
+            }
+            if (removed) {
+                synchronized(stateLock) {
+                    if (activeSession === session) {
+                        activeSession = null
+                    }
+                }
+            }
+            logInfo("wifi setup: forget added suggestion removed=$removed security=${identity.security.wireValue}")
+            return if (removed) WifiForgetOutcome.REMOVED else WifiForgetOutcome.FAILED
+        }
+        if (netId == null || netId < 0) return WifiForgetOutcome.NOT_OWNED
+        val session: ActiveJoinSession
         synchronized(stateLock) {
-            val session = activeSession
-            if (session == null || session.addedNetId != netId) {
+            if (mutationInProgress) return WifiForgetOutcome.FAILED
+            val current = activeSession
+            if (current == null || current.mode != WifiJoinMode.LEGACY || current.addedNetId != netId) {
                 return WifiForgetOutcome.NOT_OWNED
             }
-            monitorToClose = session.monitor
-            expiryToClose = session.expiryTask
-            session.monitor = null
-            session.expiryTask = null
-            activeSession = null
+            mutationInProgress = true
+            session = current
         }
-        runCatching { expiryToClose?.close() }
-        runCatching { monitorToClose?.close() }
-        val removed = runCatching { platform.removeNetwork(netId) }.getOrDefault(false)
+        val removed = try {
+            runCatching { platform.removeNetwork(netId) }.getOrDefault(false)
+        } finally {
+            synchronized(stateLock) { mutationInProgress = false }
+        }
+        var monitorToClose: Closeable? = null
+        var expiryToClose: Closeable? = null
+        if (removed) {
+            synchronized(stateLock) {
+                if (activeSession === session) {
+                    monitorToClose = session.monitor
+                    expiryToClose = session.expiryTask
+                    session.monitor = null
+                    session.expiryTask = null
+                    activeSession = null
+                }
+            }
+            runCatching { expiryToClose?.close() }
+            runCatching { monitorToClose?.close() }
+        }
         logInfo("wifi setup: forget added netId=$netId removed=$removed")
         return if (removed) WifiForgetOutcome.REMOVED else WifiForgetOutcome.FAILED
     }
@@ -395,6 +534,7 @@ internal class WifiSetupController(
         private const val TAG = "ha-paneld"
         internal const val MIN_LEGACY_WIFI_SDK = 26
         internal const val MAX_LEGACY_WIFI_SDK = 28
+        internal const val ANDROID_10_SDK = 29
         internal const val MAX_SSID_UTF8_BYTES = 32
         internal const val MIN_PASSPHRASE_LENGTH = 8
         internal const val MAX_PASSPHRASE_LENGTH = 63
@@ -410,13 +550,24 @@ internal class WifiSetupController(
         fun android(context: Context): WifiSetupController =
             WifiSetupController(AndroidWifiSetupPlatform(context.applicationContext ?: context))
 
-        fun capabilitiesForSdk(sdkInt: Int): WifiCapabilities {
-            val supported = sdkInt in MIN_LEGACY_WIFI_SDK..MAX_LEGACY_WIFI_SDK
-            return WifiCapabilities(
-                supported = supported,
+        fun capabilitiesForSdk(sdkInt: Int): WifiCapabilities = when {
+            sdkInt in MIN_LEGACY_WIFI_SDK..MAX_LEGACY_WIFI_SDK -> WifiCapabilities(
+                supported = true,
                 sdkInt = sdkInt,
-                securities = if (supported) listOf(WifiSecurity.OPEN, WifiSecurity.WPA2) else emptyList(),
-                hiddenSupported = supported,
+                securities = listOf(WifiSecurity.OPEN, WifiSecurity.WPA2),
+                hiddenSupported = true,
+            )
+            sdkInt == ANDROID_10_SDK -> WifiCapabilities(
+                supported = true,
+                sdkInt = sdkInt,
+                securities = listOf(WifiSecurity.OPEN, WifiSecurity.OWE, WifiSecurity.WPA2, WifiSecurity.WPA3),
+                hiddenSupported = true,
+            )
+            else -> WifiCapabilities(
+                supported = false,
+                sdkInt = sdkInt,
+                securities = emptyList(),
+                hiddenSupported = false,
             )
         }
 
@@ -596,6 +747,55 @@ private class AndroidWifiSetupPlatform(
     override fun removeNetwork(netId: Int): Boolean =
         wifiManager()?.removeNetwork(netId) == true
 
+    override fun addNetworkSuggestion(request: WifiJoinRequest): WifiSuggestionOutcome {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return WifiSuggestionOutcome.FAILED
+        val manager = wifiManager() ?: return WifiSuggestionOutcome.FAILED
+        val suggestion = buildSuggestion(
+            ssid = request.ssid,
+            security = request.security,
+            passphrase = request.password,
+            hidden = request.hidden,
+        ) ?: return WifiSuggestionOutcome.FAILED
+        return when (manager.addNetworkSuggestions(listOf(suggestion))) {
+            WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS -> WifiSuggestionOutcome.SUCCESS
+            WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE -> WifiSuggestionOutcome.DUPLICATE
+            WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_APP_DISALLOWED -> WifiSuggestionOutcome.APP_DISALLOWED
+            else -> WifiSuggestionOutcome.FAILED
+        }
+    }
+
+    override fun removeNetworkSuggestion(identity: WifiSuggestionIdentity): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val manager = wifiManager() ?: return false
+        val stub = buildSuggestion(
+            ssid = identity.ssid,
+            security = identity.security,
+            passphrase = SUGGESTION_REMOVAL_PLACEHOLDER,
+            hidden = false,
+        ) ?: return false
+        return manager.removeNetworkSuggestions(listOf(stub)) == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS
+    }
+
+    private fun buildSuggestion(
+        ssid: String,
+        security: WifiSecurity,
+        passphrase: String,
+        hidden: Boolean,
+    ): WifiNetworkSuggestion? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val builder = WifiNetworkSuggestion.Builder()
+            .setSsid(ssid)
+            .setIsHiddenSsid(hidden)
+        when (security) {
+            WifiSecurity.OPEN -> Unit
+            WifiSecurity.OWE -> builder.setIsEnhancedOpen(true)
+            WifiSecurity.WPA2 -> builder.setWpa2Passphrase(passphrase)
+            WifiSecurity.WPA3 -> builder.setWpa3Passphrase(passphrase)
+            WifiSecurity.UNSUPPORTED -> return null
+        }
+        return builder.build()
+    }
+
     @Suppress("DEPRECATION")
     override fun connectionObservation(): WifiConnectionObservation {
         val manager = wifiManager() ?: return WifiConnectionObservation(false, "UNKNOWN", null, null)
@@ -632,6 +832,9 @@ private class AndroidWifiSetupPlatform(
     }
 
     private companion object {
+        // Non-secret dummy ASCII passphrase solely to populate allowedKeyManagement when building
+        // a targeted Android 10 removal stub (WifiNetworkSuggestion.equals ignores passphrases).
+        const val SUGGESTION_REMOVAL_PLACEHOLDER = "00000000"
         val expiryScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "wifi-setup-expiry").apply { isDaemon = true }
         }

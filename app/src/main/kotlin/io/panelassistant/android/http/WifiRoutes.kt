@@ -125,7 +125,8 @@ internal fun Route.wifiRoutes(
                 val body = JSONObject()
                     .put("ok", true)
                     .put("status", "initiated")
-                    .put("net_id", outcome.netId)
+                    .put("mode", outcome.mode.wireValue)
+                    .put("net_id", outcome.netId ?: JSONObject.NULL)
                     .put("added", outcome.added)
                     .toString()
                 call.respondText(body, ContentType.Application.Json)
@@ -160,7 +161,8 @@ internal fun Route.wifiRoutes(
 
     post("/wifi/forget") {
         if (!requireLoopbackWifi(call, directPeer)) return@post
-        if (!wifi.capabilities().supported) {
+        val caps = wifi.capabilities()
+        if (!caps.supported) {
             return@post call.respondText(
                 """{"error":"unsupported"}""",
                 ContentType.Application.Json,
@@ -169,15 +171,34 @@ internal fun Route.wifiRoutes(
         }
         val json = readBoundedJsonObject(call) ?: return@post
         val keys = json.keys().asSequence().toSet()
-        val rawNetId = json.opt("net_id")
-        if (keys != ALLOWED_FORGET_KEYS || rawNetId !is Int || rawNetId < 0) {
+        if (!keys.all { it in ALLOWED_FORGET_KEYS }) {
             return@post call.respondText(
                 """{"error":"invalid_net_id"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
         }
-        when (withContext(Dispatchers.IO) { wifi.forget(rawNetId) }) {
+        val netId: Int? = if (!json.has("net_id") || json.isNull("net_id")) {
+            if (caps.sdkInt != WifiSetupController.ANDROID_10_SDK) {
+                return@post call.respondText(
+                    """{"error":"invalid_net_id"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.BadRequest,
+                )
+            }
+            null
+        } else {
+            val rawNetId = json.opt("net_id")
+            if (rawNetId !is Int || rawNetId < 0) {
+                return@post call.respondText(
+                    """{"error":"invalid_net_id"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.BadRequest,
+                )
+            }
+            rawNetId
+        }
+        when (withContext(Dispatchers.IO) { wifi.forget(netId) }) {
             WifiForgetOutcome.REMOVED -> call.respondText(
                 """{"ok":true,"removed":true}""",
                 ContentType.Application.Json,

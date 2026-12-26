@@ -20,6 +20,10 @@ internal class FakeWifiSetupPlatform(
     var configuredIds: MutableSet<Int>? = mutableSetOf(0, 1)
     var nextNetId: Int = 2
     var addNetworkOverride: ((WifiJoinRequest) -> Int)? = null
+    var addSuggestionOverride: ((WifiJoinRequest) -> WifiSuggestionOutcome)? = null
+    var removeSuggestionOverride: ((WifiSuggestionIdentity) -> Boolean)? = null
+    var addSuggestionResult: WifiSuggestionOutcome = WifiSuggestionOutcome.SUCCESS
+    var removeSuggestionResult: Boolean = true
     var onEnableAndReconnect: ((Int) -> Unit)? = null
     var enableAndReconnectResult: Boolean = true
     var removeNetworkResult: Boolean = true
@@ -33,6 +37,10 @@ internal class FakeWifiSetupPlatform(
     var setWifiEnabledCalls = 0
     var startScanCalls = 0
     val addedRequests = mutableListOf<WifiJoinRequest>()
+    val addedSuggestions = mutableListOf<WifiJoinRequest>()
+    // Models Android 10 WifiNetworkSuggestion.equals() which keys on (ssid, security) and ignores passwords.
+    val activeSuggestions = linkedMapOf<WifiSuggestionIdentity, WifiJoinRequest>()
+    val removedSuggestionIdentities = mutableListOf<WifiSuggestionIdentity>()
     val enabledNetIds = mutableListOf<Int>()
     val removedNetIds = mutableListOf<Int>()
     var activeMonitors = 0
@@ -101,6 +109,24 @@ internal class FakeWifiSetupPlatform(
         return true
     }
 
+    override fun addNetworkSuggestion(request: WifiJoinRequest): WifiSuggestionOutcome {
+        addedSuggestions += request
+        addSuggestionOverride?.let { return it(request) }
+        if (addSuggestionResult != WifiSuggestionOutcome.SUCCESS) return addSuggestionResult
+        val identity = WifiSuggestionIdentity(request.ssid, request.security)
+        if (identity in activeSuggestions) return WifiSuggestionOutcome.DUPLICATE
+        activeSuggestions[identity] = request
+        return WifiSuggestionOutcome.SUCCESS
+    }
+
+    override fun removeNetworkSuggestion(identity: WifiSuggestionIdentity): Boolean {
+        removedSuggestionIdentities += identity
+        removeSuggestionOverride?.let { return it(identity) }
+        if (!removeSuggestionResult) return false
+        activeSuggestions.remove(identity)
+        return true
+    }
+
     override fun connectionObservation(): WifiConnectionObservation = observation
 
     override fun startAuthErrorMonitor(onAuthError: () -> Unit): Closeable {
@@ -131,16 +157,23 @@ internal class FakeWifiSetupPlatform(
 
 class WifiSetupControllerTest {
 
-    @Test fun capabilitiesAdmitAndroid8And9OnlyInThisSlice() {
+    @Test fun capabilitiesAdmitAndroid8Through10WithVersionSpecificSecurities() {
         for (sdk in listOf(26, 27, 28)) {
             val caps = WifiSetupController.capabilitiesForSdk(sdk)
             assertTrue("SDK $sdk should be supported", caps.supported)
             assertEquals(listOf(WifiSecurity.OPEN, WifiSecurity.WPA2), caps.securities)
             assertTrue(caps.hiddenSupported)
         }
-        for (sdk in listOf(25, 29, 30, 34)) {
+        val caps10 = WifiSetupController.capabilitiesForSdk(29)
+        assertTrue("SDK 29 should be supported", caps10.supported)
+        assertEquals(
+            listOf(WifiSecurity.OPEN, WifiSecurity.OWE, WifiSecurity.WPA2, WifiSecurity.WPA3),
+            caps10.securities,
+        )
+        assertTrue(caps10.hiddenSupported)
+        for (sdk in listOf(25, 30, 34)) {
             val caps = WifiSetupController.capabilitiesForSdk(sdk)
-            assertFalse("SDK $sdk must not be admitted in Android 8-9 slice", caps.supported)
+            assertFalse("SDK $sdk must not be admitted in Android 8-10 slice", caps.supported)
             assertTrue(caps.securities.isEmpty())
             assertFalse(caps.hiddenSupported)
         }
@@ -450,5 +483,148 @@ class WifiSetupControllerTest {
         assertNull(snap.connectedSsid)
         assertEquals(initiated.netId, snap.connectedNetId)
         assertEquals(0, platform.activeMonitors)
+    }
+
+    @Test fun android10UsesNetworkSuggestionsSupportsCorrectedRetriesAndTargetedForget() {
+        val secret = "Wpa3SecretPass!29"
+        val logs = mutableListOf<String>()
+        val platform = FakeWifiSetupPlatform(sdkInt = 29)
+        val controller = WifiSetupController(platform, logInfo = { logs += it })
+
+        // Forget before any session-owned suggestion is refused.
+        assertEquals(WifiForgetOutcome.NOT_OWNED, controller.forget(null))
+        assertTrue(platform.removedSuggestionIdentities.isEmpty())
+
+        // 1. Add working network A (WPA3).
+        val joinedA = controller.join(WifiJoinRequest("Home_A", WifiSecurity.WPA3, secret, hidden = true))
+        assertEquals(WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION), joinedA)
+        assertTrue(platform.addedRequests.isEmpty())
+        assertTrue(platform.enabledNetIds.isEmpty())
+        assertEquals(0, platform.activeMonitors)
+        assertEquals(secret, platform.activeSuggestions[WifiSuggestionIdentity("Home_A", WifiSecurity.WPA3)]?.password)
+        assertTrue(logs.none { it.contains(secret) })
+
+        // 2. Retry same (ssid, security) after a password typo: Android 10 returns DUPLICATE
+        // because equals() ignores passwords; controller removes only that identity, re-adds the
+        // corrected credentials, and retains ownership so /forget still works.
+        val typo = controller.join(WifiJoinRequest("Home_B", WifiSecurity.WPA2, "wrong-pass-1"))
+        assertEquals(WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION), typo)
+        val corrected = controller.join(WifiJoinRequest("Home_B", WifiSecurity.WPA2, "corrected-pass-2"))
+        assertEquals(WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION), corrected)
+        assertEquals(
+            "Corrected retry must replace stale credentials for Home_B",
+            "corrected-pass-2",
+            platform.activeSuggestions[WifiSuggestionIdentity("Home_B", WifiSecurity.WPA2)]?.password,
+        )
+        assertEquals(
+            "Targeted retry removal must touch only Home_B",
+            listOf(WifiSuggestionIdentity("Home_B", WifiSecurity.WPA2)),
+            platform.removedSuggestionIdentities,
+        )
+
+        // Passing a legacy integer net_id to forget on Android 10 is refused.
+        assertEquals(WifiForgetOutcome.NOT_OWNED, controller.forget(0))
+
+        // 3a. Transient failure during forget must preserve ownership so retry succeeds (never 403).
+        platform.removeSuggestionResult = false
+        assertEquals(WifiForgetOutcome.FAILED, controller.forget(null))
+        assertTrue(WifiSuggestionIdentity("Home_B", WifiSecurity.WPA2) in platform.activeSuggestions)
+        platform.removeSuggestionResult = true
+
+        // 3b. Retry forget removes ONLY Home_B and leaves working Home_A intact!
+        assertEquals(WifiForgetOutcome.REMOVED, controller.forget(null))
+        assertFalse(WifiSuggestionIdentity("Home_B", WifiSecurity.WPA2) in platform.activeSuggestions)
+        assertTrue(
+            "Forgetting Home_B must never erase working Home_A",
+            WifiSuggestionIdentity("Home_A", WifiSecurity.WPA3) in platform.activeSuggestions,
+        )
+        // Second forget is refused as NOT_OWNED.
+        assertEquals(WifiForgetOutcome.NOT_OWNED, controller.forget(null))
+
+        // 3c. Duplicate retry whose removal succeeds but follow-up add fails must release stale ownership.
+        assertEquals(
+            WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION),
+            controller.join(WifiJoinRequest("Home_C", WifiSecurity.WPA2, "pass-c-1")),
+        )
+        var retryAttempt = 0
+        platform.addSuggestionOverride = { req ->
+            retryAttempt++
+            if (retryAttempt == 1) WifiSuggestionOutcome.DUPLICATE else WifiSuggestionOutcome.FAILED
+        }
+        assertEquals(
+            WifiJoinOutcome.Failed("add_network_failed"),
+            controller.join(WifiJoinRequest("Home_C", WifiSecurity.WPA2, "pass-c-2")),
+        )
+        platform.addSuggestionOverride = null
+        assertFalse(WifiSuggestionIdentity("Home_C", WifiSecurity.WPA2) in platform.activeSuggestions)
+        assertEquals(
+            "Successful duplicate removal + failed re-add must not leave stale session ownership",
+            WifiForgetOutcome.NOT_OWNED,
+            controller.forget(null),
+        )
+
+        // 3d. A concurrent join during an in-flight forget is rejected as Busy so forget cannot erase a retry.
+        assertEquals(
+            WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION),
+            controller.join(WifiJoinRequest("Home_D", WifiSecurity.WPA2, "pass-d-1")),
+        )
+        var nestedJoinOutcome: WifiJoinOutcome? = null
+        platform.removeSuggestionOverride = { id ->
+            nestedJoinOutcome = controller.join(WifiJoinRequest("Home_D", WifiSecurity.WPA2, "pass-d-2"))
+            platform.activeSuggestions.remove(id)
+            true
+        }
+        assertEquals(WifiForgetOutcome.REMOVED, controller.forget(null))
+        platform.removeSuggestionOverride = null
+        assertEquals(WifiJoinOutcome.Busy, nestedJoinOutcome)
+
+        // 4. OWE open network works cleanly.
+        assertEquals(
+            WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION),
+            controller.join(WifiJoinRequest("Cafe_OWE", WifiSecurity.OWE, "")),
+        )
+
+        // 5. Disallowed suggestions surface distinct error code without removing any existing network.
+        val removalsBeforeDisallowed = platform.removedSuggestionIdentities.size
+        platform.addSuggestionResult = WifiSuggestionOutcome.APP_DISALLOWED
+        assertEquals(
+            WifiJoinOutcome.Failed("suggestions_disallowed"),
+            controller.join(WifiJoinRequest("Denied", WifiSecurity.WPA2, "password123")),
+        )
+        assertEquals(removalsBeforeDisallowed, platform.removedSuggestionIdentities.size)
+
+        // 6. Disabled Wi-Fi when setWifiEnabled returns false (targetSdk>=29) fails fast with wifi_enable_failed.
+        platform.wifiEnabled = false
+        platform.setWifiEnabledResult = false
+        assertEquals(
+            WifiJoinOutcome.Failed("wifi_enable_failed"),
+            controller.join(WifiJoinRequest("OffNet", WifiSecurity.OPEN, "")),
+        )
+    }
+
+    @Test fun android10CloseDuringInFlightJoinRemovesOnlyAddedSuggestion() {
+        val platform = FakeWifiSetupPlatform(sdkInt = 29)
+        platform.activeSuggestions[WifiSuggestionIdentity("Working_A", WifiSecurity.WPA2)] =
+            WifiJoinRequest("Working_A", WifiSecurity.WPA2, "existing-pass")
+        lateinit var controller: WifiSetupController
+        platform.addSuggestionOverride = { req ->
+            platform.activeSuggestions[WifiSuggestionIdentity(req.ssid, req.security)] = req
+            controller.close()
+            WifiSuggestionOutcome.SUCCESS
+        }
+        controller = WifiSetupController(platform)
+        assertEquals(
+            WifiJoinOutcome.Failed("closed"),
+            controller.join(WifiJoinRequest("New_B", WifiSecurity.WPA2, "password123")),
+        )
+        assertEquals(listOf(WifiSuggestionIdentity("New_B", WifiSecurity.WPA2)), platform.removedSuggestionIdentities)
+        assertTrue(
+            "In-flight close cleanup must leave Working_A untouched",
+            WifiSuggestionIdentity("Working_A", WifiSecurity.WPA2) in platform.activeSuggestions,
+        )
+        assertEquals(
+            WifiJoinOutcome.Failed("closed"),
+            controller.join(WifiJoinRequest("New_B", WifiSecurity.OPEN, "")),
+        )
     }
 }
