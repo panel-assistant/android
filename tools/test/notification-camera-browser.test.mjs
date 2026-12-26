@@ -14,13 +14,16 @@ const ACTIONS = [{ action: 'UNLOCK', title: 'Unlock' }, { action: 'COMING', titl
 function prepare() {
   const host = document.querySelector('home-assistant');
   host.attachShadow({ mode: 'open' }).innerHTML = '<home-assistant-main style="position:fixed;inset:0;display:block"></home-assistant-main>';
-  Object.assign(window, { posts: [], fetched: [], stateReads: [], urls: new Set(), players: 0, hiddenPage: false,
+  Object.assign(window, { posts: [], fetched: [], stateReads: [], urls: new Set(), drawing: new Set(), players: 0, hiddenPage: false,
     still: { width: 960, height: 960 }, stream: { width: 960, height: 960, fps: 24 } });
   window.haPaneldV2 = { postMessage(m) { m = JSON.parse(m); if (m.type === 'notificationLive') window.posts.push(m.payload.live); } };
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.hiddenPage });
   const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
   URL.createObjectURL = (b) => { const u = create(b); window.urls.add(u); return u; };
   URL.revokeObjectURL = (u) => { window.urls.delete(u); revoke(u); };
+  // A picture is being drawn from its request until the page has decoded it or given it up.
+  const decode = Image.prototype.decode;
+  Image.prototype.decode = function () { return decode.call(this).finally(() => window.drawing.delete(window.drawing.values().next().value)); };
   const picture = async ({ width, height }) => {
     const c = Object.assign(document.createElement('canvas'), { width, height }); c.getContext('2d').fillRect(0, 0, width, height);
     return new Response(await new Promise((done) => c.toBlob(done, 'image/png')));
@@ -29,11 +32,12 @@ function prepare() {
     themes: { darkMode: false }, auth: { data: { hassUrl: 'http://ha.test' } }, connected: true,
     states: new Proxy({}, { get(_, id) { window.stateReads.push(String(id)); } }),
     callApi: (method, path) => { window.fetched.push(`${method} ${path}`); return window.state === null ? Promise.reject(new Error('404')) : Promise.resolve({ entity_id: path.slice(7), state: window.state || 'idle', attributes: { supported_features: window.features ?? 2 } }); },
-    fetchWithAuth: async (path) => {
+    fetchWithAuth: async (path, { signal }) => {
       window.fetched.push(path.split('?')[0]);
       const shape = path.startsWith('/api/camera_proxy/') ? window.still : { width: 64, height: 64 };
       if (shape === 'never') await new Promise(() => {});
       if (!shape) throw new Error('no picture');
+      window.drawing.add(signal); signal.addEventListener('abort', () => window.drawing.delete(signal));
       return Object.defineProperty(await picture(shape), 'url', { value: 'http://ha.test' + path });
     },
     connection: { addEventListener() {}, removeEventListener() {},
@@ -75,8 +79,12 @@ const ring = async (p, id, value = {}) => {
   await p.evaluate(({ id }) => window.q({ type: 'added', notifications: { [id]: { notification_id: id, title: 'Someone is at the door', message: 'The doorbell rang.' } } }), { id });
   return p.evaluate((v) => window.__panelNotifications.show(v), { id, prominence: 'active', camera: 'camera.door', ...value });
 };
-/** Page time passes in steps, with room between them for the pictures the browser really decodes. */
-const pass = async (p, ms) => { for (let left = ms; left > 0; left -= 1000) { await p.clock.runFor(Math.min(left, 1000)); await p.evaluate(() => new Promise((r) => queueMicrotask(r))); } };
+/** Page time moves on by ms, then waits for the pictures the browser really draws and decodes: they take none of it. */
+const step = async (p, ms) => {
+  await p.clock.runFor(ms);
+  for (const end = Date.now() + 10000; await p.evaluate(() => window.drawing.size); await new Promise((r) => setTimeout(r, 5))) assert.ok(Date.now() < end, 'a picture is drawn');
+};
+const pass = async (p, ms) => { for (let left = ms; left > 0; left -= 1000) await step(p, Math.min(left, 1000)); };
 const look = (p) => p.evaluate(() => {
   const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
   const card = s.getElementById('notification-arrival'), box = (e) => { const r = (e || s.host).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
@@ -92,7 +100,7 @@ const look = (p) => p.evaluate(() => {
   };
 });
 const until = async (p, done, what) => {
-  for (let i = 0; i < 60; i++) { const now = await look(p); if (done(now)) return now; await p.clock.runFor(100); await new Promise((r) => setTimeout(r, 10)); }
+  for (let i = 0; i < 60; i++) { const now = await look(p); if (done(now)) return now; await step(p, 100); await new Promise((r) => setTimeout(r, 10)); }
   assert.fail(`${what}: ${JSON.stringify(await look(p))}`);
 };
 const isLive = (s) => s.badge === 'Live' && s.picture;
