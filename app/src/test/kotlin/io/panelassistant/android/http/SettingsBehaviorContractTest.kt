@@ -384,7 +384,6 @@ class SettingsBehaviorContractTest {
         var snapshot = linkedMapOf<String, Any>()
         override fun initialize(): Map<String, Any> = snapshot.toMap()
         override fun persist(mutation: StateMutation): Boolean {
-            if (mutation.clear) snapshot.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) snapshot.remove(key) else snapshot[key] = value
             }

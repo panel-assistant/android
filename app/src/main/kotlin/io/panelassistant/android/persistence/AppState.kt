@@ -159,7 +159,7 @@ object AppState {
     private fun process(appContext: Context): ProcessState =
         processes.getOrCreate(appContext.packageName) {
             ProcessState(
-                helper = EntityCatalogStore(appContext),
+                helper = EntityCatalogStore(appContext, savesSettings = true),
                 executor = Executors.newSingleThreadExecutor(StateWriterThreadFactory()),
                 admission = StateMutationAdmission(),
             )
@@ -404,8 +404,8 @@ internal class SqliteStatePreferences(
                 val changed = (before.keys + candidate.keys)
                     .filterTo(linkedSetOf()) { before[it] != candidate[it] }
                 val future = writeQueue.enqueue(
-                    StateMutation(clear, changes.toMap()),
                     candidate.toMap(),
+                    restamped = changes.keys intersect RESTAMPED_BY_EVERY_SAVE,
                     publishedOnlyWhenDurable = deferPublication,
                 )
                 if (!deferPublication) {
@@ -791,10 +791,16 @@ private fun scalarLong(database: SQLiteDatabase, sql: String, budget: ShutdownPr
     }
 }
 
+/** The keys to write; a null value removes its key. */
 internal data class StateMutation(
-    val clear: Boolean,
     val changes: Map<String, Any?>,
 )
+
+/**
+ * Saving one of these writes it even when unchanged, for the time of its row: `verifyLegacyAutoRows` compares that
+ * time with the scan that last confirmed the entity filter.
+ */
+private val RESTAMPED_BY_EVERY_SAVE = setOf("dashboard_entity_filter_ids")
 
 private data class PendingStateWrite(
     val changedKeys: Set<String>,
@@ -855,7 +861,6 @@ internal class PreDatabaseSettingsPersistence(
 }
 
 private fun MutableMap<String, Any>.applyMutation(mutation: StateMutation): Map<String, Any> = apply {
-    if (mutation.clear) clear()
     mutation.changes.forEach { (key, value) ->
         if (value == null) remove(key) else put(key, value)
     }
@@ -872,16 +877,24 @@ internal class OrderedStateWriteQueue(
 
     // Accessed only by the ordered executor: the namespace as the writes run so far define it. An ordinary write
     // is in memory whether or not its disk write succeeded; a durable-visibility write only once it is durable.
+    // Unless [reconcileRequired], it is also what the disk holds, so only what differs from it needs writing.
     private var prefix: Map<String, Any> = initial
 
     fun enqueue(
-        mutation: StateMutation,
         snapshot: Map<String, Any>,
+        restamped: Set<String> = emptySet(),
         publishedOnlyWhenDurable: Boolean = false,
     ): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
             val succeeded = runCatching {
-                if (reconcileRequired) persistence.replace(snapshot) else persistence.persist(mutation)
+                val changes = (prefix.keys + snapshot.keys)
+                    .filter { it in restamped || prefix[it] != snapshot[it] }
+                    .associateWith { snapshot[it] }
+                when {
+                    reconcileRequired -> persistence.replace(snapshot)
+                    changes.isEmpty() -> true
+                    else -> persistence.persist(StateMutation(changes))
+                }
             }.getOrDefault(false)
             reconcileRequired = !succeeded
             if (succeeded || !publishedOnlyWhenDurable) prefix = snapshot
@@ -890,14 +903,14 @@ internal class OrderedStateWriteQueue(
     }.getOrNull()
 
     /**
-     * Queue a complete snapshot behind all admitted mutations. Replacing even after successful writes
-     * makes shutdown a durability operation rather than only an executor-idle observation. It writes the
+     * Wait behind all admitted mutations and repair a failed one. Every successful write is already synced
+     * to storage ([EntityCatalogStore]'s settings connection), so nothing else is left to write. A repair writes the
      * namespace after exactly the writes queued before it: not memory at submission, which lacks a
      * durable-visibility write still in flight, and not memory when it runs, which holds later writes.
      */
     fun flush(): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
-            val succeeded = runCatching { persistence.replace(prefix) }.getOrDefault(false)
+            val succeeded = !reconcileRequired || runCatching { persistence.replace(prefix) }.getOrDefault(false)
             reconcileRequired = !succeeded
             succeeded
         }
@@ -942,7 +955,6 @@ private class SqliteNamespacePersistence(
 
     override fun persist(mutation: StateMutation): Boolean = writeTransaction {
         val revision = insertRevision(this, "app")
-        if (mutation.clear) removeRows(this)
         mutation.changes.forEach { (key, value) ->
             removeRows(this, key)
             if (value != null) insertValue(this, key, value, revision)
