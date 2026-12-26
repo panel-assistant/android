@@ -29,9 +29,10 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.ENGLISH_FALLBACK -> if (
         (FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash &&
             (key != "setup.error.managed" || locale in setOf("uk", "zh-Hans", "zh-Hant"))) ||
-        key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
+        key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap") ||
+        key.startsWith("configure.wifi.")
     ) {
-        // Attended APK upload awaits the next translation pass.
+        // Attended APK upload and on-panel Wi-Fi copy await the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)

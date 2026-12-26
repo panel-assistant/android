@@ -4,6 +4,7 @@ import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.panelassistant.PanelAssistantSession
+import io.panelassistant.android.util.isLoopbackPeer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
@@ -56,10 +57,12 @@ internal fun Route.apiSpecificationRoute(asset: (String) -> String) {
 internal fun Route.configurePageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
-    body: (AppStrings, Boolean) -> String,
+    body: (AppStrings, Boolean, Boolean) -> String,
 ) = ops {
     served("/configure", name = "page.configure") {
         val strings = requestStrings(call)
+        val embedded = call.embedMode() != null
+        val loopback = !embedded && isLoopbackPeer(call.origin.peerAddress.orEmpty())
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
@@ -69,7 +72,7 @@ internal fun Route.configurePageRoute(
             pages().page(
                 active = "configure",
                 title = strings.get("shell.nav.configure"),
-                body = body(strings, call.embedMode() != null),
+                body = body(strings, embedded, loopback),
                 strings = strings,
                 embed = call.embedMode(),
             ),

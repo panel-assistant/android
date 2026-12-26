@@ -450,9 +450,9 @@ class PaneldServer internal constructor(
                 )
                 dashboardPageRoute(::requestStrings) { strings, embed -> dashboardPageHandler().html(strings, embed) }
                 assetRoutes(asset, bundleAssets::bytes, panelFontBundled)
-                // Tabbed multi-page shell. `/` stays the existing dashboard (now with a tab bar); the
-                // other tabs are dedicated pages that consume /api/v1.
-                configurePageRoute(::requestStrings, { pages }) { strings, embedded -> configurePageHandler().body(strings, embedded) }
+                // Tabbed multi-page shell consuming /api/v1.
+                configurePageRoute(::requestStrings, { pages }) { strings, embedded, loopback -> configurePageHandler().body(strings, embedded, loopback && wifiSetup.capabilities().supported) }
+                wifiPageRoute(wifiSetup, directPeer, ::requestStrings, { pages }, ::buildToken)
                 setupPageRoute(::requestStrings, { pages }, ::buildToken)
                 profilesPageRoute(::requestStrings, { pages }, ::buildToken) {
                     panelAssistantTransport?.status

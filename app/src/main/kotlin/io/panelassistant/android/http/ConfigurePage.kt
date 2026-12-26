@@ -11,12 +11,15 @@ internal fun configureBody(
     panelUrl: String?,
     /** Rendered for the sidebar's embed link: the help asks the panel for its version instead. */
     embedded: Boolean = false,
+    /** On-panel loopback link to `/wifi` when local Wi-Fi scan/join is supported. */
+    wifiLink: Boolean = false,
 ): String {
     val appVersion = if (embedded) "" else """ data-app-version="${esc(BuildConfig.VERSION_NAME)}""""
+    val wifiAction = if (wifiLink) """<a id="cfg-wifi-link" class="pbtn" href="wifi">${esc(strings.get("configure.wifi.link"))}</a>""" else ""
     val proximityMount = if (proximityLearningEnabled) """<div id="proximity-learning-mount" hidden></div>""" else ""
     val proximityScript = if (proximityLearningEnabled) """<script src="assets/proximity-learning.js"></script>""" else ""
     return """
-<div id="cfg-tools" class="cfg-tools"$appVersion><input id="cfg-filter" class="cfg-filter" type="search" autocomplete="off" placeholder="${esc(strings.get("configure.filter.placeholder"))}" aria-label="${esc(strings.get("configure.filter.label"))}"><div class="seg" role="radiogroup" aria-label="${esc(strings.get("configure.tier.label"))}"><label><input type="radio" name="cfg-tier" id="tier-basic" value="basic" checked>${esc(strings.get("configure.tab.basic"))}</label><label><input type="radio" name="cfg-tier" id="tier-adv" value="advanced">${esc(strings.get("configure.tab.advanced"))}</label></div><label class="cfg-desc-switch"><input type="checkbox" id="cfg-desc" checked><span class="toggle" aria-hidden="true"></span>${esc(strings.get("configure.descriptions"))}</label><span id="cfg-count" class="muted cfg-count" aria-live="polite"></span></div>
+<div id="cfg-tools" class="cfg-tools"$appVersion><input id="cfg-filter" class="cfg-filter" type="search" autocomplete="off" placeholder="${esc(strings.get("configure.filter.placeholder"))}" aria-label="${esc(strings.get("configure.filter.label"))}"><div class="seg" role="radiogroup" aria-label="${esc(strings.get("configure.tier.label"))}"><label><input type="radio" name="cfg-tier" id="tier-basic" value="basic" checked>${esc(strings.get("configure.tab.basic"))}</label><label><input type="radio" name="cfg-tier" id="tier-adv" value="advanced">${esc(strings.get("configure.tab.advanced"))}</label></div><label class="cfg-desc-switch"><input type="checkbox" id="cfg-desc" checked><span class="toggle" aria-hidden="true"></span>${esc(strings.get("configure.descriptions"))}</label>$wifiAction<span id="cfg-count" class="muted cfg-count" aria-live="polite"></span></div>
 $setup
 <div id="cfg-status" class="muted" style="margin-bottom:10px">${esc(strings.get("configure.status.loading"))}</div>
 <div id="cfg-all-cards">
