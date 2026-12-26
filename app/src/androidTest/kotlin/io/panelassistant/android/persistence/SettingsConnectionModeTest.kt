@@ -43,10 +43,10 @@ class SettingsConnectionModeTest {
         assertTrue(state.edit().putInt("level", 1).commit())
         val processes = AppState::class.java.getDeclaredField("processes").apply { isAccessible = true }
             .get(AppState) as AtomicFactoryCache<*, *>
-        processes.snapshotValues().forEach { process ->
-            val helper = process.javaClass.getDeclaredField("helper").apply { isAccessible = true }.get(process)
-            assertEquals(SYNCHRONOUS_FULL, writerMode(helper as EntityCatalogStore))
-        }
+        // Other tests leave processes of their own behind, whose databases are gone.
+        val process = checkNotNull(processes.snapshot()[context.packageName])
+        val helper = process.javaClass.getDeclaredField("helper").apply { isAccessible = true }.get(process)
+        assertEquals(SYNCHRONOUS_FULL, writerMode(helper as EntityCatalogStore))
         assertTrue(state.edit().clear().commit())
     }
 

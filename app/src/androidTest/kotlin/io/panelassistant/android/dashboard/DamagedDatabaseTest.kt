@@ -43,7 +43,7 @@ class DamagedDatabaseTest {
      */
     private val suite = "damaged-database-${System.nanoTime()}"
     private val application = ApplicationProvider.getApplicationContext<Context>()
-    private var context = HistoricalCatalogFixture.isolatedContext(application, suite)
+    private var context = ownProcess(suite)
     private val database get() = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
     private val wal get() = File(database.path + "-wal")
     private val shm get() = File(database.path + "-shm")
@@ -60,7 +60,7 @@ class DamagedDatabaseTest {
         damage(database, 0, 100)
         // Loses: the whole panel. The app cannot start until someone clears its data.
         assertRefusedAndKept(DatabaseCompatibilityRefusal.PRIMARY_UNREADABLE)
-        assertThrows(DatabaseCompatibilityException::class.java) { Config(ownProcess()) }
+        assertThrows(DatabaseCompatibilityException::class.java) { Config(context) }
     }
 
     /** The log still holds a newer copy of the first page, which SQLite reads instead of the damaged one. */
@@ -565,7 +565,6 @@ class DamagedDatabaseTest {
     /** The app keeps every setting in memory, so a page it can no longer read costs nothing, nor does the failed save. */
     @Test fun theSettingsOnADamagedPageComeBackFromTheMemoryOfTheApp() {
         val pages = configuredPanel()
-        context = ownProcess()
         val preferences = AppState.preferences(context, "config")
         damagePage(pages, pages.middleLeafOf("app_state"))
         assertFalse(preferences.edit().putString(MIDDLE_SETTING, "changed").commit())
@@ -578,7 +577,6 @@ class DamagedDatabaseTest {
     @Test fun aSaveThatADamagedIndexRefusesComesBackFromTheMemoryOfTheApp() {
         val pages = configuredPanel()
         val index = pages.middleLeafOf(INDEX_OF_TIMES)
-        context = ownProcess()
         val preferences = AppState.preferences(context, "config")
         damagePage(pages, index)
         assertFalse(preferences.edit().putString(MIDDLE_SETTING, "changed").remove("setting_010").commit())
@@ -639,7 +637,6 @@ class DamagedDatabaseTest {
         configuredPanel()
         val name = "setting_15/"
         replaceEntry("config$MIDDLE_SETTING" + twoBytes(rowOf(MIDDLE_SETTING)), "config$name" + twoBytes(rowOf(MIDDLE_SETTING)))
-        context = ownProcess()
         assertFalse(AppState.preferences(context, "config").edit().putString(name, "new").commit())
         assertTrue(restartWanted())
         endProcess()
@@ -650,7 +647,6 @@ class DamagedDatabaseTest {
     @Test fun aRowWithTheNumberOfAnotherSettingCostsOneRestartAndNoSetting() {
         configuredPanel()
         val (row, other) = rowOf(MIDDLE_SETTING) to rowOf("setting_130")
-        context = ownProcess()
         val preferences = AppState.preferences(context, "config")
         val cell = cellOf(MIDDLE_SETTING)
         val number = database.readBytes().copyOfRange(cell, cell + 2)
@@ -679,7 +675,6 @@ class DamagedDatabaseTest {
     /** An app update ends the process without an orderly stop, after it waited for the saves. */
     @Test fun aSettingRemovedAfterTheDamageWasMetStaysRemoved() {
         val pages = configuredPanel()
-        context = ownProcess()
         val preferences = AppState.preferences(context, "config")
         assertTrue(preferences.edit().putString(MIDDLE_SETTING, "changed").commit())
         damagePage(pages, pages.middleLeafOf("ambient_lux_minute"))
@@ -799,7 +794,7 @@ class DamagedDatabaseTest {
     private fun endProcess() {
         val left = fileBytes()
         val files = context.filesDir
-        context = HistoricalCatalogFixture.isolatedContext(application, "$suite/restarted")
+        context = ownProcess("$suite/restarted")
         left.forEach { (name, bytes) -> File(database.parentFile, name).writeBytes(bytes) }
         files.copyRecursively(context.filesDir, overwrite = true)
     }
@@ -884,12 +879,15 @@ class DamagedDatabaseTest {
         return "${(row shr 8).toChar()}${(row and 0xFF).toChar()}"
     }
 
-    /** The app's context as a separate process would hold it, so no state cached by another test is reused. */
-    private fun ownProcess(): Context {
-        val panel = context
+    /**
+     * The app's context as a separate process with its data in [directory] would hold it. The app keeps its settings in
+     * memory by package name, so under its real name a test would find, and rescue, those of the app it runs in.
+     */
+    private fun ownProcess(directory: String): Context {
+        val panel = HistoricalCatalogFixture.isolatedContext(application, directory)
         return object : ContextWrapper(panel) {
             override fun getApplicationContext(): Context = this
-            override fun getPackageName() = "${panel.packageName}.$suite"
+            override fun getPackageName() = "${panel.packageName}.$directory"
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
                 panel.getSharedPreferences("damaged-$name", mode)
         }

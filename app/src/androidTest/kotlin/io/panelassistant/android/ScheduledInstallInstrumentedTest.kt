@@ -2,6 +2,7 @@ package io.panelassistant.android
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,6 +36,10 @@ class ScheduledInstallInstrumentedTest {
         assertFalse("requires a cold service process", health(port).contains(" pkg=${context.packageName}"))
         assertFalse("another operation owns the install lane", InstallProgress.running)
         val network = CatalogueOnlyNetwork()
+        // On Android 8 and 9 the app has taken the one factory for its own https (AndroidTls13).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            URL::class.java.getDeclaredField("factory").apply { isAccessible = true }.set(null, null)
+        }
         URL.setURLStreamHandlerFactory(network::handler)
         var previousChecked: (() -> Unit)? = null
         var previousProgress: (() -> Unit)? = null
