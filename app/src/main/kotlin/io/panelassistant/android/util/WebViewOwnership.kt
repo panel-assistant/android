@@ -418,6 +418,9 @@ internal object WebViewOwnership {
                 val committed = current.optJSONObject("committed")
                     ?: return OwnershipReconcileResult(null, null, false)
                 val pkg = committed.optString("package")
+                if (observation.providerPackage == null) {
+                    return OwnershipReconcileResult(null, null, true)
+                }
                 if (observation.providerPackage != pkg) {
                     return OwnershipReconcileResult(markTerminal(current, STATE_FOREIGN, "provider_changed"), null, false)
                 }
@@ -425,7 +428,8 @@ internal object WebViewOwnership {
                     return OwnershipReconcileResult(markTerminal(current, STATE_FOREIGN, "play_managed"), null, false)
                 }
                 val committedSigners = jsonStringSet(committed.optJSONArray("signer_sha256"))
-                val cachedIdentity = if (observation.versionCode == committed.optLong("version_code", -1L) &&
+                val cachedIdentity = if (observation.playManaged == false &&
+                    observation.versionCode == committed.optLong("version_code", -1L) &&
                     observation.versionName == committed.optString("version_name") &&
                     observation.signers == committedSigners &&
                     observation.providerLastUpdateMs != null &&
@@ -472,8 +476,10 @@ internal object WebViewOwnership {
         readbackUnavailable: Boolean,
         binding: WebViewOwnershipBinding?,
         observed: WebViewObservation,
+        persistFailed: Boolean = false,
     ): JSONObject {
         if (unreadable) return syntheticUnknown("ownership_unreadable", binding, observed.providerPackage)
+        if (persistFailed) return syntheticUnknown("ownership_unavailable", binding, observed.providerPackage)
         if (current == null) return syntheticUnknown("no_record", binding, observed.providerPackage)
         if (binding == null) return syntheticUnknown("binding_unavailable", null, observed.providerPackage)
         if (current.optString("panel_id") != binding.panelId) {

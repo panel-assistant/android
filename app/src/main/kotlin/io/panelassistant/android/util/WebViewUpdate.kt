@@ -127,6 +127,7 @@ internal class WebViewUpdate(
     private var ownershipUnreadable = false
     private var ownershipReadbackUnavailable = false
     private var ownership: JSONObject? = null
+    private var pendingOwnershipTransition: JSONObject? = null
     private var active: InstallProgress.Ticket? = null
     private var rebindRequested = false
 
@@ -161,6 +162,7 @@ internal class WebViewUpdate(
             return@synchronized answer(400, false, "invalid_request")
         }
         if (ownershipUnreadable) return@synchronized answer(503, false, "ownership_unreadable")
+        if (pendingOwnershipTransition != null) return@synchronized answer(503, false, "ownership_unavailable")
         if (current == null || current.optString("panel_id") != binding.panelId) {
             return@synchronized answer(409, false, "no_record")
         }
@@ -370,8 +372,8 @@ internal class WebViewUpdate(
             val live = if (mayHaveCommitted) null else runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
             synchronized(lock) {
                 val settled = WebViewOwnership.abortPrepared(prep, plan, mayHaveCommitted, live)
-                runCatching { saveOwnership(settled) }
-                verifiedOwnership = if (settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
+                val saved = persistOwnershipOrHold(settled)
+                verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
                     live != null && live.lastUpdateMs != null
                 ) {
                     VerifiedOwnership(live.pkg, live.versionCode, live.versionName, live.signers, live.lastUpdateMs, live.sourcePath, live.apkSha256)
@@ -449,7 +451,7 @@ internal class WebViewUpdate(
                         } catch (_: Exception) {
                             val live = runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
                             val aborted = WebViewOwnership.abortPrepared(plan.record, plan, false, live)
-                            runCatching { saveOwnership(aborted) }
+                            persistOwnershipOrHold(aborted)
                             preparedPlan = null
                             preparedRecord = null
                             InstallOutcome.Retryable("receipt_unavailable")
@@ -473,6 +475,11 @@ internal class WebViewUpdate(
                                 ) {
                                     VerifiedOwnership(snap.pkg, snap.versionCode, snap.versionName, snap.signers, snap.lastUpdateMs, snap.sourcePath, snap.apkSha256)
                                 } else null
+                            }.onFailure {
+                                verifiedOwnership = null
+                                pendingOwnershipTransition = WebViewOwnership.markTerminal(
+                                    prep, WebViewOwnership.STATE_UNKNOWN, "completion_unwitnessed",
+                                )
                             }
                             preparedRecord = null
                             preparedPlan = null
@@ -596,21 +603,32 @@ internal class WebViewUpdate(
         ownership = JSONObject(value.toString())
         ownershipUnreadable = false
         ownershipReadbackUnavailable = false
+        pendingOwnershipTransition = null
     }
 
+    private fun persistOwnershipOrHold(value: JSONObject): Boolean =
+        runCatching { saveOwnership(value) }.onFailure {
+            verifiedOwnership = null
+            pendingOwnershipTransition = JSONObject(value.toString())
+        }.isSuccess
+
     private fun reconcileOwnership(observation: WebViewObservation) {
+        pendingOwnershipTransition?.let { pending ->
+            if (!persistOwnershipOrHold(pending)) return
+        }
         val result = WebViewOwnership.reconcile(
             ownership, ownershipUnreadable, runCatching { io.currentBinding() }.getOrNull(),
             observation, verifiedOwnership, io::readInstalledPackageSnapshot,
         )
         verifiedOwnership = result.verifiedCache
         ownershipReadbackUnavailable = result.readbackUnavailable
-        result.updatedRecord?.let { runCatching { saveOwnership(it) } }
+        result.updatedRecord?.let { persistOwnershipOrHold(it) }
     }
 
     private fun ownershipProjection(observed: WebViewObservation): JSONObject = WebViewOwnership.project(
         ownership, ownershipUnreadable, ownershipReadbackUnavailable,
         runCatching { io.currentBinding() }.getOrNull(), observed,
+        persistFailed = pendingOwnershipTransition != null,
     )
 
     private fun priorRequestIds(value: JSONObject): List<String> =
@@ -647,6 +665,7 @@ internal class WebViewUpdate(
     ): String? = when {
         unreadable -> "receipt_unreadable"
         ownershipUnreadable -> "ownership_unreadable"
+        pendingOwnershipTransition != null -> "ownership_unavailable"
         spec == null -> "no_candidate"
         selectedLease?.let { it.optString("artifact_sha256") == spec.apkSha256 && needsReadback(it) } == true ->
             if (currentDespiteUnknown(observed, spec)) "current" else "submitted_unknown"

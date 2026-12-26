@@ -601,4 +601,140 @@ class WebViewOwnershipTest {
             }
         }
     }
+
+    @Test fun `transient null provider lookup reports unavailable without destroying committed custody`() = runBlocking {
+        val fixture = OwnershipFixture()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val owner = fixture.owner(scope)
+            val reply = owner.install("req-transient-null", fixture.spec.apkSha256)
+            assertEquals(202, reply.status)
+            assertTrue(reply.body.getBoolean("accepted"))
+            scope.finishWork()
+
+            val committed = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_COMMITTED, committed.getString("state"))
+            val committedRev = committed.getInt("revision")
+
+            // A transient provider lookup failure (providerPackage == null) must fail closed as
+            // readback_unavailable without marking the durable record foreign.
+            val savedObserved = fixture.observed
+            fixture.observed = savedObserved.copy(providerPackage = null, versionName = null, versionCode = null)
+            val unavailable = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, unavailable.getString("state"))
+            assertEquals("readback_unavailable", unavailable.getString("reason"))
+            assertEquals(WebViewOwnership.STATE_COMMITTED, JSONObject(fixture.ownershipFile.readText()).getString("state"))
+
+            // Once positive readback resumes, committed custody is intact at the same revision.
+            fixture.observed = savedObserved
+            val recovered = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_COMMITTED, recovered.getString("state"))
+            assertEquals(committedRev, recovered.getInt("revision"))
+
+            // A positive observation of a different provider package still marks custody foreign.
+            fixture.observed = savedObserved.copy(providerPackage = "com.google.android.webview")
+            val switched = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_FOREIGN, switched.getString("state"))
+            assertEquals("provider_changed", switched.getString("reason"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun `failed foreign ownership persistence stays unknown across retries and refuses mirror ack until write succeeds`() = runBlocking {
+        val fixture = OwnershipFixture()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val owner = fixture.owner(scope)
+            assertTrue(owner.install("req-disk-full-foreign", fixture.spec.apkSha256).body.getBoolean("accepted"))
+            scope.finishWork()
+
+            val committed = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_COMMITTED, committed.getString("state"))
+            val committedRev = committed.getInt("revision")
+
+            // Replace APK outside PA while /data is full so persisting STATE_FOREIGN throws IOException.
+            val foreignBytes = byteArrayOf(9, 9, 9, 9)
+            fixture.currentBytes = foreignBytes
+            fixture.observed = fixture.observed.copy(
+                versionName = "139.0.0.1",
+                versionCode = 730000001L,
+                engineVersion = "139.0.0.1",
+                providerLastUpdateMs = 3000L,
+            )
+            fixture.installedSnapshot = fixture.installedSnapshot!!.copy(
+                versionName = "139.0.0.1",
+                versionCode = 730000001L,
+                apkSha256 = AppInstaller.sha256(foreignBytes.inputStream()),
+                lastUpdateMs = 3000L,
+            )
+            fixture.failOwnershipWrite = true
+
+            // Same observe and subsequent retry must report unknown (ownership_unavailable), never committed.
+            val first = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, first.getString("state"))
+            assertEquals("ownership_unavailable", first.getString("reason"))
+
+            val retry = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, retry.getString("state"))
+            assertEquals("ownership_unavailable", retry.getString("reason"))
+
+            // Mirror ack must refuse with 503 ownership_unavailable rather than acking stale committed custody.
+            val ackWhileFull = owner.acknowledgeMirror(committedRev, panelId)
+            assertEquals(503, ackWhileFull.status)
+            assertFalse(ackWhileFull.body.getBoolean("accepted"))
+            assertEquals("ownership_unavailable", ackWhileFull.body.getString("reason"))
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, ackWhileFull.body.getJSONObject("ownership").getString("state"))
+
+            // New install requests are also blocked while ownership persistence is unavailable.
+            val blockedInstall = owner.install("req-blocked-while-full", fixture.spec.apkSha256)
+            assertEquals(200, blockedInstall.status)
+            assertFalse(blockedInstall.body.getBoolean("accepted"))
+            assertEquals("ownership_unavailable", blockedInstall.body.getString("reason"))
+
+            // Once disk space returns, the pending foreign transition flushes durably and projection reports foreign.
+            fixture.failOwnershipWrite = false
+            val flushed = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_FOREIGN, flushed.getString("state"))
+            assertEquals("foreign_replacement", flushed.getString("reason"))
+            assertEquals(committedRev + 1, flushed.getInt("revision"))
+            assertEquals(WebViewOwnership.STATE_FOREIGN, JSONObject(fixture.ownershipFile.readText()).getString("state"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun `unknown installer status invalidates cached ownership verification instead of reusing stale trust`() = runBlocking {
+        val fixture = OwnershipFixture()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val owner = fixture.owner(scope)
+            assertTrue(owner.install("req-cached-installer", fixture.spec.apkSha256).body.getBoolean("accepted"))
+            scope.finishWork()
+
+            // Prime the VerifiedOwnership cache with a clean committed observation.
+            val primed = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_COMMITTED, primed.getString("state"))
+
+            // Now installer lookup fails (playManaged == null) while version/mtime/path/signers stay unchanged.
+            val savedObserved = fixture.observed
+            val savedSnap = fixture.installedSnapshot!!
+            fixture.observed = savedObserved.copy(playManaged = null)
+            fixture.installedSnapshot = savedSnap.copy(installerReadable = false, playManaged = null)
+
+            // Cached verification must NOT be reused; must report readback_unavailable without destroying custody.
+            val unknownInstaller = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_UNKNOWN, unknownInstaller.getString("state"))
+            assertEquals("readback_unavailable", unknownInstaller.getString("reason"))
+            assertEquals(WebViewOwnership.STATE_COMMITTED, JSONObject(fixture.ownershipFile.readText()).getString("state"))
+
+            // If live snapshot reveals Play takeover while observation still had playManaged == null, mark foreign.
+            fixture.installedSnapshot = savedSnap.copy(installerPackage = "com.android.vending", installerReadable = true, playManaged = true)
+            val playTakeover = owner.observe().getJSONObject("ownership")
+            assertEquals(WebViewOwnership.STATE_FOREIGN, playTakeover.getString("state"))
+            assertEquals("play_managed", playTakeover.getString("reason"))
+        } finally {
+            scope.cancel()
+        }
+    }
 }
