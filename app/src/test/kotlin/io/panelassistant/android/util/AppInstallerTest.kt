@@ -841,6 +841,31 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
         assertEquals("pm install -S 123 -r -d 2>&1", AppInstaller.pmInstallCommand(123L, upgradeOnly = false))
     }
 
+    @Test fun pmInstallCommandWrapsStrictUpgradeWitnessAndRejectsUnsafeInputs() {
+        val witnessFile = File("/data/user/0/io.panelassistant.android/files/webview-install/witness.json")
+        val payload = "{\"schema\":1,\"request_id\":\"req-1\"}"
+        val wrapped = AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = witnessFile to payload)
+        assertTrue(wrapped.contains("trap '' PIPE HUP"))
+        assertTrue(wrapped.contains("pm install -S 123 -r 2>&1"))
+        assertTrue(wrapped.contains(witnessFile.path))
+        assertTrue(wrapped.contains(payload))
+
+        // Invalid path, traversal, non-witness filename, or single-quote payload never wraps into shell.
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = File("/tmp/not-witness.json") to payload),
+        )
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = File("/tmp/../witness.json") to payload),
+        )
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = witnessFile to "{'bad':1}"),
+        )
+        assertNull(WebViewOwnership.wrapPmInstallWithWitness("rm -rf /", witnessFile, payload))
+    }
+
     private companion object {
         const val MIB = 1024L * 1024L
     }

@@ -104,6 +104,7 @@ internal data class OwnershipReconcileResult(
     val updatedRecord: JSONObject?,
     val verifiedCache: VerifiedOwnership?,
     val readbackUnavailable: Boolean,
+    val clearWitness: Boolean = false,
 )
 
 internal object WebViewOwnership {
@@ -120,6 +121,8 @@ internal object WebViewOwnership {
     private val REQUEST_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
     private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
     private val SAFE_PATH = Regex("^/[A-Za-z0-9._/@+=~-]{1,256}$")
+    private val SAFE_VERSION = Regex("^[A-Za-z0-9._+-]{1,64}$")
+    private val SAFE_PM_BASE = Regex("^pm install -S [1-9][0-9]{0,12} -r (?:-d )?2>&1$")
     private val SYSTEM_PATH_PREFIXES = listOf("/system/", "/product/", "/system_ext/", "/vendor/", "/apex/")
     private val USER_INFO_RE = Regex("""UserInfo\{(\d+):""")
     private val VERSION_CODE_RE = Regex("""\bversionCode=(\d+)\b""")
@@ -211,28 +214,31 @@ internal object WebViewOwnership {
     private fun fallbackEligible(obj: JSONObject): Boolean =
         obj.optBoolean("enabled") && obj.optBoolean("installed") && obj.optBoolean("framework_valid")
 
+    private fun validPredecessor(obj: JSONObject): Boolean {
+        val predHash = obj.opt("predecessor_apk_sha256")
+        val predCode = obj.opt("predecessor_version_code")
+        return (predHash == null || predHash === JSONObject.NULL || (predHash is String && SHA256.matches(predHash))) &&
+            (predCode == null || predCode === JSONObject.NULL || (predCode is Number && predCode.toLong() > 0L))
+    }
+
     private fun validPrepared(obj: JSONObject, expectedPkg: String): Boolean =
         REQUEST_ID.matches(obj.optString("request_id", "")) &&
             obj.optString("package", "") == expectedPkg &&
             obj.optString("version_name", "").isNotBlank() &&
             obj.optLong("version_code", 0L) > 0L &&
             validSigners(obj.optJSONArray("signer_sha256")) &&
-            SHA256.matches(obj.optString("apk_sha256", ""))
+            SHA256.matches(obj.optString("apk_sha256", "")) &&
+            validPredecessor(obj)
 
-    private fun validCommitted(obj: JSONObject, expectedPkg: String): Boolean {
-        val predHash = obj.opt("predecessor_apk_sha256")
-        val predCode = obj.opt("predecessor_version_code")
-        val predValid = (predHash == null || predHash === JSONObject.NULL || (predHash is String && SHA256.matches(predHash))) &&
-            (predCode == null || predCode === JSONObject.NULL || (predCode is Number && predCode.toLong() > 0L))
-        return REQUEST_ID.matches(obj.optString("request_id", "")) &&
+    private fun validCommitted(obj: JSONObject, expectedPkg: String): Boolean =
+        REQUEST_ID.matches(obj.optString("request_id", "")) &&
             obj.optString("package", "") == expectedPkg &&
             obj.optString("version_name", "").isNotBlank() &&
             obj.optLong("version_code", 0L) > 0L &&
             validSigners(obj.optJSONArray("signer_sha256")) &&
             SHA256.matches(obj.optString("apk_sha256", "")) &&
             SAFE_PATH.matches(obj.optString("source_path", "")) &&
-            predValid
-    }
+            validPredecessor(obj)
 
     internal data class PreparedPlan(
         val record: JSONObject,
@@ -278,7 +284,9 @@ internal object WebViewOwnership {
                 .put("version_name", spec.version)
                 .put("version_code", spec.versionCode)
                 .put("signer_sha256", JSONArray(listOf(spec.certSha256)))
-                .put("apk_sha256", spec.apkSha256))
+                .put("apk_sha256", spec.apkSha256)
+                .put("predecessor_apk_sha256", capture.activeBaseline.apkSha256)
+                .put("predecessor_version_code", capture.activeBaseline.versionCode))
             .put("committed", JSONObject.NULL)
         require(validRecord(record)) { "prepared WebView ownership record exceeds schema bounds" }
         return PreparedPlan(
@@ -287,6 +295,31 @@ internal object WebViewOwnership {
             predecessorApkSha256 = capture.activeBaseline.apkSha256,
             predecessorVersionCode = capture.activeBaseline.versionCode,
         )
+    }
+
+    private fun buildCommittedRecord(
+        preparedRecord: JSONObject,
+        requestId: String,
+        installed: WebViewInstalledSnapshot,
+        predecessorApkSha256: String?,
+        predecessorVersionCode: Long?,
+    ): JSONObject? {
+        val committed = JSONObject(preparedRecord.toString())
+            .put("state", STATE_COMMITTED)
+            .put("revision", preparedRecord.getInt("revision") + 1)
+            .put("prepared", JSONObject.NULL)
+            .put("committed", JSONObject()
+                .put("request_id", requestId)
+                .put("package", installed.pkg)
+                .put("version_name", installed.versionName)
+                .put("version_code", installed.versionCode)
+                .put("signer_sha256", JSONArray(installed.signers.sorted()))
+                .put("apk_sha256", installed.apkSha256)
+                .put("source_path", installed.sourcePath)
+                .put("predecessor_apk_sha256", predecessorApkSha256 ?: JSONObject.NULL)
+                .put("predecessor_version_code", predecessorVersionCode ?: JSONObject.NULL))
+            .put("reason", JSONObject.NULL)
+        return committed.takeIf(::validRecord)
     }
 
     /** Commit ownership ONLY after positive PackageManager completion AND exact installed APK agreement. */
@@ -298,23 +331,9 @@ internal object WebViewOwnership {
         installed: WebViewInstalledSnapshot?,
     ): JSONObject {
         if (installed != null && installedMatchesSpec(installed, spec)) {
-            val nextRevision = preparedRecord.getInt("revision") + 1
-            val committed = JSONObject(preparedRecord.toString())
-                .put("state", STATE_COMMITTED)
-                .put("revision", nextRevision)
-                .put("prepared", JSONObject.NULL)
-                .put("committed", JSONObject()
-                    .put("request_id", requestId)
-                    .put("package", installed.pkg)
-                    .put("version_name", installed.versionName)
-                    .put("version_code", installed.versionCode)
-                    .put("signer_sha256", JSONArray(installed.signers.sorted()))
-                    .put("apk_sha256", installed.apkSha256)
-                    .put("source_path", installed.sourcePath)
-                    .put("predecessor_apk_sha256", plan.predecessorApkSha256)
-                    .put("predecessor_version_code", plan.predecessorVersionCode))
-                .put("reason", JSONObject.NULL)
-            if (validRecord(committed)) return committed
+            buildCommittedRecord(
+                preparedRecord, requestId, installed, plan.predecessorApkSha256, plan.predecessorVersionCode,
+            )?.let { return it }
         }
         val why = if (installed == null) "readback_unavailable" else "post_install_mismatch"
         return markTerminal(preparedRecord, STATE_UNKNOWN, why)
@@ -393,6 +412,69 @@ internal object WebViewOwnership {
         else -> null
     }
 
+    /**
+     * Build the exact single-line JSON witness written by the out-of-process `pm install` wrapper only after
+     * PackageManager exits 0 with terminal `Success`. Survives Android killing this process mid-provider-swap.
+     */
+    internal fun completionWitnessPayload(preparedRecord: JSONObject): String? {
+        if (!validRecord(preparedRecord) || preparedRecord.optString("state") != STATE_PREPARED) return null
+        val prepared = preparedRecord.optJSONObject("prepared") ?: return null
+        val versionName = prepared.optString("version_name", "")
+        if (!SAFE_VERSION.matches(versionName)) return null
+        val payload = JSONObject()
+            .put("schema", 1)
+            .put("panel_id", preparedRecord.getString("panel_id"))
+            .put("revision", preparedRecord.getInt("revision"))
+            .put("request_id", prepared.getString("request_id"))
+            .put("package", prepared.getString("package"))
+            .put("version_name", versionName)
+            .put("version_code", prepared.getLong("version_code"))
+            .put("apk_sha256", prepared.getString("apk_sha256"))
+            .toString()
+        if (payload.toByteArray(Charsets.UTF_8).size > MAX_OWNERSHIP_BYTES) return null
+        if ('\'' in payload || '\n' in payload || '\r' in payload) return null
+        return payload
+    }
+
+    /**
+     * Wrap a strict `pm install -S` command so a root shell running outside this app's process group ignores
+     * SIGHUP/SIGPIPE when Android kills the app during provider replacement and atomically writes [witnessFile]
+     * ONLY when `pm install` exits 0 with terminal `Success`.
+     */
+    internal fun wrapPmInstallWithWitness(baseCommand: String, witnessFile: File, payload: String): String? {
+        if (!SAFE_PM_BASE.matches(baseCommand)) return null
+        val witnessPath = witnessFile.path
+        if (!SAFE_PATH.matches(witnessPath) || witnessPath.contains("..") || !witnessPath.endsWith("/witness.json")) {
+            return null
+        }
+        if (payload.isEmpty() || payload.toByteArray(Charsets.UTF_8).size > MAX_OWNERSHIP_BYTES ||
+            '\'' in payload || '\n' in payload || '\r' in payload ||
+            runCatching { JSONObject(payload) }.isFailure
+        ) {
+            return null
+        }
+        val tmpPath = "$witnessPath.tmp"
+        return "trap '' PIPE HUP; _out=\$($baseCommand); _rc=\$?; " +
+            "_nl=\$(printf '\\nx'); _nl=\${_nl%x}; _cr=\$(printf '\\r'); " +
+            "_last=\${_out##*\"\$_nl\"}; _last=\${_last%\"\$_cr\"}; " +
+            "if [ \"\$_rc\" -eq 0 ] && [ \"\$_last\" = \"Success\" ]; then " +
+            "{ printf '%s\\n' '$payload' > '$tmpPath' && chmod 0644 '$tmpPath' && mv -f '$tmpPath' '$witnessPath'; } || rm -f '$tmpPath'; " +
+            "fi; printf '%s\\n' \"\$_out\"; exit \"\$_rc\""
+    }
+
+    internal fun witnessMatchesPrepared(witness: JSONObject?, preparedRecord: JSONObject): Boolean {
+        if (witness == null || preparedRecord.optString("state") != STATE_PREPARED) return false
+        val prepared = preparedRecord.optJSONObject("prepared") ?: return false
+        return witness.optInt("schema", -1) == 1 &&
+            witness.optString("panel_id", "") == preparedRecord.optString("panel_id", "") &&
+            witness.optInt("revision", -1) == preparedRecord.optInt("revision", -2) &&
+            witness.optString("request_id", "") == prepared.optString("request_id", "") &&
+            witness.optString("package", "") == prepared.optString("package", "") &&
+            witness.optString("version_name", "") == prepared.optString("version_name", "") &&
+            witness.optLong("version_code", -1L) == prepared.optLong("version_code", -2L) &&
+            witness.optString("apk_sha256", "") == prepared.optString("apk_sha256", "")
+    }
+
     internal fun reconcile(
         current: JSONObject?,
         unreadable: Boolean,
@@ -400,6 +482,7 @@ internal object WebViewOwnership {
         observation: WebViewObservation,
         previousVerified: VerifiedOwnership?,
         readInstalled: (String) -> WebViewInstalledSnapshot?,
+        readWitness: () -> JSONObject? = { null },
     ): OwnershipReconcileResult {
         if (unreadable || current == null || binding == null) {
             return OwnershipReconcileResult(null, previousVerified, false)
@@ -411,9 +494,58 @@ internal object WebViewOwnership {
             return OwnershipReconcileResult(null, null, false)
         }
         return when (current.optString("state")) {
-            STATE_PREPARED -> OwnershipReconcileResult(
-                markTerminal(current, STATE_UNKNOWN, "completion_unwitnessed"), null, false,
-            )
+            STATE_PREPARED -> {
+                val prepared = current.optJSONObject("prepared")
+                val witness = runCatching { readWitness() }.getOrNull()
+                if (prepared == null || !witnessMatchesPrepared(witness, current)) {
+                    return OwnershipReconcileResult(
+                        markTerminal(current, STATE_UNKNOWN, "completion_unwitnessed"), null, false, clearWitness = true,
+                    )
+                }
+                val pkg = prepared.optString("package")
+                if (observation.providerPackage == null) {
+                    return OwnershipReconcileResult(null, null, true, clearWitness = false)
+                }
+                if (observation.providerPackage != pkg) {
+                    return OwnershipReconcileResult(
+                        markTerminal(current, STATE_UNKNOWN, "post_install_mismatch"),
+                        null,
+                        false,
+                        clearWitness = true,
+                    )
+                }
+                val snap = runCatching { readInstalled(pkg) }.getOrNull()
+                if (snap == null || snap.playManaged == null) {
+                    return OwnershipReconcileResult(null, null, true, clearWitness = false)
+                }
+                val baseline = current.optJSONObject("original_baseline")
+                val predSha = prepared.optString("predecessor_apk_sha256")
+                    .takeIf { SHA256.matches(it) }
+                    ?: baseline?.optString("apk_sha256")?.takeIf { SHA256.matches(it) }
+                val predCode = prepared.optLong("predecessor_version_code", 0L).takeIf { it > 0L }
+                    ?: baseline?.optLong("version_code", 0L)?.takeIf { it > 0L }
+                if (installedMatchesPrepared(snap, prepared)) {
+                    buildCommittedRecord(current, prepared.getString("request_id"), snap, predSha, predCode)?.let { committed ->
+                        return OwnershipReconcileResult(
+                            committed,
+                            snap.lastUpdateMs?.let {
+                                VerifiedOwnership(
+                                    snap.pkg, snap.versionCode, snap.versionName, snap.signers,
+                                    it, snap.sourcePath, snap.apkSha256,
+                                )
+                            },
+                            false,
+                            clearWitness = true,
+                        )
+                    }
+                }
+                OwnershipReconcileResult(
+                    markTerminal(current, STATE_UNKNOWN, "post_install_mismatch"),
+                    null,
+                    false,
+                    clearWitness = true,
+                )
+            }
             STATE_COMMITTED -> {
                 val committed = current.optJSONObject("committed")
                     ?: return OwnershipReconcileResult(null, null, false)
@@ -491,7 +623,9 @@ internal object WebViewOwnership {
         if (current.optInt("user_id") != binding.userId) {
             return syntheticUnknown("user_mismatch", binding, observed.providerPackage)
         }
-        if (current.optString("state") == STATE_COMMITTED && readbackUnavailable) {
+        if ((current.optString("state") == STATE_COMMITTED || current.optString("state") == STATE_PREPARED) &&
+            readbackUnavailable
+        ) {
             return syntheticUnknown("readback_unavailable", binding, observed.providerPackage)
         }
         return withProjectionFields(current)
@@ -518,6 +652,9 @@ internal object WebViewOwnership {
             installed.systemApp &&
             installed.updatedSystemApp &&
             installed.playManaged == false
+
+    internal fun installedMatchesPrepared(installed: WebViewInstalledSnapshot, prepared: JSONObject): Boolean =
+        installedMatchesCommitted(installed, prepared)
 
     internal fun installedMatchesFallback(installed: WebViewInstalledSnapshot, fallback: JSONObject?): Boolean {
         if (fallback == null) return false
