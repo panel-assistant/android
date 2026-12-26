@@ -521,12 +521,13 @@
   function dropPlayer(l) {
     window.clearInterval(l.watch);
     if (l.player) l.player.remove();
-    l.player = null; l.playing = false;
+    l.player = l.media = null; l.playing = false;
   }
   // The player has had its time or is no use: the still that replaces it removes it.
   function settle(l) {
     if (live !== l) return;
     window.clearTimeout(l.start); window.clearInterval(l.watch);
+    if (l.playing) { l.playing = false; arrange(); } // its last picture stays until the still is here, but is not live
     if (!l.over || l.ended) { l.over = true; still(l); }
   }
   function still(l) {

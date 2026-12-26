@@ -52,9 +52,10 @@ function prepare() {
         return v;
       };
       const image = () => { const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }); return Object.assign(new Image(), { src: c.toDataURL() }); };
-      shadow.appendChild(stream === 'image' ? image() : video(stream));
+      const media = (kind) => (kind === 'image' ? image() : video(kind));
+      shadow.appendChild(media(stream));
       // Home Assistant's player starts with one kind of stream and moves to another when that is ready.
-      if (stream.next) setTimeout(() => shadow.replaceChildren(video(stream.next)), stream.next.after ?? 7000);
+      if (stream.next) setTimeout(() => shadow.replaceChildren(media(stream.next)), stream.next.after ?? 7000);
     }
   });
 }
@@ -183,6 +184,16 @@ for (const engine of Object.keys(engines)) {
     const settled = await until(p, (s) => s.opened === 1 && s.players === 0 && s.still, 'the player is closed');
     assert.equal(settled.badge, 'Not live');
   });
+
+  for (const [name, next, ms] of [['a snapshot', 'image', 8000], ['one frame a second', { width: 960, height: 960, fps: 1, starts: 0 }, 13500]]) {
+    check(`a camera that falls back to ${name} stops being called live before the next still`, { setup: `window.stream.next = ${JSON.stringify(next)}` }, async (p) => {
+      await ring(p, 'door'); await until(p, isLive, 'live');
+      await p.evaluate(() => { window.still = 'never'; });
+      await pass(p, ms);
+      const late = await look(p);
+      assert.deepEqual([late.badge, late.picture, late.card], ['Not live', true, true]);
+    });
+  }
 
   check('a camera without a stream is live as the image it plays', { setup: () => { window.stream = 'image'; window.features = 0; } }, async (p) => {
     await ring(p, 'door'); await until(p, isLive, 'live');
