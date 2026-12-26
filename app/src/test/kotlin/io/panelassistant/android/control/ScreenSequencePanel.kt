@@ -270,6 +270,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
         // The app keeps a reading of the backlight for a few seconds, until it writes a level itself.
         private var reading: Int? = null
         private var readAtMs = 0L
+        private var lastWriteMs = Long.MIN_VALUE
 
         /** The backlight as the app reads it, by itself or through the root helper; null when neither can. */
         private fun readBacklight(): Int? = when {
@@ -281,6 +282,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
         val backlight = object : Backlight {
             override fun getBrightness(): Int {
                 call()
+                if (settleRemainingMs() > 0L) return readBacklight() ?: setting
                 if (readAtMs + READING_KEPT_MS <= nowMs || reading == null) {
                     reading = readBacklight() ?: UNREADABLE
                     readAtMs = nowMs
@@ -288,6 +290,11 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 return reading?.takeIf { it != UNREADABLE } ?: setting
             }
             override fun invalidateCache() { reading = null }
+            override fun settleRemainingMs(): Long {
+                if (lastWriteMs == Long.MIN_VALUE) return 0L
+                val elapsed = nowMs - lastWriteMs
+                return if (elapsed in 0L until BrightnessController.RAMP_SETTLE_MS) BrightnessController.RAMP_SETTLE_MS - elapsed else 0L
+            }
             override fun getCommanded(): Int { call(); return setting }
             override fun setBrightness(level: Int) { trySetBrightness(level) }
             override fun setBrightnessRaw(level: Int) { write(level.coerceIn(0, 255)) }
@@ -298,6 +305,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
         /** Android's setting first, then the backlight itself through the root helper, which a vendor's panel lacks. */
         private fun write(level: Int): Boolean {
             call()
+            val settingBefore = setting
             val settingWritten = conditions.settingsWritable
             if (settingWritten) writeSetting(level)
             var backlightWritten = false
@@ -306,8 +314,10 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 backlightWritten = conditions.helper == Helper.WORKS
                 if (backlightWritten) driveBacklight(level)
             }
+            val accepted = settingWritten || backlightWritten
+            if (settingWritten && setting != settingBefore) lastWriteMs = nowMs
             reading = null
-            return settingWritten || backlightWritten
+            return accepted
         }
 
         val power = object : ScreenPower {
