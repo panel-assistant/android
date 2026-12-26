@@ -1152,6 +1152,12 @@ object SettingsRegistry {
             label = "Stop word", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
+        SettingSpec(
+            key = "voice_thinking_sound", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Play a soft sound while Assist works out its answer.",
+            label = "Thinking sound", default = "true", scope = Scope.DEVICE,
+            availableWhen = { it.microphone.offered },
+        ),
         // Room noise (maintainer, 2026-12-04): its own opt-in, off by default and independent of voice. Only the
         // level leaves the panel; no audio is stored or sent.
         SettingSpec(

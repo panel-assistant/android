@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import android.content.SharedPreferences
 import io.panelassistant.android.Config
+import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingType
@@ -16,8 +17,8 @@ import java.lang.ref.WeakReference
 
 /**
  * One group of settings Panel Assistant keeps centrally for every panel (a section of `shared_settings.apply`), and
- * this panel's own choices among them. Each group is one declaration: [RendererCentral], [SystemCentral] and
- * [BluetoothCentral].
+ * this panel's own choices among them. Each group is one declaration: [RendererCentral], [SystemCentral],
+ * [BluetoothCentral] and [AssistCentral].
  *
  * Invariant: a panel shows its own value for a central key exactly when that key is in its group's own set;
  * otherwise its stored value converges to the All panels value. The keys stay ordinary registry settings, so every
@@ -226,10 +227,10 @@ internal open class CentralGroup(
 
     companion object {
         /** Every central group, in the order the panel records, reconciles and reports them. */
-        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral, BluetoothCentral)
+        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral, BluetoothCentral, AssistCentral)
 
         /** Runtime capabilities assumed present: what [offered] and the reconcile's first look judge on. */
-        val ASSUMED_PRESENT = Capabilities(networkAdb = true, hasBluetoothLe = true)
+        val ASSUMED_PRESENT = Capabilities(networkAdb = true, hasBluetoothLe = true, microphone = MicrophonePresence.PROVEN)
 
         /** The group [key] belongs to; null for a setting no group holds. */
         fun of(key: String): CentralGroup? = ALL.firstOrNull { key in it.KEYS }
@@ -312,3 +313,14 @@ internal object BluetoothCentral : CentralGroup(
 ) {
     const val PROXY = "bluetooth_proxy"
 }
+
+/** The central Assist sounds (`settings.assist`, `assist_central`), apart from the voice record, which allows no panel its own value. */
+internal object AssistCentral : CentralGroup(
+    SECTION = "assist",
+    KEYS = listOf("voice_thinking_sound"),
+    FLEET_PREF = "device_local_shared_settings_assist",
+    OWN_PREF = "device_local_assist_own",
+    CLEAR_OWN = "assist_own_clear",
+    STATUS = "assist_central",
+    followUnset = true,
+)

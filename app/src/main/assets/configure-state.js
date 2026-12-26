@@ -17,10 +17,12 @@ window.ConfigurePage = {};
   cfg.rendererCentral = null;
   cfg.systemCentral = null;
   cfg.bluetoothCentral = null;
+  cfg.assistCentral = null;
   cfg.CENTRAL_GROUPS = [
     { state: "rendererCentral", status: "renderer_central", clear: "renderer_own_clear" },
     { state: "systemCentral", status: "system_central", clear: "system_own_clear" },
-    { state: "bluetoothCentral", status: "bluetooth_central", clear: "bluetooth_own_clear" }
+    { state: "bluetoothCentral", status: "bluetooth_central", clear: "bluetooth_own_clear" },
+    { state: "assistCentral", status: "assist_central", clear: "assist_own_clear" }
   ];
   // The panel's state as last read or pushed; the form shows it for every key it is not holding.
   cfg.panel = {};

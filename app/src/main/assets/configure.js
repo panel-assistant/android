@@ -71,6 +71,7 @@
       rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
       systemCentral: ["system_central", function (v) { return v && typeof v === "object" ? v : null; }],
       bluetoothCentral: ["bluetooth_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      assistCentral: ["assist_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {

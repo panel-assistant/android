@@ -19,13 +19,14 @@ class VoiceSettingsSpecTest {
     private val requireSpeech = requireNotNull(SettingsRegistry.spec("voice_require_speech"))
     private val micGain = requireNotNull(SettingsRegistry.spec("voice_mic_gain_db"))
     private val stopWord = requireNotNull(SettingsRegistry.spec("voice_stop_word"))
+    private val thinkingSound = requireNotNull(SettingsRegistry.spec("voice_thinking_sound"))
     private val captureRate = requireNotNull(SettingsRegistry.spec("voice_capture_rate"))
     private val captureChannels = requireNotNull(SettingsRegistry.spec("voice_capture_channels"))
     private val captureDownmix = requireNotNull(SettingsRegistry.spec("voice_capture_downmix"))
     private val microphoneMute = requireNotNull(SettingsRegistry.spec("microphone_mute"))
 
     private val everyMicrophoneGatedVoiceSpec =
-        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, requireSpeech, micGain, stopWord, captureRate, captureChannels, captureDownmix) +
+        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, requireSpeech, micGain, stopWord, thinkingSound, captureRate, captureChannels, captureDownmix) +
             listOf("room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent").map { requireNotNull(SettingsRegistry.spec(it)) }
 
     @Test fun `every voice setting is offered wherever a microphone is present, proven or not, and lives in the Voice group`() {

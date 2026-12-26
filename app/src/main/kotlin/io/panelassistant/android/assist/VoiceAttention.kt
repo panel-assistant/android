@@ -15,6 +15,7 @@ import java.io.File
 internal object VoiceAttention {
     private const val TAG = "ha-paneld/voice"
     private const val WAKE_SOUND = "voice/wake_word_triggered.flac"
+    private const val THINKING_SOUND = "voice/assist_thinking.flac"
     private const val CHIME_TAIL_NS = 100_000_000L
 
     /** Before Home Assistant has assigned any, and for a wake word it has not coloured. */
@@ -90,6 +91,12 @@ internal object VoiceAttention {
     @Volatile
     private var wakeSoundNs = 0L
 
+    @Volatile
+    private var thinkingSound = 0
+
+    @Volatile
+    private var thinkingStream = 0
+
     /** When the last chime started and when it ends, `System.nanoTime()` base; empty before any. */
     @Volatile
     var chime: LongRange = LongRange.EMPTY
@@ -110,9 +117,7 @@ internal object VoiceAttention {
             .build()
         pool = built
         try {
-            // The asset may be stored compressed in the APK, which SoundPool cannot read in place.
-            val copy = File(context.cacheDir, "voice-wake.flac")
-            context.assets.open(WAKE_SOUND).use { input -> copy.outputStream().use { input.copyTo(it) } }
+            val copy = copied(context, WAKE_SOUND, "voice-wake.flac")
             wakeSound = built.load(copy.path, 1)
             wakeSoundNs = android.media.MediaMetadataRetriever().run {
                 try {
@@ -125,6 +130,28 @@ internal object VoiceAttention {
         } catch (failure: Exception) {
             Log.w(TAG, "wake sound unavailable: ${failure.javaClass.simpleName}")
         }
+        try {
+            thinkingSound = built.load(copied(context, THINKING_SOUND, "voice-thinking.flac").path, 1)
+        } catch (failure: Exception) {
+            Log.w(TAG, "thinking sound unavailable: ${failure.javaClass.simpleName}")
+        }
+    }
+
+    /** The asset may be stored compressed in the APK, which SoundPool cannot read in place. */
+    private fun copied(context: Context, asset: String, name: String): File = File(context.cacheDir, name).also { copy ->
+        context.assets.open(asset).use { input -> copy.outputStream().use { input.copyTo(it) } }
+    }
+
+    /** The thinking sound, repeating until [stopThinking]; false when this panel cannot play it. */
+    fun playThinking(): Boolean {
+        val sound = thinkingSound
+        thinkingStream = if (sound == 0) 0 else pool?.play(sound, 1f, 1f, 1, -1, 1f) ?: 0
+        return thinkingStream != 0
+    }
+
+    fun stopThinking() {
+        pool?.stop(thinkingStream)
+        thinkingStream = 0
     }
 
     /** The panel has started listening for [wakeWordId]'s pipeline: chime, and ripple if the dashboard is showing. */
