@@ -188,6 +188,7 @@ internal class PaneldServerHttpFixture(
         })
         field("panelFontBundled", { panelFont })
         field("ownHostNames", ownHostNames)
+        field("wifiSetup", io.panelassistant.android.control.WifiSetupController.android(context))
         field("pendingApks", pending)
         field("guardDbStaging", guardDbAppStaging(context))
         wakeWords?.let { field("wakeWords", it) }
@@ -247,6 +248,8 @@ internal class PaneldServerHttpFixture(
     fun mount(application: Application) = server.mount(application)
 
     fun useDoor(door: io.panelassistant.android.ManageDoor) = server.field("door", { door })
+
+    fun useWifiSetup(controller: io.panelassistant.android.control.WifiSetupController) = server.field("wifiSetup", controller)
 
     fun useVoice(
         hasMicrophone: Boolean,

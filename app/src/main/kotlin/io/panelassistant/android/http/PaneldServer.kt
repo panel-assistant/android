@@ -168,6 +168,8 @@ class PaneldServer internal constructor(
     private val panelFontBundled: () -> Boolean = { io.panelassistant.android.PanelFont.bundled },
     /** The panel's own DNS host names, accepted by the Host guard alongside the operator's list. */
     private val ownHostNames: () -> Set<String> = OwnHostNames.android(appContext),
+    private val wifiSetup: io.panelassistant.android.control.WifiSetupController =
+        io.panelassistant.android.control.WifiSetupController.android(appContext),
 ) {
     private val sensors = diagnostics.sensors
     private val onProximityCalibration = diagnostics.onProximityCalibration
@@ -625,6 +627,7 @@ class PaneldServer internal constructor(
                         escapeHtml = ::esc,
                         localizedHref = ::localizedHref,
                     )
+                    wifiRoutes(wifiSetup, directPeer)
                     debugInspectionRoutes(appContext, inspectLock) { stopping }
                 }
             }
@@ -646,6 +649,7 @@ class PaneldServer internal constructor(
      * the service scope and are proved separately by the service's terminal scope drain. */
     fun stop(): Boolean {
         stopping = true
+        wifiSetup.close()
         haArea.stop()
         return stopHttpOwners(
             closeOperationAdmission = clearStorageGate::close,
@@ -672,9 +676,6 @@ class PaneldServer internal constructor(
             },
         )
     }
-
-
-
 
     private fun statusJson(
         storageSnapshot: StorageHealthSnapshot,
@@ -719,7 +720,6 @@ class PaneldServer internal constructor(
             storageUsage = storageUsage.snapshot(),
         )
     }
-
 
     private val storageUsage = PanelStorageUsage(appContext, scope, maxAppUpdateBytes = ::maxAppUpdateBytes) { stopping }
 
