@@ -57,17 +57,10 @@ control/PanelIdentify.kt -> control/ScreenController.kt
 control/ScreenController.kt -> input/PanelAccessibilityService.kt
 control/TouchSoundController.kt -> Config.kt
 control/TouchSoundController.kt -> persistence/AppState.kt
-dashboard/DamagedDatabaseFiles.kt -> persistence/ConfigVault.kt
 dashboard/EntityCatalogStore.kt -> dashboard/EntityCatalogEvidence.kt
-dashboard/EntityCatalogStore.kt -> persistence/ConfigVault.kt
 dashboard/EntityCatalogStore.kt -> persistence/DashboardIssueBackup.kt
-dashboard/EntityCatalogStoreAmbient.kt -> control/AmbientHistory.kt
-dashboard/EntityCatalogStoreMaintenance.kt -> persistence/ConfigVault.kt
 dashboard/EntityCatalogStorePreOpen.kt -> device/profile/ProfileRevisionStore.kt
 dashboard/EntityCatalogStorePreOpen.kt -> persistence/AppState.kt
-dashboard/EntityCatalogStorePreOpen.kt -> persistence/ConfigVault.kt
-dashboard/EntityCatalogStorePreOpen.kt -> persistence/SettingsInMemory.kt
-dashboard/EntityCatalogStorePreOpen.kt -> persistence/StateBackupPolicy.kt
 dashboard/EntityFilterAppliedEvidence.kt -> DashboardSurface.kt
 dashboard/HaAreaCatalog.kt -> Config.kt
 dashboard/HaAreaCatalog.kt -> ConfigHaConnection.kt
@@ -79,10 +72,7 @@ device/profile/Px30EvbDisambiguator.kt -> http/DisplayGeometryReport.kt
 device/profile/RuntimeProfileRegistry.kt -> persistence/AppState.kt
 gesture/PanelGestureDispatcher.kt -> Config.kt
 http/GuardDbBootstrapRoutes.kt -> control/AdbController.kt
-http/GuardDbBootstrapRoutes.kt -> http/HttpApprovalPayload.kt
 http/GuardDbBootstrapRoutes.kt -> http/OpRoutes.kt
-http/GuardDbMaintenanceServer.kt -> http/HttpApprovalPayload.kt
-http/GuardDbMaintenanceServer.kt -> http/OriginGuard.kt
 http/HaAreaRuntime.kt -> Config.kt
 http/HaCertificateRecoveryRoutes.kt -> Config.kt
 http/HaCertificateRecoveryRoutes.kt -> http/RestApiGate.kt
@@ -150,7 +140,6 @@ util/BundledHelperInstaller.kt -> panelassistant/LocalAdbRuntime.kt
 util/BundledHelperReleasedRetirement.kt -> control/AdbController.kt
 util/CompanionHelperProtocol.kt -> backup/CompanionRestore.kt
 util/ConfigUpgradeBackup.kt -> Config.kt
-util/ConfigUpgradeBackup.kt -> http/RevisionStore.kt
 util/ConfirmedSelfInstaller.kt -> input/PanelAccessibilityService.kt
 util/GuardDbAppStaging.kt -> persistence/AppState.kt
 util/GuardDbArmCoordinator.kt -> PaneldService.kt
