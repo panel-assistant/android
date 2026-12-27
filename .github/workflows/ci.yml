@@ -665,9 +665,10 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          base="$BEFORE"
-          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
-            base=HEAD^1
+          # On a PR update, the previous head can be absent from this shallow merge checkout.
+          base=HEAD^1
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            base="$BEFORE"
           fi
           python3 tools/check_test_waits.py --base "$base"
 

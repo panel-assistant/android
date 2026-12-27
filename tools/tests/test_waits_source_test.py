@@ -1,10 +1,14 @@
 """Exercise the sleep guard against real Git trees and working files."""
 
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from contextlib import chdir
 from pathlib import Path
+
+import yaml
 
 from tools.check_test_waits import new_sleeps
 
@@ -83,3 +87,38 @@ val name = "Thread.sleep(5)"
         errors = list(new_sleeps(self.base))
         self.assertEqual(1, len(errors))
         self.assertIn(f"{self.test}:3: new Thread.sleep(1)", errors[0])
+
+    def test_apostrophe_in_kotlin_test_name_does_not_hide_later_calls(self):
+        self.test.write_text("""fun `the owner's Area is written back`() {
+    Thread.sleep(4321)
+    val message = "Home Assistant's Area wins"
+}""")
+        errors = list(new_sleeps(self.base))
+        self.assertEqual(1, len(errors))
+        self.assertIn(f"{self.test}:2: new Thread.sleep(4321)", errors[0])
+
+    def test_pull_request_ignores_previous_head_but_push_checks_the_whole_batch(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+        steps = workflow["jobs"]["host-contracts"]["steps"]
+        step, = (s["run"] for s in steps if "check_test_waits.py" in s.get("run", ""))
+        Path("tools").mkdir()
+        shutil.copy(root / "tools/check_test_waits.py", "tools")
+        commit = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                  "commit", "-qm", "fixture", "--no-gpg-sign"]
+        subprocess.run(commit, check=True)
+        self.test.write_text("fun test() { Thread.sleep(42) }")
+        subprocess.run(commit + ["-a"], check=True)
+
+        def run(event, before):
+            return subprocess.run(["bash", "-e", "-c", step], capture_output=True, text=True,
+                                  env=dict(os.environ, GITHUB_EVENT_NAME=event, BEFORE=before))
+
+        previous_head = "b" * 40
+        self.assertIn("Thread.sleep(42)", run("pull_request", previous_head).stderr)
+        subprocess.run(commit + ["--allow-empty"], check=True)
+        pr = run("pull_request", previous_head)
+        self.assertEqual(0, pr.returncode, pr.stderr)
+        push = run("push", self.base)
+        self.assertEqual(1, push.returncode)
+        self.assertIn("Thread.sleep(42)", push.stderr)

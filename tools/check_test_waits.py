@@ -14,7 +14,7 @@ _TESTS = tuple(
     for group in ("test", "geckoTest") for ext in ("kt", "java")
 )
 _NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|""".*?"""+|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    r'`[^`\r\n]*`|//[^\n]*|/\*.*?\*/|""".*?"""+|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
     re.DOTALL,
 )
 _UNITS = {"NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"}
