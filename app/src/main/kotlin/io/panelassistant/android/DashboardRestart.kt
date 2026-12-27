@@ -5,6 +5,14 @@ import android.content.SharedPreferences
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.sensors.HaLifecycle
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.sensors.startingIntegrationNames
+import org.json.JSONObject
+
+/** Integrations set up so far, out of those Home Assistant is setting up. */
+internal data class IntegrationsSetUp(val done: Int, val total: Int)
+
+/** What the dashboard page last heard about this start. A part Home Assistant left out or garbled is null. */
+internal data class StartProgress(val setUp: IntegrationsSetUp?, val names: List<String>?)
 
 /** A dashboard sample ends at the page, never at Core STARTED. Only complete local observations count. */
 internal class DashboardRestart(
@@ -28,6 +36,9 @@ internal class DashboardRestart(
         private set
     var usableAtMs: Long? = null
         private set
+    /** Null while the page hears nothing about this start, as on Home Assistant before 2026.12. */
+    var starting: StartProgress? = null
+        private set
     private var sawShutdown = false
     private var recorded = false
     private var generation = 0L
@@ -40,6 +51,7 @@ internal class DashboardRestart(
             disconnected = true
             generation++
             usableAtMs = null
+            starting = null
             // The old socket may have delivered more updates after the shutdown announcement.
             onDisconnect(probe(arm = true))
             return
@@ -49,6 +61,13 @@ internal class DashboardRestart(
             reconnectedMs = snap.elapsedMs
         }
         disconnected = false
+    }
+
+    /** Read only from a connection made since the shutdown, and drop an answer that outlives it. */
+    fun readStarting(evaluate: (String, (String?) -> Unit) -> Unit) {
+        if (disconnected || !reconnected) return
+        val connection = generation
+        evaluate(START_PROGRESS_JS) { if (generation == connection) starting = startProgress(it) }
     }
 
     fun probe(arm: Boolean = false) = dashboardRestartJs(arm, episode, generation)
@@ -128,5 +147,60 @@ private fun dashboardRestartJs(arm: Boolean, episode: Long, generation: Long) = 
         if (!stamp || stamp === before.get(id) || state.state === 'unavailable') ready = false;
       }
       return ready;
+    })()
+""".trimIndent()
+
+private fun startProgress(json: String?): StartProgress? {
+    val body = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return null
+    val total = body.opt("total") as? Int
+    val done = body.opt("done") as? Int
+    return StartProgress(
+        if (body.opt("phase") == "setup" && total != null && done != null && total > 0 && done in 0..total) IntegrationsSetUp(done, total)
+        else null,
+        startingIntegrationNames(body.optJSONArray("names")),
+    )
+}
+
+/**
+ * Home Assistant's own account of its start (2026.12 and later, undocumented), over the page's connection.
+ *
+ * Each socket gets one subscription, made here: the page's library would otherwise repeat an old one by
+ * itself after a reconnect, beside the new. A refused command is therefore tried once a socket too.
+ * "running" ends it. From a server still stopping that is the previous start's summary, and the next
+ * socket subscribes again; from this start it means nothing is left to report.
+ */
+private val START_PROGRESS_JS = """
+    (() => {
+      const hass = document.querySelector('home-assistant')?.hass;
+      const connection = hass?.connection;
+      const socket = connection?.socket;
+      if (!socket || !hass.connected || typeof connection.subscribeMessage !== 'function') return null;
+      if (connection.__panelStart?.socket !== socket) {
+        const feed = connection.__panelStart = {socket, message: null, titles: new Set()};
+        const subscribed = connection.subscribeMessage(message => {
+          const running = message?.phase === 'running';
+          // Heard first, it is the previous start's summary. Heard after this start's own messages, nothing is left waiting.
+          feed.message = running ? feed.message && {phase: 'running', active: {}} : message;
+          if (running) subscribed.then(stop => stop()).catch(() => {});
+        }, {type: 'subscribe_bootstrap_progress'}, {resubscribe: false});
+        subscribed.catch(() => {});
+      }
+      const {message, titles} = connection.__panelStart;
+      if (typeof message?.phase !== 'string') return null;
+      let names = null;
+      if (message.active && typeof message.active === 'object') {
+        const waiting = Object.entries(message.active).filter(([, seconds]) => typeof seconds === 'number')
+          .sort((a, b) => b[1] - a[1]).map(([domain]) => domain);
+        const shown = waiting.slice(0, 3);
+        // Each answer redraws the whole page. The next to be shown is already waiting, so ask for it now too.
+        if (shown.some(domain => !titles.has(domain))) {
+          const untitled = waiting.filter(domain => !titles.has(domain));
+          untitled.forEach(domain => titles.add(domain));
+          Promise.resolve(hass.loadBackendTranslation?.('title', untitled)).catch(() => {});
+        }
+        names = shown.map(domain => hass.localize?.('component.' + domain + '.title')
+          || (domain.charAt(0).toUpperCase() + domain.slice(1)).replace(/_/g, ' '));
+      }
+      return {phase: message.phase, done: message.integrations?.done, total: message.integrations?.total, names};
     })()
 """.trimIndent()
