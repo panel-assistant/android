@@ -24,7 +24,8 @@ var CardColumnAlignment = (function (global, panel) {
   // cards measured in a zero-width frame do, the rest pile up in too few columns. Cards kept in order
   // always fit within an even share plus (n - 1) / n of the tallest card, so a taller wall is stale
   // and is laid out again. Its height is held meanwhile, or a page scrolled to the end would jump.
-  // WebKit also balances some walls poorly from the start; a height that did not improve is left alone.
+  // WebKit also balances some walls poorly from the start; one that did not improve is left alone until
+  // its cards or its height change.
   function rebalance(root, cards) {
     if (!global.getComputedStyle) return;
     var wall = global.getComputedStyle(root);
@@ -39,13 +40,15 @@ var CardColumnAlignment = (function (global, panel) {
       tallest = Math.max(tallest, card.offsetHeight + margin);
     });
     var height = root.offsetHeight;
-    if (height <= (total + (count - 1) * tallest) / count + 1 || root._keptHeight === height) return;
+    if (height <= (total + (count - 1) * tallest) / count + 1) return;
+    var cardSizes = [count, total, tallest].join();
+    if (root._laidOut === cardSizes + "," + height) return;
     root.style.minHeight = height + "px";
     root.style.columns = "auto";
     void root.offsetHeight;
     root.style.columns = "";
     root.style.minHeight = "";
-    root._keptHeight = root.offsetHeight;
+    root._laidOut = cardSizes + "," + root.offsetHeight;
   }
 
   function normalize(root) {

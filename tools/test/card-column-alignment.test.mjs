@@ -138,14 +138,17 @@ for (const engine of engines) {
   // The panel page opens in a frame of zero width, where the wall is one column and its cards are thousands
   // of pixels tall. Shown, the wall gets its width and the cards shrink, and WebKit then keeps the wall at
   // the old height with the cards piled up in too few columns.
+  const countRelayouts = (page) => page.evaluate(() => {
+    window.relaid = 0;
+    new MutationObserver((records) => { window.relaid += records.filter((r) => r.oldValue?.includes('auto')).length; })
+      .observe(document.getElementById('cards'), { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+  });
   const openNarrowThenWiden = async (page, width) => {
     await page.evaluate(() => { document.getElementById('cards').style.width = '400px'; });
     await passesDone(page);
+    await countRelayouts(page);
     await page.evaluate((width) => {
       const root = document.getElementById('cards');
-      window.relaid = 0;
-      new MutationObserver((records) => { window.relaid += records.filter((r) => r.oldValue.includes('columns')).length; })
-        .observe(root, { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
       root.children[6].style.minHeight = '20000px';
       root.style.width = `${width}px`;
       void root.offsetHeight;
@@ -170,9 +173,37 @@ for (const engine of engines) {
         .catch(() => {});
       await passesDone(page);
       assert.deepEqual(await wall(), fresh);
-      assert.ok(await page.evaluate(() => window.relaid) <= 1, 'laid out again more than once');
+      // Chromium balances the wall itself, so it is never laid out again there.
+      assert.equal(await page.evaluate(() => window.relaid), engine.name === 'webkit' ? 1 : 0);
     });
   }
+
+  engineTest(`${engine.name}: a card that shrinks in two steps leaves every column filled`, async (t) => {
+    const heights = [66, 559, 278, 300, 211, 407, 542, 203, 119, 76, 217, 172, 25, 41, 140, 347, 324];
+    const wall = `<div id="cards" class="cards" style="width:1680px">${heights.map((height, i) => card(`k${i}`, height)).join('')}</div>`;
+    const page = await open(t, wall);
+    const height = () => page.evaluate(() => document.getElementById('cards').offsetHeight);
+    const fresh = await height();
+    // Each step is laid out before the next, so the height kept for the middle step is also the stale one.
+    for (const minHeight of ['20000px', '6500px', '']) {
+      await page.evaluate((minHeight) => { document.getElementById('cards').lastElementChild.style.minHeight = minHeight; }, minHeight);
+      await passesDone(page);
+      await passesDone(page);
+    }
+    assert.equal(await height(), fresh);
+  });
+
+  engineTest(`${engine.name}: a wall that laying out again cannot shorten is tried once`, async (t) => {
+    const page = await open(t, `<div id="cards" class="cards" style="width:840px">${card('a', 100)}${card('b', 100)}</div>`);
+    await countRelayouts(page);
+    // Not a card, so the wall is taller than its cards explain however it is laid out.
+    await page.evaluate(() => document.getElementById('cards').insertAdjacentHTML('beforeend', '<div style="height:3000px;break-inside:avoid"></div>'));
+    for (let i = 0; i < 3; i += 1) {
+      await page.evaluate(() => window.CardColumnAlignment.attach('cards')());
+      await passesDone(page);
+    }
+    assert.equal(await page.evaluate(() => window.relaid), 1);
+  });
 
   engineTest(`${engine.name}: a wall laid out again leaves the page where it was scrolled`, async (t) => {
     // Text takes fewer lines in one wide column, so a wall not held at its height gets shorter than the scroll.
