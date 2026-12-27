@@ -5,12 +5,14 @@ import kotlin.math.abs
 /**
  * Projects the local proximity learner onto two independently paced fleet channels.
  *
- * The gate owns no timer or worker. Dense presence must remain changed continuously before it is
- * admitted, while dense numeric telemetry has its own interval. Sparse/on-change edges bypass the
- * interval because silence is part of that source's evidence.
+ * The gate owns no timer or worker. Near is admitted at once; clear only after the reading has stayed clear
+ * for [clearHoldMs], so a reading that flips several times a second is one presence and not a flood of history
+ * rows. A caller ticks while [holdingClear], because a silent on-change source sends nothing more. Dense
+ * numeric telemetry has its own interval, which sparse/on-change edges bypass because silence is part of that
+ * source's evidence.
  */
 internal class ProximityReportGate(
-    private val densePresenceStabilityMs: Long = DENSE_PRESENCE_STABILITY_MS,
+    private val clearHoldMs: Long = CLEAR_HOLD_MS,
     private val denseLevelIntervalMs: Long = DENSE_LEVEL_REPORT_INTERVAL_MS,
     private val levelDeadband: Int = LEVEL_DEADBAND,
 ) {
@@ -18,12 +20,13 @@ internal class ProximityReportGate(
     private var lastNear: Boolean? = null
     private var lastLevel: Int? = null
     private var lastLevelAt = UNSET_TIME
-    private var pendingPresence = false
-    private var pendingNear = false
-    private var pendingSince = UNSET_TIME
+    private var clearSince = UNSET_TIME
+
+    /** A clear reading is waiting out its hold; keep projecting until it is admitted or near returns. */
+    val holdingClear: Boolean get() = clearSince != UNSET_TIME
 
     init {
-        require(densePresenceStabilityMs >= 0L)
+        require(clearHoldMs >= 0L)
         require(denseLevelIntervalMs >= 0L)
         require(levelDeadband >= 0)
     }
@@ -48,28 +51,19 @@ internal class ProximityReportGate(
         }
         if (!available) return NONE
 
-        val admittedNear = lastNear!!
         var mask = NONE
-        if (near != admittedNear) {
-            if (sparseReporting || densePresenceStabilityMs == 0L) {
-                lastNear = near
-                clearPendingPresence()
-                mask = mask or PRESENCE
-            } else if (!pendingPresence || pendingNear != near || now < pendingSince) {
-                pendingPresence = true
-                pendingNear = near
-                pendingSince = now
-            } else if (now - pendingSince >= densePresenceStabilityMs) {
-                lastNear = near
-                clearPendingPresence()
-                mask = mask or PRESENCE
-            }
+        if (near == lastNear) {
+            clearSince = UNSET_TIME
         } else {
-            clearPendingPresence()
+            if (near == false) {
+                if (!holdingClear || now < clearSince) clearSince = now
+                // The level belongs to the presence still shown, so it waits too.
+                if (now - clearSince < clearHoldMs) return NONE
+            }
+            lastNear = near
+            clearSince = UNSET_TIME
+            mask = PRESENCE
         }
-
-        // Do not publish a numeric value from a presence transition that is still unproven.
-        if (pendingPresence) return mask
 
         val admittedLevel = lastLevel!!
         val levelChanged = abs(level - admittedLevel) >= levelDeadband
@@ -88,20 +82,14 @@ internal class ProximityReportGate(
         lastNear = null
         lastLevel = null
         lastLevelAt = UNSET_TIME
-        clearPendingPresence()
+        clearSince = UNSET_TIME
     }
 
     private fun acceptBoth(near: Boolean?, level: Int?, now: Long) {
         lastNear = near
         lastLevel = level
         lastLevelAt = if (near != null && level != null) now else UNSET_TIME
-        clearPendingPresence()
-    }
-
-    private fun clearPendingPresence() {
-        pendingPresence = false
-        pendingNear = false
-        pendingSince = UNSET_TIME
+        clearSince = UNSET_TIME
     }
 
     companion object {
@@ -109,7 +97,7 @@ internal class ProximityReportGate(
         const val PRESENCE = 1
         const val LEVEL = 2
         const val BOTH = PRESENCE or LEVEL
-        const val DENSE_PRESENCE_STABILITY_MS = 250L
+        const val CLEAR_HOLD_MS = 5_000L
         private const val DENSE_LEVEL_REPORT_INTERVAL_MS = 15_000L
         private const val LEVEL_DEADBAND = 4
         private const val UNSET_TIME = Long.MIN_VALUE

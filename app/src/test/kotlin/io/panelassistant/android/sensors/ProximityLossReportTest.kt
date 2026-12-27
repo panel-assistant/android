@@ -6,6 +6,7 @@ import android.os.SystemClock
 import io.panelassistant.android.state.StateConverger.NoReadingReason
 import io.panelassistant.android.state.StateConverger.Observation
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,12 +28,37 @@ internal class ProximityLossReportTest : PanelRuntimeRig() {
             Row("the hand leaves after a silent loss", { hal ->
                 hand(hal); advance(65_000)
                 // Re-pair the timestamp gate after the virtual clock jump, then the fresh change.
-                hal.emit(1f); advance(1); hal.emit(0f); advance(1)
+                hal.emit(1f); advance(1); hal.emit(0f); advance(CLEAR_WAIT_MS)
             }, clear),
-            Row("control: the hand leaves", { hal -> hand(hal); hal.emit(0f); advance(1) }, clear),
+            Row("control: the hand leaves", { hal -> hand(hal); hal.emit(0f); advance(CLEAR_WAIT_MS) }, clear),
         )
         val failures = rows.mapNotNull { row -> runRow(row)?.let { "${row.name}: $it" } }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /** Seen on a wall display: about six flips a second for hours, each one a history row in Home Assistant. */
+    @Test fun aReadingThatKeepsFlippingIsOnePresence() {
+        SystemClock.beginSensorTest()
+        val rig = rig()
+        val hal = ProximitySensorManager(Sensor.REPORTING_MODE_ON_CHANGE)
+        val reporter = proximityReporter(hal)
+        try {
+            val reported = mutableListOf<Observation.Reportable>()
+            rig.core.addStateSink { channel, observation -> if (channel == "proximity") reported += observation }
+            reporter.start(onLux = {}, onProximity = { near, level, reportMask -> rig.core.publishProximity(near, level, reportMask) })
+            advance(0)
+            repeat(8) { hal.emit(0f); advance(1) }
+            reported.clear()
+            repeat(100) { hal.emit(1f); advance(150); hal.emit(0f); advance(150) }
+            assertEquals(listOf(Observation.Known("ON")), reported)
+            // The last reading was clear and the source is silent from here, so only the hold can end it.
+            advance(CLEAR_WAIT_MS)
+            assertEquals(listOf(Observation.Known("ON"), Observation.Known("OFF")), reported)
+        } finally {
+            runCatching { reporter.stop().get() }
+            rig.close()
+            SystemClock.endSensorTest()
+        }
     }
 
     private fun runRow(row: Row): String? {
@@ -64,6 +90,9 @@ internal class ProximityLossReportTest : PanelRuntimeRig() {
     }
 
     private companion object {
+        /** Past the time a clear reading must last, plus one tick of the reporter. */
+        const val CLEAR_WAIT_MS = 5_200L
+
         fun advance(millis: Long) = SystemClock.advanceSensorTest(millis)
 
         /** Dense clear counts, then a hand: available and near, as the liveness fixture establishes it. */

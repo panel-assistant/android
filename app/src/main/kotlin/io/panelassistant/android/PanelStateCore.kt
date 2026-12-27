@@ -683,11 +683,16 @@ internal class PanelStateCore(
         }
     }
 
-    /** Room noise in dB above the panel's floor; null when the sensor stops (setting off, microphone muted). */
+    /**
+     * Room noise in dB above the panel's floor; null when the sensor stops (setting off, microphone muted).
+     * Starting and stopping report at once. A new level waits for the minute's local pass, as other
+     * measurements do: a lived-in room moves a report step about once a second.
+     */
     fun publishRoomNoise(db: Int?) {
         lifecycle.runIfOpen(Unit) {
+            val startedOrStopped = (lastRoomNoise == null) != (db == null)
             lastRoomNoise = db
-            reconcile("room_noise_level")
+            if (startedOrStopped) reconcile("room_noise_level")
         }
     }
 

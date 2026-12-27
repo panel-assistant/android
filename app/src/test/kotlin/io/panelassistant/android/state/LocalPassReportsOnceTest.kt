@@ -43,6 +43,24 @@ internal class LocalPassReportsOnceTest : PanelRuntimeRig() {
         } finally { rig.close() }
     }
 
+    /** A lived-in room moves a report step about once a second; Home Assistant gets one level a minute. */
+    @Test fun roomNoiseReportsItsLatestLevelOncePerPassAndStopsAtOnce() {
+        val rig = rig()
+        try {
+            rig.start()
+            val seen = mutableListOf<String>()
+            rig.core.addStateSink { channel, _ -> if (channel == "room_noise_level") seen += channel }
+            rig.core.publishRoomNoise(0)
+            assertEquals("the first level", 1, seen.size)
+            for (db in 1..59) rig.core.publishRoomNoise(db * 7 % 40)
+            assertEquals("changes between passes", 1, seen.size)
+            pass(rig)
+            assertEquals("the pass", 2, seen.size)
+            rig.core.publishRoomNoise(null)
+            assertEquals("the sensor stopping", 3, seen.size)
+        } finally { rig.close() }
+    }
+
     private fun pass(rig: Rig) {
         rig.core.requestLocalObservation { true }
         drainStatePump()
