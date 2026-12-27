@@ -9960,6 +9960,18 @@
       "softMaxChars": 174,
       "hardMaxChars": 250
     },
+    "dashboard.camera.action.page": {
+      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
+      "surface": "dashboard",
+      "context": "Dashboard > Camera stream card, after '· ' on the Encoding row. A Home Assistant page shown on the panel has the camera, so streams are refused until it stops.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 160,
+      "hardMaxChars": 230
+    },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant is not allowed to use the camera. Turn Camera off and on again in Configure → Camera, then allow it when Android asks on the panel. If Android does not ask, allow the camera for Panel Assistant in the panel's Android settings.",
       "sourceHash": "6c04322533b70f9de752d2c3a75548c67f418a7ffbc1e84c7f4238379a37b4f9",
@@ -14566,6 +14578,22 @@
       ],
       "softMaxChars": 36,
       "hardMaxChars": 48
+    },
+    "dashboard.runtime.camera.page": {
+      "text": "camera in use by this panel's dashboard; {stream}",
+      "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
+      "surface": "dashboard",
+      "context": "Runtime diagnostics camera status",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{stream}"
+      ],
+      "frozen": [
+        "{stream}"
+      ],
+      "softMaxChars": 64,
+      "hardMaxChars": 96
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "camera on, but Android has not granted the permission",
@@ -28087,8 +28115,8 @@
       "hardMaxChars": 90
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for the video, and the panel shows a red light while it is open.",
-      "sourceHash": "2f6478f55fa8c2ac9f4a973e9106316c48360c8881ce014156334c35a99e0609",
+      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
       "surface": "settings",
       "context": "Configure > Camera > Camera: supporting help for the camera_enabled setting.",
       "risk": "ordinary",
@@ -28100,8 +28128,8 @@
         "Home Assistant",
         "RTSP"
       ],
-      "softMaxChars": 335,
-      "hardMaxChars": 479
+      "softMaxChars": 480,
+      "hardMaxChars": 640
     },
     "settings.camera_enabled.label": {
       "text": "Camera",

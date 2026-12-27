@@ -1,3 +1,6 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
+dashboard.camera.action.page c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b
+dashboard.runtime.camera.page 96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3
 dashboard.screenshot.keys 71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24
+settings.camera_enabled.help 8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22

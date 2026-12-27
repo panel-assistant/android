@@ -329,7 +329,7 @@ internal class ServiceVoiceAudio(
         io.panelassistant.android.audio.SpeechGain.current = roomNoise::speechGain
         // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
         // the wake word and room noise step aside while it does.
-        val ownListening = object : io.panelassistant.android.audio.PageMicrophoneYield {
+        val ownListening = object : io.panelassistant.android.audio.PageCaptureYield {
             override fun yieldToPage(): Boolean = voice.yieldToPage().also { if (it) roomNoise.yieldToPage() }
             override fun resumeAfterPage() {
                 voice.resumeAfterPage()

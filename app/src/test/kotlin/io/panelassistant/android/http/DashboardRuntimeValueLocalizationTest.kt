@@ -162,6 +162,13 @@ class DashboardRuntimeValueLocalizationTest {
         }
     }
 
+    @Test fun aCameraADashboardPageIsUsingIsSaidThroughTheCatalogue() {
+        val raw = "camera in use by this panel's dashboard; stream listening on port 8554"
+        assertEquals(raw, translated("Camera", raw, en))
+        val stream = format(zh, "dashboard.runtime.camera.stream_port", "port" to "8554")
+        assertEquals(format(zh, "dashboard.runtime.camera.page", "stream" to stream), translated("Camera", raw, zh))
+    }
+
     @Test fun unknownEvidenceStaysVerbatimWhileRecognizedHaEvidenceLocalizesOnlyItsPrefix() {
         val unknown = "vendor probe E42 · /dev/example <opaque>&"
         assertEquals(unknown, translated("unrecognized fact", unknown, zh))

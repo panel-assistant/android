@@ -206,6 +206,13 @@ internal class DashboardRendererRig(
         DashboardActivity::class.java.declaredMethods.single { it.name == name }.apply { isAccessible = true }
             .run { if (parameterCount == 0) invoke(activity) else invoke(activity, recordPost) }
 
+    /** The activity's own page capture, over an audio manager that reports no recordings. */
+    fun givePageCapture() = set(
+        "pageCaptureOwner",
+        DashboardActivity::class.java.getDeclaredMethod("createPageCapture", android.media.AudioManager::class.java)
+            .apply { isAccessible = true }.invoke(activity, android.media.ScriptedAudioManager()),
+    )
+
     /** The activity's status screens, as its own factory built them. */
     val statusScreens: DashboardStatusScreens get() = get("statusScreens") as DashboardStatusScreens
 

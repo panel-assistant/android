@@ -205,25 +205,26 @@ class DashboardActivity private constructor(
     // --- long-run reliability state (all touched on the main thread only) ---
     private val main = Handler(Looper.getMainLooper())
     // Created at the first page request, never to end one: a dashboard that never asked holds nothing.
-    private var pageMicrophoneOwner: DashboardPageMicrophone? = null
+    private var pageCaptureOwner: DashboardPageCapture? = null
     /** The current WebView's pages run the page media script, so the owner's microphone mute reaches them. */
     private var pageMediaInstalled = false
 
     /** The owner's microphone mute changed: hold the page's tracks silent, or end a call the mute cannot reach. */
     private fun applyMicrophoneMuteToPage() {
         val muted = activityConfig.microphoneMute
-        val owner = pageMicrophoneOwner
+        val microphone = pageCaptureOwner?.microphone
         when {
             pageMicrophoneAdmitted() -> page.surface?.evaluate(pageMicrophoneMuteJs(muted), null)
             // A grant cannot be withdrawn and nothing on this page can silence it: the reload ends the call.
-            owner?.granted == true -> pacer.reload("microphone muted on a page the mute cannot reach")
+            microphone?.granted == true -> pacer.reload("microphone muted on a page the mute cannot reach")
             // A request still waiting for the wake word to let go is refused now, not granted when it does.
-            else -> owner?.end()
+            else -> microphone?.end()
         }
     }
-    private fun pageMicrophone(): DashboardPageMicrophone = pageMicrophoneOwner
-        ?: DashboardPageMicrophone(main, getSystemService(android.media.AudioManager::class.java), ::pageMicrophoneAdmitted)
-            .also { pageMicrophoneOwner = it }
+    private fun pageCapture(): DashboardPageCapture = pageCaptureOwner
+        ?: createPageCapture(getSystemService(android.media.AudioManager::class.java)).also { pageCaptureOwner = it }
+    private fun createPageCapture(audio: android.media.AudioManager) =
+        DashboardPageCapture(main, audio, ::pageMicrophoneAdmitted, endPage = { pacer.reload(it) })
 
     /** A page may have the microphone unless the owner mutes and nothing on this WebView can hold the page silent. */
     private fun pageMicrophoneAdmitted(): Boolean = !(activityConfig.microphoneMute && !pageMediaInstalled)
@@ -671,7 +672,7 @@ class DashboardActivity private constructor(
      *  frozen for every future WebView in this forever process (a never-blank violation). An activity a
      *  later one has replaced leaves them alone: that one owns them now, and may have frozen its own page. */
     private fun teardownWeb() {
-        pageMicrophoneOwner?.end()
+        pageCaptureOwner?.end()
         ++rendererCreateSequence
         rendererCreateJob?.cancel()
         rendererCreateJob = null
@@ -1000,7 +1001,7 @@ class DashboardActivity private constructor(
         // reload the connected route on its existing surface. Keep teardown for capture and fullscreen.
         if (reconciling && !explicitReload && !explicitNavigate && page.phase == RendererPhase.CONNECTED &&
             causes.singleOrNull() == RendererRebuildCause.NATIVE_ASSIST &&
-            pageMicrophoneOwner == null && customView == null
+            pageCaptureOwner == null && customView == null
         ) {
             dashboardNativeAssist = dashboardNativeAssist != true
             pacer.reload(if (dashboardNativeAssist == true) "native Assist available" else "native Assist withdrawn")
@@ -1991,7 +1992,7 @@ class DashboardActivity private constructor(
             captureRequested(page.current(generation, surface), request)
     }
 
-    /** A page asks to capture media: the microphone, for a Home Assistant page the owner admitted, once it is free. */
+    /** A page asks to capture media: for a Home Assistant page the owner admitted, once what it asks for is free. */
     private fun captureRequested(current: Boolean, request: CaptureRequest) {
         if (!current) { request.deny(); return }
         val config = activityConfig
@@ -2007,7 +2008,7 @@ class DashboardActivity private constructor(
             webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
             muteUnenforceable = { !pageMicrophoneAdmitted() },
         )
-        if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
+        if (admitted.isEmpty()) request.deny() else pageCapture().request(request, admitted)
     }
 
     /** The surface's renderer died. [release] frees the dead surface's engine resources; the bridge's
@@ -2024,7 +2025,7 @@ class DashboardActivity private constructor(
             release()
         }
         if (owned) {
-            pageMicrophoneOwner?.end()
+            pageCaptureOwner?.end()
             detachLifecycleBar()
             page.gone() // drop the dead page's cover, or the rebuilt page's first error can't raise one
             pacer.stop()
@@ -2061,11 +2062,9 @@ class DashboardActivity private constructor(
      * Without a WebChromeClient, three dashboard interactions fail SILENTLY: JS `confirm()` (the frontend
      * uses it for destructive actions — the UI hangs on an unanswered result), fullscreen video, and
      * getUserMedia permission requests. This provides the minimum: native dialogs for confirm/alert,
-     * fullscreen show/hide, and a permission handler that grants the microphone to Home Assistant's own
-     * pages when the owner's setting allows it (the wake word steps aside while the page records), and
-     * refuses the camera outright, because the camera trial's session owner is the only thing allowed to
-     * open the device and a page's `getUserMedia()` is not one of its subscribers. Anything else is
-     * denied explicitly so the card shows its own error instead of hanging.
+     * fullscreen show/hide, and a permission handler that grants Home Assistant's own pages the
+     * microphone and the camera when the owner's settings allow it (see [DashboardPageCapture]). Anything
+     * else is denied explicitly so the card shows its own error instead of hanging.
      */
     private fun dashboardChromeClient(generation: Long) = object : WebChromeClient() {
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -2109,7 +2108,7 @@ class DashboardActivity private constructor(
             captureRequested(page.current(generation), WebViewCaptureRequest(request))
 
         override fun onPermissionRequestCanceled(request: PermissionRequest) {
-            pageMicrophoneOwner?.cancel(WebViewCaptureRequest(request))
+            pageCaptureOwner?.cancel(WebViewCaptureRequest(request))
         }
     }
 

@@ -1,6 +1,6 @@
 package io.panelassistant.android.audio
 
-import io.panelassistant.android.audio.PageMicrophoneSession.Decision
+import io.panelassistant.android.audio.PageCaptureSession.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,9 +11,9 @@ import org.junit.Test
  * way out of that state lets it listen again exactly once. Each test below is one trigger that can end
  * or refuse a page's turn, checked against that sentence.
  */
-class PageMicrophoneSessionTest {
+class PageCaptureSessionTest {
 
-    private class Listening(var refuses: Boolean = false) : PageMicrophoneYield {
+    private class Listening(var refuses: Boolean = false) : PageCaptureYield {
         var yields = 0
         var resumes = 0
         var paused = false
@@ -35,7 +35,7 @@ class PageMicrophoneSessionTest {
     private var recording = false
     private var now = 0L
 
-    private val session = PageMicrophoneSession(
+    private val session = PageCaptureSession(
         listening = { listening },
         yieldable = { yieldable },
         idle = { idle },
@@ -121,6 +121,20 @@ class PageMicrophoneSessionTest {
         assertEquals(Decision.KEEP, advance(9_000))
         assertEquals(Decision.RELEASED, advance(1_000))
         assertEquals(1, listening.resumes)
+    }
+
+    @Test
+    fun aSecondRequestAfterThePageStoppedHasTheWholeGraceAgain() {
+        granted()
+        recording = true
+        advance(250)
+        recording = false
+        advance(1_000)
+        assertEquals(Decision.GRANT, session.request())
+        assertEquals(Decision.KEEP, advance(250))
+        assertEquals("its new recorder has not started yet", Decision.KEEP, advance(9_000))
+        assertEquals(0, listening.resumes)
+        assertEquals(Decision.RELEASED, advance(750))
     }
 
     @Test

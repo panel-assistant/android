@@ -312,7 +312,7 @@ class DashboardNativeAssistTest {
         val seconds = mapOf<String, (DashboardRendererRig) -> Unit>(
             "full screen" to { it.set("customView", DashboardRendererRig.allocate(android.view.View::class.java)) },
             "a page that used the microphone" to {
-                it.set("pageMicrophoneOwner", DashboardRendererRig.allocate(DashboardPageMicrophone::class.java))
+                it.set("pageCaptureOwner", DashboardRendererRig.allocate(DashboardPageCapture::class.java))
             },
             "theme policy" to { it.set("dashboardThemePolicy", "an earlier policy") },
         )

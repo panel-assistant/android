@@ -132,6 +132,11 @@ internal class ServiceCamera(
         )
     }
 
+    /** Dashboard pages ask this service's camera owner from here until [closeAdmission]. */
+    fun admitPages() {
+        io.panelassistant.android.camera.PageCameraAdmission.source = session
+    }
+
     fun installPermissionPrompt() {
         io.panelassistant.android.camera.CameraPermissionPrompt.install(
             object : io.panelassistant.android.camera.CameraPermissionPrompt.Store {
@@ -151,6 +156,7 @@ internal class ServiceCamera(
     }
 
     fun closeAdmission() {
+        io.panelassistant.android.camera.PageCameraAdmission.source = null
         if (::session.isInitialized) session.closeAdmission()
     }
 

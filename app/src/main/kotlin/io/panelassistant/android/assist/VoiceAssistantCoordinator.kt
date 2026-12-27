@@ -12,7 +12,7 @@ import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneSelfCheck
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneStatus
-import io.panelassistant.android.audio.PageMicrophoneYield
+import io.panelassistant.android.audio.PageCaptureYield
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import io.panelassistant.android.panelassistant.VoiceTurn
@@ -340,7 +340,7 @@ class VoiceAssistantCoordinator internal constructor(
     private val platformAecArmed: () -> Boolean = { false },
     /** Authoritative local playback activity (media or announcements), read lock-free by the wake-word gate. */
     private val playbackActive: () -> Boolean = { false },
-) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
+) : AutoCloseable, VoiceDiagnosticsControl, PageCaptureYield {
 
     private val lock = Any()
     private var armed = false

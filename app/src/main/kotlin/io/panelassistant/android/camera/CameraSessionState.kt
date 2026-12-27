@@ -180,6 +180,21 @@ class CameraSessionState(private val policy: () -> CameraSessionPolicy) {
     private val openWaiters = ArrayList<CompletableFuture<CameraRefusal?>>()
     private var pendingFault: CameraFault? = null
 
+    /** A dashboard page has the camera: no lease is admitted, and no open is tried or counted as a failure. */
+    var pageHeld: Boolean = false
+        private set
+
+    /** Give the camera to a dashboard page; false while a session is opening, live or stopping, or a page has it. */
+    fun reservePage(): Boolean {
+        if (pageHeld || (phase != Phase.IDLE && phase != Phase.DEGRADED)) return false
+        pageHeld = true
+        return true
+    }
+
+    fun releasePage() {
+        pageHeld = false
+    }
+
     val clients: Int get() = leases.size
     val streamClients: Int get() = leases.values.count { it == LeaseKind.STREAM }
     /** The encoder runs exactly while a stream lease exists on a live session. */
@@ -204,6 +219,7 @@ class CameraSessionState(private val policy: () -> CameraSessionPolicy) {
     fun acquire(gate: CameraRefusal?, nowMs: Long, kind: LeaseKind = LeaseKind.SNAPSHOT, binding: StreamBinding? = null): Admission {
         if (phase == Phase.STOPPING) return Admission.Refused(CameraRefusal.STOPPING)
         if (gate != null) return Admission.Refused(gate)
+        if (pageHeld) return Admission.Refused(CameraRefusal.DASHBOARD)
         require(kind != LeaseKind.STREAM || binding != null) { "a stream lease must carry a binding" }
         // One encoding of what this session's own failure memory refuses, shared with [retainedRefusal]
         // so a caller asking what would happen and a caller making it happen cannot drift apart.

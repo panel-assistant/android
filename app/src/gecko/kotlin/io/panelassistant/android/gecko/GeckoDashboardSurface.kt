@@ -417,7 +417,10 @@ internal class GeckoDashboardSurface(
             )
         }
 
-        /** The page's microphone, decided as the system WebView's capture requests are. */
+        /**
+         * The page's microphone, decided as the system WebView's capture requests are. A request with video is
+         * refused here, before the panel's camera is reserved and lit for a picture this surface does not hand over.
+         */
         override fun onMediaPermissionRequest(
             session: GeckoSession,
             uri: String,
@@ -425,11 +428,14 @@ internal class GeckoDashboardSurface(
             audio: Array<out MediaSource>?,
             callback: GeckoSession.PermissionDelegate.MediaCallback,
         ) {
+            if (video != null) {
+                callback.reject()
+                return
+            }
             val microphone = audio?.firstOrNull { it.source == MediaSource.SOURCE_MICROPHONE } ?: audio?.firstOrNull()
             events.captureRequested(this@GeckoDashboardSurface, object : CaptureRequest {
                 override val origin = uri
                 override val resources = listOfNotNull(
-                    video?.let { PermissionRequest.RESOURCE_VIDEO_CAPTURE },
                     audio?.let { PermissionRequest.RESOURCE_AUDIO_CAPTURE },
                 ).toTypedArray()
                 override fun grant(resources: Array<String>) =

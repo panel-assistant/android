@@ -713,7 +713,8 @@ object SettingsRegistry {
             // written so it still reads correctly where those links are not rendered.
             help = "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. " +
                 "Home Assistant takes its still pictures from the same video. The camera opens only when " +
-                "something asks for the video, and the panel shows a red light while it is open.",
+                "something asks for it, and the panel shows a red light while it is open. A Home Assistant page on " +
+                "this panel, such as a video call, may also use the camera while nothing is streaming from it.",
             availableWhen = { it.hasCamera },
         ),
         SettingSpec(

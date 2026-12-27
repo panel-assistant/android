@@ -779,6 +779,7 @@ class PaneldService internal constructor(
             haLinks.installRuntimeHolders()
             scope.launch { AppInstaller.deleteRetiredWebViewRollback(filesDir) }
             camera.installPermissionPrompt()
+            camera.admitPages()
             voiceAudio.start()
             storageHealth.startStorageHealthChecks()
             reconcileHelperInstallStaging()

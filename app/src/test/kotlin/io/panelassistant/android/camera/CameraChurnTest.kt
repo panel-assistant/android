@@ -330,7 +330,11 @@ class CameraChurnTest {
         return unsafe.allocateInstance(T::class.java) as T
     }
 
-    private fun newOwner(cameras: CameraManager = bare(), overlayHeld: () -> Boolean = { false }): CameraSessionOwner {
+    private fun newOwner(
+        cameras: CameraManager = bare(),
+        overlayHeld: () -> Boolean = { false },
+        switchedOn: () -> Boolean = { enabled },
+    ): CameraSessionOwner {
         val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, _, _ -> null }
         val context = object : ContextWrapper(null) {
             override fun getSystemService(name: String): Any? = when (name) {
@@ -345,7 +349,7 @@ class CameraChurnTest {
             }
         }
         return CameraSessionOwner(
-            context = context, hasCamera = { true }, enabled = { enabled }, permissionGranted = { permitted },
+            context = context, hasCamera = { true }, enabled = switchedOn, permissionGranted = { permitted },
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
                 context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
@@ -431,6 +435,50 @@ class CameraChurnTest {
         assertTrue("refused", answer.get(5, TimeUnit.SECONDS) is SnapshotResult.Refused)
         caller.join()
         return attempt
+    }
+
+    @Test fun aPageIsLentTheCameraOnlyOnceTheSessionUsingItIsGone() = onVirtualTime {
+        val owner = newOwner(CameraManager {}, overlayHeld = { true })
+        lateinit var stuck: StuckThread
+        waitingCaller(owner) {
+            stuck = StuckThread(owner)
+            assertNull("somebody else is watching", owner.reserveForPage {})
+            owner.openOverdue(it)
+            SystemClock.advanceSensorTest(0) // the caller is answered on the thread that replaced the stuck one
+        }
+        assertNull("its camera may still be open", owner.reserveForPage {})
+        stuck.letGo()
+        SystemClock.advanceSensorTest(1_000)
+        val page = owner.reserveForPage {}
+        assertTrue("the camera is free", page != null)
+        page?.release()
+        SystemClock.advanceSensorTest(1_000)
+        owner.closeAdmission()
+        assertNull("a service that is going away lends it to nobody", owner.reserveForPage {})
+        owner.stop()
+    }
+
+    @Test fun aCameraSwitchedOffWhileAPageReservesItIsNotLeftWithThePage() = onVirtualTime {
+        var on = true
+        var asked = {}
+        val owner = newOwner(CameraManager {}, overlayHeld = { true }, switchedOn = { on.also { asked() } })
+        lateinit var switchOff: Thread
+        // The switch goes off just after the reservation has read it as on.
+        asked = {
+            asked = {}
+            switchOff = Thread(SystemClock.onThisTimeline { on = false; owner.onEnabledChanged() }).apply { start() }
+            until("the switch to be off, or held up by the reservation") {
+                switchOff.state == Thread.State.TERMINATED || switchOff.state == Thread.State.BLOCKED
+            }
+        }
+        var refusals = 0
+        val page = owner.reserveForPage { refusals++ }
+        switchOff.join()
+        SystemClock.advanceSensorTest(1_000)
+        assertTrue("refused, or told to stop once: $page, $refusals", page == null || refusals == 1)
+        page?.release()
+        SystemClock.advanceSensorTest(1_000)
+        owner.stop()
     }
 
     @Test fun aSnapshotWhoseSessionEndsBeforeItStartsToWaitIsAnsweredAtOnce() {

@@ -33,6 +33,7 @@ class GeckoDashboardSurfaceNavigationTest {
     @Test fun aRefusedLinkLeavesThePageAsItWas() = inFreshGecko(RefusedLinkCheck::class.java)
     @Test fun aFileIsReportedAndItsBytesLetGo() = inFreshGecko(FileCheck::class.java)
     @Test fun aPageBeingReplacedIsNoLongerHeard() = inFreshGecko(LeavingPageCheck::class.java)
+    @Test fun aPageAskingForTheCameraIsRefusedBeforeTheAppIsAsked() = inFreshGecko(CameraRequestCheck::class.java)
     @Test fun aLinkForANewWindowOpensInThisOne() = inFreshGecko(NewWindowCheck::class.java)
 }
 
@@ -170,6 +171,31 @@ internal class LeavingPageCheck : NavigationCheck() {
     private companion object {
         const val HELLO = "\"h\":1"
         const val CONNECTED = "\"n\":\"externalAppV2\",\"m\":\"connected\""
+    }
+}
+
+internal class CameraRequestCheck : NavigationCheck() {
+    private val answers = mutableListOf<String>()
+
+    override fun check() {
+        asks(video = true)
+        assertEquals("nothing is reserved or lit for a picture this engine is never handed", emptyList<String>(), heard)
+        assertEquals(listOf("reject"), answers)
+
+        asks(video = false)
+        assertEquals("sound alone is the app's to decide", 1, heard.count { it.startsWith("captureRequested") })
+        assertEquals("the control is not refused here", listOf("reject"), answers)
+    }
+
+    private fun asks(video: Boolean) {
+        fun sources(wanted: Boolean) = if (!wanted) null else arrayOf(
+            DashboardRendererRig.allocate(GeckoSession.PermissionDelegate.MediaSource::class.java),
+        )
+        val callback = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(GeckoSession.PermissionDelegate.MediaCallback::class.java),
+        ) { _, method, _ -> answers += method.name; null } as GeckoSession.PermissionDelegate.MediaCallback
+        (delegate("permissions") as GeckoSession.PermissionDelegate)
+            .onMediaPermissionRequest(session, "$HA/lovelace", sources(video), sources(true), callback)
     }
 }
 

@@ -3983,6 +3983,11 @@
    "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
    "state": "machine-cross-checked"
   },
+  "dashboard.runtime.camera.page": {
+   "text": "camera in use by this panel's dashboard; {stream}",
+   "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
+   "state": "english-fallback"
+  },
   "dashboard.runtime.camera.permission_needed": {
    "text": "kamera włączona, ale Android nie przyznał uprawnienia",
    "sourceHash": "37df57d9ed8efdbd533eb9c3462692cfd2694a5e1af230434a548ff55bea397a",
@@ -7319,9 +7324,9 @@
    "state": "machine-cross-checked"
   },
   "settings.camera_enabled.help": {
-   "text": "Domyślnie wyłączone. Udostępnia obraz przez RTSP wraz z dźwiękiem z pomieszczenia, jeśli mikrofon jest dostępny i zezwolono na jego użycie. Home Assistant pobiera zdjęcia z tego samego strumienia wideo. Kamera włącza się tylko na żądanie dostępu do obrazu. Gdy jest włączona, na panelu świeci się czerwona kontrolka.",
-   "sourceHash": "2f6478f55fa8c2ac9f4a973e9106316c48360c8881ce014156334c35a99e0609",
-   "state": "machine-cross-checked"
+   "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+   "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
+   "state": "english-fallback"
   },
   "settings.camera_enabled.label": {
    "text": "Kamera",
@@ -10297,6 +10302,11 @@
    "text": "Profil urządzenia tego panelu uwzględnia kamerę, ale system Android nie wykrywa żadnej, więc nie ma źródła obrazu. W sekcji Konfiguracja → Kamera wyłącz opcję Kamera.",
    "sourceHash": "9e3058fd25f8d20bad2c08f62102d7d3b5d7091f56366b59dd92eb37120e5ba5",
    "state": "machine-cross-checked"
+  },
+  "dashboard.camera.action.page": {
+   "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+   "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
+   "state": "english-fallback"
   },
   "configure.proximity.setup.required": {
    "text": "Na tym panelu nie skonfigurowano wykrywania zbliżenia. Konfiguracja jest opcjonalna.",

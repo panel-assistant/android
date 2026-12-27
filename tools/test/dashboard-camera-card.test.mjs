@@ -255,6 +255,18 @@ browserTest('A closed camera that failed says why instead of calling itself free
   assert.equal(text.includes('costs the panel nothing'), false);
 });
 
+browserTest('A camera a dashboard page is using says so instead of calling itself free', async (t) => {
+  const { page } = await startCameraHarness(t, {
+    ...cameraIdle, indication: 'overlay',
+    action: 'a dashboard page is using the camera; retry when it stops',
+  });
+
+  await untilCamera(page, 'no stream is encoding');
+  const text = await cameraText(page);
+  assert.match(text, /A page on this panel's dashboard is using the camera/);
+  assert.equal(text.includes('costs the panel nothing'), false);
+});
+
 browserTest('A stream that stops delivering says so, rather than starting for ever', async (t) => {
   const { page, state } = await startCameraHarness(t, cameraStatus({
     delivered_fps: null, delivered_kbps: null, last_frame_age_ms: 30_000,

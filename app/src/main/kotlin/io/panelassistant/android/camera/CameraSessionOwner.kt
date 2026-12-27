@@ -101,7 +101,7 @@ class CameraSessionOwner(
     private val capabilityReason: () -> CameraCapabilityReason = {
         if (hasCamera()) CameraCapabilityReason.PRESENT else CameraCapabilityReason.NOT_ENUMERATED
     },
-) : CameraSurface, CameraStreamSource {
+) : CameraSurface, CameraStreamSource, PageCameraSource {
 
     private val lock = Any()
     private var policy = CameraSessionPolicy(frameIntervalMs = 1_000L / 15)
@@ -111,6 +111,8 @@ class CameraSessionOwner(
     private var faultDetail: String? = null
     private var recovery = "none"
     private var admissionClosed = false
+    /** The dashboard page that has the camera, exactly while [CameraSessionState.pageHeld]. */
+    private var page: PageCameraHold? = null
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -300,7 +302,8 @@ class CameraSessionOwner(
         return synchronized(lock) {
             when {
                 !present -> CameraPresentation.absent(reason)
-                state.phase == Phase.STOPPING -> current(facts, address, reason)
+                // A page may still have the camera, and the light on, after the setting goes off.
+                state.phase == Phase.STOPPING || state.pageHeld -> current(facts, address, reason)
                 !enabled() -> CameraPresentation.disabled()
                 !permissionGranted() -> CameraPresentation.permissionNeeded(streamPort = facts.port)
                 else -> current(facts, address, reason)
@@ -403,6 +406,7 @@ class CameraSessionOwner(
         }
         publishPermissionPrompt(freshEnable = false)
         transport.setListening(false)
+        synchronized(lock) { page }?.refuse()
         val disabled: Boolean
         val ended: Attempt?
         val generation: Long
@@ -431,6 +435,7 @@ class CameraSessionOwner(
         val h: Handler?
         val generation: Long
         synchronized(lock) {
+            page?.refuse()
             state.stopping()
             outcome = CameraRefusal.STOPPING.token
             ended = takeCurrentLocked()
@@ -444,6 +449,29 @@ class CameraSessionOwner(
         // On the camera thread even without a current attempt: an open that ended early may still be blocking it.
         postAfterLateOpen(ended, h, finish)
         return done
+    }
+
+    // ---- a dashboard page ---------------------------------------------------------------------------
+
+    override fun reserveForPage(refused: () -> Unit): PageCameraHold? {
+        if (!hasCamera()) return null
+        val hold = synchronized(lock) {
+            // Read under the lock [onEnabledChanged] takes to find the page: a switch going off is seen here, or sees the page.
+            if (!enabled() || !permissionGranted()) return null
+            // An ended session keeps its thread until it has closed the camera and put its light out.
+            if (admissionClosed || handler != null || stuckHoldsCamera || !state.reservePage()) return null
+            PageCameraHold(
+                context.getSystemService(Context.CAMERA_SERVICE) as CameraManager, indicator, refused, freed = ::pageDone,
+            ).also { page = it }
+        }
+        hold.begin()
+        return hold
+    }
+
+    private fun pageDone() = synchronized(lock) {
+        page = null
+        state.releasePage()
+        if (outcome == CameraRefusal.DASHBOARD.token) outcome = CameraOutcome.OK
     }
 
     // ---- leases -------------------------------------------------------------------------------------
@@ -615,8 +643,9 @@ class CameraSessionOwner(
         if (h == null || !h.post { if (opened || !h.post(action)) action() }) action()
     }
 
-    /** Put the light out, or leave that to the stuck thread while it may still hold the camera. */
+    /** Put the light out, or leave that to whatever may still hold the camera: the stuck thread, or a page. */
     private fun hideLight(hide: () -> Unit = indicator::hide) {
+        if (synchronized(lock) { state.pageHeld }) return
         if (synchronized(lock) { stuckHoldsCamera.also { if (it) hideOwed = hide } }) return
         hide()
     }
@@ -1437,7 +1466,7 @@ class CameraSessionOwner(
             // camera taking the exposure fallback?" is asked precisely when nobody is watching.
             snapshotExposure = state.lastSnapshotExposure,
             snapshotExposureFallbacks = state.snapshotExposureFallbacks,
-            summary = when (phase) {
+            summary = if (state.pageHeld) "camera in use by this panel's dashboard; $stream" else when (phase) {
                 Phase.LIVE -> "camera open for $clients client${if (clients == 1) "" else "s"}" +
                     (if (streaming > 0) " ($streaming streaming)" else "") + "; $stream"
                 Phase.OPENING -> "camera opening; $stream"
@@ -1446,6 +1475,7 @@ class CameraSessionOwner(
                 Phase.IDLE -> "camera closed; nobody is watching; $stream"
             },
             action = when {
+                state.pageHeld -> "a dashboard page is using the camera; retry when it stops"
                 // The causes the panel knows come ahead of the degraded branch on purpose: "check the camera
                 // hardware" would send somebody to look for a fault in a board that is behaving correctly.
                 // A camera service that failed to answer also leaves no_camera_id, so the profile is

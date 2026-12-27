@@ -115,6 +115,8 @@ private fun localizedCameraRuntime(value: String, strings: AppStrings): String {
             return formattedString(strings, "dashboard.runtime.camera.opening", "stream" to stream)
         stateRaw == "camera closed; nobody is watching" ->
             return formattedString(strings, "dashboard.runtime.camera.idle", "stream" to stream)
+        stateRaw == "camera in use by this panel's dashboard" ->
+            return formattedString(strings, "dashboard.runtime.camera.page", "stream" to stream)
         stateRaw.startsWith("camera gave up after ") -> {
             val match = Regex("^camera gave up after (\\d+) failures \\(([^)]+)\\)$").matchEntire(stateRaw) ?: return value
             return formattedString(

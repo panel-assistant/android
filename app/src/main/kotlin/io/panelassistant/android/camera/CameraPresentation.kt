@@ -39,6 +39,8 @@ enum class CameraRefusal(val token: String) {
     STREAM_ENCODER("camera-stream-encoder-unavailable"),
     /** The stream transport already serves as many clients as it will; try again when one leaves. */
     BUSY("camera-busy"),
+    /** A page on this panel's dashboard is using the camera. */
+    DASHBOARD("camera-in-use-by-dashboard"),
     /** The service is tearing down. */
     STOPPING("camera-stopping"),
     ;

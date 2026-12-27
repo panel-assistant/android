@@ -3493,6 +3493,11 @@
       "sourceHash": "9e3058fd25f8d20bad2c08f62102d7d3b5d7091f56366b59dd92eb37120e5ba5",
       "state": "machine-cross-checked"
     },
+    "dashboard.camera.action.page": {
+      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
+      "state": "english-fallback"
+    },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant 未獲准使用攝影機。請前往「設定 → 攝影機」，關閉「攝影機」後再重新開啟，並在面板上的 Android 詢問時允許使用。若 Android 未詢問，請在面板的 Android 設定中允許 Panel Assistant 使用攝影機。",
       "sourceHash": "6c04322533b70f9de752d2c3a75548c67f418a7ffbc1e84c7f4238379a37b4f9",
@@ -5102,6 +5107,11 @@
       "text": "正在開啟相機；{stream}",
       "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
       "state": "machine-cross-checked"
+    },
+    "dashboard.runtime.camera.page": {
+      "text": "camera in use by this panel's dashboard; {stream}",
+      "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
+      "state": "english-fallback"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "相機已啟用，但 Android 尚未授予權限",
@@ -9429,9 +9439,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "預設關閉。提供 RTSP 影像串流，若有麥克風且已獲准使用，也會傳送室內聲音。Home Assistant 會從同一串流擷取靜態影像。只有在收到影像請求時才會啟用攝影機，啟用期間面板會亮紅燈。",
-      "sourceHash": "2f6478f55fa8c2ac9f4a973e9106316c48360c8881ce014156334c35a99e0609",
-      "state": "machine-cross-checked"
+      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
+      "state": "english-fallback"
     },
     "settings.camera_enabled.label": {
       "text": "攝影機",

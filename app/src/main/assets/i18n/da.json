@@ -3493,6 +3493,11 @@
       "sourceHash": "9e3058fd25f8d20bad2c08f62102d7d3b5d7091f56366b59dd92eb37120e5ba5",
       "state": "machine-cross-checked"
     },
+    "dashboard.camera.action.page": {
+      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
+      "state": "english-fallback"
+    },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant har ikke tilladelse til at bruge kameraet. Slå Kamera fra og til igen under Konfigurér → Kamera, og giv adgang, når Android spørger på panelet. Hvis Android ikke spørger, skal du give Panel Assistant adgang til kameraet i panelets Android-indstillinger.",
       "sourceHash": "6c04322533b70f9de752d2c3a75548c67f418a7ffbc1e84c7f4238379a37b4f9",
@@ -5102,6 +5107,11 @@
       "text": "kameraet åbnes; {stream}",
       "sourceHash": "9d2e38cfe58a6393e51ee6baceed4200b3cc3179b8dd949b6fc42a1e36a4ad28",
       "state": "machine-cross-checked"
+    },
+    "dashboard.runtime.camera.page": {
+      "text": "camera in use by this panel's dashboard; {stream}",
+      "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
+      "state": "english-fallback"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "kameraet er slået til, men Android har ikke givet tilladelse",
@@ -9429,9 +9439,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Slået fra som standard. Streamer video via RTSP med lyd fra rummet, hvis der er en mikrofon, og det er tilladt at bruge den. Home Assistant henter stillbilleder fra den samme video. Kameraet aktiveres kun, når der anmodes om video, og en rød lampe lyser på panelet, mens kameraet er aktivt.",
-      "sourceHash": "2f6478f55fa8c2ac9f4a973e9106316c48360c8881ce014156334c35a99e0609",
-      "state": "machine-cross-checked"
+      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
+      "state": "english-fallback"
     },
     "settings.camera_enabled.label": {
       "text": "Kamera",

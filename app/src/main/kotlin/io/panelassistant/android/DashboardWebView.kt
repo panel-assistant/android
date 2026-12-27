@@ -335,16 +335,15 @@ internal data class WebViewCaptureRequest(private val request: PermissionRequest
  * Such a request is refused at once instead, and the page's own script (`page-media.js`) asks again
  * for the microphone alone.
  *
- * Camera capture is refused outright: one owner holds the device and every consumer is its
- * subscriber, so a page's `getUserMedia()` would be a second, independent owner that the LIMITED
- * HALs on these panels cannot share with the session. Declaring CAMERA for the service must never
- * arm that branch by accident.
+ * Camera capture needs a Home Assistant page and Android's permission here. Whether the owner's Camera
+ * setting is on and the camera is free is decided afterwards by the panel's one camera owner, because the
+ * LIMITED HALs on these panels cannot share the device: while a page has it, the owner opens nothing.
  *
  * Microphone capture needs three things here. The owner's setting, because provisioning grants
  * `RECORD_AUDIO` to every panel and a granted permission is therefore not a decision anybody made about
  * this page. A Home Assistant page: the dashboard is curated, and a site it links to or embeds is not.
  * And the permission itself, which an owner who wants the microphone off can take away. Whether the
- * microphone is free is decided afterwards, by [DashboardPageMicrophone], because the wake word steps
+ * microphone is free is decided afterwards, by [DashboardPageCapture], because the wake word steps
  * aside for an admitted page. A resource this build does not understand is never granted.
  */
 internal fun webViewCaptureGrants(
@@ -360,6 +359,7 @@ internal fun webViewCaptureGrants(
             PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
                 fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO) &&
                     !muteUnenforceable()
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE -> fromHomeAssistant && permissionHeld(Manifest.permission.CAMERA)
             else -> false
         }
     }

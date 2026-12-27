@@ -38,7 +38,7 @@ import io.panelassistant.android.panelassistant.PanelNotification
 import java.io.File
 import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
-import java.util.PriorityQueue
+import java.util.Queue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -616,7 +616,7 @@ class DashboardChurnTest {
         /** Runnables waiting on the main thread's queue. */
         fun posted() = Churn.Gauge("posted runnables", allowance = 2) {
             val timeline = (SystemClock::class.java.getDeclaredField("active").apply { isAccessible = true }.get(null) as ThreadLocal<*>).get()
-            (field(checkNotNull(timeline), "pending") as PriorityQueue<*>).size.toLong()
+            (field(checkNotNull(timeline), "pending") as Queue<*>).size.toLong()
         }
     }
 }

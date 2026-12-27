@@ -1,11 +1,12 @@
 package io.panelassistant.android.audio
 
 /**
- * One dashboard page's turn with the microphone, from its permission request to the moment it stops
- * recording.
+ * One dashboard page's turn with the microphone or the camera, from its permission request to the moment
+ * it stops recording. Written below for the microphone; for the camera, what steps aside is the panel's own
+ * camera session, and [idle] is the camera light being on.
  *
  * **Invariant.** While a page holds or is waiting for the microphone, the panel's own listening has
- * stepped aside ([PageMicrophoneYield.yieldToPage] answered true and [PageMicrophoneYield.resumeAfterPage]
+ * stepped aside ([PageCaptureYield.yieldToPage] answered true and [PageCaptureYield.resumeAfterPage]
  * has not yet been called), and every path out of that state calls `resumeAfterPage` exactly once.
  *
  * Android tells the WebView's owner when a page asks for the microphone but never when it stops using
@@ -18,8 +19,8 @@ package io.panelassistant.android.audio
  * Not thread-safe: the owner drives it from one thread (the dashboard's main thread), calling [tick]
  * every [POLL_MS] while [active].
  */
-internal class PageMicrophoneSession(
-    private val listening: () -> PageMicrophoneYield,
+internal class PageCaptureSession(
+    private val listening: () -> PageCaptureYield,
     private val yieldable: () -> Boolean,
     private val idle: () -> Boolean,
     private val recording: () -> Boolean,
@@ -47,8 +48,8 @@ internal class PageMicrophoneSession(
 
     private sealed class Phase {
         object None : Phase()
-        class Waiting(val deadlineMs: Long, val yielded: PageMicrophoneYield) : Phase()
-        class Granted(var grantedAtMs: Long, val yielded: PageMicrophoneYield) : Phase() {
+        class Waiting(val deadlineMs: Long, val yielded: PageCaptureYield) : Phase()
+        class Granted(var grantedAtMs: Long, val yielded: PageCaptureYield) : Phase() {
             var seen = false
             var quietSinceMs: Long? = null
         }
@@ -65,9 +66,8 @@ internal class PageMicrophoneSession(
     /** A page that the admission already permits asks for the microphone. */
     fun request(): Decision = when (val current = phase) {
         is Phase.Granted -> {
-            // A second request from a page already recording: same turn, its grace starts again.
-            current.grantedAtMs = nowMs()
-            current.quietSinceMs = null
+            // A second request in the same turn.
+            handedOver()
             Decision.GRANT
         }
         is Phase.Waiting -> Decision.WAIT
@@ -80,6 +80,14 @@ internal class PageMicrophoneSession(
                 tick()
             }
         }
+    }
+
+    /** The page is answered now: its grace starts again, and what an earlier recorder of its did says nothing. */
+    fun handedOver() {
+        val current = phase as? Phase.Granted ?: return
+        current.grantedAtMs = nowMs()
+        current.seen = false
+        current.quietSinceMs = null
     }
 
     /** Advance on the owner's timer. */
@@ -126,7 +134,7 @@ internal class PageMicrophoneSession(
         }
     }
 
-    private fun finish(yielded: PageMicrophoneYield) {
+    private fun finish(yielded: PageCaptureYield) {
         phase = Phase.None
         yielded.resumeAfterPage()
     }

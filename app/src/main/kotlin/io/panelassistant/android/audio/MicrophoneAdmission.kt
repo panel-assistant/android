@@ -37,7 +37,7 @@ object MicrophoneAdmission {
     private val REFUSE_WEB_VIEW_CAPTURE: () -> Boolean = { false }
 
     /** With nothing listening there is nothing to step aside; the idle check still decides. */
-    private val NOTHING_TO_YIELD = object : PageMicrophoneYield {
+    private val NOTHING_TO_YIELD = object : PageCaptureYield {
         override fun yieldToPage(): Boolean = true
         override fun resumeAfterPage() = Unit
     }
@@ -70,7 +70,7 @@ object MicrophoneAdmission {
 
     /** The panel's own listening, which steps aside while a page records. */
     @Volatile
-    var pageYield: PageMicrophoneYield = NOTHING_TO_YIELD
+    var pageYield: PageCaptureYield = NOTHING_TO_YIELD
         private set
 
     /** Answer [isIdle] and [yieldable] from a live source. */
@@ -88,7 +88,7 @@ object MicrophoneAdmission {
     }
 
     /** Name the listening that steps aside for a page. */
-    fun yieldToPagesWith(listening: PageMicrophoneYield) {
+    fun yieldToPagesWith(listening: PageCaptureYield) {
         pageYield = listening
     }
 
@@ -108,7 +108,7 @@ object MicrophoneAdmission {
  * it, a page's recorder fails to start (`NotReadableError`). So a page that is granted the microphone
  * first asks this to let go, and says when it is done.
  */
-interface PageMicrophoneYield {
+interface PageCaptureYield {
     /**
      * Release the microphone for a page and keep it released until [resumeAfterPage]. Returns false,
      * changing nothing, when the panel is using the microphone for something that must not be cut off
