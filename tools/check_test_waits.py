@@ -14,16 +14,35 @@ _TESTS = tuple(
     for group in ("test", "geckoTest") for ext in ("kt", "java")
 )
 _NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    r'//[^\n]*|/\*.*?\*/|""".*?"""+|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
     re.DOTALL,
 )
-_SLEEP = re.compile(r"\b(?:Thread|SystemClock|TimeUnit(?:\s*\.\s*\w+)?)\s*\.\s*sleep\s*\(")
+_UNITS = {"NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"}
+_IMPORT = re.compile(
+    r"\bimport\s+(?:static\s+)?(java\.util\.concurrent\.TimeUnit|java\.lang\.Thread|android\.os\.SystemClock)"
+    r"\.(\w+|\*)"
+)
+
+
+def _sleep_pattern(code):
+    receivers = ["Thread", "SystemClock", r"TimeUnit(?:\s*\.\s*\w+)?"]
+    direct = False
+    for owner, member in _IMPORT.findall(code):
+        if owner.endswith(".TimeUnit"):
+            if member == "*":
+                receivers.extend(_UNITS)
+            elif member in _UNITS:
+                receivers.append(member)
+        elif member in ("sleep", "*"):
+            direct = True
+    qualified = r"\b(?:" + "|".join(receivers) + r")\s*\.\s*sleep\s*\("
+    return re.compile(qualified + (r"|(?<![\w.])sleep\s*\(" if direct else ""))
 
 
 def _sleeps(source):
     # Preserve line numbers and token boundaries across comments and literals.
     code = _NON_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), source)
-    for match in _SLEEP.finditer(code):
+    for match in _sleep_pattern(code).finditer(code):
         depth = 1
         for end in range(match.end(), len(code)):
             depth += (code[end] == "(") - (code[end] == ")")

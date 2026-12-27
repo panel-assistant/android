@@ -51,3 +51,35 @@ val name = "Thread.sleep(5)"
         errors = list(new_sleeps(self.base))
         self.assertEqual(1, len(errors))
         self.assertIn(f"{java}:1:", errors[0])
+
+    def test_imported_sleep_calls(self):
+        for source, call in (
+            ("import java.util.concurrent.TimeUnit.SECONDS", "SECONDS.sleep(3)"),
+            ("import java.util.concurrent.TimeUnit.*", "MILLISECONDS.sleep(2)"),
+            ("import java.lang.Thread.sleep", "sleep(1)"),
+            ("import android.os.SystemClock.sleep", "sleep(4)"),
+        ):
+            with self.subTest(source=source):
+                self.test.write_text(f"{source}\nfun test() {{ {call} }}")
+                self.assertIn(f"{self.test}:2: new {call}", "\n".join(new_sleeps(self.base)))
+
+        self.test.write_text("// import java.lang.Thread.sleep\nfun test() { sleep(5) }")
+        java = Path("src/test/java/ClockTest.java")
+        java.parent.mkdir(parents=True)
+        java.write_text(
+            "import static java.lang.Thread.sleep;\n"
+            "class ClockTest { void run() throws Exception { sleep(6); } }"
+        )
+        errors = list(new_sleeps(self.base))
+        self.assertEqual(1, len(errors))
+        self.assertIn(f"{java}:2: new sleep(6)", errors[0])
+
+    def test_quotes_at_raw_string_boundary_do_not_hide_a_sleep(self):
+        self.test.write_text('''fun test() {
+    val s = """"quoted""""
+    Thread.sleep(1)
+    val b = "Thread.sleep(2)"
+}''')
+        errors = list(new_sleeps(self.base))
+        self.assertEqual(1, len(errors))
+        self.assertIn(f"{self.test}:3: new Thread.sleep(1)", errors[0])
