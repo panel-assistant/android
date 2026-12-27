@@ -17,8 +17,9 @@ sealed interface StreamAdmission {
     /**
      * Close [lease] exactly once when the client is gone; closing the last one stops the encoder or the
      * camera. [session] is the camera session generation the lease belongs to, which a stream end names.
+     * [params] is null for a stream that has no picture.
      */
-    class Granted(val lease: AutoCloseable, val params: StreamParams, val session: Long) : StreamAdmission
+    class Granted(val lease: AutoCloseable, val params: StreamParams?, val session: Long) : StreamAdmission
     data class Refused(val reason: CameraRefusal) : StreamAdmission
 }
 

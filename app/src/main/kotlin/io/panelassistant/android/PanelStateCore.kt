@@ -64,6 +64,8 @@ internal class PanelStateCore(
     audio: StateAudioInputs,
     // Live profile/probe capability: null keeps the camera channels while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
+    // Whether the panel serves sound without a picture; null while Android has not said if it has a camera.
+    private val offerSound: () -> Boolean? = { false },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
     // Whether the panel can capture its screen now (InteractiveController.canCapture).
@@ -243,6 +245,7 @@ internal class PanelStateCore(
             else Observation.Unavailable
         }
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
+        channel(INTERCOM_CHANNEL) { known("ON") }
         channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
             if (!config.haExposed("auto_sleep_activity")) return@channel noReading(NoReadingReason.NOT_SHARED)
@@ -385,6 +388,7 @@ internal class PanelStateCore(
         "humidity" -> hasHumidity
         MEDIA_CHANNEL -> media != null
         "camera_enabled" -> hasCamera()
+        INTERCOM_CHANNEL -> offerSound()
         "microphone_mute" -> microphoneOffered
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
@@ -1074,6 +1078,7 @@ internal class PanelStateCore(
     companion object {
         private const val TAG = "ha-paneld/state"
         internal const val MEDIA_CHANNEL = "media"
+        private const val INTERCOM_CHANNEL = "intercom"
         /** The hardware button event channel: no state, only `report_event`. */
         internal const val BUTTON_EVENT_CHANNEL = "button"
         /** The gesture event channel: a trigger id when its action runs in Home Assistant. */
@@ -1083,7 +1088,7 @@ internal class PanelStateCore(
          * first reading, because its answer can settle absent seconds after a hello, and describing it first would end that
          * session and create then remove its entity on every start.
          */
-        private val PROVEN_ONLY_CHANNELS = setOf("illuminance", "auto_brightness_maximum_percent") + BatteryTelemetry.channels
+        private val PROVEN_ONLY_CHANNELS = setOf(INTERCOM_CHANNEL, "illuminance", "auto_brightness_maximum_percent") + BatteryTelemetry.channels
         private const val SCREEN_DRIFT = 2   // reconcile threshold (0-255 scale) — ignore rounding jitter
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick
         // Diagnostic sensors (all default local-only).

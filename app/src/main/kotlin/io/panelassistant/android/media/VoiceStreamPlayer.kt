@@ -214,8 +214,19 @@ internal class PresentationClock(private val rate: Int) {
     }
 }
 
-/** [VoiceOutput] on an [AudioTrack] with the attributes today's speech uses, so the same volume applies. */
-internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
+/**
+ * [VoiceOutput] on an [AudioTrack] with the attributes today's speech uses, so the same volume applies.
+ *
+ * Android starts a track only once its buffer is full, so by default the sound begins a whole buffer late.
+ * With [startMs] it begins once that much is written, and the buffer, at least [bufferMs], opens up afterwards.
+ */
+internal class AudioTrackOutput(
+    rate: Int,
+    channels: Int,
+    bufferMs: Int = 100,
+    startMs: Int? = null,
+    private val gain: () -> Float = io.panelassistant.android.audio.SpeechGain::forStream,
+) : VoiceOutput {
     private val stamp = AudioTimestamp()
     private val clock = PresentationClock(rate)
     private val track: AudioTrack = run {
@@ -234,17 +245,28 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
-            .setBufferSizeInBytes(maxOf(minBuffer, rate / 10 * channels * 2))
+            .setBufferSizeInBytes(maxOf(minBuffer, rate / 10 * channels * 2 * bufferMs / 100))
             .build()
+    }
+    /** The whole buffer, until it has been opened up. */
+    private var held: Int? = startMs?.let {
+        val whole = track.bufferSizeInFrames
+        track.setBufferSizeInFrames(rate * it / 1_000)
+        whole
     }
 
     override fun play() {
         // Streamed replies and announcements follow adaptive volume, read as each starts; chimes do not.
-        track.setVolume(io.panelassistant.android.audio.SpeechGain.forStream())
+        track.setVolume(gain())
         track.play()
     }
-    override fun write(data: ByteArray, offset: Int, length: Int) =
-        track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING)
+    override fun write(data: ByteArray, offset: Int, length: Int): Int {
+        held?.takeIf { playedFrames() > 0 }?.let {
+            track.setBufferSizeInFrames(it)
+            held = null
+        }
+        return track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING)
+    }
     override fun pause() = track.pause()
     override fun flush() = track.flush()
     override fun stop() = track.stop()

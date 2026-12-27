@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * The control protocol as stock Home Assistant's clients drive it, decided without a socket: which
  * method is valid in which state, what a UDP request is told, when the camera is attached, and that
- * the description carries exactly one video track and no audio.
+ * the description carries exactly one video track and no audio unless asked.
  */
 class RtspProtocolTest {
 
@@ -21,7 +21,7 @@ class RtspProtocolTest {
 
     private class FakeDescriber(private var answer: Described) : StreamDescriber {
         val requests = ArrayList<StreamRequest>()
-        override fun describe(request: StreamRequest): Described {
+        override fun describe(request: StreamRequest, talkBack: Boolean): Described {
             requests += request
             return answer
         }
@@ -50,13 +50,6 @@ class RtspProtocolTest {
         assertEquals(461, session.handle(req("SETUP", url = "rtsp://panel:8554/live/trackID=1", headers = tcp + ("Session" to "77"))).response.status)
         assertEquals(200, session.handle(req("SETUP", url = "rtsp://panel:8554/live/trackID=1", headers = mapOf("Transport" to "RTP/AVP/TCP;interleaved=2-3", "Session" to "77"))).response.status)
         assertEquals("audio SETUP must preserve the video channel", 0, session.rtpChannel)
-    }
-
-    @Test fun anAudioTrackAloneCannotStartRoomCapture() {
-        val dual = sdp + "m=audio 0 RTP/AVP 97\r\na=control:trackID=1\r\n"
-        val session = RtspSession("77", FakeDescriber(Described.Ready(dual)))
-        assertEquals(200, session.handle(req("SETUP", url = "rtsp://panel:8554/live/trackID=1", headers = tcp)).response.status)
-        assertEquals(455, session.handle(req("PLAY", headers = mapOf("Session" to "77"))).response.status)
     }
 
     @Test fun theRequestParserReadsTheRequestLineAndCaseInsensitiveHeaders() {

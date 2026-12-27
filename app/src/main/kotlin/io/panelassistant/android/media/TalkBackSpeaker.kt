@@ -1,0 +1,114 @@
+package io.panelassistant.android.media
+
+import io.panelassistant.android.audio.SpeechGain
+import io.panelassistant.android.camera.MuLaw
+import io.panelassistant.android.camera.TalkBack
+import java.util.ArrayDeque
+
+/**
+ * Plays a caller's voice as it arrives, for a conversation: never behind the synchronised player's lead, and
+ * never further behind than it must be.
+ *
+ * It starts [CUSHION_MS] behind so that uneven arrival is not heard, and rebuilds that cushion whenever it has
+ * run dry. A hold-up on the network delivers what it held back all at once, which would leave the conversation
+ * that much later for good; so while more than [LATE_MS] waits, quiet moments are left out until it has caught
+ * up, and nothing past [LIMIT_MS] is kept.
+ *
+ * The speaker is held only while a voice arrives: [IDLE_MS] without any gives it back.
+ */
+internal class TalkBackSpeaker(
+    /** The panel's other sounds and its wake word step aside while a caller is heard. */
+    private val onSounding: (Boolean) -> Unit,
+    private val openOutput: () -> VoiceOutput = {
+        AudioTrackOutput(MuLaw.RATE_HZ, channels = 1, bufferMs = LIMIT_MS, startMs = CUSHION_MS, gain = SpeechGain::now)
+    },
+    private val log: (String) -> Unit = {},
+    private val idleMs: Long = IDLE_MS,
+) : TalkBack {
+    private val lock = Object()
+    private val arrived = ArrayDeque<ByteArray>()
+    private var speaking = false
+    private var stopped = false
+
+    override fun play(voice: ByteArray) = synchronized(lock) {
+        if (arrived.size == MAX_ARRIVED) arrived.removeFirst()
+        arrived.addLast(voice)
+        if (!speaking) {
+            speaking = true
+            Thread(::speak, "talk-back").apply { isDaemon = true }.start()
+        }
+        lock.notifyAll()
+    }
+
+    override fun stop() = synchronized(lock) {
+        arrived.clear()
+        stopped = true
+        lock.notifyAll()
+    }
+
+    /** The next piece of voice, or null when the caller has stopped or gone quiet. */
+    private fun next(): ByteArray? = synchronized(lock) {
+        val until = System.nanoTime() + idleMs * 1_000_000L
+        while (arrived.isEmpty() && !stopped) {
+            val left = (until - System.nanoTime()) / 1_000_000L
+            if (left <= 0) break
+            lock.wait(left)
+        }
+        stopped = false
+        arrived.poll()
+    }
+
+    /** The one thread that plays: a voice that comes while it is letting go of the speaker is played by it too. */
+    private fun speak() {
+        do talk() while (synchronized(lock) { arrived.isNotEmpty().also { speaking = it } })
+    }
+
+    private fun talk() {
+        var output: VoiceOutput? = null
+        try {
+            onSounding(true)
+            val speaker = openOutput().also { output = it }
+            var written = 0L
+            fun write(samples: ShortArray) {
+                val bytes = ByteArray(samples.size * 2)
+                java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+                // What does not fit is beyond the limit, and is dropped.
+                written += speaker.write(bytes, 0, bytes.size).also { check(it >= 0) { "the speaker failed ($it)" } } / 2
+            }
+            write(ShortArray(CUSHION))
+            speaker.play()
+            while (true) {
+                val voice = next() ?: break
+                val samples = ShortArray(voice.size) { MuLaw.decode(voice[it]) }
+                val ahead = written - speaker.playedFrames()
+                if (ahead <= 0) write(ShortArray(CUSHION))
+                if (ahead > LATE && samples.all { kotlin.math.abs(it.toInt()) < QUIET }) continue
+                write(samples)
+            }
+        } catch (error: Exception) {
+            log("talk-back stopped: ${error.javaClass.simpleName}: ${error.message}")
+            // Not at once again for every packet of a voice nobody can hear.
+            Thread.sleep(idleMs)
+            synchronized(lock) { arrived.clear() }
+        } finally {
+            output?.let { runCatching { it.pause(); it.flush() }; runCatching { it.release() } }
+            onSounding(false)
+        }
+    }
+
+    companion object {
+        const val CUSHION_MS = 60
+        const val LATE_MS = 120
+        const val LIMIT_MS = 240
+        const val IDLE_MS = 2_000L
+
+        private const val CUSHION = MuLaw.RATE_HZ * CUSHION_MS / 1_000
+        private const val LATE = MuLaw.RATE_HZ * LATE_MS / 1_000
+
+        /** Below a voice, above the hiss of an open line: about -40 dBFS. */
+        private const val QUIET = 330
+
+        /** Voice waiting for the speaker to open. */
+        private const val MAX_ARRIVED = 12
+    }
+}

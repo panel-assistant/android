@@ -102,6 +102,14 @@ internal class ServiceVoiceAudio(
             if (::roomNoise.isInitialized) roomNoise.onManualVolumeChange()
         }
     }
+    /** A caller's voice, as the camera's stream brings it. */
+    val talkBack = io.panelassistant.android.media.TalkBackSpeaker(
+        onSounding = { on ->
+            playbackActivity.set("talk_back", on)
+            media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.TALK_BACK, on)
+        },
+        log = { Log.w(TAG, it) },
+    )
     val microphoneClaims = io.panelassistant.android.audio.MicrophoneForegroundClaims(::updateMicrophoneForeground)
     val microphoneMute = io.panelassistant.android.audio.MicrophoneMuteWatch(
         service, { microphonePresence().offered },
