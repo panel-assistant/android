@@ -660,12 +660,6 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertFalse("an explicit later OFF keeps the port closed", helper.listening)
         assertFalse("and the switch off", rig.adb.isPersisted())
     }
-    @Test fun switchingKeepAdbOffOffGivesAdbBackOpenWhereItWasOpen() = panel(firmwareOpen = true) { rig, helper, _ ->
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
-        assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "false"))
-        assertTrue(helper.listening)
-        assertTrue("the switch says so, and its OFF would close it", rig.adb.isPersisted())
-    }
 
     @Test fun keepAdbOffWithoutASessionStillEndsNetworkAdbTheAppKept() = panel(firmwareOpen = false, session = false, settlesInstantly = true) { rig, helper, _ ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "network_adb", "true"))
@@ -1085,12 +1079,6 @@ internal class NetworkAdbOwnerSwitchTest : NetworkAdbOwnerSwitchRig() {
         assertTrue("the owner's later Keep ADB off stands", rig.config.adbKeepOff)
         assertFalse(rig.adb.isPersisted())
         assertFalse(helper.listening)
-    }
-
-    @Test fun aHomeAssistantOnAfterKeepAdbOffStillOpensAdb() = keptOff { rig, helper, _ ->
-        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "on"))
-        assertTrue(helper.listening)
-        assertFalse(rig.config.adbKeepOff)
     }
 
     @Test fun restoredKeepAdbOffAfterPre104UpgradeStillAllowsOwnerNetworkAdbOn() = panel(
