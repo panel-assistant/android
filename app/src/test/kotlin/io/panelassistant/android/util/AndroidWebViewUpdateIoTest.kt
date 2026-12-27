@@ -428,7 +428,7 @@ class AndroidWebViewUpdateIoTest {
                 val directBadAbi = File(fixture.root, "direct-bad-abi.apk").apply { writeBytes(incompleteAbiBytes) }
                 val directBadAbiOutcome = runBlocking {
                     AppInstaller.installLocalApk(
-                        context = fixture.context, apk = directBadAbi,
+                        context = fixture.context, recordSettings = { error("not an update of this app") }, apk = directBadAbi,
                         webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
                         currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
                     )
@@ -443,7 +443,7 @@ class AndroidWebViewUpdateIoTest {
                 val directArm64Only = File(fixture.root, "direct-arm64-only.apk").apply { writeBytes(arm64OnlyBytes) }
                 val directArm64Outcome = runBlocking {
                     AppInstaller.installLocalApk(
-                        context = fixture.context, apk = directArm64Only,
+                        context = fixture.context, recordSettings = { error("not an update of this app") }, apk = directArm64Only,
                         webViewPolicy = { nspanelPolicy }, observeWebView = ::liveObservation,
                         currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
                     )
@@ -459,7 +459,7 @@ class AndroidWebViewUpdateIoTest {
                 val directMajorCap = File(fixture.root, "direct-major-cap.apk").apply { writeBytes(dualAbiBytes) }
                 val directMajorCapOutcome = runBlocking {
                     AppInstaller.installLocalApk(
-                        context = fixture.context, apk = directMajorCap,
+                        context = fixture.context, recordSettings = { error("not an update of this app") }, apk = directMajorCap,
                         webViewPolicy = { nspanelPolicy }, observeWebView = ::liveObservation,
                         currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
                     )
@@ -491,7 +491,7 @@ class AndroidWebViewUpdateIoTest {
                     val directFile = File(fixture.root, "direct-$label.apk").apply { writeBytes(dualAbiBytes) }
                     val directOutcome = runBlocking {
                         AppInstaller.installLocalApk(
-                            context = fixture.context, apk = directFile,
+                            context = fixture.context, recordSettings = { error("not an update of this app") }, apk = directFile,
                             webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
                             currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
                         )

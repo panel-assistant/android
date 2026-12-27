@@ -10,6 +10,7 @@ import io.panelassistant.android.storage.allocatableBytes
 import io.panelassistant.android.util.AndroidWebViewUpdateIo
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallOperationResult
@@ -82,6 +83,7 @@ internal fun controlPlaneDependencies(
                     installUploadedApk(claimed) { file ->
                         AppInstaller.installLocalApk(
                             context = appContext,
+                            recordSettings = { ConfigUpgradeBackup.snapshot(config, appContext.filesDir) },
                             apk = file,
                             webViewPolicy = webViewPolicy,
                             observeWebView = observeWebView,

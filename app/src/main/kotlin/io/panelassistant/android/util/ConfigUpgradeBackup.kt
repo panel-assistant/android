@@ -1,6 +1,5 @@
 package io.panelassistant.android.util
 
-import android.content.Context
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
@@ -10,10 +9,7 @@ import java.util.LinkedHashMap
 
 /** Durable, private config snapshot taken immediately before replacing the running APK. */
 internal object ConfigUpgradeBackup {
-    fun snapshot(context: Context): Boolean = runCatching {
-        snapshot(Config(context), context.filesDir)
-    }.getOrDefault(false)
-
+    /** [config] is the running service's own: only it carries the panel's profile, which decides the unset values. */
     fun snapshot(config: Config, filesDir: File): Boolean = runCatching {
         val values = LinkedHashMap<String, String>()
         SettingsRegistry.settable().forEach { spec -> values[spec.key] = config.getRaw(spec) }
