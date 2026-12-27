@@ -8,7 +8,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
  * here and all torn down by [stop] or by the client going away; the service drain calls [stop] before
  * the camera owner stops.
  *
- * A slow client is shed, never waited for: each client has a bounded packet queue, and a client whose
- * queue overflows is disconnected on the encoder's thread without that thread ever blocking on a
+ * A slow client is shed, never waited for: each client's packet queue has a limit, and a client whose
+ * queue reaches it is disconnected on the encoder's thread without that thread ever blocking on a
  * socket: the stream yields, the dashboard does not. A client that stops talking is dropped by the
  * read timeout, so a dead TCP peer cannot hold the camera open.
  */
@@ -288,7 +288,9 @@ class CameraRtspServer(
         private val audioPacketizer = RtpAacPacketizer(random.nextInt(), random.nextInt(0x10000))
         private val videoRtcp = RtcpSender(packetizer.ssrc)
         private val audioRtcp = RtcpSender(audioPacketizer.ssrc)
-        private val queue = ArrayBlockingQueue<ByteArray>(queuePackets)
+        private val queue = LinkedBlockingQueue<ByteArray>()
+        /** Set from the stream's bitrate when the camera grants it. */
+        @Volatile private var queueLimit = queuePackets
         private val reader = Thread(::readLoop, "camera-rtsp-client-$id").apply { isDaemon = true }
         private val writer = Thread(::writeLoop, "camera-rtsp-send-$id").apply { isDaemon = true }
         private var lease: AutoCloseable? = null
@@ -368,6 +370,7 @@ class CameraRtspServer(
                             } else {
                                 lease = admission.lease
                                 params = admission.params
+                                queueLimit = maxOf(queuePackets, packetsQueuedAt(admission.params.kbps))
                                 grantedIn = admission.session
                                 true
                             }
@@ -436,7 +439,7 @@ class CameraRtspServer(
         }
 
         /** Never waits: a full queue means this client is behind, and the encoder's thread is not the one to pay for it. */
-        private fun offerOrDrop(bytes: ByteArray): Boolean = queue.offer(bytes)
+        private fun offerOrDrop(bytes: ByteArray): Boolean = queue.size < queueLimit && queue.offer(bytes)
 
         private fun readLoop() {
             // A protocol-level end (TEARDOWN, a malformed request) lets the writer deliver the final
@@ -588,8 +591,14 @@ class CameraRtspServer(
         const val MAX_CONNECTIONS = 8
         /** RTSP request bodies here are keepalive or parameter probes; anything larger is not a client we serve. */
         const val MAX_BODY_BYTES = 16 * 1024
-        /** About two seconds of a 2 Mbps stream in 1400-byte packets; beyond it the client is not keeping up. */
+        /** The least a client may have queued, whatever the bitrate. */
         const val QUEUE_PACKETS = 512
+        /**
+         * Two seconds of a [kbps] stream; beyond it the client is not keeping up. A stream opens with one or two
+         * whole pictures, each up to about 0.8 s of its bitrate and queued within milliseconds, so less than that
+         * drops a client that has had no time to read.
+         */
+        private fun packetsQueuedAt(kbps: Int): Int = kbps * 2 * 1_000 / 8 / RtpH264Packetizer.DEFAULT_MAX_PAYLOAD
         /** One and a half times the advertised session timeout: a peer that sends nothing for this long is gone. */
         const val READ_TIMEOUT_MS = RtspSession.SESSION_TIMEOUT_S * 1_500
         private const val JOIN_MS = 2_000L
