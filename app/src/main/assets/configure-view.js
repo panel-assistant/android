@@ -167,9 +167,13 @@
     if (firstJump) setTimeout(function () { target.classList.remove("flash"); }, 1800);
     scheduleConfigExactLayoutRelease(root, configViewportAnchor(target));
     // The card columns settle after a redraw (card-column-alignment.js), and WebKit can then move the target's card
-    // to another column. Look once more; the user's own move has ended the jump by then.
+    // to another column without scrolling. Look once more, unless the page has been scrolled since. A single column
+    // has nowhere to move it, and there a second look would put off the exact layout's release.
+    var jumpedTo = window.pageYOffset;
     clearTimeout(hashSettledTimer);
-    if (settled !== true) hashSettledTimer = setTimeout(function () { focusHash(true); }, 250);
+    if (settled !== true && !configSingleColumnRegime(target)) {
+      hashSettledTimer = setTimeout(function () { if (window.pageYOffset === jumpedTo) focusHash(true); }, 250);
+    }
   }
 
   // The single-column placeholder regime is defined exactly once, by info.css's container query on

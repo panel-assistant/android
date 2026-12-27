@@ -68,7 +68,7 @@ async function pressable(locator) {
 async function assertPressable(locator, what) {
   await locator.page().waitForTimeout(400);
   // A redraw can replace the button between finding and measuring it, and the page looks again once its cards settle. Keep
-  // this under 1.4 s: that is when the exact layout ends, and WebKit then puts a card it had moved back by itself.
+  // this short: given longer, WebKit can put a card it had moved back by itself, and the row would only look kept.
   let seen = await pressable(locator);
   for (let tries = 0; !(seen.drawn && seen.clear && seen.hit) && tries < 5; tries++) {
     await locator.page().waitForTimeout(100);
