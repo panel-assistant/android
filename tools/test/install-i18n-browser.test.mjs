@@ -327,7 +327,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
     });
     return document.getElementById('bk-msg').textContent;
   });
-  assert.match(restore, /could not be put back|konnte/);
+  assert.ok(restore.includes(`Config: ${projection.strings['install.restore_outcome.rollback_failed']}`), restore);
   assert.doesNotMatch(restore, /rollback_failed/);
   assert.equal(await page.getByText(
     `Profiles: teilweise abgeschlossen · 0 · ${projection.strings['install.restore.profiles_incomplete']}`,
