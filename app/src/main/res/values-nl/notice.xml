@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Er is niets mis met Home Assistant. Bij het lezen van je entiteiten kwam het paneel veiligheidscontroles tegen waarvoor het je antwoord nodig heeft voordat het kan filteren. Kies hier een optie. Anders opent het dashboard binnen twee minuten zonder filter.</string>
     <string name="voice_failed_hint">Het paneel heeft je gehoord, maar kreeg geen antwoord. Controleer of je opdracht al is uitgevoerd voordat je het opnieuw vraagt.</string>
     <string name="broadcast_from">Omroepbericht van %1$s</string>
+    <string name="microphone_on">Microfoon aan</string>
 </resources>

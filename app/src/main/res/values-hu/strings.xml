@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">A panel mikrofonja le van némítva. Oldja fel a némítást, majd koppintson újra a gombra.</string>
     <string name="dashboard_assist_page_using_microphone">Az irányítópult egyik oldala használja a mikrofont. Fejezze be ott a hívást vagy a felvételt, majd koppintson újra a gombra.</string>
     <string name="dashboard_assist_cannot_choose_assistant">A panel nem tudja használni a gombhoz rendelt asszisztenst. Csatlakoztassa vagy frissítse a Panel Assistant integrációt a Home Assistant rendszerben.</string>
+    <string name="offline_relay_default">%1$d. relé</string>
+    <string name="offline_relay_on">Be</string>
+    <string name="offline_relay_off">Ki</string>
+    <string name="offline_relay_unavailable">Nem érhető el</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

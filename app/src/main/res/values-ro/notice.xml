@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant funcționează normal. La citirea entităților, panoul a identificat verificări de siguranță care necesită un răspuns înainte de filtrare. Alege o opțiune aici. În lipsa unui răspuns, tabloul de bord se va deschide fără filtru în cel mult două minute.</string>
     <string name="voice_failed_hint">Panoul te-a auzit, dar nu a primit niciun răspuns. Verifică dacă acțiunea a fost efectuată înainte de a o cere din nou.</string>
     <string name="broadcast_from">Anunț de la %1$s</string>
+    <string name="microphone_on">Microfon activ</string>
 </resources>

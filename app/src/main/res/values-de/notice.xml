@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Mit Home Assistant ist alles in Ordnung. Beim Lesen deiner Entitäten hat das Panel Sicherheitsprüfungen erkannt, die vor dem Filtern eine Antwort von dir erfordern. Wähle hier eine Option. Sonst öffnet sich das Dashboard innerhalb von zwei Minuten ohne Filter.</string>
     <string name="voice_failed_hint">Das Panel hat dich gehört, aber keine Antwort erhalten. Prüfe vor einer erneuten Anfrage, ob dein Auftrag schon ausgeführt wurde.</string>
     <string name="broadcast_from">Durchsage von %1$s</string>
+    <string name="microphone_on">Mikrofon an</string>
 </resources>

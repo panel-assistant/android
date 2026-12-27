@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant je v pořádku. Při načítání entit panel narazil na bezpečnostní kontroly, které před filtrováním vyžadují vaši odpověď. Vyberte na této obrazovce jednu z možností, jinak se ovládací panel do dvou minut otevře bez filtru.</string>
     <string name="voice_failed_hint">Panel vás slyšel, ale odpověď nepřišla. Než požadavek zopakujete, ověřte, zda už byl splněn.</string>
     <string name="broadcast_from">Hlášení od %1$s</string>
+    <string name="microphone_on">Mikrofon zapnutý</string>
 </resources>

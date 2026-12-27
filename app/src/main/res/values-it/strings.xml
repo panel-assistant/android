@@ -192,4 +192,9 @@
     <string name="dashboard_assist_muted">Il microfono del pannello è disattivato. Riattivalo e tocca di nuovo il pulsante.</string>
     <string name="dashboard_assist_page_using_microphone">Una pagina della plancia sta usando il microfono. Termina la chiamata o la registrazione su quella pagina e tocca di nuovo il pulsante.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Il pannello non può usare l’assistente di questo pulsante. Connetti o aggiorna Panel Assistant in Home Assistant.</string>
+    <string name="offline_relay_default">Relè %1$d</string>
+    <string name="offline_relay_on">Acceso</string>
+    <string name="offline_relay_off">Spento</string>
+    <string name="offline_relay_unavailable">Non disponibile</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

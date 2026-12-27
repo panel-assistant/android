@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">Mikrofon panelu jest wyciszony. Włącz go i ponownie dotknij przycisku.</string>
     <string name="dashboard_assist_page_using_microphone">Strona pulpitu korzysta z mikrofonu. Zakończ rozmowę lub nagrywanie na tej stronie i ponownie dotknij przycisku.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Panel nie może użyć asystenta przypisanego do tego przycisku. Połącz lub zaktualizuj Panel Assistant w Home Assistant.</string>
+    <string name="offline_relay_default">Przekaźnik %1$d</string>
+    <string name="offline_relay_on">Włączony</string>
+    <string name="offline_relay_off">Wyłączony</string>
+    <string name="offline_relay_unavailable">Niedostępny</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

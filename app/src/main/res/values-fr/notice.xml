@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant fonctionne normalement. En lisant vos entités, le panneau a relevé des points de sécurité sur lesquels vous devez vous prononcer avant le filtrage. Choisissez une option ici. Sans réponse, le tableau de bord s’ouvrira sans filtre d’ici deux minutes.</string>
     <string name="voice_failed_hint">Le panneau vous a entendu, mais n’a reçu aucune réponse. Vérifiez si l’action a été effectuée avant de la redemander.</string>
     <string name="broadcast_from">Annonce de %1$s</string>
+    <string name="microphone_on">Microphone activé</string>
 </resources>

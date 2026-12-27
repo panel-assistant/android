@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Der er ikke noget galt med Home Assistant. Da panelet læste dine entiteter, fandt det sikkerhedstjek, som du skal tage stilling til, før filtreringen kan starte. Vælg en mulighed her, ellers åbner betjeningspanelet uden filter inden for to minutter.</string>
     <string name="voice_failed_hint">Panelet hørte dig, men fik ikke svar. Tjek, om det, du bad om, blev gjort, før du spørger igen.</string>
     <string name="broadcast_from">Fællesbesked fra %1$s</string>
+    <string name="microphone_on">Mikrofon slået til</string>
 </resources>

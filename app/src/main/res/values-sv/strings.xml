@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">Panelens mikrofon är avstängd. Slå på den och tryck sedan på knappen igen.</string>
     <string name="dashboard_assist_page_using_microphone">En sida på kontrollpanelen använder mikrofonen. Avsluta samtalet eller inspelningen på sidan och tryck sedan på knappen igen.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Panelen kan inte använda assistenten som är kopplad till den här knappen. Anslut eller uppdatera Panel Assistant i Home Assistant.</string>
+    <string name="offline_relay_default">Relä %1$d</string>
+    <string name="offline_relay_on">På</string>
+    <string name="offline_relay_off">Av</string>
+    <string name="offline_relay_unavailable">Otillgängligt</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

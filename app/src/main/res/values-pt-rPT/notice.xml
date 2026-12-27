@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Está tudo bem com o Home Assistant. Ao ler as suas entidades, o painel encontrou verificações de segurança que exigem uma resposta sua antes de as poder filtrar. Escolha uma opção neste ecrã. Caso contrário, o painel de controlo abre sem o filtro no prazo de dois minutos.</string>
     <string name="voice_failed_hint">O painel ouviu o seu pedido, mas não recebeu resposta. Antes de repetir o pedido, verifique se já foi atendido.</string>
     <string name="broadcast_from">Transmissão de %1$s</string>
+    <string name="microphone_on">Microfone ativo</string>
 </resources>

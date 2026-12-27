@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant toimii normaalisti. Entiteettejä lukiessaan paneeli havaitsi turvatarkistuksia, joihin sinun on vastattava ennen suodatusta. Valitse jokin näytön vaihtoehdoista, tai kojelauta avautuu ilman suodatusta kahden minuutin kuluessa.</string>
     <string name="voice_failed_hint">Paneeli kuuli sinut, mutta vastausta ei tullut. Tarkista ennen uutta pyyntöä, toteutuiko edellinen.</string>
     <string name="broadcast_from">Kuulutuksen lähettäjä: %1$s</string>
+    <string name="microphone_on">Mikrofoni käytössä</string>
 </resources>

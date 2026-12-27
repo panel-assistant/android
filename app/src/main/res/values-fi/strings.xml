@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">Paneelin mikrofoni on mykistetty. Poista mykistys ja napauta sitten painiketta uudelleen.</string>
     <string name="dashboard_assist_page_using_microphone">Kojelaudan sivu käyttää mikrofonia. Lopeta sivulla käynnissä oleva puhelu tai tallennus ja napauta sitten painiketta uudelleen.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Paneeli ei voi käyttää tähän painikkeeseen liitettyä avustajaa. Yhdistä Panel Assistant Home Assistantiin tai päivitä se Home Assistantissa.</string>
+    <string name="offline_relay_default">Rele %1$d</string>
+    <string name="offline_relay_on">Päällä</string>
+    <string name="offline_relay_off">Pois</string>
+    <string name="offline_relay_unavailable">Ei käytettävissä</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

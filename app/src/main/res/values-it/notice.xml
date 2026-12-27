@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant funziona correttamente. Durante la lettura delle entità, il pannello ha rilevato controlli di sicurezza che richiedono una tua risposta prima del filtraggio. Scegli un’opzione su questa schermata, altrimenti entro due minuti la plancia si aprirà senza filtro.</string>
     <string name="voice_failed_hint">Il pannello ti ha sentito, ma non ha ricevuto risposta. Prima di ripetere la richiesta, verifica se è stata eseguita.</string>
     <string name="broadcast_from">Annuncio da %1$s</string>
+    <string name="microphone_on">Microfono attivo</string>
 </resources>

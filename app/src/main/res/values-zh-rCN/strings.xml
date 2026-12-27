@@ -192,4 +192,9 @@
     <string name="dashboard_assist_muted">面板麦克风已静音。请取消静音，再点按一次按钮。</string>
     <string name="dashboard_assist_page_using_microphone">仪表盘页面正在使用麦克风。请结束该页面的通话或录音，再点按一次按钮。</string>
     <string name="dashboard_assist_cannot_choose_assistant">面板无法使用此按钮指定的助手。请在 Home Assistant 中连接或更新 Panel Assistant。</string>
+    <string name="offline_relay_default">继电器 %1$d</string>
+    <string name="offline_relay_on">已开启</string>
+    <string name="offline_relay_off">已关闭</string>
+    <string name="offline_relay_unavailable">不可用</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

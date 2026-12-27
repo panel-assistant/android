@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Det er ikke noe galt med Home Assistant. Da panelet leste entitetene dine, fant det sikkerhetskontroller som krever svar fra deg før filtreringen kan starte. Velg et alternativ her, ellers åpnes dashbordet uten filter innen to minutter.</string>
     <string name="voice_failed_hint">Panelet hørte deg, men fikk ikke svar. Sjekk om det du ba om, ble gjort før du spør igjen.</string>
     <string name="broadcast_from">Fellesmelding fra %1$s</string>
+    <string name="microphone_on">Mikrofonen er på</string>
 </resources>

@@ -388,7 +388,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 229,
       "hardMaxChars": 328
@@ -680,7 +681,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 211,
       "hardMaxChars": 303
@@ -1274,7 +1276,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 154,
       "hardMaxChars": 221
@@ -1342,7 +1345,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 237,
       "hardMaxChars": 339
@@ -1494,7 +1498,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 200,
       "hardMaxChars": 286
@@ -2467,7 +2472,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 224,
       "hardMaxChars": 321
@@ -2574,7 +2580,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 153,
       "hardMaxChars": 219
     },
@@ -5195,7 +5203,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "REST API"
+      ],
       "softMaxChars": 180,
       "hardMaxChars": 257
     },
@@ -6740,7 +6751,11 @@
       "placeholders": [
         "{reason}"
       ],
-      "frozen": [],
+      "frozen": [
+        "microWakeWord",
+        ".json",
+        ".tflite"
+      ],
       "softMaxChars": 197,
       "hardMaxChars": 283
     },
@@ -6780,7 +6795,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        ".tflite"
+      ],
       "softMaxChars": 254,
       "hardMaxChars": 364
     },
@@ -6930,7 +6947,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 248,
       "hardMaxChars": 355
@@ -7041,7 +7059,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Assist"
+      ],
       "softMaxChars": 29,
       "hardMaxChars": 43
     },
@@ -7302,7 +7322,8 @@
         "{code}"
       ],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Assist"
       ],
       "softMaxChars": 169,
       "hardMaxChars": 243
@@ -7352,7 +7373,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 187,
       "hardMaxChars": 268
@@ -8181,7 +8203,8 @@
         "{count}"
       ],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 258,
       "hardMaxChars": 370
@@ -9839,7 +9862,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 315,
       "hardMaxChars": 452
     },
@@ -9863,7 +9889,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 200,
       "hardMaxChars": 286
     },
@@ -9899,7 +9927,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 196,
       "hardMaxChars": 281
     },
@@ -9923,7 +9954,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 174,
       "hardMaxChars": 250
     },
@@ -9935,7 +9968,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 308,
       "hardMaxChars": 441
     },
@@ -9947,7 +9983,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 239,
       "hardMaxChars": 343
     },
@@ -11018,7 +11057,9 @@
         "{count}",
         "{detail}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 143,
       "hardMaxChars": 204
     },
@@ -11085,7 +11126,10 @@
       "placeholders": [
         "{command}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 155,
       "hardMaxChars": 223
     },
@@ -11365,7 +11409,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 103,
       "hardMaxChars": 148
@@ -11383,7 +11428,9 @@
         "dashboard.capability.note.dim_only"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 100,
       "hardMaxChars": 142
     },
@@ -11412,7 +11459,10 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 108,
       "hardMaxChars": 155
     },
@@ -11429,7 +11479,9 @@
         "dashboard.capability.note.dim_only"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 101,
       "hardMaxChars": 144
     },
@@ -11462,7 +11514,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 103,
       "hardMaxChars": 148
     },
@@ -11489,7 +11543,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "LED"
+        "LED",
+        "Panel Assistant",
+        "RGB"
       ],
       "softMaxChars": 92,
       "hardMaxChars": 132
@@ -11502,7 +11558,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 87,
       "hardMaxChars": 124
     },
@@ -11514,7 +11572,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 106,
       "hardMaxChars": 152
     },
@@ -11528,7 +11588,10 @@
       "placeholders": [
         "{command}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 145,
       "hardMaxChars": 208
     },
@@ -12320,7 +12383,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 176,
       "hardMaxChars": 252
@@ -12456,7 +12520,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 103,
       "hardMaxChars": 148
     },
@@ -13145,7 +13211,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "ADB"
+      ],
       "softMaxChars": 368,
       "hardMaxChars": 526
     },
@@ -13192,7 +13260,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 218,
       "hardMaxChars": 312
     },
@@ -16209,7 +16279,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "CPU"
+      ],
       "softMaxChars": 121,
       "hardMaxChars": 173
     },
@@ -17277,7 +17349,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 218,
       "hardMaxChars": 312
@@ -17498,7 +17571,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "JavaScript"
+      ],
       "softMaxChars": 183,
       "hardMaxChars": 263
     },
@@ -18017,7 +18092,8 @@
       "frozen": [
         "JavaScript",
         "HACS",
-        "Home Assistant"
+        "Home Assistant",
+        "HACS Kiosk Mode"
       ],
       "hardMaxChars": 326,
       "placeholders": [],
@@ -21128,7 +21204,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 108,
       "hardMaxChars": 155
     },
@@ -21216,7 +21294,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 185,
       "hardMaxChars": 264
     },
@@ -21322,7 +21402,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant",
+        "APK"
       ],
       "softMaxChars": 176,
       "hardMaxChars": 252
@@ -21375,7 +21457,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 181,
       "hardMaxChars": 259
     },
@@ -21470,7 +21554,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 157,
       "hardMaxChars": 224
     },
@@ -21552,7 +21638,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 210,
       "hardMaxChars": 301
     },
@@ -21576,7 +21664,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 188,
       "hardMaxChars": 270
     },
@@ -21588,7 +21678,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "https://"
+      ],
       "softMaxChars": 119,
       "hardMaxChars": 170
     },
@@ -21600,7 +21692,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 177,
       "hardMaxChars": 253
     },
@@ -21626,7 +21720,10 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 285,
       "hardMaxChars": 408
     },
@@ -21638,7 +21735,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 167,
       "hardMaxChars": 239
     },
@@ -21664,7 +21763,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 197,
       "hardMaxChars": 283
     },
@@ -21676,7 +21777,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 176,
       "hardMaxChars": 252
     },
@@ -21688,7 +21791,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "APK"
+      ],
       "softMaxChars": 136,
       "hardMaxChars": 195
     },
@@ -21700,7 +21805,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android System WebView"
+      ],
       "softMaxChars": 162,
       "hardMaxChars": 232
     },
@@ -21712,7 +21819,11 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android System WebView",
+        "Google Play",
+        "Play Store"
+      ],
       "softMaxChars": 159,
       "hardMaxChars": 228
     },
@@ -21724,7 +21835,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android System WebView"
+      ],
       "softMaxChars": 140,
       "hardMaxChars": 201
     },
@@ -21737,7 +21850,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Android System WebView"
       ],
       "softMaxChars": 262,
       "hardMaxChars": 375
@@ -21750,7 +21864,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Zigbee"
+      ],
       "softMaxChars": 157,
       "hardMaxChars": 224
     },
@@ -22759,7 +22875,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 145,
       "hardMaxChars": 208
@@ -22785,7 +22902,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 345,
       "hardMaxChars": 494
@@ -23178,7 +23296,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 202,
       "hardMaxChars": 290
     },
@@ -23190,7 +23310,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 219,
       "hardMaxChars": 314
     },
@@ -23283,7 +23405,8 @@
         "{detail}"
       ],
       "frozen": [
-        "{detail}"
+        "{detail}",
+        "Panel Assistant"
       ],
       "softMaxChars": 150,
       "hardMaxChars": 215
@@ -23456,7 +23579,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 288,
       "hardMaxChars": 412
     },
@@ -23648,7 +23773,9 @@
       "placeholders": [
         "{component}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 191,
       "hardMaxChars": 273
     },
@@ -23704,7 +23831,9 @@
       "placeholders": [
         "{component}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 282,
       "hardMaxChars": 405
     },
@@ -23744,7 +23873,9 @@
       "placeholders": [
         "{component}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 213,
       "hardMaxChars": 304
     },
@@ -23883,7 +24014,9 @@
         "{channel}",
         "{component}"
       ],
-      "frozen": [],
+      "frozen": [
+        "GitHub"
+      ],
       "softMaxChars": 223,
       "hardMaxChars": 319
     },
@@ -24044,7 +24177,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 271,
       "hardMaxChars": 388
     },
@@ -24094,7 +24229,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 252,
       "hardMaxChars": 361
     },
@@ -24107,7 +24244,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant"
+        "Panel Assistant",
+        ".hpb",
+        ".zip"
       ],
       "softMaxChars": 180,
       "hardMaxChars": 257
@@ -24180,7 +24319,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 270,
       "hardMaxChars": 386
     },
@@ -24216,7 +24357,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "GitHub"
+      ],
       "softMaxChars": 312,
       "hardMaxChars": 446
     },
@@ -24254,7 +24397,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 333,
       "hardMaxChars": 477
     },
@@ -24307,7 +24452,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 177,
       "hardMaxChars": 253
@@ -24335,7 +24481,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 286,
       "hardMaxChars": 410
     },
@@ -24347,7 +24495,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "GitHub"
+      ],
       "softMaxChars": 305,
       "hardMaxChars": 437
     },
@@ -24359,7 +24510,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "GitHub"
+      ],
       "softMaxChars": 319,
       "hardMaxChars": 457
     },
@@ -24383,7 +24536,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "GitHub"
+      ],
       "softMaxChars": 299,
       "hardMaxChars": 428
     },
@@ -24407,7 +24562,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 237,
       "hardMaxChars": 339
     },
@@ -24471,7 +24628,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Zigbee"
+        "Zigbee",
+        "Panel Assistant"
       ],
       "softMaxChars": 271,
       "hardMaxChars": 388
@@ -24514,7 +24672,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Zigbee"
+        "Zigbee",
+        "Zigbee2MQTT",
+        "ZHA"
       ],
       "softMaxChars": 309,
       "hardMaxChars": 443
@@ -24735,7 +24895,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "GitHub"
       ],
       "softMaxChars": 210,
       "hardMaxChars": 301
@@ -24930,7 +25091,9 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Zigbee"
+      ],
       "softMaxChars": 100,
       "hardMaxChars": 142
     },
@@ -25196,7 +25359,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 261,
       "hardMaxChars": 374
     },
@@ -25443,7 +25608,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 210,
       "hardMaxChars": 301
@@ -25800,7 +25966,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 261,
       "hardMaxChars": 374
     },
@@ -25812,7 +25980,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 206,
       "hardMaxChars": 295
     },
@@ -25826,7 +25996,9 @@
       "placeholders": [
         "{package}"
       ],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 244,
       "hardMaxChars": 350
     },
@@ -26205,7 +26377,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 161,
       "hardMaxChars": 230
     },
@@ -26553,7 +26728,9 @@
         "profiles.result.profile-restart-unavailable"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 268,
       "hardMaxChars": 385
     },
@@ -26582,7 +26759,8 @@
         "{minutes}"
       ],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Android"
       ],
       "softMaxChars": 233,
       "hardMaxChars": 334
@@ -26613,7 +26791,8 @@
         "{ha_zone}"
       ],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Android"
       ],
       "softMaxChars": 237,
       "hardMaxChars": 339
@@ -26803,7 +26982,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 328,
       "hardMaxChars": 470
@@ -26844,7 +27024,10 @@
         "runtime.power_safety.action.review"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 296,
       "hardMaxChars": 425
     },
@@ -26863,7 +27046,10 @@
         "runtime.power_safety.action.review"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 251,
       "hardMaxChars": 359
     },
@@ -26883,7 +27069,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 161,
       "hardMaxChars": 230
@@ -26904,7 +27091,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 227,
       "hardMaxChars": 324
@@ -27141,7 +27329,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Android"
+        "Android",
+        "Panel Assistant"
       ],
       "softMaxChars": 178,
       "hardMaxChars": 255
@@ -27156,7 +27345,9 @@
         "runtime.renderer_recovery.external"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "GitHub"
+      ],
       "softMaxChars": 312,
       "hardMaxChars": 446
     },
@@ -27170,7 +27361,9 @@
         "runtime.renderer_recovery.builtin"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 333,
       "hardMaxChars": 477
     },
@@ -27237,7 +27430,8 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Zigbee"
+        "Zigbee",
+        "Panel Assistant"
       ],
       "softMaxChars": 271,
       "hardMaxChars": 388
@@ -31030,7 +31224,9 @@
         "settings.voice_thinking_sound.label"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Assist"
+      ],
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
@@ -34245,7 +34441,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant",
+        "IP"
       ],
       "softMaxChars": 158,
       "hardMaxChars": 226
