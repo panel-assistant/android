@@ -2,12 +2,15 @@ package io.panelassistant.android.camera
 
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,7 +33,7 @@ class CameraRtspServerTest {
     internal val sets = ParameterSets(sps, pps)
     private val idr = byteArrayOf(0x65) + ByteArray(40) { it.toByte() }
 
-    internal inner class FakeSource(@Volatile var refusal: CameraRefusal? = null) : CameraStreamSource {
+    internal inner class FakeSource(@Volatile var refusal: CameraRefusal? = null, private val kbps: Int = 1_000) : CameraStreamSource {
         val acquired = AtomicInteger()
         val released = AtomicInteger()
         val keyFrames = AtomicInteger()
@@ -58,7 +61,7 @@ class CameraRtspServerTest {
                     released.incrementAndGet()
                 }
             }
-            return StreamAdmission.Granted(lease, StreamParams(640, 480, 15, 1_000, "fake.encoder", sets), session)
+            return StreamAdmission.Granted(lease, StreamParams(640, 480, 15, kbps, "fake.encoder", sets), session)
         }
 
         override fun requestKeyFrame() {
@@ -780,6 +783,44 @@ class CameraRtspServerTest {
             }
             assertTrue("the encoder's thread never waited on the socket (slowest call ${slowestCallMs}ms)", slowestCallMs < 500)
             await("lease released") { source.released.get() == 1 }
+        }
+    }
+
+    /** Measured on a 1080p stream at 8,000 kbps: it opened with two pictures of about 550 packets within 0.2 s. */
+    @Test fun aClientKeepsTheTwoLargePicturesAStreamOpensWithAndIsDroppedWhenItStaysBehind() {
+        val source = FakeSource(kbps = 8_000)
+        val stuck = AtomicBoolean()
+        val released = CountDownLatch(1)
+        // A connection that takes nothing more once [stuck], so what the sockets would hold plays no part.
+        val server = server(source, openSocket = {
+            object : ServerSocket() {
+                override fun accept(): Socket = object : Socket() {
+                    override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
+                        override fun write(bytes: ByteArray) {
+                            if (stuck.get()) released.await()
+                            out.write(bytes)
+                        }
+                    }
+                    override fun close() {
+                        released.countDown()
+                        super.close()
+                    }
+                }.also { implAccept(it) }
+            }
+        })
+        val picture = byteArrayOf(0x65) + ByteArray(770_000)
+        fun picture(number: Int) = server.onAccessUnit(listOf(picture), keyFrame = true, ptsUs = number * 125_000L, attempt = 1L)
+        Client(server.boundPort!!).use { client ->
+            client.play("rtsp://127.0.0.1:${server.boundPort}/live")
+            // Pictures reach a client only once it is playing; the sync-frame request follows that.
+            await("PLAY asks for a sync frame") { source.keyFrames.get() == 1 }
+            stuck.set(true)
+            picture(0)
+            picture(1)
+            assertEquals("the opening pictures alone never drop a client", 1, server.facts().clients)
+            picture(2)
+            assertEquals("a client two seconds behind is dropped", 0, server.facts().clients)
+            assertEquals("and gives its lease back", 1, source.released.get())
         }
     }
 
