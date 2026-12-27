@@ -447,6 +447,7 @@ class CameraRtspServerTest {
                     await("first audio encode") { audio.starts.get() == 1 }
                     audio.outputs[0](byteArrayOf(1), 0L)
                     assertEquals(listOf<Byte>(1), first.readAudio())
+                    assertEquals("audio sender report precedes the TEARDOWN response", 3, first.readFrame().first)
                     assertEquals(200, first.request("TEARDOWN", url, "Session: $session").status)
                     await("the last viewer closed it") { audio.closes.get() == 1 }
                 }
