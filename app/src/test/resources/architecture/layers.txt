@@ -98,7 +98,6 @@ features dashboard/AutoScopeVerification.kt
 features dashboard/CardCosts.kt
 infrastructure dashboard/CatalogStoreClose.kt
 infrastructure dashboard/DamagedDatabaseFiles.kt
-features dashboard/DashboardConfigurationLint.kt
 features dashboard/DashboardRegistryProjection.kt
 features dashboard/DashboardTelemetry.kt
 infrastructure dashboard/DatabaseCompatibility.kt
@@ -116,10 +115,8 @@ infrastructure dashboard/EntityCatalogStorePreOpen.kt
 infrastructure dashboard/EntityCatalogStoreProximity.kt
 features dashboard/EntityFilterAppliedEvidence.kt
 features dashboard/EntityFilterDecisions.kt
-features dashboard/EntityFilterProtocol.kt
 features dashboard/EntityFilterTelemetry.kt
 features dashboard/EntityLearningManager.kt
-features dashboard/EntityLearningProtocol.kt
 features dashboard/EntityLearningRuntime.kt
 features dashboard/EntityLearningSyncPolicy.kt
 features dashboard/EntityTelemetry.kt
@@ -129,11 +126,8 @@ features dashboard/HaStatesStreamReader.kt
 infrastructure dashboard/HistoryRetention.kt
 features dashboard/HomeDashboardLaunchCache.kt
 features dashboard/HomeDashboardResolution.kt
-features dashboard/InjectionScript.kt
 infrastructure dashboard/LegacyAutoRows.kt
-features dashboard/StreamlineTemplates.kt
 infrastructure dashboard/SupersededDatabaseBackups.kt
-features dashboard/TrafficRates.kt
 features dashboard/UnknownEntityRead.kt
 features dashboard/VideoCost.kt
 devices device/
@@ -240,8 +234,6 @@ infrastructure util/ComponentUpdater.kt
 infrastructure util/ConfigUpgradeBackup.kt
 infrastructure util/ConfirmedSelfInstaller.kt
 infrastructure util/DaemonStreamProtocol.kt
-features util/DashboardPath.kt
-features util/DashboardTheme.kt
 infrastructure util/DatabaseCompatibilityApkContract.kt
 foundation util/DownloadAbort.kt
 foundation util/DurableFiles.kt
