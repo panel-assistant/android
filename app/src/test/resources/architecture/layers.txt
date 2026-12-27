@@ -44,10 +44,8 @@ devices bluetooth/
 foundation camera/
 foundation config/
 features config/Migrations.kt
-features config/RevisionRing.kt
 app config/TamePackagePolicy.kt
 features control/AdaptiveBrightnessPolicy.kt
-features control/AmbientHistory.kt
 features control/AmbientHistoryRuntime.kt
 features control/AndroidManualBrightnessPreferenceStore.kt
 foundation control/AndroidWifiOutageStore.kt
@@ -151,7 +149,6 @@ foundation http/HaUrlHandover.kt
 infrastructure http/PackageInventory.kt
 foundation http/PanelSignInStartTokens.kt
 infrastructure http/PendingUploadStore.kt
-features http/RevisionStore.kt
 infrastructure http/UninstallOutcome.kt
 foundation i18n/
 devices input/AccessibilityKeyRouter.kt
@@ -180,8 +177,6 @@ foundation panelassistant/PanelAssistantTimeSync.kt
 foundation panelassistant/PanelAssistantVoice.kt
 foundation panelassistant/PanelAssistantVoiceStream.kt
 features persistence/AppState.kt
-features persistence/ConfigVault.kt
-features persistence/SettingsInMemory.kt
 devices platform/AccessibilityActions.kt
 foundation platform/AndroidHaTime.kt
 features platform/ScreenPower.kt
