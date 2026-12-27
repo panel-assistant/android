@@ -134,4 +134,55 @@ for (const engine of engines) {
     });
     await untilOneTopEdge(page, '#cards', 'after a card was added');
   });
+
+  // The panel page opens in a frame of zero width, where the wall is one column and its cards are thousands
+  // of pixels tall. Shown, the wall gets its width and the cards shrink, and WebKit then keeps the wall at
+  // the old height with the cards piled up in too few columns.
+  const openNarrowThenWiden = async (page, width) => {
+    await page.evaluate(() => { document.getElementById('cards').style.width = '400px'; });
+    await passesDone(page);
+    await page.evaluate((width) => {
+      const root = document.getElementById('cards');
+      window.relaid = 0;
+      new MutationObserver((records) => { window.relaid += records.filter((r) => r.oldValue.includes('columns')).length; })
+        .observe(root, { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+      root.children[6].style.minHeight = '20000px';
+      root.style.width = `${width}px`;
+      void root.offsetHeight;
+      root.children[6].style.minHeight = '';
+    }, width);
+  };
+
+  for (const [width, columns] of [[840, 2], [1258, 3]]) {
+    engineTest(`${engine.name}: a wall that widens to ${columns} columns as its cards shrink fills them`, async (t) => {
+      const twelve = Array.from({ length: 12 }, (_, i) => card(`k${i}`, 80 + (i % 4) * 60)).join('');
+      const page = await open(t, `<div id="cards" class="cards" style="width:${width}px">${twelve}</div>`);
+      const wall = () => page.evaluate(() => {
+        const root = document.getElementById('cards');
+        return { columns: new Set([...root.children].map((node) => Math.round(node.getBoundingClientRect().left))).size,
+          height: root.offsetHeight, style: root.style.cssText };
+      });
+      const fresh = await wall();
+      assert.equal(fresh.columns, columns);
+      await openNarrowThenWiden(page, width);
+      // A wall that stays wrong ends the wait too; the assertion below then says how it was left.
+      await page.waitForFunction((height) => document.getElementById('cards').offsetHeight === height, fresh.height, { timeout: 5000 })
+        .catch(() => {});
+      await passesDone(page);
+      assert.deepEqual(await wall(), fresh);
+      assert.ok(await page.evaluate(() => window.relaid) <= 1, 'laid out again more than once');
+    });
+  }
+
+  engineTest(`${engine.name}: a wall laid out again leaves the page where it was scrolled`, async (t) => {
+    // Text takes fewer lines in one wide column, so a wall not held at its height gets shorter than the scroll.
+    const text = Array.from({ length: 16 }, (_, i) => `<div class="card">${'some words that wrap '.repeat(60 + i * 4)}</div>`).join('');
+    const page = await open(t, `<div id="cards" class="cards" style="width:840px">${text}</div>`);
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    assert.ok(end > 0);
+    await openNarrowThenWiden(page, 840);
+    await page.evaluate((end) => scrollTo(0, end), end);
+    await passesDone(page);
+    assert.equal(await page.evaluate(() => scrollY), end);
+  });
 }
