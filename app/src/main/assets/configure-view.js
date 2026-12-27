@@ -140,7 +140,8 @@
     if (link && !event.defaultPrevented && link.hash && link.href === location.href) setTimeout(jumpToHash, 0);
   });
 
-  function focusHash() {
+  var hashSettledTimer = null;
+  function focusHash(settled) {
     if (cfg.hashJumpUntil < 0 || !location.hash) return;
     var target = document.getElementById(location.hash.slice(1));
     if (!target) return;
@@ -165,6 +166,10 @@
     // been resolved. That synchronous work can otherwise consume most of it.
     if (firstJump) setTimeout(function () { target.classList.remove("flash"); }, 1800);
     scheduleConfigExactLayoutRelease(root, configViewportAnchor(target));
+    // The card columns settle after a redraw (card-column-alignment.js), and WebKit can then move the target's card
+    // to another column. Look once more; the user's own move has ended the jump by then.
+    clearTimeout(hashSettledTimer);
+    if (settled !== true) hashSettledTimer = setTimeout(function () { focusHash(true); }, 250);
   }
 
   // The single-column placeholder regime is defined exactly once, by info.css's container query on
