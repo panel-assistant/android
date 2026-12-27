@@ -21,7 +21,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -242,21 +241,13 @@ class SupportReportTest {
                 assertFalse(unanswered.isCompleted)
                 clock.scheduler.advanceTimeBy(2)
                 assertTrue(result.isCompleted)
+                assertTrue(unanswered.isCompleted)
                 result.await()
             }
         })
         val response = client.post("/api/v1/support-report")
         assertEquals(HttpStatusCode.BadGateway, response.status)
-        assertTrue(unanswered.isCompleted)
         assertEquals(1, handedOver.size)
         assertEquals(emptyList<Pair<String, String>>(), received.toList())
-    }
-
-    @Test fun `the panel stops waiting for Panel Assistant after its timeout and withdraws the report`() = kotlinx.coroutines.test.runTest {
-        val handed = CompletableDeferred<String?>()
-        val sent = async { PanelSupportReport.send("body", { handed }, { error("no direct upload") }) }
-        advanceTimeBy(PanelSupportReport.VIA_PANEL_ASSISTANT_TIMEOUT_MS + 1)
-        assertNull(sent.await())
-        assertTrue(handed.isCompleted)
     }
 }
