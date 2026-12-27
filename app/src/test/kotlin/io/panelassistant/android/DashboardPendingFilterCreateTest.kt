@@ -313,7 +313,7 @@ class DashboardPendingFilterCreateTest {
                 rig.admitted("lovelace")
                 rig.phase = RendererPhase.CONNECTED
 
-                rig.set("dashboardNativeAssist", true) // the voice service has since stopped
+                rig.set("dashboardThemePolicy", "an earlier policy") // someone has since changed the theme setting
                 // The secure bridge does not exist on a plain JVM, so the rebuild stops there and its create is called.
                 runCatching { rig.relaunch(null) }
                 rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
