@@ -1206,7 +1206,7 @@ object SettingsRegistry {
         SettingSpec(
             key = "adaptive_volume_quiet_percent", type = SettingType.INT, group = "Voice",
             tier = Tier.ADVANCED, summary = "Reply volume in a quiet room, as a share of the panel volume.",
-            label = "Adaptive volume in a quiet room (%)", default = "40", min = 0.0, max = 100.0, step = 5.0,
+            label = "Adaptive volume in a quiet room (%)", default = "70", min = 0.0, max = 100.0, step = 5.0,
             scope = Scope.DEVICE,
             liveApply = true,
             help = "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",

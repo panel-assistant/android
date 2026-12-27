@@ -12,8 +12,9 @@ import kotlin.math.roundToInt
  * window's first sample on (a [PlaybackActivity], which also counts the echo tail after a stop); such a
  * window is discarded, so the panel's own replies, announcements and media never raise the reading.
  *
- * The floor is the quietest smoothed window seen, rising slowly ([floorRiseDbPerWindow]) so a move
- * to a noisier home or a new fan does not pin the reading high forever. Reporting relative to that
+ * The floor is the quietest smoothed window seen, rising slowly ([floorRiseDbPerWindow], about 9 dB a
+ * day) so a move to a noisier home does not pin the reading high forever, while fans that run all day still
+ * read as noise: they measured about 12 dB above the same room's quiet (2026-12-27). Reporting relative to that
  * floor makes readings comparable between panel models whose microphones differ in absolute gain.
  *
  * The smoothed level and the floor live in a [NoiseBaseline] that may outlive the meter: a meter built on
@@ -31,7 +32,7 @@ import kotlin.math.roundToInt
 class NoiseMeter(
     private val windowMs: Int = 1_000,
     private val smoothing: Double = 0.3,
-    private val floorRiseDbPerWindow: Double = 0.01,
+    private val floorRiseDbPerWindow: Double = 0.0001,
     private val reportStepDb: Int = 3,
     private val playedSince: (Long) -> Boolean = { false },
     private val baseline: NoiseBaseline = NoiseBaseline(),

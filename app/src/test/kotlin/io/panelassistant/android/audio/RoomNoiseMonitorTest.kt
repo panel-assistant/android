@@ -176,7 +176,7 @@ class RoomNoiseMonitorTest {
         // The room moved well past the hold: the gain follows the reading again.
         val level = monitor.level!!
         assertTrue(level >= 6)
-        assertEquals(0.4f + 0.6f * minOf(level, 40) / 40f, monitor.speechGain(), 1e-4f)
+        assertEquals(0.4f + 0.6f * minOf(level, 20) / 20f, monitor.speechGain(), 1e-4f)
     }
 
     @Test fun aHoldEndsOnTheReadingItselfNotOnTheNextReply() {
@@ -189,7 +189,7 @@ class RoomNoiseMonitorTest {
         repeat(8) { second(10_000) } // loud, with no reply asked for
         repeat(30) { second(100) } // quiet again
         assertTrue(monitor.level!! < 6)
-        assertEquals(0.4f + 0.6f * monitor.level!! / 40f, monitor.speechGain(), 1e-4f)
+        assertEquals(0.4f + 0.6f * monitor.level!! / 20f, monitor.speechGain(), 1e-4f)
     }
 
     @Test fun overlappingPageGrantsKeepTheMicrophoneUntilTheLastEnds() {
@@ -245,7 +245,7 @@ class RoomNoiseMonitorTest {
         monitor.resumeAfterPage()
         repeat(30) { second(100) }
         assertTrue(monitor.level!! < 6)
-        assertEquals(0.4f + 0.6f * monitor.level!! / 40f, monitor.speechGain(), 1e-4f)
+        assertEquals(0.4f + 0.6f * monitor.level!! / 20f, monitor.speechGain(), 1e-4f)
     }
 
     @Test fun aWindowFromTheRetiredLeaseNeverMovesTheFloorOrEndsTheHold() {

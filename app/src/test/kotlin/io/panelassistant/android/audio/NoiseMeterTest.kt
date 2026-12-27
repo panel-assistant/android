@@ -27,6 +27,21 @@ class NoiseMeterTest {
         assertEquals(20, meter.level)
     }
 
+    @Test fun fansThatRunAllDayStillReadAsNoise() {
+        // One 10 ms frame per window, so eight hours of one-second windows take a moment.
+        val meter = NoiseMeter(windowMs = 10, onLevel = {})
+        repeat(60) { meter.onFrame(tone(67.0)) } // about -57 dBFS: a real room at night, 2026-12-27
+        repeat(8 * 3600) { meter.onFrame(tone(268.0)) } // its fans, 12 dB above that
+        assertTrue("read ${meter.level} dB", meter.level!! in 8..12)
+    }
+
+    @Test fun aNoisierHomeBecomesTheNewQuietWithinDays() {
+        val meter = NoiseMeter(windowMs = 10, onLevel = {})
+        repeat(60) { meter.onFrame(tone(67.0)) }
+        repeat(2 * 24 * 3600) { meter.onFrame(tone(268.0)) }
+        assertTrue("read ${meter.level} dB", meter.level!! <= 3)
+    }
+
     @Test fun aMeterOnAKeptBaselineCarriesOnFromTheRoomsFloor() {
         val baseline = NoiseBaseline()
         feed(NoiseMeter(smoothing = 1.0, baseline = baseline, onLevel = {}), 100.0, 3)
