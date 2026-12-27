@@ -63,6 +63,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var status: TextView
     private lateinit var approvals: LinearLayout
+    private var drawnApprovals: List<PendingApproval>? = null
     private val refresh = object : Runnable {
         override fun run() {
             refreshState()
@@ -136,6 +137,9 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     }
 
     private fun renderApprovals(pending: List<PendingApproval>) {
+        // Read every second: only a changed list is drawn, so a button in it keeps its focus and its press.
+        if (pending == drawnApprovals) return
+        drawnApprovals = pending
         approvals.removeAllViews()
         approvals.addView(TextView(this).apply {
             setText(if (pending.isEmpty()) R.string.no_pending_physical_approval else R.string.pending_physical_approval)

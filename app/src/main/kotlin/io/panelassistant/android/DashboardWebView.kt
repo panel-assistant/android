@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -16,6 +17,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.control.exposeAsButton
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.gesture.PanelGestureRecognizer
 import io.panelassistant.android.gesture.PanelGestures
@@ -426,6 +428,7 @@ internal class DashboardGestureFrame(
     context: Context,
     private val enabled: () -> Boolean,
     private val onSwipeUp: () -> Unit,
+    onShowBar: () -> Unit,
     /** The screen is on: configurable gestures act only then. Read at each DOWN and when a hold runs out. */
     private val gesturesEnabled: () -> Boolean,
     action: (String) -> String,
@@ -439,6 +442,21 @@ internal class DashboardGestureFrame(
     private val gestures = PanelGestureRecognizer(dashboardGestureMetrics(context, density), action, onGesture)
     private var holdTick: Runnable? = null
     private var stolen = false
+
+    /** The way to the bar for a switch or a screen reader, which cannot swipe. It draws nothing and lies under
+     *  the page, so touches never reach it. */
+    private val showBar = View(context).apply {
+        exposeAsButton(this, R.string.nav_show, onShowBar)
+    }
+
+    init {
+        addView(showBar, LayoutParams(LayoutParams.MATCH_PARENT, (BottomSwipeDetector.BAND_DP * density).toInt(), Gravity.BOTTOM))
+    }
+
+    override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
+        super.addChildrenForAccessibility(outChildren)
+        if (!enabled()) outChildren.remove(showBar)
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {

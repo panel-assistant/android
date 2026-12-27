@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ScrollView
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.security.PendingApproval
@@ -76,7 +77,8 @@ class ApprovalPromptActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         host = FrameLayout(this)
-        setContentView(host)
+        // A card taller than the screen, as larger text makes it on a small panel, scrolls down to its buttons.
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(host) })
     }
 
     // A locked kiosk pulls the dashboard back over anything but this app's own admin screens.

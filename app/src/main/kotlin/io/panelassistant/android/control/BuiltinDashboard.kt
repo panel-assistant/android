@@ -261,16 +261,17 @@ object BuiltinDashboard {
     // the renderer's edge detector arms only when a reveal can actually happen — never steals a scroll
     // gesture for a no-op. The renderer's `DashboardGestureFrame` reads [navbarSwipeEnabled] at each DOWN and
     // calls [requestNavbarReveal] on a qualifying edge-swipe.
-    @Volatile private var navbarReveal: (() -> Unit)? = null
+    @Volatile private var navbarReveal: ((accessible: Boolean) -> Unit)? = null
 
     /** [NavbarController.apply] publishes its reveal trigger here for "Swipe reveal" mode, null otherwise. */
-    fun setNavbarRevealHandler(h: (() -> Unit)?) { navbarReveal = h }
+    fun setNavbarRevealHandler(h: ((accessible: Boolean) -> Unit)?) { navbarReveal = h }
 
     /** True while a bottom-edge swipe should reveal the soft navbar (i.e. navbar mode is "Swipe reveal"). */
     val navbarSwipeEnabled: Boolean get() = navbarReveal != null
 
-    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset. */
-    fun requestNavbarReveal() { navbarReveal?.invoke() }
+    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset.
+     *  [accessible]: asked for by a switch or screen reader, so the bar stays longer. */
+    fun requestNavbarReveal(accessible: Boolean = false) { navbarReveal?.invoke(accessible) }
 
     /** The dashboard path the renderer should show — set by a `navigate` command, then the
      *  renderer is (re)launched and reads this on load. Null = fall back to the configured home

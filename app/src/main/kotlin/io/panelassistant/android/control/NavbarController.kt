@@ -33,6 +33,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.annotation.StringRes
 import io.panelassistant.android.PanelFont
 import io.panelassistant.android.R
 import io.panelassistant.android.nativeString
@@ -121,6 +122,7 @@ class NavbarController(
     )
 
     private var bar: View? = null      // the visible button row
+    private var hideAfterMs = AUTO_HIDE_MS
     private var strip: View? = null    // the swipe-reveal edge trigger (Swipe-reveal mode only)
     private var brightLabel: TextView? = null  // live brightness % (wide panels only)
     private var volLabel: TextView? = null     // live volume % (wide panels only)
@@ -841,6 +843,8 @@ class NavbarController(
                 else -> true
             }
         }
+        // A switch or screen reader cannot swipe: the strip is its button for the bar.
+        exposeAsButton(edge, R.string.nav_show) { reveal(ACCESSIBLE_HIDE_MS) }
         try {
             wm.addView(edge, lp)
             strip = edge
@@ -853,7 +857,8 @@ class NavbarController(
 
     /** Swipe-reveal: show the bar over the strip, schedule auto-hide. If a slide-out is in flight,
      *  cancel it and snap back to fully shown. */
-    private fun reveal() {
+    private fun reveal(hideAfterMs: Long = AUTO_HIDE_MS) {
+        this.hideAfterMs = hideAfterMs
         val b = bar
         if (b == null) {
             addBar(autoHide = true)
@@ -866,7 +871,7 @@ class NavbarController(
 
     private fun scheduleHide() {
         main.removeCallbacks(hideRunnable)
-        main.postDelayed(hideRunnable, AUTO_HIDE_MS)
+        main.postDelayed(hideRunnable, hideAfterMs)
     }
 
     /** Tear down the bar immediately (mode change). Cancels any in-flight slide first — safe here since
@@ -925,25 +930,6 @@ class NavbarController(
         }
     }
 
-    /** Tell accessibility services [cell] is a button they can press, which runs [click]. Beside the touch
-     *  handling, never through it: a clickable view would change how a finger's press is tracked. */
-    private fun exposeAsButton(cell: View, click: () -> Unit) {
-        cell.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-                info.isClickable = true
-                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
-            }
-
-            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-                if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(host, action, args)
-                click()
-                return true
-            }
-        })
-    }
-
     /** Transparent normally, a translucent flash while pressed. No theme needed (overlay isn't themed). */
     private fun pressHighlight(): Drawable = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(PRESS_TINT))
@@ -989,7 +975,7 @@ class NavbarController(
                 else -> true // consume UP/MOVE/CANCEL — the action's completion clears the highlight
             }
         }
-        exposeAsButton(iv, ::press)
+        exposeAsButton(iv, click = ::press)
         return iv
     }
 
@@ -1071,8 +1057,9 @@ class NavbarController(
     }
 
     /** The dashboard's bottom-edge swipe, also when the permission was revoked after the bar was set up. */
-    private fun onSwipe() {
-        val revealSwipeBar = { main.post { if (!isClosed() && appliedMode == MODE_SWIPE) reveal() } }
+    private fun onSwipe(accessible: Boolean) {
+        val hideAfterMs = if (accessible) ACCESSIBLE_HIDE_MS else AUTO_HIDE_MS
+        val revealSwipeBar = { main.post { if (!isClosed() && appliedMode == MODE_SWIPE) reveal(hideAfterMs) } }
         when {
             !canDraw() -> openOverlaySettings()
             appliedMode == MODE_SWIPE -> revealSwipeBar()
@@ -1217,6 +1204,7 @@ class NavbarController(
         private const val TIGHTEN = 0.65f      // triple-member cell weight vs nav's 1.0 → ~35% tighter spacing
         private val BAR_BG = PanelTokens.Overlay.NAVBAR_BAR
         private val PRESS_TINT = PanelTokens.Overlay.NAVBAR_PRESS
+        private const val ACCESSIBLE_HIDE_MS = 30_000L // opened by a switch or screen reader, which need longer to reach a button
         private const val AUTO_HIDE_MS = 5000L  // +25% over 4000 — 4s felt too brief in use
         private const val ANIM_MS = 220L       // swipe-reveal slide in/out duration
         private const val VALUE_WIDTH_THRESHOLD_DP = 600 // wide panels (TPA10) get the % readout; square NSPanels don't
@@ -1389,4 +1377,27 @@ internal class NavbarOverscanRecovery(
             RegexOption.IGNORE_CASE,
         )
     }
+}
+
+/** Tell accessibility services [cell] is a button they can press, which runs [click]. Beside the touch
+ *  handling, never through it: a clickable view would change how a finger's press is tracked.
+ *  [label] names a cell that shows nothing, in the panel's language at the time it is read. */
+internal fun exposeAsButton(cell: View, @StringRes label: Int? = null, click: () -> Unit) {
+    // Android leaves out a view that has no description of its own.
+    if (label != null) cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    cell.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            if (label != null) info.contentDescription = host.context.nativeString(label)
+            info.isClickable = true
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        }
+
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(host, action, args)
+            click()
+            return true
+        }
+    })
 }

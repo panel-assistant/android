@@ -1856,6 +1856,7 @@ class DashboardActivity private constructor(
             this,
             enabled = { BuiltinDashboard.navbarSwipeEnabled },
             onSwipeUp = { BuiltinDashboard.requestNavbarReveal() },
+            onShowBar = { BuiltinDashboard.requestNavbarReveal(accessible = true) },
             gesturesEnabled = { pacer.screenAwake },
             action = ::gestureAction,
             onGesture = ::dispatchGesture,

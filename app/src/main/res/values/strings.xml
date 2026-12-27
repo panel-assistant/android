@@ -141,6 +141,7 @@
     <string name="nav_launcher">Launcher</string>
     <string name="nav_dashboard">Dashboard</string>
     <string name="nav_recents">Recent apps</string>
+    <string name="nav_show">Show navigation bar</string>
     <string name="nav_reload">Reload dashboard</string>
     <string name="nav_brightness_down">Decrease brightness</string>
     <string name="nav_brightness_up">Increase brightness</string>
