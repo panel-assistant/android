@@ -1162,6 +1162,9 @@ static void pa_home_deferred(pa_run *r, pa_home_state *st) {
     } else if (pa_has_line(out, "Broadcast completed: result=3, data=\"panel-assistant-pending-home-restore\"")) {
         pa_home_policy(r, st, 1);
         snprintf(st->policy, sizeof st->policy, "restore");
+    } else if (pa_has_line(out, "Broadcast completed: result=4, data=\"panel-assistant-pending-home-refused\"")) {
+        // Android accepted the app's own claim and still names another launcher.
+        snprintf(st->chooser, sizeof st->chooser, "other_home");
     } else if (pa_has_line(out, "Broadcast completed: result=2, data=\"panel-assistant-pending-home-shell\"")) {
         snprintf(st->policy, sizeof st->policy, "shell");
         // Hold the lock through the final eligibility, every HOME actuator, the chooser waits and

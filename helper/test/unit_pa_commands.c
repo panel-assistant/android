@@ -571,6 +571,31 @@ static void test_pa_home_chooser(void) {
     CHECK(pa_field_is(out, "home", SUCCESSOR_ID "/.DashboardActivity"), "PA_HOME reports the HOME readback\n");
 }
 
+static void test_pa_home_refused(void) {
+    char out[8192];
+    const char *const set_home[] = {
+        "cmd", "package", "set-home-activity", SUCCESSOR_ID "/io.panelassistant.android.DashboardActivity", NULL
+    };
+    // The app tried and Android kept its launcher: other_home, and nothing is claimed again.
+    // Any other answer without a claim stays deferred.
+    static const struct { const char *answer, *chooser; } cases[] = {
+        { "Broadcast completed: result=4, data=\"panel-assistant-pending-home-refused\"\n", "other_home" },
+        { "Broadcast completed: result=0, data=\"panel-assistant-pending-home-refused\"\n", "deferred" },
+        { "Broadcast completed: result=0\n", "deferred" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        sysexec_stub_reset();
+        pa_stub_identity("29\n");
+        sysexec_stub_add_popen("--es operation claim_pending_home", cases[i].answer, 0);
+        sysexec_stub_add_popen(PA_HOME_QUERY, "x\ncom.vendor.launcher/.Home\n", 0);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_HOME 1 deferred", out, sizeof out);
+        CHECK(pa_field_is(out, "chooser", cases[i].chooser) && pa_field_is(out, "policy", "none") &&
+              pa_field_is(out, "home", "com.vendor.launcher/.Home"),
+              "PA_HOME reports %s for the app's answer (got '%s')\n", cases[i].chooser, out);
+        CHECK(captured_argv("/system/bin/cmd", set_home) == 0, "PA_HOME never repeats the app's own claim\n");
+    }
+}
+
 static void test_pa_home_lock(void) {
     char out[8192];
     mkdir(PA_TEST_LOCK, 0755);
@@ -1413,6 +1438,7 @@ static void test_pa_commands(void) {
     test_pa_repair_keeps_owner_choices();
     test_pa_home_chooser();
     test_pa_home_chooser_candidates();
+    test_pa_home_refused();
     test_pa_home_lock();
     test_pa_records();
     test_pa_handback_admin_observe();

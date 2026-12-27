@@ -29,13 +29,13 @@ class PendingHomeOperationTest {
     private val dashboard = ActivityRef(AppIdentity.OWN, "io.panelassistant.android.DashboardActivity")
     private val vendor = ActivityRef("com.vendor.launcher", "com.vendor.launcher.Home")
 
-    private inner class Panel {
+    private inner class Panel(before: ActivityRef = vendor) {
         val config = Config(fakePreferences().instance).apply {
             setupEverCompleted = true
-            check(preservePreviousHome(vendor, listOf(vendor), armTakeover = true))
+            check(preservePreviousHome(before, listOf(vendor), armTakeover = true))
         }
         private val state = FakeSystemEnv(
-            ownPackage = AppIdentity.OWN, homes = listOf(vendor, dashboard), default = vendor,
+            ownPackage = AppIdentity.OWN, homes = listOf(vendor, dashboard), default = before,
         )
         val env = object : SystemEnv by state {
             override fun previousHomeComponent() = config.previousHomeComponent
@@ -247,16 +247,66 @@ class PendingHomeOperationTest {
         assertTrue(panel.root.ran.isEmpty())
     }
 
-    @Test fun `native failure or inexact readback never grants shell fallback or acknowledges pending`() {
-        for (reportedSuccess in listOf(false, true)) {
-            val panel = Panel().apply {
-                writesTakeEffect = false
-                root.runResult = reportedSuccess
-            }
+    @Test fun `a claim Android refuses is named, keeps the request and never grants shell fallback`() {
+        val panel = Panel().apply { writesTakeEffect = false }
+        val result = panel.pending()
+        assertEquals(PendingHomeResult.REFUSED, result)
+        assertEquals(4, result.code)
+        assertEquals("panel-assistant-pending-home-refused", result.data)
+        assertTrue(panel.config.homeTakeoverPending)
+        assertEquals(vendor, panel.env.defaultHome())
+        assertEquals(1, panel.root.ran.size)
+    }
+
+    @Test fun `a claim command that fails is not a refusal and never grants shell fallback`() {
+        val panel = Panel().apply {
+            writesTakeEffect = false
+            root.runResult = false
+        }
+        assertEquals(PendingHomeResult.DEFERRED, panel.pending())
+        assertTrue(panel.config.homeTakeoverPending)
+        assertEquals(vendor, panel.env.defaultHome())
+        assertEquals(1, panel.root.ran.size)
+
+        // The next try works, so the panel gets its home screen.
+        panel.writesTakeEffect = true
+        panel.root.runResult = true
+        assertEquals(PendingHomeResult.CLAIMED, panel.pending())
+        assertEquals(dashboard, panel.env.defaultHome())
+    }
+
+    @Test fun `a claim that leaves no other launcher as home stays deferred`() {
+        val undecided = listOf(
+            ActivityRef("android", "com.android.internal.app.ResolverActivity"),
+            ActivityRef("com.android.settings", "com.android.settings.FallbackHome"),
+            ActivityRef(AppIdentity.OWN, "io.panelassistant.android.AdminLauncherActivity"),
+        )
+        for (home in undecided) {
+            val panel = Panel()
+            panel.home(home)
+            panel.writesTakeEffect = false
             assertEquals(PendingHomeResult.DEFERRED, panel.pending())
-            assertTrue(panel.config.homeTakeoverPending)
-            assertEquals(vendor, panel.env.defaultHome())
             assertEquals(1, panel.root.ran.size)
+            assertTrue(panel.config.homeTakeoverPending)
+        }
+    }
+
+    @Test fun `with no launcher to give back the owner choosing this app ends the request`() {
+        val chooser = ActivityRef("android", "com.android.internal.app.ResolverActivity")
+        for (native in listOf(true, false)) {
+            val panel = Panel(before = chooser)
+            panel.config.setDashboardPackage("io.homeassistant.companion.android.minimal")
+
+            assertEquals(PendingHomeResult.DEFERRED, panel.pending(native = { native }))
+            assertTrue(panel.config.homeTakeoverPending)
+
+            panel.home(dashboard)
+            assertEquals(PendingHomeResult.DEFERRED, panel.pending(claim = false, native = { native }))
+            assertTrue(panel.config.homeTakeoverPending)
+            assertEquals(PendingHomeResult.RETAINED, panel.pending(native = { native }))
+            assertFalse(panel.config.homeTakeoverPending)
+            assertEquals(dashboard, panel.env.defaultHome())
+            assertTrue(panel.root.ran.isEmpty())
         }
     }
 
