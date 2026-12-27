@@ -14,8 +14,6 @@ MdnsAdvertiser.kt -> AppVersion.kt
 MdnsAdvertiser.kt -> Config.kt
 MdnsAdvertiser.kt -> ConfigHaConnection.kt
 PanelRoster.kt -> PanelHaSignInClient.kt
-ProximityWizardCoordinator.kt -> ProximityWizardHost.kt
-ProximityWizardCoordinator.kt -> ProximityWizardNarrator.kt
 assist/AssistPipelineClient.kt -> Config.kt
 assist/CentralVoice.kt -> Config.kt
 assist/MicrophoneMutedChip.kt -> Config.kt
@@ -68,7 +66,6 @@ dashboard/HaAreaCatalog.kt -> dashboard/EntityLearningManager.kt
 dashboard/LegacyAutoRows.kt -> dashboard/EntityCatalogEvidence.kt
 dashboard/SupersededDatabaseBackups.kt -> control/AdbController.kt
 dashboard/SupersededDatabaseBackups.kt -> panelassistant/PanelAssistantManagement.kt
-device/profile/Px30EvbDisambiguator.kt -> http/DisplayGeometryReport.kt
 device/profile/RuntimeProfileRegistry.kt -> persistence/AppState.kt
 gesture/PanelGestureDispatcher.kt -> Config.kt
 http/GuardDbBootstrapRoutes.kt -> control/AdbController.kt
@@ -138,7 +135,6 @@ util/BundledHelperInstaller.kt -> Config.kt
 util/BundledHelperInstaller.kt -> control/AdbController.kt
 util/BundledHelperInstaller.kt -> panelassistant/LocalAdbRuntime.kt
 util/BundledHelperReleasedRetirement.kt -> control/AdbController.kt
-util/CompanionHelperProtocol.kt -> backup/CompanionRestore.kt
 util/ConfigUpgradeBackup.kt -> Config.kt
 util/ConfirmedSelfInstaller.kt -> input/PanelAccessibilityService.kt
 util/GuardDbAppStaging.kt -> persistence/AppState.kt
