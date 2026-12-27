@@ -247,6 +247,7 @@ class SupportReportTest {
         })
         val response = client.post("/api/v1/support-report")
         assertEquals(HttpStatusCode.BadGateway, response.status)
+        assertTrue(unanswered.isCompleted)
         assertEquals(1, handedOver.size)
         assertEquals(emptyList<Pair<String, String>>(), received.toList())
     }
