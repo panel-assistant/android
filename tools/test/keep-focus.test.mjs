@@ -62,6 +62,14 @@ for (const engine of engines) {
     await tab(); await enter(); await page.waitForFunction(() => !host.firstChild.disabled); await drawn(page); await enter();
     assert.equal(await log(), 'Save Save');
   });
+  scenario('a button that is busy only until focus drops has focus again', () => {
+    const save = button('Save', () => { save.disabled = true; });
+    window.addEventListener('focusout', () => { save.disabled = false; });
+    host.replaceChildren(save);
+  }, async ({ page, tab, enter, log }) => {
+    await tab(); await enter(); await page.waitForFunction(() => !host.firstChild.disabled); await drawn(page); await enter();
+    assert.equal(await log(), 'Save Save');
+  });
   scenario('Tab while a rebuilt row is busy carries on from that row', () => {
     const busy = () => host.replaceChildren(...rows.map((id) => { const b = button('Run', busy, id); b.disabled = window.pressed === id; b.addEventListener('mousedown', () => {}); return row(id, b); }));
     document.addEventListener('click', (event) => { window.pressed = event.target.dataset.id; }, true);

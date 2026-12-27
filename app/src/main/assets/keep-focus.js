@@ -113,10 +113,14 @@ var KeepFocus = (function (global, panel) {
 
     const ended = new global.AbortController(), until = { signal: ended.signal }, first = { capture: true, signal: ended.signal };
     root.addEventListener('focusin', event => remember(event.target), until);
-    root.addEventListener('focusout', () => global.setTimeout(() => {
-      settle();
-      if (held && !held.lost && !focused()) held = null; // the person left it
-    }, 0), until);
+    root.addEventListener('focusout', () => {
+      // Asked now: a control that was busy only for a moment is usable again before the timer runs.
+      if (held && !usable(held.el)) held.lost = true;
+      global.setTimeout(() => {
+        settle();
+        if (held && !held.lost && !focused()) held = null; // the person left it
+      }, 0);
+    }, until);
     global.addEventListener('focus', () => settle(), until);
     doc.addEventListener('pointerdown', event => {
       keyboard = false;
