@@ -459,7 +459,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.not_learned": {
-      "text": "még nincs megtanulva",
+      "text": "nincs megtanulva",
       "sourceHash": "99a78a5ae37fb889fc91bffd2877ac8c3cd3781288354cb278f4619a05c9ea4a",
       "state": "machine-cross-checked"
     },
