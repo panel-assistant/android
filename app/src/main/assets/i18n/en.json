@@ -15252,6 +15252,18 @@
       "softMaxChars": 30,
       "hardMaxChars": 42
     },
+    "dashboard.screenshot.keys": {
+      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
+      "surface": "dashboard",
+      "context": "Dynamic Dashboard screenshot text; preserve runtime values and render as text, not HTML.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 140,
+      "hardMaxChars": 200
+    },
     "dashboard.screenshot.open_full_size": {
       "text": "Open full size in a new window",
       "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",

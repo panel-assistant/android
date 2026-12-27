@@ -308,6 +308,11 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 .screenshot-dialog-close{flex:0 0 auto}
 .screenshot-dialog-frame{display:flex;align-items:center;justify-content:center;max-width:calc(100vw - 26px);max-height:calc(100vh - 112px);overflow:hidden;background:var(--screenshot-frame-bg)}
 .screenshot-dialog-frame img{display:block;width:auto;height:auto;max-width:calc(100vw - 26px);max-height:calc(100vh - 112px);object-fit:contain;cursor:pointer;user-select:none}
+.screenshot-dialog-picture{position:relative}
+.screenshot-dialog-frame img:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.screenshot-dialog-cross{display:none;position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;pointer-events:none;
+ background:linear-gradient(#fff,#fff) center/2px 100% no-repeat,linear-gradient(#fff,#fff) center/100% 2px no-repeat;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}
+.screenshot-dialog-frame img:focus-visible+.screenshot-dialog-cross{display:block}
 .screenshot-dialog-frame img.pending{cursor:progress;opacity:.82}
 .screenshot-dialog-status{box-sizing:border-box;min-height:2.15rem;margin:0;padding:7px 12px;color:var(--dim);font-size:.78rem;border-top:1px solid var(--divider)}
 .screenshot-dialog-status.error{color:var(--fg-bad)}

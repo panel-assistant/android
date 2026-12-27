@@ -4168,6 +4168,11 @@
    "sourceHash": "7dc2dcbafd294662468376b32ab17dace115dee6d8468a36b67ddf2908f2153b",
    "state": "machine-cross-checked"
   },
+  "dashboard.screenshot.keys": {
+   "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+   "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
+   "state": "english-fallback"
+  },
   "dashboard.screenshot.open_full_size": {
    "text": "Otwórz w pełnym rozmiarze w nowym oknie",
    "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",

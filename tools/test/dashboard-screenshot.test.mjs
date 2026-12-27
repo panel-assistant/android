@@ -1,10 +1,11 @@
 // The Dashboard's screenshot card: the overlay, taps through it, capture failures, and in the sidebar the last
 // capture shown through the transport while a live one is taken.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { browserTest, chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
 import { initialScreenshot } from './fixtures/screenshot-images.mjs';
 import { screenshotFixture, screenshotRoutes } from './fixtures/dashboard-screenshot.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 const startHarness = (routes, pageFixture) => startHarnessWith(routes, pageFixture);
 
@@ -385,3 +386,37 @@ browserTest('An older background capture cannot overwrite the post-tap screensho
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 1);
 });
+
+for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome }], ['webkit', webkit, {}]]) {
+  browserTest(`${engine}: the keyboard taps a chosen point on the screenshot`, async (t) => {
+    const calls = [];
+    const harness = await startHarness(screenshotRoutes({ calls }), () => screenshotFixture());
+    const browser = await type.launch(options);
+    const page = await browser.newPage({ viewport: { width: 480, height: 420 } });
+    page.setDefaultTimeout(3_000);
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+    const link = page.locator('#shotcard .shot'), image = page.locator('#screenshot-dialog-image'), cross = page.locator('.screenshot-dialog-cross');
+    await tabTo(page, link);
+    await page.keyboard.press('Enter');
+    assert.equal(await cross.isVisible(), false, 'the cross shows only while the picture has keyboard focus');
+    await tabTo(page, image);
+    await cross.waitFor();
+    await page.locator('#screenshot-dialog-status').getByText('Move the cross with the arrow keys').waitFor();
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowUp', 'Shift+ArrowUp']) await page.keyboard.press(key);
+    const natural = await image.evaluate((element) => ({ width: element.naturalWidth, height: element.naturalHeight }));
+    const aimed = () => calls.filter((call) => call.path === '/api/v1/input').map((call) => new URLSearchParams(call.body));
+    await page.keyboard.press('Enter');
+    await page.locator('#screenshot-dialog-status').getByText('Screenshot updated.').waitFor();
+    assert.equal(aimed().length, 1);
+    assert.ok(Math.abs(Number(aimed()[0].get('x')) - natural.width * 0.6) <= 1, `x ${aimed()[0]}`);
+    assert.ok(Math.abs(Number(aimed()[0].get('y')) - natural.height * 0.44) <= 1, `y ${aimed()[0]}`);
+    // The picture was replaced by the tap's own; the next Enter taps again from the same place.
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 30 && aimed().length < 2; i++) await page.waitForTimeout(100);
+    assert.equal(aimed().length, 2);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await image.waitFor();
+  });
+}

@@ -4588,6 +4588,11 @@
       "state": "machine-cross-checked",
       "text": "实时面板截图"
     },
+    "dashboard.screenshot.keys": {
+      "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
+      "state": "english-fallback",
+      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there."
+    },
     "dashboard.screenshot.open_full_size": {
       "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",
       "state": "machine-cross-checked",

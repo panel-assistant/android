@@ -727,6 +727,25 @@ function sendScreenshotTap(ev,card,dialog,image){
   screenshotStatus(error.code==='rest_api_off'?viewOnlyText():refused?i18nText('dashboard.screenshot.tap_rejected','The tap was not carried out. Wait a moment, then tap again.'):i18nText('dashboard.screenshot.tap_unconfirmed','The panel could not confirm the tap. Select Refresh and check the picture before you tap again.'),true);return false;
  }).then(function(){if(generation===state.generation){state.tapping=false;image.classList.remove('pending');}});
 }
+// From the keyboard: the arrow keys move a cross over the picture and Enter taps the panel there.
+function screenshotCross(card,dialog,image){
+ var cross=document.createElement('span'),x=.5,y=.5,moves={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+ cross.className='screenshot-dialog-cross';cross.setAttribute('aria-hidden','true');
+ function within(value){return Math.max(0,Math.min(.999,value));}
+ function place(){cross.style.left=x*100+'%';cross.style.top=y*100+'%';}
+ place();image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-describedby','screenshot-dialog-status');
+ image.addEventListener('focus',function(){if(image.matches(':focus-visible'))screenshotStatus(i18nText('dashboard.screenshot.keys','Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.'),false);});
+ image.addEventListener('keydown',function(ev){
+  if(ev.ctrlKey||ev.metaKey||ev.altKey)return;
+  var move=moves[ev.key],step=ev.shiftKey?.01:.05;
+  if(move){ev.preventDefault();x=within(x+move[0]*step);y=within(y+move[1]*step);place();return;}
+  if(ev.key!=='Enter'&&ev.key!==' ')return;
+  ev.preventDefault();if(ev.repeat)return;
+  var box=image.getBoundingClientRect();
+  sendScreenshotTap({detail:1,button:0,clientX:box.left+x*box.width,clientY:box.top+y*box.height,preventDefault:function(){}},card,dialog,image);
+ });
+ return cross;
+}
 function createScreenshotDialog(card,shot){
  var dialog=document.createElement('dialog');dialog.id='screenshot-dialog';dialog.className='screenshot-dialog';
  var bar=document.createElement('div');bar.className='screenshot-dialog-bar';
@@ -742,7 +761,9 @@ function createScreenshotDialog(card,shot){
  close.addEventListener('click',function(){dialog.close();});bar.appendChild(close);dialog.appendChild(bar);
  var frame=document.createElement('div');frame.className='screenshot-dialog-frame';
  var image=document.createElement('img');image.id='screenshot-dialog-image';image.alt=i18nText('dashboard.screenshot.image_alt','Live panel screenshot');image.draggable=false;
- image.addEventListener('click',function(ev){sendScreenshotTap(ev,card,dialog,image);});frame.appendChild(image);dialog.appendChild(frame);
+ image.addEventListener('click',function(ev){sendScreenshotTap(ev,card,dialog,image);});
+ var picture=document.createElement('div');picture.className='screenshot-dialog-picture';picture.appendChild(image);picture.appendChild(screenshotCross(card,dialog,image));
+ frame.appendChild(picture);dialog.appendChild(frame);
  dialog.setAttribute('aria-labelledby',title.id);
  var status=document.createElement('p');status.id='screenshot-dialog-status';status.className='screenshot-dialog-status';
  status.setAttribute('role','status');status.setAttribute('aria-live','polite');dialog.appendChild(status);
