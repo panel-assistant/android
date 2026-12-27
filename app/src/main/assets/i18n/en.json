@@ -8382,7 +8382,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 60,
       "hardMaxChars": 86
     },
@@ -8394,7 +8396,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 46,
       "hardMaxChars": 66
     },
@@ -8406,7 +8410,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 47,
       "hardMaxChars": 68
     },
@@ -8418,7 +8424,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 47,
       "hardMaxChars": 68
     },
@@ -8430,7 +8438,11 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi",
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 135,
       "hardMaxChars": 194
     },
@@ -8442,7 +8454,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 54,
       "hardMaxChars": 78
     },
@@ -8466,7 +8480,10 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi",
+        "Android"
+      ],
       "softMaxChars": 78,
       "hardMaxChars": 112
     },
@@ -8478,7 +8495,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 50,
       "hardMaxChars": 72
     },
@@ -8490,7 +8509,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8540,7 +8561,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8636,7 +8659,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "OWE"
+      ],
       "softMaxChars": 26,
       "hardMaxChars": 38
     },
@@ -8660,7 +8685,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "WPA / WPA2"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8672,7 +8699,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "WPA3"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8684,7 +8713,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "SSID"
+      ],
       "softMaxChars": 26,
       "hardMaxChars": 38
     },
@@ -8696,7 +8727,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 26,
       "hardMaxChars": 38
     },
@@ -8736,7 +8769,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 32,
       "hardMaxChars": 46
     },
@@ -8748,7 +8783,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8760,7 +8797,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8772,7 +8811,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 39,
       "hardMaxChars": 56
     },
@@ -8784,7 +8825,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 39,
       "hardMaxChars": 56
     },
@@ -8796,7 +8839,9 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi"
+      ],
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
@@ -8808,7 +8853,10 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Wi-Fi",
+        "Android"
+      ],
       "softMaxChars": 89,
       "hardMaxChars": 128
     },
@@ -8820,7 +8868,10 @@
       "risk": "ordinary",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android",
+        "Wi-Fi"
+      ],
       "softMaxChars": 36,
       "hardMaxChars": 52
     },
@@ -32194,7 +32245,8 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Panel Assistant"
       ],
       "softMaxChars": 208,
       "hardMaxChars": 297

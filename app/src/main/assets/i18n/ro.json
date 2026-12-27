@@ -1019,9 +1019,9 @@
       "state": "machine-cross-checked"
     },
     "configure.dashboard.connect_first": {
-      "text": "Connect this panel under Home Assistant connection to see its dashboards here. You can also choose Custom and enter a path.",
+      "text": "Conectează panoul în „Conexiune Home Assistant” pentru a vedea aici tablourile de bord. De asemenea, poți să alegi „Personalizat” și să introduci o cale.",
       "sourceHash": "7283be339ec7d5c56a4abe4cf74d4483e3fe26c3ed6f06a32483767f582d8f60",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.dashboard.custom": {
       "text": "Personalizat — introdu calea tabloului de bord…",
@@ -1029,9 +1029,9 @@
       "state": "machine-cross-checked"
     },
     "configure.dashboard.fetch_failed": {
-      "text": "The list of dashboards could not be read from Home Assistant. Check the status under Home Assistant connection, then reload this page. You can still choose Custom and enter a path.",
+      "text": "Nu s-a putut prelua lista tablourilor de bord din Home Assistant. Verifică starea în secțiunea „Conexiune Home Assistant”, apoi reîncarcă pagina. Poți în continuare să alegi „Personalizat” și să introduci o cale.",
       "sourceHash": "38ffe1773373d9c9b95b0098eee21bb49be93e31f9e0a8c16e56f69466f559a7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.dashboard.group_ha": {
       "text": "Tablouri de bord Home Assistant",
@@ -1069,9 +1069,9 @@
       "state": "machine-cross-checked"
     },
     "configure.dashboard.path_not_visible": {
-      "text": "{path} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.",
+      "text": "{path} nu apare în lista tablourilor de bord Home Assistant de pe acest panou, așa că panoul ar putea deschide altul. Alege unul din listă sau creează tabloul dorit ori acordă acces la el în Home Assistant.",
       "sourceHash": "40df452236460e84f38d1bd1cb5e2d366270dab2a1392291dcfa07e37255abaa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.descriptions": {
       "text": "Descrieri",
@@ -11699,74 +11699,74 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.action.hide_password": {
-      "text": "Hide",
+      "text": "Ascundeți",
       "sourceHash": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.action.join": {
-      "text": "Join",
+      "text": "Conectați-vă",
       "sourceHash": "fd30fe681b4b2d9e55f851cb34641f907401aa43e9d80f5b1e14ce714ef00497",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.action.scan": {
-      "text": "Scan",
+      "text": "Căutați",
       "sourceHash": "ea1c510d1ddb726491a6cb0a66573189c72bf8781322f8adaed0c0c0c7cea4af",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.action.show_password": {
-      "text": "Show",
+      "text": "Afișați",
       "sourceHash": "0df6f1cad36c49da768a6efdcc2c4be102f5729f7381cb53e4ff8061d17eaeb6",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.back": {
-      "text": "← Configure",
+      "text": "← Configurare",
       "sourceHash": "10619ce8c8bd99c3faad41e2454eec645393352fbed93e820bdcf369ef5aee66",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.invalid_password": {
-      "text": "Wi-Fi passwords must be 8 to 63 characters.",
+      "text": "Parola Wi-Fi trebuie să aibă între 8 și 63 de caractere.",
       "sourceHash": "41ccd6a716b95c13ec42eb0ac9604618e776b7b76d803717ecb42e3ca8867edf",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.invalid_ssid": {
-      "text": "Enter a valid Wi-Fi network name.",
+      "text": "Introduceți un nume valid de rețea Wi-Fi.",
       "sourceHash": "b327081a6ca189839f9d5bf7272d6fe69bad1f703702325037aa05a004844b6d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.join_failed": {
-      "text": "Could not join that Wi-Fi network.",
+      "text": "Conectarea la acea rețea Wi-Fi a eșuat.",
       "sourceHash": "dc98926a38f72e6a68859603a57e17df4175078d3dfbcacfebb144fe09ad70e4",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
-      "text": "Could not scan for Wi-Fi networks.",
+      "text": "Căutarea rețelelor Wi-Fi a eșuat.",
       "sourceHash": "b677c437d145d3164ac581156172d2bb12d8dccf427c91d2327a148fff3adb4a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.suggestions_disallowed": {
-      "text": "Wi-Fi suggestions are disallowed for Panel Assistant. Join from Android's Wi-Fi settings instead.",
+      "text": "Panel Assistant nu are permisiunea de a sugera rețele Wi-Fi. Conectați-vă prin setările Wi-Fi din Android.",
       "sourceHash": "c1d6859967d1f928208228c10000ef5c0658b0aa731c4e5f5b1242b0c00a00ae",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.timeout": {
-      "text": "Timed out waiting for Wi-Fi to connect.",
+      "text": "A expirat timpul de așteptare pentru conectarea Wi-Fi.",
       "sourceHash": "d2ab08dbf210295eae9694b30f7cbd682eb8abc27b01a2a9afd4135611d2fb1f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.unsupported_security": {
-      "text": "This network's security type is not supported on this panel.",
+      "text": "Acest panou nu acceptă tipul de securitate al acestei rețele.",
       "sourceHash": "0774c014dabf761a3a53ca03b7849179521b9fd6fe8fb8fd737a96a9db25d692",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.wifi_off": {
-      "text": "Turn Wi-Fi on in Android settings first, then try again.",
+      "text": "Activați Wi-Fi în setările Android și încercați din nou.",
       "sourceHash": "486cff797bf036356977f17c6d1afa6a1a1547fbd655064214fff843cadbebb1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.wrong_password": {
-      "text": "Incorrect Wi-Fi password. Try again.",
+      "text": "Parolă Wi-Fi incorectă. Încercați din nou.",
       "sourceHash": "3150eed4f85f08e55ae4d99184764ac3accdf15f5b355ad413a82af7a654a53c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.heading": {
       "text": "Wi-Fi",
@@ -11774,19 +11774,19 @@
       "state": "english-fallback"
     },
     "configure.wifi.hidden.label": {
-      "text": "Hidden network",
+      "text": "Rețea ascunsă",
       "sourceHash": "366763cbc9fdd6f550f46344e16143968f47d342a074308f6fe661c2d4abe93d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.joined.body": {
-      "text": "The panel joined {ssid}.",
+      "text": "Panoul s-a conectat la {ssid}.",
       "sourceHash": "070a96f4ac99647cac2ca22c9db7fae65e8b89e5b9f793d09b337deb589f93a0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.joined.title": {
-      "text": "Connected",
+      "text": "Conectat",
       "sourceHash": "22965568d22a14ee17af055d2870b50afcfe9fd94a83eec3196e266932297bb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.link": {
       "text": "Wi-Fi",
@@ -11794,49 +11794,49 @@
       "state": "english-fallback"
     },
     "configure.wifi.network.label": {
-      "text": "Network",
+      "text": "Rețea",
       "sourceHash": "1744b96470b51bf30935e2748b237a708d226a0430063f92accf90961cd28d86",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.network.other": {
-      "text": "Other network…",
+      "text": "Altă rețea…",
       "sourceHash": "1019de323e2a71cc4f161620868e6938e0b2e8e12985182a913dfc666eeb965e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.password.label": {
-      "text": "Password",
+      "text": "Parolă",
       "sourceHash": "e7cf3ef4f17c3999a94f2c6f612e8a888e5b1026878e4e19398b23bd38ec221a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.scan_restricted.body": {
-      "text": "Location is off on this panel, so enter the network name below.",
+      "text": "Localizarea este dezactivată pe acest panou. Introduceți mai jos numele rețelei.",
       "sourceHash": "119bfcd93eb74278e4cce8cac98b63f21ca01444de45edde616fa68c7e45d300",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.scan_restricted.title": {
-      "text": "Scan unavailable",
+      "text": "Căutare indisponibilă",
       "sourceHash": "3ab12f459163459adc9d52cd85e68150aca7c5f7aa293869880686c33ab540b6",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.security.label": {
-      "text": "Security",
+      "text": "Securitate",
       "sourceHash": "8f6fb4eb7f42c0e245e29e63f5b82cc3ba19852681d1ed9aed291f59cf75ec0e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.security.open": {
-      "text": "Open",
+      "text": "Deschisă",
       "sourceHash": "ed077f3d8125d60dca1979c7133601bd187d47c73ed9975028f677e49e709942",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.security.owe": {
-      "text": "Enhanced Open (OWE)",
+      "text": "Deschisă avansată (OWE)",
       "sourceHash": "3e104a8889552eeb1b3cb5b5d5f96952cd05b4263cc071645166d5f474186e79",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.security.unsupported": {
-      "text": "Unsupported",
+      "text": "Neacceptată",
       "sourceHash": "54324658e2eba91c826cb01a802414559c8b8b713b28b4df68cd5075611cf1b5",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.security.wpa2": {
       "text": "WPA / WPA2",
@@ -11849,49 +11849,49 @@
       "state": "english-fallback"
     },
     "configure.wifi.ssid.label": {
-      "text": "Network name (SSID)",
+      "text": "Numele rețelei (SSID)",
       "sourceHash": "37633ce42ea6949180f92e8598b11f1a00f14416f3f5d6225ccfc08515105e66",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.connected": {
-      "text": "Connected to Wi-Fi.",
+      "text": "Conectat la Wi-Fi.",
       "sourceHash": "f24229ef125f7ce09cbec16275bdbbd53661803fa0ead36f969f5d9eaebc37db",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.connected_ssid": {
-      "text": "Connected to {ssid}.",
+      "text": "Conectat la {ssid}.",
       "sourceHash": "f993bb82831783cceaab8c422d7514b9064d4fcc863c266a26e19e65d6a3fa1a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.connecting": {
-      "text": "Connecting to {ssid}…",
+      "text": "Conectare la {ssid}…",
       "sourceHash": "6d519c122ae84eff6e38cfeb713eba984dd10a27d84b1513c5f3c04a82419e8c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.disconnected": {
-      "text": "Not connected to Wi-Fi.",
+      "text": "Neconectat la Wi-Fi.",
       "sourceHash": "3e651c498426fcb8183452e8045d4005bb9fbca9563bf662520283b38f2a37ef",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.loading": {
-      "text": "Checking Wi-Fi…",
+      "text": "Se verifică Wi-Fi…",
       "sourceHash": "85b9e6733cd9fdcc025c739c62c89796ff68e18949b8cbba82088ca4d504fafe",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.off": {
-      "text": "Wi-Fi is off.",
+      "text": "Wi-Fi dezactivat.",
       "sourceHash": "1f447c874fd3e87a1add95be693f6d729af40431bac1131d3d297aacd1fa94fd",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.scanning": {
-      "text": "Scanning for Wi-Fi networks…",
+      "text": "Se caută rețele Wi-Fi…",
       "sourceHash": "a70f9f4bae546d3ef4dfedb1a61798cb07df5ba20645dfe76cdfb030673bf575",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.status.unavailable": {
-      "text": "Could not read Wi-Fi status.",
+      "text": "Nu s-a putut citi starea Wi-Fi.",
       "sourceHash": "035faab6d7dabfb6d7ed19889b0f764b5f717f280c8a7cb4bc2c6c0eb6047f08",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",
@@ -11899,14 +11899,14 @@
       "state": "english-fallback"
     },
     "configure.wifi.unsupported.body": {
-      "text": "Wi-Fi switching on this panel uses Android's own Wi-Fi settings.",
+      "text": "Pentru a schimba rețeaua Wi-Fi pe acest panou, folosiți setările Wi-Fi din Android.",
       "sourceHash": "258abeccf53b3551ba976f5d7078ba2041884322391f620e169e27f3ba9d8ee9",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.unsupported.title": {
-      "text": "Use Android Wi-Fi settings",
+      "text": "Folosiți setările Wi-Fi din Android",
       "sourceHash": "59277293b26621a4aa72ce3d0e21134e8758e89e86855dff732fb375b38c44bd",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }

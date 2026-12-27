@@ -27,12 +27,18 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
-        (FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash &&
-            (key != "setup.error.managed" || locale in setOf("uk", "zh-Hans", "zh-Hant"))) ||
-        key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap") ||
-        key.startsWith("configure.wifi.")
+        FAILURE_MESSAGES_PENDING_TRANSLATION[key] == translated.sourceHash ||
+        // Reviewed labels identical to English retain their fallback state.
+        when (key) {
+            "configure.wifi.heading", "configure.wifi.title", "configure.wifi.link" -> translated.text == "Wi-Fi"
+            "configure.wifi.security.wpa2" -> translated.text == "WPA / WPA2"
+            "configure.wifi.security.wpa3" -> translated.text == "WPA3"
+            "configure.wifi.security.owe" -> locale in setOf("de", "fr", "nl") && translated.text == "Enhanced Open (OWE)"
+            "configure.wifi.password.label" -> locale == "it" && translated.text == "Password"
+            "configure.wifi.security.open" -> locale == "nl" && translated.text == "Open"
+            else -> false
+        }
     ) {
-        // Attended APK upload and on-panel Wi-Fi copy await the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
@@ -133,16 +139,16 @@ class ReleaseReadinessContractTest {
     }
 
     @Test fun `reviewed early access requires reviewed text or a current source hold`() {
-        val lead = source.strings.getValue("setup.identity.lead")
-        val leadFallback = TargetString(lead.key, lead.text, lead.sourceHash, TranslationState.ENGLISH_FALLBACK)
-        assertFalse(releaseReady("da", lead.key, leadFallback))
+        val managed = source.strings.getValue("setup.error.managed")
+        val managedFallback = TargetString(managed.key, managed.text, managed.sourceHash, TranslationState.ENGLISH_FALLBACK)
+        assertFalse(releaseReady("da", managed.key, managedFallback))
 
-        val held = source.strings.getValue("setup.error.managed")
+        val held = source.strings.getValue("api.status.error")
         val fallback = TargetString(held.key, held.text, held.sourceHash, TranslationState.ENGLISH_FALLBACK)
         val rest = source.strings.getValue("settings.rest_api.label")
         val legacyFallback = TargetString(rest.key, rest.text, rest.sourceHash, TranslationState.ENGLISH_FALLBACK)
 
-        assertFalse(releaseReady("da", held.key, fallback))
+        assertFalse(releaseReady("zh-Hant", managed.key, managedFallback))
         assertTrue(releaseReady("zh-Hant", held.key, fallback))
         assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(sourceHash = rest.sourceHash)))
         assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(state = TranslationState.MACHINE_DRAFT)))
