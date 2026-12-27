@@ -439,9 +439,11 @@ class SunworldP76s01ProfileTest {
                 runPoll()
                 assertEquals(true, delivered.lastOrNull())
 
-                // Return to steady clear ("1\n\0") delivers near=false.
+                // Return to steady clear ("1\n\0") delivers near=false once steady polls have shown it lasting.
                 exCtlNode.writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
                 runPoll()
+                assertEquals("clear must last before it is delivered", true, delivered.lastOrNull())
+                repeat(5) { runPoll() }
                 assertEquals(false, delivered.lastOrNull())
 
                 // Start calibration while /sys/ex_ctl/human stays steady at "1\n\0":
