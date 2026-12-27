@@ -331,6 +331,10 @@ jobs:
               --no-daemon \
               --stacktrace
 
+      - name: Check JVM test class durations
+        if: contains(matrix.tasks, ':app:testDebugUnitTest')
+        run: python3 tools/check_test_waits.py --reports app/build/test-results
+
       - name: Hand over the compiled unit-test classes
         if: matrix.classes == 'give'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -653,6 +657,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Two revisions cover PR merges, manual runs and single-commit pushes.
+          # Keep the pre-push revision available even for a batch of commits.
+          fetch-depth: ${{ github.event_name == 'push' && github.event.commits[0].id != github.sha && '0' || '2' }}
+
+      - name: Check for new sleeps in JVM tests
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base="$BEFORE"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base=HEAD^1
+          fi
+          python3 tools/check_test_waits.py --base "$base"
 
       - name: Test tool and release contracts
         run: |
