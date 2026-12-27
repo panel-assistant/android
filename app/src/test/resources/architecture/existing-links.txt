@@ -14,7 +14,6 @@ HaCredentialManager.kt -> DashboardAuth.kt
 MdnsAdvertiser.kt -> AppVersion.kt
 MdnsAdvertiser.kt -> Config.kt
 MdnsAdvertiser.kt -> ConfigHaConnection.kt
-MdnsAdvertiser.kt -> OwnAdbSerial.kt
 PanelRoster.kt -> PanelHaSignInClient.kt
 ProximityWizardCoordinator.kt -> ProximityWizardHost.kt
 ProximityWizardCoordinator.kt -> ProximityWizardNarrator.kt
@@ -34,9 +33,7 @@ assist/WakeClips.kt -> panelassistant/PanelAssistantBlobs.kt
 assist/wakeword/WakeWordCatalog.kt -> util/AppInstaller.kt
 bluetooth/PanelBluetoothProxy.kt -> Config.kt
 camera/CameraIndicator.kt -> control/LedEffectController.kt
-camera/CameraIndicator.kt -> control/OwnOverlayPermission.kt
 camera/CameraIndicator.kt -> control/Su.kt
-camera/CameraIndicator.kt -> platform/RootShell.kt
 config/ConfigBundle.kt -> ConfigHaConnection.kt
 config/SettingsRegistry.kt -> config/TamePackagePolicy.kt
 config/SettingsRegistry.kt -> util/AndroidInput.kt
@@ -48,8 +45,6 @@ control/AutoSleepController.kt -> PanelStateCore.kt
 control/BootChimeController.kt -> Config.kt
 control/BootChimeController.kt -> control/Su.kt
 control/BootChimeController.kt -> persistence/AppState.kt
-control/BootChimeController.kt -> platform/Daemon.kt
-control/BootChimeController.kt -> platform/RootShell.kt
 control/BootChimeController.kt -> util/HelperClient.kt
 control/BrightnessController.kt -> control/PortalSleepTimeoutCustody.kt
 control/BuiltinDashboard.kt -> NetworkSettingsVisit.kt
@@ -62,12 +57,10 @@ control/PanelIdentify.kt -> Config.kt
 control/PanelIdentify.kt -> Notice.kt
 control/PanelIdentify.kt -> PanelTokens.kt
 control/PanelIdentify.kt -> StatusSurfaceSpec.kt
-control/PanelIdentify.kt -> control/OwnOverlayPermission.kt
 control/PanelIdentify.kt -> control/ScreenController.kt
 control/ScreenController.kt -> input/PanelAccessibilityService.kt
 control/TouchSoundController.kt -> Config.kt
 control/TouchSoundController.kt -> persistence/AppState.kt
-control/WifiDiagnostics.kt -> platform/WifiStatus.kt
 dashboard/DamagedDatabaseFiles.kt -> persistence/ConfigVault.kt
 dashboard/EntityBootstrapGate.kt -> dashboard/RendererEntityHold.kt
 dashboard/EntityCatalogStore.kt -> dashboard/EntityCatalogEvidence.kt
