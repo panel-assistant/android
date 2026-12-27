@@ -250,27 +250,15 @@
 
   // Every caller renders through here: asynchronous loads and pushed values alike. A rebuild waits while a
   // field holds typed text that has not been sent (the field's commit runs it) or a button or link is pressed
-  // (its release runs it), and focus returns to the
-  // same control of the same row afterwards, with its caret or selection, so a periodic update cannot pull
-  // a person out of a control or make the next keystroke land somewhere else in the text.
-  function focusables(row) {
-    return row ? row.querySelectorAll("input,select,textarea,button,[tabindex]") : [];
-  }
+  // (its release runs it). keep-focus.js returns focus to the rebuilt control afterwards.
   function render() {
     if (cfg.renderHeld && cfg.renderHeld()) { cfg.renderOwed = true; return; }
     cfg.renderOwed = false;
     var active = document.activeElement;
     var row = active && active.closest ? active.closest(".frow") : null;
-    var index = Array.prototype.indexOf.call(focusables(row), active);
-    var caret = null;
-    try {
-      if (active && typeof active.selectionStart === "number") {
-        caret = { value: active.value, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
-      }
-    } catch (_) { caret = null; }
     // Rebuilding removes the cards; removing a control that still has focus (a select whose picker has just
     // closed) made the browser lay the emptied grid out at once and clamp the scroll to the top (android #211).
-    // Let go of focus first; it returns to the same control below without scrolling.
+    // Let go of focus first; keep-focus.js returns it without scrolling. A control this kept takes it back here.
     // Cards above can come back a few pixels shorter or taller, and nothing anchors the scroll to the rebuilt
     // row, so the row is put back where it was on screen.
     var rowTop = row ? row.getBoundingClientRect().top : null;
@@ -281,13 +269,7 @@
       var drift = rebuilt.getBoundingClientRect().top - rowTop;
       if (Math.abs(drift) >= 1) window.scrollBy(0, drift);
     }
-    if (index < 0 || document.activeElement !== document.body) return;
-    var again = focusables(document.getElementById(row.id))[index];
-    if (!again) return;
-    try { again.focus({ preventScroll: true }); } catch (_) { again.focus(); }
-    if (caret && again.value === caret.value) {
-      try { again.setSelectionRange(caret.start, caret.end, caret.direction || "none"); } catch (_) {}
-    }
+    if (row && active.isConnected && document.activeElement === document.body) active.focus({ preventScroll: true });
   }
 
   function renderNow() {

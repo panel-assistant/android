@@ -257,8 +257,6 @@
     button.addEventListener("click", function () {
       if (cfg.revealedGroups[group]) delete cfg.revealedGroups[group]; else cfg.revealedGroups[group] = true;
       configViewChanged();
-      var next = document.querySelector('[data-config-group="' + group + '"] > .cfg-more');
-      if (next) { try { next.focus({ preventScroll: true }); } catch (_) { next.focus(); } }
     });
     return button;
   }

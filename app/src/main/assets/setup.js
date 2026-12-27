@@ -153,10 +153,11 @@
     entity_filter: 4, render_proof: 4,
   };
 
+  var dotsDrawn = null;
   function renderDots() {
     // Repair mode: a numbered journey implies starting over, which is exactly the wrong message on a
     // panel that already worked. One thing broke; the step card names it. No strip.
-    if (journey.repair) { dotsHost.textContent = ""; dotsHost.hidden = true; return; }
+    if (journey.repair) { dotsHost.textContent = ""; dotsHost.hidden = true; dotsDrawn = null; return; }
     dotsHost.hidden = false;
     // Dot 1 covers the renderer choice AND the HA server address; dot 3 is which HA dashboard shows.
     var labels = [
@@ -168,6 +169,10 @@
     var anyInFlight = (journey.steps || []).some(function (s) {
       return s.status === "in_flight" && DOT_OF_STAGE[s.stage] === currentIdx;
     });
+    // Polled every two seconds: only a changed strip is drawn, so a link in it keeps its focus.
+    var drawn = [currentIdx, anyInFlight, step("ha_credentials").status, step("home_dashboard").status, step("entity_filter").status].join();
+    if (drawn === dotsDrawn) return;
+    dotsDrawn = drawn;
     dotsHost.textContent = "";
     labels.forEach(function (label, i) {
       if (i === 2 && step("ha_credentials").status === "skipped") return; // foreign renderer signs itself in
@@ -782,7 +787,7 @@
       hdCustom = sel.value === CUSTOM_DASHBOARD;
       customWrap.hidden = !hdCustom;
       typed.home_dashboard = hdCustom ? customInput.value.trim() : sel.value;
-      if (hdCustom) { refreshCustomNote(); customInput.focus(); }
+      if (hdCustom) refreshCustomNote();
       paintHomeDashboardChoice();
     });
     if (hdCustom) refreshCustomNote();

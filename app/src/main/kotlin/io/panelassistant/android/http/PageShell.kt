@@ -107,6 +107,8 @@ internal class PageShell(
 <link rel="stylesheet" href="info.css">
 <!-- Every .cards masonry container keeps its columns on one top edge; loaded once here so no page can miss it. -->
 <script src="assets/card-column-alignment.js"></script>
+<!-- Puts keyboard focus back after any page's redraw. -->
+<script src="assets/keep-focus.js"></script>
 <script id="ha-i18n" type="application/json">${browserI18nPayload(strings, translationPrefixes)}</script>
 <script src="assets/i18n.js"></script>
 <script src="assets/transport.js"></script>

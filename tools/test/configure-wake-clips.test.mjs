@@ -7,6 +7,7 @@ import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 // In the sidebar the clip ops go to Panel Assistant, which answers them itself; the stub records them.
 const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
@@ -118,6 +119,36 @@ for (const engine of engines) {
     await voice(page).getByRole('button', { name: 'Stop', exact: true }).click();
     for (let i = 0; i < 30 && !posts.length; i++) await page.waitForTimeout(100);
     assert.equal(posts.at(-1)?.voice_wake_clips_until, '0');
+  });
+
+  engineTest(`${engine.name}: a keyboard user keeps their place in the clip list`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 12, until, clips: { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null } });
+    const clip = page.locator('[data-clip]').nth(1), id = await clip.getAttribute('data-clip');
+    await tabTo(page, clip.getByRole('button', { name: 'Delete' }));
+    // The list is read and drawn again after each delete; the second Enter still lands on the same clip.
+    for (let press = 1; press <= 2; press++) {
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => window.wakeClipOps.filter(([op]) => op.endsWith('.delete')).length === n, press);
+      await page.waitForFunction(() => document.activeElement.textContent === 'Delete' && !document.activeElement.disabled);
+    }
+    assert.deepEqual(await page.evaluate(() => window.wakeClipOps.filter(([op]) => op.endsWith('.delete')).map(([, args]) => JSON.parse(args).clips[0])), [id, id]);
+    await tabTo(page, page.locator('[data-clip]').first().getByRole('button', { name: 'Play' }));
+    for (let press = 1; press <= 2; press++) {
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => window.played.length === n, press);
+      await page.waitForFunction(() => document.activeElement.textContent === 'Play' && !document.activeElement.disabled);
+    }
+    const more = page.getByRole('button', { name: /^Show \d+ older clips$/ });
+    await tabTo(page, more);
+    await page.keyboard.press('Enter');
+    await more.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement.closest('.voice-wake-clips'), null, { timeout: 2_000 });
+    // Stop goes with its line; the keyboard stays in the Voice card.
+    await tabTo(page, voice(page).getByRole('button', { name: 'Stop', exact: true }));
+    await page.keyboard.press('Enter');
+    await voice(page).getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement.closest('[data-config-group="Voice"]'), null, { timeout: 2_000 });
   });
 
   engineTest(`${engine.name}: opened from another device, the two owner-only rows show their value and where to change it`, async (t) => {

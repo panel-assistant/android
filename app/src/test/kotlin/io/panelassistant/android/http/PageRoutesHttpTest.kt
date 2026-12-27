@@ -312,6 +312,24 @@ class PageRoutesHttpTest {
         }
     }
 
+    @Test fun `every page keeps keyboard focus across its redraws`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            fixture.enableConfigurePage()
+            fixture.enableInstallPage()
+            fixture.enableEntityPage()
+            testApplication {
+                application { fixture.server.mount(this) }
+                for (path in listOf("", "configure", "install", "entities", "setup")) {
+                    val html = client.get("/$path?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                    assertEquals("/$path loads the script once", 1, html.split("<script src=\"assets/keep-focus.js\"></script>").size - 1)
+                }
+                assertTrue(client.get("/assets/keep-focus.js").bodyAsText().contains("KeepFocus"))
+            }
+        }
+    }
+
     @Test fun `every page with a masonry card wall loads the column alignment once before its own scripts`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()

@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 const chrome = process.env.CHROME || '/usr/bin/chromium';
 const entitiesSource = fs.readFileSync('../../app/src/main/assets/entities.js', 'utf8');
 const i18nSource = fs.readFileSync('../../app/src/main/assets/i18n.js', 'utf8');
+const keepFocusSource = fs.readFileSync('../../app/src/main/assets/keep-focus.js', 'utf8');
 const transportSource = fs.readFileSync('../../app/src/main/assets/transport.js', 'utf8');
 
 function table(id, filter) {
@@ -22,10 +24,10 @@ function table(id, filter) {
 function html() {
   const status = { state: 'observing', sync_running: false, stream_entity_count: 1, stream_mode: 'filtered', catalog_count: 1, suggested_count: 0, blocking_issue_count: 0, ignored_issue_count: 0, unresolved_count: 0, last_sync_at: 0, db_bytes: 8, auto_static: true, auto_runtime: true, apply_required: false };
   const bootstrap = `window.__polls=[];window.__lists=0;window.__rate=1;window.__setTimeout=window.setTimeout;window.setTimeout=function(fn,ms){if(ms===5000){window.__polls.push(fn);return 0}return window.__setTimeout.apply(window,arguments)};
-    window.fetch=async(url)=>{url=String(url);var body;if(url.includes('/entities/issues'))body={items:[],dashboard_issue_count:0,blocking_issue_count:0,ignored_issue_count:0,dynamic_expressions:[]};else if(url.includes('/entities?')&&url.includes('filter=')){window.__lists++;if(window.__listStatus)return new Response(JSON.stringify({message:'busy'}),{status:window.__listStatus,headers:{'content-type':'application/json'}});body={items:[],total:window.__total||0}}else if(/dashboard\\/entities(\\?|$)/.test(url))body={items:[{entity_id:'sensor.a',rate:window.__rate}],total:1};else body=${JSON.stringify(status)};return new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}})};`;
+    window.fetch=async(url)=>{url=String(url);var body;if(url.includes('/entities/issues'))body=Object.assign({items:[],dashboard_issue_count:0,blocking_issue_count:0,ignored_issue_count:0,dynamic_expressions:[]},window.__issues);else if(url.includes('/entities?')&&url.includes('filter=')){window.__lists++;if(window.__listStatus)return new Response(JSON.stringify({message:'busy'}),{status:window.__listStatus,headers:{'content-type':'application/json'}});body={items:window.__items||[],total:window.__total||0}}else if(/dashboard\\/entities(\\?|$)/.test(url))body={items:[{entity_id:'sensor.a',rate:window.__rate}],total:1};else body=${JSON.stringify(status)};return new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}})};`;
   return `<!doctype html><html lang="en"><body>
     <script id="ha-i18n" type="application/json">{"locale":"en","strings":{},"languages":{}}</script>
-    <script>${i18nSource.replaceAll('</script>', '<\\/script>')}</script><script>${bootstrap.replaceAll('</script>', '<\\/script>')}</script><script>${transportSource.replaceAll('</script>', '<\\/script>')}</script>
+    <script>${keepFocusSource}</script><script>${i18nSource.replaceAll('</script>', '<\\/script>')}</script><script>${bootstrap.replaceAll('</script>', '<\\/script>')}</script><script>${transportSource.replaceAll('</script>', '<\\/script>')}</script>
     <div id="entity-status"></div><input id="entity-search"><div id="entity-search-status"></div>
     <button id="entity-sync"></button><button id="entity-activate"></button><button id="entity-reset"></button><div id="entity-action-result"></div>
     <input id="entity-auto-static" type="checkbox"><input id="entity-auto-runtime" type="checkbox">
@@ -85,3 +87,56 @@ test('Entities re-reads its lists when the family rows change and not otherwise'
     await browser.close();
   }
 });
+
+for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome, args: ['--no-sandbox'] }], ['webkit', webkit, {}]]) {
+  test(`${engine}: a keyboard user keeps their place in the entity rows`, { timeout: 30_000 }, async () => {
+    const browser = await type.launch(options);
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5_000);
+      await page.setContent(html(), { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__polls.length === 1 && window.__lists === 2);
+      const poll = () => page.evaluate(async () => { const next = window.__polls.length; window.__polls[next - 1](); await new Promise((resolve) => { const wait = () => (window.__polls.length > next ? resolve() : window.__setTimeout(wait, 5)); wait(); }); });
+      const show = async (rows, rate) => {
+        const lists = await page.evaluate(([names, next]) => { window.__items = names.map((entity_id) => ({ entity_id })); window.__total = names.length; window.__rate = next; return window.__lists; }, [rows, rate]);
+        await poll();
+        await page.waitForFunction((before) => window.__lists >= before + 2, lists);
+        await drawn(page);
+      };
+      await show(['light.b', 'light.c'], 2);
+      const current = page.locator('[data-table="current"]'), chosen = () => current.locator('.entity-select:checked').evaluateAll((ticks) => ticks.map((tick) => tick.dataset.id));
+      await tabTo(page, current.locator('[data-id="light.c"].entity-select'));
+      await page.keyboard.press('Space');
+      assert.deepEqual(await chosen(), ['light.c']);
+      await page.keyboard.press('Space');
+      assert.deepEqual(await chosen(), []);
+      // A refresh that puts another entity in this row's place leaves the person on their own entity.
+      await show(['light.a', 'light.b', 'light.c'], 3);
+      await page.keyboard.press('Space');
+      assert.deepEqual(await chosen(), ['light.c']);
+    } finally { await browser.close(); }
+  });
+  test(`${engine}: a keyboard user stays on a compatibility check's button while the panel repeats the list`, { timeout: 30_000 }, async () => {
+    const browser = await type.launch(options);
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5_000);
+      const issues = (summary) => ({ items: ['one', 'two'].map((fingerprint) => ({ fingerprint, blocking: true, rule: summary, view_title: fingerprint })), blocking_issue_count: 2 });
+      await page.setContent(html().replace('window.__polls=[]', `window.__issues=${JSON.stringify(issues('before'))};window.__polls=[]`), { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__polls.length === 1);
+      const poll = () => page.evaluate(async () => { const next = window.__polls.length; window.__polls[next - 1](); await new Promise((resolve) => { const wait = () => (window.__polls.length > next ? resolve() : window.__setTimeout(wait, 5)); wait(); }); });
+      const search = page.locator('.entity-issue[data-fingerprint="two"] .entity-issue-search');
+      await search.waitFor();
+      await tabTo(page, search);
+      // The same list again, then one whose text changed.
+      for (const summary of ['before', 'after']) {
+        await page.evaluate((next) => { window.__issues = next; window.__rate += 1; }, issues(summary));
+        await poll();
+        await page.locator('.entity-issue[data-fingerprint="two"]', { hasText: summary }).waitFor();
+        await drawn(page);
+      }
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.activeElement.id === 'entity-search');
+    } finally { await browser.close(); }
+  });
+}

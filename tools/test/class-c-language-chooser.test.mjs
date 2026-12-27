@@ -3,6 +3,7 @@ import { chromium, webkit } from 'playwright-core';
 import { chrome, json, browserTest } from './fixtures/browser-harness.mjs';
 import { requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { fixture, startHarness } from './fixtures/configure-page.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 const endonyms = {
   sv: 'Svenska',
@@ -97,6 +98,40 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
         await page.close();
       }
     }
+  });
+  browserTest(`A keyboard user who chooses a language is still on its row after the page reloads in ${engine}`, async (t) => {
+    let language = 'auto', on = 'false';
+    const harness = await startHarness(async (path, request) => {
+      if (path === '/api/v1/config/schema') return json([
+        { key: 'ui_language', label: 'Interface language', labelLanguage: 'en', group: 'System', type: 'ENUM', available: true, options },
+        { key: 'boot_start', label: 'Next setting', group: 'System', type: 'BOOL', available: true }]);
+      if (path === '/api/v1/config') {
+        if (request.method === 'POST') {
+          const body = new URLSearchParams(await requestBody(request));
+          language = body.get('ui_language') ?? language; on = body.get('boot_start') ?? on;
+          return json({ ok: true, message: 'Saved.' });
+        }
+        return json({ settings: { ui_language: language, boot_start: on }, ha_expose: {}, ha_auth: { configured: false } });
+      }
+      if (path === '/api/v1/apps') return json({ apps: [] });
+      if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
+    }, () => fixture({}, language === 'auto' ? 'en' : language));
+    const browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome } : {});
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    await page.goto(harness.url);
+    const select = page.locator(chooser);
+    await select.waitFor();
+    await tabTo(page, select);
+    await page.evaluate(() => { window.beforeReload = true; });
+    await select.selectOption('da');
+    await page.waitForFunction((selector) => !window.beforeReload && document.activeElement?.matches(selector), chooser);
+    // The next setting is a few stops on, as it was before the reload.
+    await tabTo(page, page.locator('#cfg-boot_start [role=switch]'), 3);
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-boot_start [role=switch][aria-checked=true]').waitFor();
+    assert.equal(on, 'true');
   });
   browserTest(`Class C Configure preserves an admitted alias and uses the connected HA language for an unsupported tag in ${engine}`, async (t) => {
     const schemaReads = [];

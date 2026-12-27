@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 const defaultAsset = fileURLToPath(new URL('../../app/src/main/assets/setup.js', import.meta.url));
 const setupAsset = process.argv[2] ? resolve(process.argv[2]) : defaultAsset;
@@ -1222,5 +1223,51 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     await rig.page.locator('#ef-verdict').waitFor();
     assert.match(await rig.page.locator('#wiz-step').innerText(), /revisiting an earlier step/);
     assert.equal(rig.state.requests.filter(({ method }) => method === 'POST').length, 0);
+  });
+}
+
+for (const [engine, browserType] of [['chromium', chromium], ['webkit', webkit]]) {
+  test(`${engine}: a keyboard user on a finished step's link keeps their place while Setup is polled`, async (t) => {
+    const counting = (count) => journey('entity_filter', { entity_filter: { relevant: true, enabled: false, counting: true, count, level: 'green', confidence: 'estimated', tier: 'capable' } });
+    const rig = await openRig(t, { initialJourney: counting(1), locale: 'en' }, '/', browserType);
+    const link = rig.page.locator('#wiz-dots a').nth(1);
+    await tabTo(rig.page, link);
+    const polls = () => rig.state.requests.filter((request) => request.path === '/api/v1/setup').length;
+    const before = polls();
+    rig.state.current = counting(2);
+    while (polls() < before + 2) await rig.page.waitForTimeout(100);
+    await drawn(rig.page);
+    await rig.page.keyboard.press('Enter');
+    await rig.page.waitForFunction(() => location.hash === '#server');
+  });
+  test(`${engine}: a keyboard user can press a refused setup step again at once, and choosing Custom leaves them on the menu`, async (t) => {
+    let saves = 0;
+    const rig = await openRig(t, {
+      initialJourney: journey('home_dashboard'), locale: 'en',
+      dashboards: { queried: true, items: [{ group: 'dashboard', path: '/wall', title: 'Wall' }], default: { explicit: true, path: '/wall' } },
+      route(url, request) {
+        if (request.method !== 'POST' || url.pathname !== '/api/v1/config') return undefined;
+        saves += 1;
+        return json({ ok: false, error: 'Settings refused' }, 409);
+      },
+    }, '/', browserType);
+    const select = rig.page.locator('#wiz-home_dashboard'), save = rig.page.locator('button.wiz-primary');
+    await select.locator('option[value="/wall"]').waitFor({ state: 'attached' });
+    await tabTo(rig.page, save);
+    for (let press = 1; press <= 2; press++) {
+      await rig.page.keyboard.press('Enter');
+      assert.equal(await eventually(() => Promise.resolve(saves), (count) => count === press), press, `Enter number ${press} saved`);
+      await rig.page.getByText(/Settings refused/).waitFor();
+      await rig.page.waitForFunction(() => document.activeElement.matches('button.wiz-primary:enabled'));
+      await drawn(rig.page);
+    }
+    await tabTo(rig.page, select);
+    await select.selectOption('__custom__');
+    const custom = rig.page.locator('#wiz-home_dashboard_custom');
+    await custom.waitFor();
+    await drawn(rig.page);
+    await rig.page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await rig.page.keyboard.type('/wall/hall');
+    assert.equal(await custom.inputValue(), '/wall/hall', 'the path is the next stop after the menu, not a jump out of it');
   });
 }

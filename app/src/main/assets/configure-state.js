@@ -264,6 +264,7 @@ window.ConfigurePage = {};
   function reloadForSavedUiLanguage() {
     storeBrowserLanguage("");
     stripLanguageQuery();
+    if (window.KeepFocus) window.KeepFocus.afterReload("#cfg-ui_language select");
     window.location.reload();
   }
 

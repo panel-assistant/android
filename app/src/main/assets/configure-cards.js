@@ -814,7 +814,7 @@
       }) + " · " + (c.command_followed ? cfg.i18nText("configure.voice.wake_clips.command", "a command followed")
         : cfg.i18nText("configure.voice.wake_clips.no_command", "nothing was said after it"));
       // Compact: Play and Delete stay beside the clip at phone width, as in the approved design.
-      list.appendChild(cfg.el("div", { class: "frow frow-compact" }, [
+      list.appendChild(cfg.el("div", { class: "frow frow-compact", "data-clip": c.clip }, [
         cfg.el("div", { class: "flabel" }, [cfg.el("span", { text: wakeClipTime(Date.parse(c.recorded_at)) }), cfg.el("small", { class: "fsum", text: detail })]),
         cfg.el("div", { class: "fctl" }, [play, del])
       ]));
@@ -1238,8 +1238,6 @@
       cfg.gesturesShowFollowed = !cfg.gesturesShowFollowed;
       cfg.render();
       cfg.configCardGeometryChanged();
-      var again = document.getElementById(more.id);
-      if (again) { try { again.focus({ preventScroll: true }); } catch (_) { again.focus(); } }
     });
     nodes.push(more);
     if (shown) {

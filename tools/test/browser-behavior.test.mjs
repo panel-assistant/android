@@ -7,6 +7,7 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { browserTest, chrome, deferred, json, root } from './fixtures/browser-harness.mjs';
 import { screenshotFixture, screenshotRoutes, requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { ADVANCED_VIEW, autoSleepHistory, configureVisualFixture, fixture, settled, startHarness } from './fixtures/configure-page.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 
 browserTest('Configure bypasses caches and lets a supported HA language supersede an unsupported stored tag', async (t) => {
@@ -550,6 +551,36 @@ for (const scenario of [
     assert.equal(await page.locator('[data-power-safety-banner]').count(), 1);
     assert.equal(await page.getByRole('button', { name: scenario.button }).isEnabled(), true);
     assert.equal(requestIndex, scenario.responses.length);
+  });
+}
+
+for (const [engine, launcher, options] of [['Chromium', chromium, { executablePath: chrome }], ['WebKit', webkit, {}]]) {
+  browserTest(`Power safety is repaired, tried again and hidden from the keyboard alone in ${engine}`, async (t) => {
+    const answers = [{ status: 'failed', message: 'Not yet.' }, { status: 'partial', message: 'Only a manual guard remains.', power_safety: { acknowledge_available: true, acknowledgement_fingerprint: 'ab'.repeat(32) } }];
+    const harness = await startHarness(async (path) => {
+      if (path === '/api/v1/power-safety/repair') return json(answers.shift());
+      if (path === '/api/v1/power-safety/acknowledge') return json({ acknowledged: true });
+    }, () => powerSafetyFixture().replace('</body>', '<button id="next">Next</button></body>'));
+    const browser = await launcher.launch(options);
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    await page.goto(harness.url);
+    const pressable = () => page.waitForFunction(() => document.activeElement.matches('button:enabled'));
+    await tabTo(page, page.getByRole('button', { name: 'Repair power safety' }));
+    await page.keyboard.press('Enter');
+    await page.getByText('Not yet.').waitFor();
+    await pressable();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Hide this caution' }).waitFor();
+    await pressable();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-power-safety-banner]').waitFor({ state: 'detached' });
+    // The notice has gone: the keyboard is on the next control, not at the top of the page.
+    await page.evaluate(() => document.getElementById('next').addEventListener('click', () => { window.nextPressed = true; }));
+    await drawn(page);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.nextPressed);
   });
 }
 

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { browserTest, chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 const HELP_POPOVER = '<div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>';
 
@@ -508,5 +509,30 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       firstResponse.resolve(CATALOGUE);
       secondResponse.resolve(updated);
     }
+  });
+}
+
+for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
+  browserTest(`${engine}: a keyboard user keeps their place after Show, Add and Reset`, async (t) => {
+    const { page, posts } = await open(t, { launcher, overrides: { two_down: 'script:script.goodnight' } });
+    const inCard = () => page.waitForFunction(() => document.activeElement.closest('[data-config-group="Gestures"]'));
+    const more = page.locator('#cfg-gesture_overrides-more');
+    await tabTo(page, more);
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-more[aria-expanded="true"]').waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-more[aria-expanded="false"]').waitFor();
+
+    await tabTo(page, page.locator('#cfg-gesture_overrides-two_down').getByRole('button', { name: /Reset/ }));
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-two_down').waitFor({ state: 'detached' });
+    await inCard();
+
+    await page.locator('#cfg-gesture_overrides-choose').selectOption('two_left');
+    await tabTo(page, page.locator('#cfg-gesture_overrides-add'));
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-two_left').waitFor();
+    await inCard();
+    assert.deepEqual(lastWritten(posts), { two_left: 'next_view' });
   });
 }

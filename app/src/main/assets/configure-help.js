@@ -109,20 +109,16 @@
     helpPop.style.left = Math.round(left) + "px";
     helpPop.style.top = Math.round(top) + "px";
   }
+  // Closing lets go of focus inside the help; keep-focus.js returns it to the button that opened it, even a rebuilt one.
   function closeHelp() {
     if (helpHoverTimer) clearTimeout(helpHoverTimer);
     helpHoverTimer = null;
     if (helpAnchor) helpAnchor.setAttribute("aria-expanded", "false");
     helpAnchor = null; helpPinned = false;
     if (!helpPop) return;
+    if (helpPop.contains(document.activeElement)) document.activeElement.blur();
     helpPop.classList.remove("open");
     if (typeof helpPop.hidePopover === "function") { try { helpPop.hidePopover(); } catch (_) {} }
-  }
-  // Closing takes the focus out of the help, back to the button that opened it.
-  function dismissHelp() {
-    var anchor = helpAnchor;
-    closeHelp();
-    if (anchor && anchor.isConnected) { try { anchor.focus({ preventScroll: true }); } catch (_) { anchor.focus(); } }
   }
   function openHelp(button, f, pin) {
     if (!helpPop) return;
@@ -149,6 +145,8 @@
     body.scrollTop = 0;
     placeHelp();
     if (pin) {
+      // Safari does not focus a button that is clicked; the way back starts from it.
+      button.focus({ preventScroll: true });
       var close = document.getElementById("cfg-help-close");
       try { close.focus({ preventScroll: true }); } catch (_) { close.focus(); }
     }
@@ -173,13 +171,13 @@
     return button;
   }
   if (helpPop && document.addEventListener) {
-    document.getElementById("cfg-help-close").addEventListener("click", dismissHelp);
+    document.getElementById("cfg-help-close").addEventListener("click", closeHelp);
     helpPop.addEventListener("mouseenter", function () { if (helpHoverTimer) clearTimeout(helpHoverTimer); });
     helpPop.addEventListener("mouseleave", function () { if (!helpPinned) closeHelp(); });
     document.addEventListener("click", function (event) {
       if (helpPinned && !helpPop.contains(event.target)) closeHelp();
     });
-    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) (helpPop.contains(document.activeElement) ? dismissHelp : closeHelp)(); });
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape" && helpAnchor) closeHelp(); });
     window.addEventListener("scroll", function () { if (helpAnchor && !helpAnchor.isConnected) closeHelp(); else placeHelp(); }, { passive: true });
     window.addEventListener("resize", placeHelp);
   }

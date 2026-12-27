@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 const root = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
@@ -418,6 +419,37 @@ for (const engine of engines) {
     assert.deepEqual(h.writes.sort(), ['voice_mic_gain_db=20', 'voice_sensitivity=high']);
     assert.equal(h.voice.session, null, 'the wizard lets the microphone go');
     assert.equal(h.voice.unmarked, 0);
+  });
+
+  test(`${engine.name}: the wizard is worked from the keyboard alone, each step's button in reach`, async (t) => {
+    const { p, h } = await open(t);
+    const step = (name) => eventually(name, async () => (await text(p, 'voice-tuning-step')) === name || await text(p, 'voice-tuning-step'), 12000);
+    const pressable = () => p.waitForFunction(() => document.activeElement.matches('#voice-tuning-wizard button:enabled'), null, { timeout: 5_000 });
+    await tabTo(p, p.locator('#voice-tuning-start'));
+    // Start gives way to Cancel under the keyboard: Enter again cancels, and once more starts afresh.
+    await p.keyboard.press('Enter');
+    await step('Step 1 of 4: the room');
+    await pressable();
+    await p.keyboard.press('Enter');
+    await p.locator('#voice-tuning-wizard').waitFor({ state: 'hidden' });
+    await p.locator('#voice-tuning-start').waitFor();
+    await drawn(p);
+    await p.keyboard.press('Enter');
+    await step('Step 3 of 4: the wake word');
+    h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+    await eventually('heard three times', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+    await tabTo(p, p.locator('#voice-tuning-next'));
+    await p.keyboard.press('Enter');
+    await step('Step 4 of 4: compare settings (optional)');
+    await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
+    await tabTo(p, p.locator('#voice-tuning-try'));
+    // Try waits out the trial, then can be pressed again from where it is.
+    const trials = () => sent(h).filter((action) => action === 'wake_test').length;
+    for (let press = 1, before = trials(); press <= 2; press++) {
+      await p.keyboard.press('Enter');
+      await eventually(`trial ${press}`, async () => trials() === before + press || trials(), 6000);
+      await p.waitForFunction(() => document.activeElement.matches('#voice-tuning-try:enabled'), null, { timeout: 5_000 });
+    }
   });
 
   test(`${engine.name}: a wake word held for want of speech is not blamed on sensitivity`, async (t) => {
