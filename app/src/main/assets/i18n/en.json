@@ -18188,7 +18188,10 @@
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "show_all",
+        "geo_location_sources"
+      ],
       "softMaxChars": 125,
       "hardMaxChars": 179
     },

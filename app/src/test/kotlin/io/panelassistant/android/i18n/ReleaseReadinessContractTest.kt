@@ -61,7 +61,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 // These source records need a copy or caller correction before the eight new locales can translate them.
 private val CLASS_C_SOURCE_HOLDS = mapOf(
     "configure.auto_sleep.lights_none_in_area" to "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
-    "configure.auto_sleep.not_learned" to "99a78a5ae37fb889fc91bffd2877ac8c3cd3781288354cb278f4619a05c9ea4a",
     "configure.save.refused" to "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
     "dashboard.controls.input_required" to "41af12319dcb350491ba5326995add52a1145052811e1d8dc1bb958a074587fd",
     "dashboard.inspect.instructions" to "4d4bde17b98b24bd56c637a96ebcb90b9adc7cdfb9a6e43f14eead421735fed7",
@@ -71,7 +70,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "entities.scan.complete_unchanged" to "700d9dd54f5cbdb25b1daf336f7ac7afc0bd5713f4e109c8065af376a65b2033",
     "entities.table.review.note" to "96035cee159d53cfff753798302c0d73e6ff3552be2aca08d4003359264efbbe",
     "install.backup.dynamic.export_downloaded_secrets" to "ae37ceaa873c24a5a3c68d5b18cab8d6eee930d43ef2d924224163f1dc31a3b3",
-    "install.backup.dynamic.import_changed" to "32278e4a67374659ec954df5b64136502a99a4b380bc0af724744f9233f11b1b",
     "install.tame.hand_back.description" to "e27d15826d370f6cfd6bc1466f8e32e4d3ad4cba7c9cb667272e159113943990",
     "install.tame.hand_back.scope" to "b9cb065b203403ed171a476f9f380cbd0a71dfc58adf14536b66ca4c3cd75d7d",
     "install.uninstall.dynamic.confirm" to "7a0a791ef3c4ca2a78a7daadfbc80fb864e90f34ddd590d076f7100f6f122e77",
@@ -143,15 +141,15 @@ class ReleaseReadinessContractTest {
         val managedFallback = TargetString(managed.key, managed.text, managed.sourceHash, TranslationState.ENGLISH_FALLBACK)
         assertFalse(releaseReady("da", managed.key, managedFallback))
 
-        val held = source.strings.getValue("api.status.error")
-        val fallback = TargetString(held.key, held.text, held.sourceHash, TranslationState.ENGLISH_FALLBACK)
+        val status = source.strings.getValue("api.status.error")
+        val fallback = TargetString(status.key, status.text, status.sourceHash, TranslationState.ENGLISH_FALLBACK)
         val rest = source.strings.getValue("settings.rest_api.label")
         val legacyFallback = TargetString(rest.key, rest.text, rest.sourceHash, TranslationState.ENGLISH_FALLBACK)
 
         assertFalse(releaseReady("zh-Hant", managed.key, managedFallback))
-        assertTrue(releaseReady("zh-Hant", held.key, fallback))
-        assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(sourceHash = rest.sourceHash)))
-        assertFalse(releaseReady("zh-Hant", held.key, fallback.copy(state = TranslationState.MACHINE_DRAFT)))
+        assertFalse(releaseReady("zh-Hant", status.key, fallback))
+        assertFalse(releaseReady("zh-Hant", status.key, fallback.copy(sourceHash = rest.sourceHash)))
+        assertFalse(releaseReady("zh-Hant", status.key, fallback.copy(state = TranslationState.MACHINE_DRAFT)))
         assertFalse(releaseReady("da", rest.key, legacyFallback))
         assertTrue(releaseReady("nl", rest.key, legacyFallback))
     }

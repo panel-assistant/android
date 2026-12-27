@@ -1101,13 +1101,17 @@ class CatalogueTest(unittest.TestCase):
             source,
             expected_locale="zh-Hans",
         )
+        key = "entities.issue.kio\u0073k-mode-dynamic-javascript.recommendation"
+        text = zh_target["strings"][key]["text"]
+        with self.assertRaises(i18n.CatalogueError):
+            i18n.validate_target_language(key, text + " Kiosk", "zh-Hans", source["strings"][key])
+
         expected_entities_literals = {
             "entities.dynamic.body": ("ID",),
             "entities.issue.auto-entities-options-dynamic.summary": ("Auto-entities",),
             "entities.issue.auto-entities-options-javascript.summary": ("Auto-entities",),
             "entities.issue.auto-entities-seed-row-dynamic.summary": ("Auto-entities",),
             "entities.issue.auto-entities-typed-row-dynamic.summary": ("Auto-entities",),
-            "entities.issue.kio\u0073k-mode-dynamic-javascript.recommendation": ("Kiosk",),
             "entities.status.unresolved_help": ("ID",),
         }
         for key, literals in expected_entities_literals.items():
