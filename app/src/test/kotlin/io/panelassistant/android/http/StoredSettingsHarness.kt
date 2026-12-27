@@ -20,6 +20,7 @@ import io.panelassistant.android.haUrl
 import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import io.panelassistant.android.fakePreferences
@@ -123,6 +124,9 @@ internal class StoredSettingsPanel(rows: List<String> = emptyList()) : AutoClose
         routes.handleConfigImport(call)
         call.reply().outcome()
     }
+
+    /** The revision the app keeps of itself just before it is updated. */
+    fun recordBeforeUpdate() = check(ConfigUpgradeBackup.snapshot(config, directory)) { "no revision was kept" }
 
     /** Restores the revision this panel recorded just before its last change. */
     fun rollBack(): String = runBlocking {

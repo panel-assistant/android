@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.panelassistant.android.Config
 import io.panelassistant.android.PaneldService
 import io.panelassistant.android.http.RevisionStore
 import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
@@ -45,6 +46,7 @@ class OwnUpdateStatePreparationTest {
             runBlocking {
                 AppInstaller.installLocalApkAdmitted(
                     context, apk, component = "paneld",
+                    recordSettings = { ConfigUpgradeBackup.snapshot(Config(context), context.filesDir) },
                     inspectCandidate = { candidate },
                     hasSu = { true }, hasDaemon = { false }, canConfirm = { false },
                     runSuInstall = { _, _ ->

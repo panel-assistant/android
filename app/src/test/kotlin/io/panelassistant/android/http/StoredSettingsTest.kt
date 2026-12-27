@@ -253,6 +253,21 @@ class StoredSettingsTest {
         assertEquals(expected, changes)
     }
 
+    /** The owner chose nothing, so going back to before an update must leave what the panel's profile decided. */
+    @Test fun rolling_back_an_update_keeps_the_defaults_of_the_panels_profile() {
+        val changes = listOf("generic", "wf1589t", "meta-portal-10-gen2").associateWith { profile ->
+            StoredSettingsPanel().use { panel ->
+                panel.config.attachProfile(BundledProfileFixtures.profile(profile))
+                panel.upgrade()
+                val before = panel.exported()
+                panel.recordBeforeUpdate()
+                assertEquals(RESTORED, panel.rollBack())
+                lost(before, panel.exported())
+            }
+        }
+        assertEquals(changes.mapValues { emptyMap<String, String>() }, changes)
+    }
+
     private companion object {
         const val ACCEPTED = "applied errors=[] warnings=[]"
         const val RESTORED = "restored errors=[] warnings=[]"

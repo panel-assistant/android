@@ -377,13 +377,14 @@ object AppInstaller {
      */
     internal suspend fun installLocalApk(
         context: Context,
+        recordSettings: () -> Boolean,
         apk: File,
         webViewPolicy: () -> WebViewPolicy,
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
         observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
     ): InstallOutcome = installLocalApkAdmitted(
-        context, apk, component = "apk", reviewedUpload = true,
+        context, apk, component = "apk", recordSettings = recordSettings, reviewedUpload = true,
         webViewPolicy = webViewPolicy, observeWebView = observeWebView, observeWebViewPackage = observeWebViewPackage,
         currentWebViewPackage = currentWebViewPackage,
     )
@@ -414,6 +415,7 @@ object AppInstaller {
         context: Context,
         apk: File,
         component: String,
+        recordSettings: () -> Boolean = { false }, // runs only before this app replaces itself
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
         reviewedUpload: Boolean = false,
@@ -523,7 +525,7 @@ object AppInstaller {
             prepare = if (replacingSelf) {
                 {
                     prepareSelfReplace(
-                        snapshot = { ConfigUpgradeBackup.snapshot(context) },
+                        snapshot = recordSettings,
                         quiesce = { AppState.quiesceForSelfReplace(context, SELF_REPLACE_STATE_FLUSH_MS) },
                         warn = { Log.w(TAG, it) },
                     )
