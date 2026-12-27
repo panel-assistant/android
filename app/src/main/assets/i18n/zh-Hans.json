@@ -5381,7 +5381,7 @@
     "entities.issue.map-dynamic-enumeration.recommendation": {
       "sourceHash": "02b2bddf1d2bbecc02300e14b4682e37708102d94ea823309954bd3bb17d6400",
       "state": "machine-cross-checked",
-      "text": "请列出地图应显示的实体，并从卡片中移除“显示全部”和“地理位置来源”配置项。"
+      "text": "请列出地图应显示的实体，并从卡片中移除 show_all 和 geo_location_sources 配置项。"
     },
     "entities.issue.map-dynamic-enumeration.summary": {
       "sourceHash": "b111a3e84686fe9239a5c1e667c61725cda8c4d80fa6295e738525a5733f33b1",

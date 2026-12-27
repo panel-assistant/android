@@ -6234,7 +6234,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.map-dynamic-enumeration.recommendation": {
-      "text": "請列出地圖應顯示的實體，並移除卡片中的「顯示全部」和「地理位置來源」選項。",
+      "text": "請列出地圖應顯示的實體，並移除卡片中的 show_all 和 geo_location_sources 選項。",
       "sourceHash": "02b2bddf1d2bbecc02300e14b4682e37708102d94ea823309954bd3bb17d6400",
       "state": "machine-cross-checked"
     },

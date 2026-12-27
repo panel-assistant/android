@@ -4949,7 +4949,7 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.map-dynamic-enumeration.recommendation": {
-   "text": "Перелічіть сутності, які має показувати карта, і вилучіть із картки параметри «Показувати всі» та «Джерела геолокації».",
+   "text": "Перелічіть сутності, які має показувати карта, і вилучіть із картки параметри show_all та geo_location_sources.",
    "sourceHash": "02b2bddf1d2bbecc02300e14b4682e37708102d94ea823309954bd3bb17d6400",
    "state": "machine-cross-checked"
   },
