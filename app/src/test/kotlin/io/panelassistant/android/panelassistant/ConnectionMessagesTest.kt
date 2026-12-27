@@ -754,7 +754,9 @@ class ConnectionMessagesTest {
         .flatMap { file -> Regex("\"(panel_assistant/[a-z_]+)\"").findAll(file.readText()).map { it.groupValues[1] } }
         .toSortedSet()
 
-    private fun transportSources() = TestSources.appDir("src/main/kotlin/io/panelassistant/android/panelassistant").listFiles()!!.toList()
+    private fun transportSources() = TestSources.appDir("src/main/kotlin").walkTopDown()
+        .filter { it.isFile && it.parentFile.endsWith("io/panelassistant/android/panelassistant") }
+        .toList()
 
     private object NoSensors : HaAmbientTransport, HaExactEntityStreamTransport {
         override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? = null

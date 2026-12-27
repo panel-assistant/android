@@ -171,7 +171,6 @@ devices panelassistant/PanelAssistantBluetooth.kt
 app panelassistant/PanelAssistantEntityFilterPrototype.kt
 foundation panelassistant/PanelAssistantHaFacts.kt
 devices panelassistant/PanelAssistantLights.kt
-app panelassistant/PanelAssistantLocalAdb.kt
 devices panelassistant/PanelAssistantPresence.kt
 foundation panelassistant/PanelAssistantTimeSync.kt
 foundation panelassistant/PanelAssistantVoice.kt
