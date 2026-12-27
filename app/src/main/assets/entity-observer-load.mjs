@@ -463,9 +463,11 @@ export function installEntityObserverLoad(options) {
       queued++;
       drain = drain.then(async () => {
         try {
-          if (load.owner !== bin.owner) return;
+          // A newer load has replaced this report's load: the report is dropped, and its answer counts for no load.
+          if (current !== load || load.owner !== bin.owner) return;
           if (!clean(load)) throw Error('Queued callback owner ended');
           const result = await bounded(native.callback({handle: bin.owner.handle, raw}));
+          if (current !== load) return;
           if (!clean(load)) throw Error('Callback late');
           if (result?.accepted !== true) { load.lost = bin.owner; await rebind(load); }
         } catch (error) { fail(error); }

@@ -641,11 +641,30 @@ test('late callback acknowledgement cannot transfer activity to a successor sour
   const result = deferred();
   const f = fixture({native: {callback(input) { f.callbacks.push(input); return result.promise; }}});
   await f.panel._fetchConfig();
-  f.port.read(f.owners[0], 'light.a', true); f.port.flush(raw({'light.a': 1})); await tick();
+  const answered = raw({'light.a': 1}), successor = raw({'light.c': 1});
+  f.port.read(f.owners[0], 'light.a', true); f.port.flush(answered); await tick();
+  f.port.read(f.owners[0], 'light.b', true); f.port.flush(raw({'light.b': 1}));
   f.config = {title: 'D'}; await f.panel._fetchConfig();
   result.resolve({accepted: true}); await f.port.settled();
-  assert.equal(f.callbacks.length, 1); assert.equal(f.callbacks[0].handle, 'entity-load-1');
-  assert.equal(f.port.active, false);
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: answered}]);
+  assert.equal(f.port.active, true);
+  f.port.read(f.owners[1], 'light.c', true); f.port.flush(successor); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: answered}, {handle: 'entity-load-2', raw: successor}]);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'}]);
+  f.port.stop();
+});
+
+test('a failed callback of a replaced load, or a late answer to a load that ended without a successor, stops observation', async () => {
+  for (const end of ['failed', 'left']) {
+    const result = deferred();
+    const f = fixture({native: {callback: () => result.promise}});
+    await f.panel._fetchConfig();
+    f.port.read(f.owners[0], 'light.a', true); f.port.flush(raw({'light.a': 1})); await tick();
+    if (end === 'failed') { f.config = {title: 'D'}; await f.panel._fetchConfig(); result.reject(Error('failed')); }
+    else { f.host.location.pathname = '/other'; result.resolve({accepted: true}); }
+    await f.port.settled();
+    assert.equal(f.port.active, false, end);
+  }
 });
 
 test('codec snapshot contract preserves read-time source while hashing asynchronously', async () => {
