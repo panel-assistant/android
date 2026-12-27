@@ -59,7 +59,6 @@ internal class ApprovalPrompt(
 class ApprovalPromptActivity : Activity() {
     private val broker get() = LocalApprovalBroker.instance
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var host: FrameLayout
     private var shown: String? = null
     private val refresh = object : Runnable {
         override fun run() {
@@ -76,9 +75,6 @@ class ApprovalPromptActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
-        host = FrameLayout(this)
-        // A card taller than the screen, as larger text makes it on a small panel, scrolls down to its buttons.
-        setContentView(ScrollView(this).apply { isFillViewport = true; addView(host) })
     }
 
     // A locked kiosk pulls the dashboard back over anything but this app's own admin screens.
@@ -132,8 +128,11 @@ class ApprovalPromptActivity : Activity() {
                 notice.action(getString(R.string.approve), primary = true) { decide(true) }.guarded(),
             ),
         )
-        host.removeAllViews()
-        host.addView(notice.view, FrameLayout.LayoutParams(notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val card = FrameLayout(this)
+        card.addView(notice.view, FrameLayout.LayoutParams(notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        // A card taller than the screen, as larger text makes it on a small panel, scrolls down to its buttons. Each
+        // request has its own scroller, so the next one starts at its details, not at the last one's Approve.
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(card) })
         notice.announce()
     }
 
