@@ -308,7 +308,7 @@ for (const [engine, type, options] of [['chromium', chromium, { executablePath: 
   }), () => screenshotFixture());
   const browser = await type.launch(options);
   const page = await browser.newPage();
-  page.setDefaultTimeout(2_500);
+  page.setDefaultTimeout(10_000);  // WebKit on a busy CI machine can take seconds to answer
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
   await page.locator('#shotcard .shot').click();

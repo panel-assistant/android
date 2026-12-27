@@ -259,13 +259,14 @@ for (const engine of engines) {
     // A release and the next press handled in one go, as after a stall: the first must not let go of the second.
     await page.mouse.move(1, 1);
     await page.evaluate(() => window.ConfigurePage.render());
-    await play.evaluate((button) => {
-      window.pressedPlay = button;
+    await page.evaluate(() => {
+      // Found and pressed in one go: a redraw still owed from the first press may replace the button in between.
+      const button = window.pressedPlay = [...document.querySelectorAll('[data-config-group="Voice"] button')].find((b) => b.textContent === 'Play');
       for (const type of ['pointerdown', 'pointerup', 'pointerdown']) button.dispatchEvent(new PointerEvent(type, { bubbles: true }));
     });
     await page.waitForTimeout(50);
     assert.equal(await page.evaluate(() => { window.ConfigurePage.render(); return window.pressedPlay.isConnected; }), true, 'still pressed');
-    await play.evaluate((button) => button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+    await page.evaluate(() => window.pressedPlay.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
     await page.waitForFunction(() => !window.pressedPlay.isConnected);
   });
 
