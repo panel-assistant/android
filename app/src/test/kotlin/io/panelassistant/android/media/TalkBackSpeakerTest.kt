@@ -66,15 +66,13 @@ class TalkBackSpeakerTest {
         val talk = speaker()
         talk.sayAndWait(loud(), 640)
         talk.sayAndWait(loud(), 800)
-        talk.sayAndWait(loud(), 960)
-        talk.sayAndWait(loud(), 1_120)
-        // 140 ms wait now: this quiet moment is left out, and the word after it follows at once.
+        // 100 ms wait now: this quiet moment is left out, and the word after it follows at once.
         talk.play(quiet())
-        talk.sayAndWait(loud(), 1_280)
+        talk.sayAndWait(loud(), 960)
         assertTrue(opened.single().samples.drop(480).all { it > 7_000 })
         // Caught up: a quiet moment is played again.
-        opened.single().played = 700
-        talk.sayAndWait(quiet(), 1_440)
+        opened.single().played = 400
+        talk.sayAndWait(quiet(), 1_120)
         talk.stop()
     }
 

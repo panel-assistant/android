@@ -10,9 +10,9 @@ import java.util.ArrayDeque
  * never further behind than it must be.
  *
  * It starts [CUSHION_MS] behind so that uneven arrival is not heard, and rebuilds that cushion whenever it has
- * run dry. A hold-up on the network delivers what it held back all at once, which would leave the conversation
- * that much later for good; so while more than [LATE_MS] waits, quiet moments are left out until it has caught
- * up, and nothing past [LIMIT_MS] is kept.
+ * run dry. A panel's speaker stands still for its first 60 to 100 ms, and a hold-up on the network delivers what
+ * it held back all at once; either would leave the conversation that much later for good. So while more than
+ * [LATE_MS] waits, quiet moments are left out until it has caught up, and nothing past [LIMIT_MS] is kept.
  *
  * The speaker is held only while a voice arrives: [IDLE_MS] without any gives it back.
  */
@@ -98,7 +98,8 @@ internal class TalkBackSpeaker(
 
     companion object {
         const val CUSHION_MS = 60
-        const val LATE_MS = 120
+        /** The cushion and one packet more. */
+        const val LATE_MS = 80
         const val LIMIT_MS = 240
         const val IDLE_MS = 2_000L
 
