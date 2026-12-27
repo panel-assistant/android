@@ -1,6 +1,8 @@
 package io.panelassistant.android
 
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.webkit.ValueCallback
 import io.panelassistant.android.control.BuiltinDashboard
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -237,5 +239,30 @@ class DashboardLaunchCoverTest {
         cards = "3"
         checkAgain()
         assertEquals(0, uncovered)
+    }
+
+    @Test fun aCardCountThatArrivesAfterItsPageWasReplacedIsIgnored() {
+        var answer: ValueCallback<String>? = null
+        var destroyed = false
+        // The engine still delivers an answer it owes a destroyed WebView, but refuses a new callback on it.
+        val replaced = object : SystemDashboardSurface(ContextWrapper(null)) {
+            override fun getUrl() = "${DashboardRendererRig.HA}/lovelace"
+            override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+                if ("ha-card" in script) answer = resultCallback
+            }
+            override fun destroy() { super.destroy(); destroyed = true }
+            override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) {
+                check(!destroyed) { "insertVisualStateCallback cannot be called after the WebView has been destroyed" }
+                callback.onComplete(requestId)
+            }
+        }
+        rig.show(replaced)
+        load()
+        rig.pageCovers.reveal(rig.generation, rig.bridge.beginDocument(replaced, rig.config, rig.generation))
+        val covers = rig.covers.toList()
+        rig.call("teardownWeb")
+        assertTrue(destroyed)
+        checkNotNull(answer).onReceiveValue("1")
+        assertEquals(covers, rig.covers)
     }
 }
