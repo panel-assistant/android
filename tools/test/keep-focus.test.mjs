@@ -56,6 +56,16 @@ for (const engine of engines) {
     await page.keyboard.up('Enter');
     assert.equal(await log(), 'Deletea');
   });
+  scenario('a held Enter does not answer the question its first press asked', () => {
+    host.replaceChildren(button('Reboot', (b) => { b.textContent = 'Reboot now'; }));
+  }, async ({ page, tab, enter, log }) => {
+    await tab();
+    for (let i = 0; i < 4; i++) { await page.keyboard.down('Enter'); await drawn(page); }
+    await page.keyboard.up('Enter');
+    assert.equal(await log(), 'Reboot');
+    await enter();
+    assert.equal(await log(), 'Reboot Reboot', 'a second press answers it');
+  });
   scenario('a button that is busy has focus again when it is ready', () => {
     host.replaceChildren(button('Save', (b) => { b.disabled = true; setTimeout(() => { b.disabled = false; }, 80); }));
   }, async ({ page, tab, enter, log }) => {

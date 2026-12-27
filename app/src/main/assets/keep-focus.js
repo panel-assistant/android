@@ -129,8 +129,10 @@ var KeepFocus = (function (global, panel) {
     doc.addEventListener('keyup', () => { moved = false; }, first);
     doc.addEventListener('keydown', event => {
       keyboard = true;
-      // A held key must not press the control that focus has just been moved to.
-      if (event.repeat && moved && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.stopPropagation(); return; }
+      // A held key must not press the control that focus has just been moved to, and a held Enter presses a button
+      // once: one that keeps focus may have become its own confirmation.
+      const again = event.key === 'Enter' ? moved || event.composedPath()[0].tagName === 'BUTTON' : event.key === ' ' && moved;
+      if (event.repeat && again) { event.preventDefault(); event.stopPropagation(); return; }
       if (event.key !== 'Tab' || event.defaultPrevented || !held || !held.lost || focused()) return;
       // Still waiting for a busy control: carry on from its place, not from the top.
       const found = resolve(), node = near(root, found[found.length - 1], event.shiftKey);

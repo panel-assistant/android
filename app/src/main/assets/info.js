@@ -734,7 +734,8 @@ function screenshotCross(card,dialog,image){
  function within(value){return Math.max(0,Math.min(.999,value));}
  function place(){cross.style.left=x*100+'%';cross.style.top=y*100+'%';}
  place();image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-describedby','screenshot-dialog-status');
- image.addEventListener('focus',function(){if(image.matches(':focus-visible'))screenshotStatus(i18nText('dashboard.screenshot.keys','Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.'),false);});
+ // Only the plain hint makes way: a refresh or tap that failed stays said.
+ image.addEventListener('focus',function(){var status=document.getElementById('screenshot-dialog-status');if(image.matches(':focus-visible')&&status&&status.textContent===i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'))screenshotStatus(i18nText('dashboard.screenshot.keys','Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.'),false);});
  image.addEventListener('keydown',function(ev){
   if(ev.ctrlKey||ev.metaKey||ev.altKey)return;
   var move=moves[ev.key],step=ev.shiftKey?.01:.05;

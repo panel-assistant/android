@@ -312,6 +312,10 @@ browserTest('Refresh in the dialog says when no new picture came', async (t) => 
   await page.locator('#shotcard .shot').click();
   await page.getByRole('button', { name: 'Refresh' }).click();
   await page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' }).waitFor();
+  // Reaching the old picture with the keyboard does not take that away.
+  await tabTo(page, page.locator('#screenshot-dialog-image'));
+  await page.locator('.screenshot-dialog-cross').waitFor();
+  await page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' }).waitFor();
 });
 
 browserTest('A tap the panel could not confirm does not invite a second tap', async (t) => {
