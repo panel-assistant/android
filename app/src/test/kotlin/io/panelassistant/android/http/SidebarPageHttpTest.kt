@@ -8,6 +8,8 @@ import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.appVersion
+import io.panelassistant.android.util.localIpv4
+import io.panelassistant.android.util.localIpv6
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,7 +66,8 @@ class SidebarPageHttpTest {
                 application { fixture.mount(this) }
                 startApplication()
                 client.get("/api/v1/info?lang=en")
-                val address = requireNotNull(io.panelassistant.android.util.localIpv4())
+                // Configure advertises IPv6 when this host has no usable IPv4 address.
+                val address = requireNotNull(localIpv4() ?: localIpv6())
                 val lan = pages.mapValues { (_, path) -> client.get("$path?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText() }
                 val identity = listOf("Sentinel", fixture.config.panelId, appVersion(), Config.VERSION, address)
                 val dashboardState = listOf("sentinel-profile.example", "id=\"camtbl\"")
