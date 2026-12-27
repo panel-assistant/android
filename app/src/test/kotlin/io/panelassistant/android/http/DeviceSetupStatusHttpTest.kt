@@ -53,6 +53,42 @@ class DeviceSetupStatusHttpTest {
         }
     }
 
+    @Test fun `a Portal needs its vendor setup only while one of Meta's values is back or unreadable`() = runBlocking {
+        val dreams = "com.facebook.alohaapps.launcher/com.facebook.aloha.app.home.touch.HomeDreamService"
+        val keys = listOf("screensaver_components", "screensaver_default_component", "package_verifier_enable")
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.platformDevicePolicy = TestDevicePolicyManager { true }
+            val settings = mutableMapOf<String, String?>()
+            var unreadable: String? = null
+            fun read(table: String, name: String): String? {
+                assertEquals(if (name == "package_verifier_enable") "global" else "secure", table)
+                if (name == unreadable) throw SecurityException(name)
+                return settings[name]
+            }
+            fun required() = checkNotNull(
+                deviceSetupStatus(fixture.context, { read("secure", it) }, { read("global", it) }) { true },
+            ).getBoolean("vendor_setup_required")
+            for (device in listOf("omni", "aloha", "cipher", "terry")) withDevice(device) {
+                fun inPlace() {
+                    unreadable = null
+                    keys.zip(listOf("", "", "0")).forEach { (key, value) -> settings[key] = value }
+                }
+                inPlace()
+                assertFalse(device, required())
+                for ((key, reset) in keys.zip(listOf(dreams, dreams, "1"))) {
+                    for (value in listOf(reset, null)) {
+                        inPlace()
+                        settings[key] = value
+                        assertTrue("$device $key=$value", required())
+                    }
+                    inPlace()
+                    unreadable = key
+                    assertTrue("$device $key unreadable", required())
+                }
+            }
+        }
+    }
+
     @Test fun `authenticated status reports admin_required from the active profile screen-off route`() = runBlocking {
         for (route in ScreenOff.entries) {
             val profile = fakeProfile(id = "route-${route.yamlName}", screenOff = route)
