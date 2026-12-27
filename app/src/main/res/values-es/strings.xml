@@ -192,4 +192,9 @@
     <string name="dashboard_assist_muted">El micrófono del panel está silenciado. Actívalo y vuelve a tocar el botón.</string>
     <string name="dashboard_assist_page_using_microphone">Una página del panel de control está usando el micrófono. Finaliza la llamada o la grabación de esa página y vuelve a tocar el botón.</string>
     <string name="dashboard_assist_cannot_choose_assistant">El panel no puede usar el asistente de este botón. Conecta o actualiza Panel Assistant en Home Assistant.</string>
+    <string name="offline_relay_default">Relé %1$d</string>
+    <string name="offline_relay_on">Encendido</string>
+    <string name="offline_relay_off">Apagado</string>
+    <string name="offline_relay_unavailable">No disponible</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

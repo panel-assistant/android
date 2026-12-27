@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">De microfoon van het paneel is gedempt. Hef de demping op en tik dan opnieuw op de knop.</string>
     <string name="dashboard_assist_page_using_microphone">Een dashboardpagina gebruikt de microfoon. Beëindig daar het gesprek of de opname en tik dan opnieuw op de knop.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Het paneel kan de assistent van deze knop niet gebruiken. Koppel Panel Assistant in Home Assistant of werk Panel Assistant daar bij.</string>
+    <string name="offline_relay_default">Relais %1$d</string>
+    <string name="offline_relay_on">Aan</string>
+    <string name="offline_relay_off">Uit</string>
+    <string name="offline_relay_unavailable">Niet beschikbaar</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

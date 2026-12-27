@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">Мікрофон панелі вимкнено. Увімкніть його й натисніть кнопку ще раз.</string>
     <string name="dashboard_assist_page_using_microphone">Сторінка інформаційної панелі використовує мікрофон. Завершіть виклик або запис на цій сторінці й натисніть кнопку ще раз.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Панель не може скористатися помічником, призначеним цій кнопці. Підключіть або оновіть Panel Assistant у Home Assistant.</string>
+    <string name="offline_relay_default">Реле %1$d</string>
+    <string name="offline_relay_on">Увімкнено</string>
+    <string name="offline_relay_off">Вимкнено</string>
+    <string name="offline_relay_unavailable">Недоступно</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

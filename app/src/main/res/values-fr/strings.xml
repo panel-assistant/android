@@ -192,4 +192,9 @@
     <string name="dashboard_assist_muted">Le micro du panneau est coupé. Réactivez-le, puis appuyez à nouveau sur le bouton.</string>
     <string name="dashboard_assist_page_using_microphone">Une page du tableau de bord utilise le micro. Mettez fin à l’appel ou à l’enregistrement en cours sur cette page, puis appuyez à nouveau sur le bouton.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Le panneau ne peut pas utiliser l’assistant associé à ce bouton. Connectez ou mettez à jour Panel Assistant dans Home Assistant.</string>
+    <string name="offline_relay_default">Relais %1$d</string>
+    <string name="offline_relay_on">Activé</string>
+    <string name="offline_relay_off">Désactivé</string>
+    <string name="offline_relay_unavailable">Indisponible</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">面板麥克風已靜音。請取消靜音，再輕觸一次按鈕。</string>
     <string name="dashboard_assist_page_using_microphone">儀表板頁面正在使用麥克風。請結束該頁面的通話或錄音，再輕觸一次按鈕。</string>
     <string name="dashboard_assist_cannot_choose_assistant">面板無法使用此按鈕指定的助理。請在 Home Assistant 中連線至 Panel Assistant 或更新 Panel Assistant。</string>
+    <string name="offline_relay_default">繼電器 %1$d</string>
+    <string name="offline_relay_on">已開啟</string>
+    <string name="offline_relay_off">已關閉</string>
+    <string name="offline_relay_unavailable">無法使用</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">O microfone do painel está silenciado. Reative-o e volte a tocar no botão.</string>
     <string name="dashboard_assist_page_using_microphone">Uma página do painel de controlo está a usar o microfone. Termine a chamada ou a gravação nessa página e volte a tocar no botão.</string>
     <string name="dashboard_assist_cannot_choose_assistant">O painel não consegue usar o assistente deste botão. Ligue ou atualize o Panel Assistant no Home Assistant.</string>
+    <string name="offline_relay_default">Relé %1$d</string>
+    <string name="offline_relay_on">Ligado</string>
+    <string name="offline_relay_off">Desligado</string>
+    <string name="offline_relay_unavailable">Indisponível</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

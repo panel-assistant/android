@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant działa poprawnie. Podczas odczytu encji panel napotkał zabezpieczenia, które wymagają Twojej odpowiedzi przed rozpoczęciem filtrowania. Wybierz opcję na tym ekranie. W przeciwnym razie w ciągu dwóch minut pulpit otworzy się bez filtra.</string>
     <string name="voice_failed_hint">Panel Cię usłyszał, ale nie otrzymał odpowiedzi. Zanim poprosisz ponownie, sprawdź, czy polecenie zostało wykonane.</string>
     <string name="broadcast_from">Komunikat od %1$s</string>
+    <string name="microphone_on">Mikrofon włączony</string>
 </resources>

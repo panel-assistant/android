@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant 運作正常。面板讀取實體時遇到需要你確認的安全檢查，確認後才能篩選實體。請在此畫面選擇一個選項，否則儀表板會在兩分鐘內開啟，不進行篩選。</string>
     <string name="voice_failed_hint">面板聽到了你的指令，但沒有收到回覆。請先確認操作是否已完成，再決定是否重試。</string>
     <string name="broadcast_from">來自 %1$s 的廣播</string>
+    <string name="microphone_on">麥克風已開啟</string>
 </resources>

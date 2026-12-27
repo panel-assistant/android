@@ -182,4 +182,9 @@
     <string name="dashboard_assist_muted">Panelets mikrofon er slået fra. Slå den til, og tryk på knappen igen.</string>
     <string name="dashboard_assist_page_using_microphone">En side på betjeningspanelet bruger mikrofonen. Afslut opkaldet eller optagelsen på siden, og tryk på knappen igen.</string>
     <string name="dashboard_assist_cannot_choose_assistant">Panelet kan ikke bruge den assistent, der er knyttet til denne knap. Tilslut eller opdater Panel Assistant i Home Assistant.</string>
+    <string name="offline_relay_default">Relæ %1$d</string>
+    <string name="offline_relay_on">Til</string>
+    <string name="offline_relay_off">Fra</string>
+    <string name="offline_relay_unavailable">Utilgængeligt</string>
+    <string name="offline_relay_label_state">%1$s · %2$s</string>
 </resources>

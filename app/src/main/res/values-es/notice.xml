@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Home Assistant funciona bien. Al leer tus entidades, el panel detectó que hay comprobaciones de seguridad que requieren tu respuesta antes de filtrarlas. Elige una opción en esta pantalla o el panel de control se abrirá sin filtro en dos minutos como máximo.</string>
     <string name="voice_failed_hint">El panel te oyó, pero no recibió respuesta. Comprueba si se hizo lo que pediste antes de volver a pedirlo.</string>
     <string name="broadcast_from">Anuncio de %1$s</string>
+    <string name="microphone_on">Micrófono activado</string>
 </resources>

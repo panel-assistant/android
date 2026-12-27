@@ -58,4 +58,5 @@
     <string name="notice_checks_explanation">Det är inget fel på Home Assistant. När panelen läste in dina entiteter stötte den på säkerhetskontroller som kräver ditt svar innan den kan filtrera entiteterna. Välj ett alternativ här, annars öppnas kontrollpanelen utan filter inom två minuter.</string>
     <string name="voice_failed_hint">Panelen hörde dig men fick inget svar. Kontrollera om det du bad om blev gjort innan du frågar igen.</string>
     <string name="broadcast_from">Utrop från %1$s</string>
+    <string name="microphone_on">Mikrofonen är på</string>
 </resources>
