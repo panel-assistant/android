@@ -996,14 +996,14 @@ class DashboardActivity private constructor(
         // pending: only it is a learning restart; a hand edit or a settings change announces as a lone one.
         val explicitReload = BuiltinDashboard.consumeReloadRequest()
         val explicitNavigate = BuiltinDashboard.navPath != null
-        // The frontend caches hasAssist for one document. When the service first offers it,
+        // The frontend caches hasAssist for one document. When the service starts or stops offering it,
         // reload the connected route on its existing surface. Keep teardown for capture and fullscreen.
         if (reconciling && !explicitReload && !explicitNavigate && page.phase == RendererPhase.CONNECTED &&
-            dashboardNativeAssist == false && causes.singleOrNull() == RendererRebuildCause.NATIVE_ASSIST &&
+            causes.singleOrNull() == RendererRebuildCause.NATIVE_ASSIST &&
             pageMicrophoneOwner == null && customView == null
         ) {
-            dashboardNativeAssist = true
-            pacer.reload("native Assist available")
+            dashboardNativeAssist = dashboardNativeAssist != true
+            pacer.reload(if (dashboardNativeAssist == true) "native Assist available" else "native Assist withdrawn")
             return
         }
         // The room's light moved an Ambient panel between Dark and Light: the page on screen takes that in place.

@@ -287,11 +287,45 @@ class DashboardNativeAssistTest {
         }
     }
 
-    @Test fun thePanelNoLongerTakingTheButtonReplacesAPageBuiltWithIt() {
-        val (r, page) = connected(built = true, filtering = false)
-        DashboardAssist.reset()
-        r.reconcile()
-        assertEquals("${page.calls}", 1, page.calls.count { it == "destroy" })
+    /** What the activity itself answers a page that asks whether the panel hosts its Assist button. */
+    private fun DashboardRendererRig.pageIsOfferedAssist(): Boolean =
+        (Class.forName("io.panelassistant.android.DashboardActivity\$bridge\$1").declaredConstructors.single()
+            .apply { isAccessible = true }.newInstance(activity) as DashboardFrontendBridge.Host).nativeAssist()
+
+    @Test fun switchingVoiceOffRefreshesTheDocumentOnceAndGivesTheButtonBack() {
+        for (filtering in listOf(false, true)) {
+            val (r, page) = connected(built = true, filtering = filtering)
+            assertTrue(r.pageIsOfferedAssist())
+            DashboardAssist.serveWith({ false }) { VoiceTestTrigger.Result.Accepted }
+            r.relaunch(null)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "countCards", "resumeTimers"), page.calls)
+            assertEquals(RendererPhase.LOADING, r.phase)
+            assertFalse("the reloaded page keeps Home Assistant's own dialog", r.pageIsOfferedAssist())
+            r.relaunch(null)
+            assertEquals("no second refresh during the handshake", listOf("reload", "countCards", "resumeTimers"), page.calls)
+            r.close(); rig = null
+            DashboardAssist.reset()
+        }
+    }
+
+    @Test fun switchingVoiceOffStillReplacesAPageInFullScreenOrWithASecondChange() {
+        val seconds = mapOf<String, (DashboardRendererRig) -> Unit>(
+            "full screen" to { it.set("customView", DashboardRendererRig.allocate(android.view.View::class.java)) },
+            "a page that used the microphone" to {
+                it.set("pageMicrophoneOwner", DashboardRendererRig.allocate(DashboardPageMicrophone::class.java))
+            },
+            "theme policy" to { it.set("dashboardThemePolicy", "an earlier policy") },
+        )
+        for ((why, arrange) in seconds) {
+            val (r, page) = connected(built = true, filtering = false)
+            arrange(r)
+            DashboardAssist.reset()
+            r.reconcile()
+            assertEquals("$why: ${page.calls}", 0, page.calls.count { it == "reload" })
+            // Ending a page's recording needs a real audio session, so that teardown stops before the page goes.
+            if (why != "a page that used the microphone") assertEquals("$why: ${page.calls}", 1, page.calls.count { it == "destroy" })
+            r.close(); rig = null
+        }
     }
 
     @Test fun anUnchangedAnswerKeepsThePage() {
