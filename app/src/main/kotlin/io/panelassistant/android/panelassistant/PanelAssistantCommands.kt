@@ -157,7 +157,7 @@ internal class PanelAssistantCommandProcessor(
     private val baseUrl: String? = null,
     private val maxRemembered: Int = 256,
     private val log: (String) -> Unit = { message -> Log.i(PanelAssistantTransportOwner.TAG, message) },
-    private val acceptVoiceStream: (streamId: String, from: String?) -> Boolean = { _, _ -> true },
+    private val acceptVoiceStream: (streamId: String, from: String?, broadcast: Boolean) -> Boolean = { _, _, _ -> true },
 ) {
     /** Conflated wake-up for the session coroutine; a spare wake-up costs one loop iteration. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -223,7 +223,7 @@ internal class PanelAssistantCommandProcessor(
             return
         }
         val play = (value as? CommandValue.Media)?.command as? PanelMediaCommand.Play
-        if (play?.stream != null && !acceptVoiceStream(play.stream, play.sender)) {
+        if (play?.stream != null && !acceptVoiceStream(play.stream, play.sender, play.broadcast)) {
             synchronized(lock) { finishLocked(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, CODE_FAILED) }
             return
         }

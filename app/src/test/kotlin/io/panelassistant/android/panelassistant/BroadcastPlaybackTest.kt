@@ -9,6 +9,7 @@ import io.panelassistant.android.assist.VoiceStateAuthority
 import io.panelassistant.android.assist.WakeWordEngineFactory
 import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicrophonePresence
+import io.panelassistant.android.audio.SpeechGain
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.PanelMediaPlayer
 import io.panelassistant.android.security.ApprovalBroker
@@ -47,9 +48,17 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
     @After fun closeDashboard() {
         VoiceAttention.broadcastShown = null
         VoiceAttention.broadcastFrom = null
+        SpeechGain.current = { 1f }
+        SpeechGain.streamAdaptive = true
     }
 
     private class Player : PanelAssistantVoiceStreamPeer {
+        /** The gain each stream's output starts at, read as it is let at the speaker. */
+        val gains = mutableListOf<Float>()
+        override fun permitOutput(streamId: String): () -> Unit {
+            gains += SpeechGain.forStream()
+            return {}
+        }
         var silent = false
         var declined = false
         var speakerReleased = CompletableDeferred(Unit)
@@ -113,8 +122,10 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             scope.runCurrent()
         }
 
-        fun broadcast(streamId: String, sender: Any? = null) = send(
-            JSONObject().put("action", "play").put("url", "/panel_assistant/broadcast").put("announce", true)
+        fun broadcast(streamId: String, sender: Any? = null) = announce(streamId, "/panel_assistant/broadcast", sender)
+
+        fun announce(streamId: String, url: String, sender: Any? = null) = send(
+            JSONObject().put("action", "play").put("url", url).put("announce", true)
                 .put("stream", true).put("stream_id", streamId).putOpt("sender", sender),
         )
 
@@ -212,6 +223,20 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             assertEquals("$sender: the sound has the speaker", listOf("s1"), sent("voice_stream_ready").map { it.getString("stream_id") })
             end("s1")
             assertEquals("$sender", emptyList<String?>(), shown)
+        }
+    }
+
+    @Test fun `a broadcast plays at the panel volume in a quiet room and an ordinary announcement at the quiet share`() {
+        for (quiet in listOf(0.4f, 0f)) for (assistant in listOf(false, true)) onPanel(assistant = assistant) {
+            SpeechGain.current = { quiet }
+            announce("s1", "/api/tts_proxy/dinner.mp3")
+            end("s1")
+            broadcast("s2", "Alex")
+            end("s2")
+            broadcast("s3")
+            end("s3")
+            announce("s4", "/api/tts_proxy/dinner.mp3")
+            assertEquals("voice assistant $assistant: announcement, named, nameless, announcement", listOf(quiet, 1f, 1f, quiet), player.gains)
         }
     }
 

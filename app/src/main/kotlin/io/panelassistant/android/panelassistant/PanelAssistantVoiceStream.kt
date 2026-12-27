@@ -72,8 +72,8 @@ internal class PanelAssistantVoiceStream(
     // Retain recent senders across reconnect so queued requests cannot attach themselves to a new sender.
     private val accepted = LinkedHashMap<String, Accepted>()
 
-    /** The session [sender] an announcement came from, and who is speaking in it when it is a broadcast. */
-    private class Accepted(val sender: Any, var from: String?)
+    /** The session [sender] an announcement came from, whether it is a [broadcast], and who is speaking in it. */
+    private class Accepted(val sender: Any, var from: String?, val broadcast: Boolean)
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -206,10 +206,10 @@ internal class PanelAssistantVoiceStream(
     }
 
     /** Remember the sender that supplied an announcement before its playback can be queued. */
-    fun accept(streamId: String, from: String? = null): Boolean = synchronized(lock) {
+    fun accept(streamId: String, from: String? = null, broadcast: Boolean = false): Boolean = synchronized(lock) {
         val mine = sender ?: return false
         if (streamIdOf(streamId) == null) return false
-        val previous = accepted.putIfAbsent(streamId, Accepted(mine, from))
+        val previous = accepted.putIfAbsent(streamId, Accepted(mine, from, broadcast))
         if (accepted.size > MAX_RECENT) accepted.remove(accepted.keys.first())
         previous == null || previous.sender === mine
     }
@@ -221,6 +221,8 @@ internal class PanelAssistantVoiceStream(
     }
 
     // --- The playback side. ---
+
+    override fun isBroadcast(streamId: String): Boolean = synchronized(lock) { accepted[streamId]?.broadcast == true }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun play(streamId: String): VoiceStreamEnd {

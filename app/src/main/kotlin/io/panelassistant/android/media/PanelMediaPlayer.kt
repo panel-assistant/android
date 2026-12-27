@@ -7,9 +7,15 @@ import java.net.URI
 internal sealed interface PanelMediaCommand {
     /**
      * [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url].
-     * [sender]: who is speaking on that stream, when it is a person's broadcast.
+     * [broadcast]: a person is speaking on that stream now. [sender]: who, when Panel Assistant knows a name.
      */
-    data class Play(val url: String, val announce: Boolean, val stream: String? = null, val sender: String? = null) : PanelMediaCommand
+    data class Play(
+        val url: String,
+        val announce: Boolean,
+        val stream: String? = null,
+        val sender: String? = null,
+        val broadcast: Boolean = false,
+    ) : PanelMediaCommand
     data object Pause : PanelMediaCommand
     data object Resume : PanelMediaCommand
     data object Stop : PanelMediaCommand
@@ -19,6 +25,12 @@ internal sealed interface PanelMediaCommand {
         private val CONTROL = Regex("[\\x00-\\x20\\x7f]")
         private const val MAX_URL_CHARS = 16 * 1024
         private const val MAX_SENDER_CHARS = 64
+
+        /**
+         * The address beside every broadcast's stream. It is never played, and it is the one mark every Panel
+         * Assistant that broadcasts sends: a Home Assistant user without a name gives a broadcast no sender.
+         */
+        private const val BROADCAST_PATH = "/panel_assistant/broadcast"
 
         /** The command [value] carries, or null when it is malformed. */
         fun parse(value: Any?): PanelMediaCommand? {
@@ -33,7 +45,8 @@ internal sealed interface PanelMediaCommand {
                     }
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
                     val stream = if (announce) streamedId(json) else null
-                    Play(url, announce, stream, if (stream != null) senderOf(json.opt("sender")) else null)
+                    if (stream == null) Play(url, announce)
+                    else Play(url, announce, stream, senderOf(json.opt("sender")), broadcast = URI(url).path == BROADCAST_PATH)
                 }
                 "pause" -> Pause
                 "resume" -> Resume
