@@ -614,6 +614,9 @@ function diagToggle(el){el.textContent=(el.textContent.indexOf('cm')<0)?el.datas
 function screenshotState(card){return card._screenshotState||(card._screenshotState={generation:0,tapping:false,fallbackUsed:false,objectUrl:null});}
 function screenshotStatus(text,error){var status=document.getElementById('screenshot-dialog-status');if(!status)return;
  status.textContent=text||'';status.classList.toggle('error',!!error);}
+// What went wrong stays said, through closing and opening again, until a new picture replaces the one it is about.
+function screenshotHint(newPicture){var status=document.getElementById('screenshot-dialog-status');
+ if(status&&status.classList.contains('error')===!!newPicture)screenshotStatus(i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);}
 function installScreenshotBlob(card,blob,generation,headers,seedCache){
  var state=screenshotState(card),sc=card.querySelector('.shot'),im=sc&&sc.querySelector('img');
  if(!im||generation!==state.generation)return Promise.resolve(false);
@@ -626,6 +629,7 @@ function installScreenshotBlob(card,blob,generation,headers,seedCache){
    im.onerror=function(){sc.classList.add('failed');};im.src=objectUrl;
    var dialogImage=document.getElementById('screenshot-dialog-image');
    if(dialogImage)dialogImage.src=objectUrl;
+   screenshotHint(true);
    var id=seedCache&&headers&&headers.get('X-ha-paneld-Screenshot-Id');
    if(id&&/^[0-9a-f]{64}$/.test(id))PT.request('screenshot',{cached:id}).catch(function(){});
    // Keep the displayed URL alive for modal reopen and slow target-image decode; release only the
@@ -647,7 +651,9 @@ function refreshScreenshot(card){
  .catch(function(){return 'failed';})
  .then(function(outcome){if(generation!==state.generation)return null;im.dataset.refreshing='0';
   // With no earlier picture to keep, say so instead of shimmering for ever.
-  if(outcome!=='updated'&&!sc.classList.contains('loaded'))sc.classList.add('failed');return outcome;});
+  if(outcome!=='updated'&&!sc.classList.contains('loaded'))sc.classList.add('failed');
+  if(outcome!=='updated')screenshotStatus(outcome==='view_only'?viewOnlyText():i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),true);
+  return outcome;});
  return state.refresh;
 }
 function showAndRefreshScreenshot(card,cachedUrl){
@@ -755,8 +761,7 @@ function createScreenshotDialog(card,shot){
  refresh.addEventListener('click',function(){
   if(screenshotState(card).tapping)return;
   screenshotStatus(i18nText('dashboard.screenshot.refreshing','Refreshing screenshot…'),false);
-  refreshScreenshot(card).then(function(outcome){if(!outcome)return;
-   screenshotStatus(outcome==='updated'?i18nText('dashboard.screenshot.updated','Screenshot updated.'):outcome==='view_only'?viewOnlyText():i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),outcome!=='updated');});});
+  refreshScreenshot(card).then(function(outcome){if(outcome==='updated')screenshotStatus(i18nText('dashboard.screenshot.updated','Screenshot updated.'),false);});});
  bar.appendChild(refresh);
  var close=document.createElement('button');close.type='button';close.className='pbtn screenshot-dialog-close';close.textContent=i18nText('dashboard.screenshot.close','Close');
  close.addEventListener('click',function(){dialog.close();});bar.appendChild(close);dialog.appendChild(bar);
@@ -780,7 +785,7 @@ function setupScreenshotOverlay(){var card=document.getElementById('shotcard'),s
  shot.addEventListener('click',function(ev){
   if(ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||!screenshotLoaded(shot,im))return;
   ev.preventDefault();document.getElementById('screenshot-dialog-image').src=im.currentSrc||im.src;
-  screenshotStatus(i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);
+  screenshotHint(false);
   if(!dialog.open){dialog.showModal();dialog.querySelector('.screenshot-dialog-close').focus();}
  });
 }

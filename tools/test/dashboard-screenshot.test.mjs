@@ -300,11 +300,13 @@ browserTest('Ambiguous network failure performs one safe screenshot GET without 
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 1);
 });
 
-browserTest('Refresh in the dialog says when no new picture came', async (t) => {
+for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome }], ['webkit', webkit, {}]]) browserTest(`${engine}: Refresh in the dialog says when no new picture came, until one does`, async (t) => {
+  let fails = true;
   const harness = await startHarness(screenshotRoutes({
-    screenshot: () => ({ status: 503, headers: { 'content-type': 'text/plain' }, body: 'screenshot-unavailable\n' }),
+    screenshot: async (path, request, fresh) => (fails ? { status: 503, headers: { 'content-type': 'text/plain' }, body: 'screenshot-unavailable\n' }
+      : { status: 200, headers: { 'content-type': 'image/png' }, body: await fresh }),
   }), () => screenshotFixture());
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const browser = await type.launch(options);
   const page = await browser.newPage();
   page.setDefaultTimeout(2_500);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -312,10 +314,20 @@ browserTest('Refresh in the dialog says when no new picture came', async (t) => 
   await page.locator('#shotcard .shot').click();
   await page.getByRole('button', { name: 'Refresh' }).click();
   await page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' }).waitFor();
-  // Reaching the old picture with the keyboard does not take that away.
-  await tabTo(page, page.locator('#screenshot-dialog-image'));
-  await page.locator('.screenshot-dialog-cross').waitFor();
-  await page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' }).waitFor();
+  // Reaching the old picture with the keyboard does not take that away, nor does closing it and opening it again.
+  const image = page.locator('#screenshot-dialog-image'), warning = page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' });
+  for (let opened = 0; opened < 2; opened++) {
+    await tabTo(page, image);
+    await page.locator('.screenshot-dialog-cross').waitFor();
+    assert.equal(await warning.count(), 1, `opened ${opened} times again`);
+    await page.keyboard.press('Escape');
+    await image.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Enter');
+    await image.waitFor();
+  }
+  fails = false;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.locator('#screenshot-dialog-status:not(.error)', { hasText: 'Screenshot updated.' }).waitFor();
 });
 
 browserTest('A tap the panel could not confirm does not invite a second tap', async (t) => {

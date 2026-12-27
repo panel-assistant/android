@@ -126,9 +126,9 @@ var KeepFocus = (function (global, panel) {
       keyboard = false;
       if (held && !held.el.contains(event.composedPath()[0])) held = null;
     }, first);
-    doc.addEventListener('keyup', () => { moved = false; }, first);
     doc.addEventListener('keydown', event => {
       keyboard = true;
+      if (!event.repeat) moved = false;
       // A held key must not press the control that focus has just been moved to, and a held Enter presses a button
       // once: one that keeps focus may have become its own confirmation.
       const again = event.key === 'Enter' ? moved || event.composedPath()[0].tagName === 'BUTTON' : event.key === ' ' && moved;

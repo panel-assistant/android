@@ -56,6 +56,17 @@ for (const engine of engines) {
     await page.keyboard.up('Enter');
     assert.equal(await log(), 'Deletea');
   });
+  scenario('a key held in a text box after focus came back to it repeats as usual', () => {
+    const box = document.createElement('textarea');
+    window.rebuild = () => { const again = box.cloneNode(); host.replaceChildren(again); };
+    host.replaceChildren(box);
+  }, async ({ page, tab }) => {
+    await tab();
+    await page.evaluate(() => rebuild()); await drawn(page);
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    assert.equal(await page.evaluate(() => host.firstChild.value), '   ');
+  });
   scenario('a held Enter does not answer the question its first press asked', () => {
     host.replaceChildren(button('Reboot', (b) => { b.textContent = 'Reboot now'; }));
   }, async ({ page, tab, enter, log }) => {
