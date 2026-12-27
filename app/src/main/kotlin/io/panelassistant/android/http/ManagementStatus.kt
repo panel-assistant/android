@@ -13,6 +13,7 @@ import io.panelassistant.android.platform.PanelPermissionRepair
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import io.panelassistant.android.platform.observeDeviceAdminActive
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.HardwareSerial
@@ -34,13 +35,30 @@ import io.panelassistant.android.control.zigbeeHealthPresentation
 import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
 
+/**
+ * Whether Panel Assistant's Meta Portal setup is missing: both of Meta's dreams blank and Meta's package verifier off
+ * mean it is in place, and a value that is unset or cannot be read means it is not. Setup also denies the control
+ * centre its overlay, in the same step; Android tells no ordinary app another app's overlay mode, so that is not read.
+ */
+internal fun portalSetupRequired(secure: (String) -> String?, global: (String) -> String?): Boolean = runCatching {
+    secure("screensaver_components") != "" || secure("screensaver_default_component") != "" ||
+        global("package_verifier_enable") != "0"
+}.getOrDefault(true)
+
 /** Live, read-only commissioning facts for the authenticated Panel Assistant session. */
-internal fun deviceSetupStatus(context: Context, adminRequired: () -> Boolean): JSONObject? {
+internal fun deviceSetupStatus(
+    context: Context,
+    secure: (String) -> String? = { Settings.Secure.getString(context.contentResolver, it) },
+    global: (String) -> String? = { Settings.Global.getString(context.contentResolver, it) },
+    adminRequired: () -> Boolean,
+): JSONObject? {
     val adminActive = observeDeviceAdminActive(context) ?: return null
     val required = runCatching(adminRequired).getOrNull() ?: return null
     val device = Build.DEVICE
     // Match the Meta Portal and Shelly recipes in PA_VENDOR and Panel Assistant's ADB fallback.
-    val vendorRequired = if (device in MetaPortalSupport.PORTAL_FAMILY_DEVICES) true else try {
+    val vendorRequired = if (device in MetaPortalSupport.PORTAL_FAMILY_DEVICES) {
+        portalSetupRequired(secure, global)
+    } else try {
         context.packageManager.getPackageInfo("cloud.shelly.stargate", 0)
         true
     } catch (_: PackageManager.NameNotFoundException) {
