@@ -531,7 +531,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("zh-Hans", "entities.issue.auto-entities-options-javascript.summary"): ("Auto-entities",),
     ("zh-Hans", "entities.issue.auto-entities-seed-row-dynamic.summary"): ("Auto-entities",),
     ("zh-Hans", "entities.issue.auto-entities-typed-row-dynamic.summary"): ("Auto-entities",),
-    ("zh-Hans", "entities.issue.kio\u0073k-mode-dynamic-javascript.recommendation"): ("Kiosk",),
     ("zh-Hans", "entities.status.unresolved_help"): ("ID",),
     ("zh-Hans", "settings.camera_exposure.help"): ("EV",),
     ("zh-Hans", "settings.camera_exposure.summary"): ("EV",),
