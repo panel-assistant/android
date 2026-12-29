@@ -89,6 +89,22 @@ class DeviceSetupStatusHttpTest {
         }
     }
 
+    @Test fun `setup status names the device and tells an unset verifier from an unreadable one`() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.platformDevicePolicy = TestDevicePolicyManager { true }
+            fun setup(verifier: () -> String?) = checkNotNull(
+                deviceSetupStatus(fixture.context, { "" }, { verifier() }) { true },
+            )
+            withDevice("omni") {
+                assertEquals("omni", setup { "1" }.get("device"))
+                assertEquals("1", setup { "1" }.get("package_verifier_enable"))
+                assertEquals("0", setup { "0" }.get("package_verifier_enable"))
+                assertEquals("unset", setup { null }.get("package_verifier_enable"))
+                assertFalse(setup { throw SecurityException() }.has("package_verifier_enable"))
+            }
+        }
+    }
+
     @Test fun `authenticated status reports admin_required from the active profile screen-off route`() = runBlocking {
         for (route in ScreenOff.entries) {
             val profile = fakeProfile(id = "route-${route.yamlName}", screenOff = route)
