@@ -30,6 +30,11 @@ class DashboardLaunchCoverTest {
         rig.covers.clear()
     }
 
+    @Test fun theLoadingScreenStandsOverThePageWhateverTheFrameKeepsUnderIt() {
+        load()
+        assertEquals("the loading screen is not over the page", listOf(rig.pageCovers.loading), rig.covers)
+    }
+
     @Test fun aSecondLoadBeforeTheDashboardShowsKeepsTheSameCover() {
         load()
         val first = rig.covers.single()

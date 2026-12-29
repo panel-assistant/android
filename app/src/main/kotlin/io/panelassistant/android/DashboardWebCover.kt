@@ -6,12 +6,16 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.util.LocalAdminReadiness
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Where a cover goes in the dashboard's frame: immediately over the page, which need not be the first child. */
+internal fun ViewGroup.overPage(): Int = (0 until childCount).indexOfFirst { getChildAt(it) is SwipeRefreshLayout } + 1
 
 /**
  * The native full-screen Notice standing over the dashboard's WebView while the WebView has nothing of
@@ -58,7 +62,7 @@ internal class DashboardWebCover(
         // A status screen, not a see-through layer: touches stop here rather than reaching the page behind.
         next.root.isClickable = true
         fill(next)
-        container.addView(next.root, 1, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        container.addView(next.root, container.overPage(), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         cover = next
         next.notice.announced = said
         next.notice.announce()

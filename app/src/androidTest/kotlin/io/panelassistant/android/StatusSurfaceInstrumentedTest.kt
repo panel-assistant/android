@@ -7,6 +7,8 @@ import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.View
@@ -148,6 +150,21 @@ class StatusSurfaceInstrumentedTest {
         } finally {
             Config(context).setRaw(requireNotNull(SettingsRegistry.spec("ui_language")), original)
             instrumentation.runOnMainSync { NativeLocale.apply(original) }
+        }
+    }
+
+    /** The dashboard's frame keeps the way to the navigation bar under its page, so the page is not its first view. */
+    @Test
+    fun theReconnectingNoticeStandsOverThePage() {
+        ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val page = EdgePullRefreshLayout(activity) { "" }
+                val frame = DashboardGestureFrame(activity, { false }, {}, {}, { false }, { "" }, { _, _ -> })
+                frame.addView(page)
+                activity.setContentView(frame)
+                DashboardWebCover(activity, Handler(Looper.getMainLooper())).show(frame, dark = true) { it.setBody("Reconnecting") }
+                assertEquals("the notice is directly over the page", frame.indexOfChild(page) + 1, frame.childCount - 1)
+            }
         }
     }
 

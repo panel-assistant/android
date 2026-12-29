@@ -92,9 +92,11 @@ internal class DashboardRendererRig(
     /** The activity's own lifecycle registry, resumed as on a panel showing the dashboard; tests move it. */
     val lifecycle: androidx.lifecycle.LifecycleRegistry = androidx.lifecycle.LifecycleRegistry.createUnsafe(activity)
 
+    /** The children of the page's frame, bottom to top: as on a panel, the page is not the first of them. */
+    private var children = mutableListOf<View>()
+
     /** What stands over the page, bottom to top above the WebView's own layout. */
-    var covers = mutableListOf<View>()
-        private set
+    val covers: MutableList<View> get() = children.subList(children.indexOfFirst { it is EdgePullRefreshLayout } + 1, children.size)
     /** Requests to copy the dashboard on screen, answered when a test chooses. */
     val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
     /** What each of those requests was given to copy: null where the page is not drawn in this window. */
@@ -108,14 +110,17 @@ internal class DashboardRendererRig(
 
     /** Give the page the layouts its WebView normally sits in. */
     fun install() {
-        page.root = pageRoot(covers)
-        page.pull = allocate(EdgePullRefreshLayout::class.java)
+        val pull = allocate(EdgePullRefreshLayout::class.java)
+        children = mutableListOf(View(ContextWrapper(null)), pull)
+        page.root = pageRoot(children)
+        page.pull = pull
     }
 
-    private fun pageRoot(covers: MutableList<View>) = object : FrameLayout(ContextWrapper(null)) {
-        override fun addView(child: View, index: Int) { covers.add(index - 1, child) }
-        override fun getChildAt(index: Int): View? = covers.getOrNull(index - 1)
-        override fun removeView(view: View) { covers -= view }
+    private fun pageRoot(children: MutableList<View>) = object : FrameLayout(ContextWrapper(null)) {
+        override fun addView(child: View, index: Int) { children.add(index, child) }
+        override fun getChildAt(index: Int): View? = children.getOrNull(index)
+        override fun getChildCount() = children.size
+        override fun removeView(view: View) { children -= view }
     }
 
     /** Tear the WebView down and put [view] in a new root, as every rebuild of the renderer does. */
@@ -126,10 +131,11 @@ internal class DashboardRendererRig(
 
     /** Put [view] in a new root once the WebView before it is gone. */
     fun mount(view: RecordingWebView) {
-        val next = mutableListOf<View>()
+        val pull = allocate(EdgePullRefreshLayout::class.java)
+        val next = mutableListOf(View(ContextWrapper(null)), pull)
+        page.pull = pull
         pageCovers.carryTo(pageRoot(next))
-        covers = next
-        page.pull = allocate(EdgePullRefreshLayout::class.java)
+        children = next
         generation = gate.open()
         show(view)
     }

@@ -54,7 +54,7 @@ internal class DashboardCovers(
     private var reconnectingDetail = ""
 
     /** The cover over a load. It sits immediately above the page, below lifecycle and network notices. */
-    val loading: DashboardCover? get() = page.root?.getChildAt(1) as? DashboardCover
+    val loading: DashboardCover? get() = page.root?.run { getChildAt(overPage()) } as? DashboardCover
 
     /** A connected dashboard with nothing over it. */
     val dashboardShown: Boolean get() = page.connected && loading == null
@@ -81,7 +81,7 @@ internal class DashboardCovers(
     fun carryTo(container: FrameLayout) {
         val cover = page.root as? DashboardLoadingScreen ?: loading
         cover?.dismiss()
-        if (cover != null && !page.authLatched) container.addView(cover, 1)
+        if (cover != null && !page.authLatched) container.addView(cover, container.overPage())
         page.root = container
     }
 
@@ -124,7 +124,8 @@ internal class DashboardCovers(
     }
 
     private fun addCover(cover: DashboardCover) {
-        (page.root ?: return).addView(cover, 1)
+        val root = page.root ?: return
+        root.addView(cover, root.overPage())
         cover.opening(pacer.screenAwake)
     }
 
