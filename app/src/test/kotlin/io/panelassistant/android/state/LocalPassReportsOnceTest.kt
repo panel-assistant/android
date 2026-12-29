@@ -1,8 +1,11 @@
 package io.panelassistant.android.state
 
 import io.panelassistant.android.PanelStateCore
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.panelassistant.PanelAssistantReportResult
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
+import io.panelassistant.android.state.StateConverger.NoReadingReason
+import io.panelassistant.android.state.StateConverger.Observation
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -45,19 +48,25 @@ internal class LocalPassReportsOnceTest : PanelRuntimeRig() {
 
     /** A lived-in room moves a report step about once a second; Home Assistant gets one level a minute. */
     @Test fun roomNoiseReportsItsLatestLevelOncePerPassAndStopsAtOnce() {
-        val rig = rig()
+        val rig = rig(configure = { config ->
+            config.setRaw(requireNotNull(SettingsRegistry.spec("room_noise_sensor")), "true")
+            config.setHaExposed("room_noise_level", true)
+        })
         try {
             rig.start()
-            val seen = mutableListOf<String>()
-            rig.core.addStateSink { channel, _ -> if (channel == "room_noise_level") seen += channel }
-            rig.core.publishRoomNoise(0)
-            assertEquals("the first level", 1, seen.size)
-            for (db in 1..59) rig.core.publishRoomNoise(db * 7 % 40)
-            assertEquals("changes between passes", 1, seen.size)
+            // The first pass finds the panel's microphone; until then the reading is unavailable.
             pass(rig)
-            assertEquals("the pass", 2, seen.size)
+            val seen = mutableListOf<Observation.Reportable>()
+            rig.core.addStateSink { channel, observation -> if (channel == "room_noise_level") seen += observation }
+            rig.core.publishRoomNoise(0)
+            assertEquals("the first level", listOf(Observation.Known("0")), seen)
+            for (db in 1..59) rig.core.publishRoomNoise(db * 7 % 40)
+            assertEquals("changes between passes", listOf(Observation.Known("0")), seen)
+            pass(rig)
+            assertEquals("the pass", listOf(Observation.Known("0"), Observation.Known("13")), seen)
             rig.core.publishRoomNoise(null)
-            assertEquals("the sensor stopping", 3, seen.size)
+            val waiting = Observation.NoReading(NoReadingReason.WAITING)
+            assertEquals("the sensor stopping", listOf(Observation.Known("0"), Observation.Known("13"), waiting), seen)
         } finally { rig.close() }
     }
 

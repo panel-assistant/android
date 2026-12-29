@@ -51,8 +51,10 @@ internal class ProximityLossReportTest : PanelRuntimeRig() {
             reported.clear()
             repeat(100) { hal.emit(1f); advance(150); hal.emit(0f); advance(150) }
             assertEquals(listOf(Observation.Known("ON")), reported)
-            // The last reading was clear and the source is silent from here, so only the hold can end it.
-            advance(CLEAR_WAIT_MS)
+            // The last reading was clear, 150 ms ago, and the source is silent from here, so only the hold can end it.
+            advance(4_800)
+            assertEquals("just before 5 s", listOf(Observation.Known("ON")), reported)
+            advance(CLEAR_WAIT_MS - 4_800)
             assertEquals(listOf(Observation.Known("ON"), Observation.Known("OFF")), reported)
         } finally {
             runCatching { reporter.stop().get() }
