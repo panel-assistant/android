@@ -15,6 +15,7 @@ import io.panelassistant.android.util.shutdownNowAndAwait
 import io.panelassistant.android.util.submit
 import java.io.IOException
 import java.net.DatagramPacket
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.SocketException
@@ -85,7 +86,20 @@ internal class FilteredMdnsSocket(val source: MulticastSocket, ownName: String) 
     }
 }
 
-internal open class MdnsSendRetryDns(address: InetAddress, name: String) : JmDNSImpl(address, name) {
+/**
+ * [address] carrying its own text as its host name. JmDNS asks every address for its host name, even when it is
+ * given the name to use, and a DNS server that ignores reverse lookups would hold up the responder for 10 s or more.
+ */
+internal fun withoutReverseLookup(address: InetAddress): InetAddress =
+    if (address is Inet6Address) {
+        // A link-local address reaches the network only through its interface's scope; -1 is "no scope".
+        Inet6Address.getByAddress(address.hostAddress, address.address, address.scopeId.takeIf { it > 0 } ?: -1)
+    } else {
+        InetAddress.getByAddress(address.hostAddress, address.address)
+    }
+
+internal open class MdnsSendRetryDns(address: InetAddress, name: String) :
+    JmDNSImpl(withoutReverseLookup(address), name) {
     // JmDNS starts its listener thread inside the super constructor, so getSocket() can run before this
     // class's initialisers, and an exception there ends the app. Keep this field without an initialiser.
     private lateinit var filtered: FilteredMdnsSocket
