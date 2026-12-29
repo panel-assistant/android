@@ -1161,6 +1161,30 @@ internal class PanelCommandDispatcher(
         return liveSettingApplication(result, unavailable::get)
     }
 
+    /**
+     * Runs the setting's own handler on the command worker, so it orders with every command and stores only what took
+     * effect. It conflates only with other converges, never displacing a queued choice made here or in Home Assistant.
+     */
+    override fun applyCentral(key: String, value: String, due: () -> Boolean): PanelAssistantCommandResult {
+        val failed = PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED)
+        if (!lifecycle.isOpen()) return failed
+        val outcome = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        val result = queue.runLatestResult(key = "$key:converge", onAdmission = ::recordCommandAdmission) {
+            if (!due()) {
+                outcome.complete(PanelAssistantCommandResult.Superseded)
+                return@runLatestResult
+            }
+            config.writingCentral {
+                dispatchLiveSetting(key, liveSettingValue(config.specOf(key), value), previousValue = null, handlers = this)
+            }
+            // An older value still waiting to be replayed must not come back over this one.
+            onExternalSettingApplied(key)
+            outcome.complete(PanelAssistantCommandResult.Applied)
+        }
+        if (!result.observeLateCompletion { outcome.complete(failed) }) outcome.complete(failed)
+        return outcome.get()
+    }
+
     /** Publish the already-durable auto-sleep value without running its mutating command handler.
      * The generation check happens inside the dispatcher lane, after any concurrent direct
      * command, so stale queued OFF work can never overwrite a newer ON. It is a reconcile, not a write,

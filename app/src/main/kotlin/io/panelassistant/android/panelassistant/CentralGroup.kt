@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import android.content.SharedPreferences
+import android.os.Build
 import io.panelassistant.android.Config
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.config.Capabilities
@@ -18,7 +19,7 @@ import java.lang.ref.WeakReference
 /**
  * One group of settings Panel Assistant keeps centrally for every panel (a section of `shared_settings.apply`), and
  * this panel's own choices among them. Each group is one declaration: [RendererCentral], [SystemCentral],
- * [BluetoothCentral] and [AssistCentral].
+ * [BluetoothCentral], [AssistCentral] and [BehaviourCentral].
  *
  * Invariant: a panel shows its own value for a central key exactly when that key is in its group's own set;
  * otherwise its stored value converges to the All panels value. The keys stay ordinary registry settings, so every
@@ -45,6 +46,11 @@ internal open class CentralGroup(
      * from its stored value alone, so its reconcile only commits it, guarded under the store lock.
      */
     val reconcileThroughHandler: Set<String> = emptySet(),
+    /**
+     * Live keys with hardware behind them, brought to the All panels value by the command worker's own handler
+     * (`PanelCommandDispatcher.applyCentral`), so a stored value always is one that took effect.
+     */
+    val reconcileOnWorker: Set<String> = emptySet(),
     /** Whether a section naming a key outside [KEYS] is refused whole, rather than the extra key ignored. */
     private val strict: Boolean = false,
     /**
@@ -106,11 +112,13 @@ internal open class CentralGroup(
 
     /**
      * Whether this panel offers [key] at all, judged on [observed], the panel's real capabilities, when the caller
-     * holds them; otherwise on the last ones the server observed ([capabilities]).
+     * holds them; otherwise on the last ones the server observed ([capabilities]). A switch counts as offered when it
+     * can be turned on; [value] asks about one value instead (kiosk lock needs root to lock, never to unlock).
      */
-    fun available(config: Config, key: String, observed: Capabilities? = null): Boolean {
+    fun available(config: Config, key: String, observed: Capabilities? = null, value: String = "true"): Boolean {
         val spec = SettingsRegistry.spec(key) ?: return false
-        return spec.availableWhen(capabilities(config, observed))
+        val capabilities = capabilities(config, observed)
+        return spec.availableWhen(capabilities) && spec.valueRequires(value, capabilities)
     }
 
     /**
@@ -122,7 +130,10 @@ internal open class CentralGroup(
 
     /** Whether the first record may keep [key] as this panel's own: [offered], and chosen here if the group asks. */
     fun ownAtFirst(config: Config, key: String): Boolean =
-        offered(config, key) && (!followUnset || config.prefs.contains(key))
+        offered(config, key) && (!followUnset || chosen(config, key))
+
+    /** Whether somebody set [key] on this panel, rather than nobody having stored it. */
+    protected open fun chosen(config: Config, key: String): Boolean = config.prefs.contains(key)
 
     /** The current stored value of [key], as the registry reports it. */
     fun current(config: Config, key: String): String = config.getRaw(spec(key))
@@ -180,7 +191,8 @@ internal open class CentralGroup(
 
     /** [plan] for this panel, judged on [observed] capabilities when the caller holds them. */
     fun plan(config: Config, observed: Capabilities? = null): Map<String, String> = config.synchronizedTransaction {
-        plan(fleet(config.prefs), own(config.prefs), { current(config, it) }) { available(config, it, observed) }
+        val fleet = fleet(config.prefs)
+        plan(fleet, own(config.prefs), { current(config, it) }) { available(config, it, observed, fleet?.get(it) ?: "true") }
     }
 
     /** Whether writing [value] to [key] is still what All panels asks, checked under the store lock at the commit. */
@@ -227,10 +239,13 @@ internal open class CentralGroup(
 
     companion object {
         /** Every central group, in the order the panel records, reconciles and reports them. */
-        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral, BluetoothCentral, AssistCentral)
+        val ALL: List<CentralGroup> get() = listOf(RendererCentral, SystemCentral, BluetoothCentral, AssistCentral, BehaviourCentral)
 
         /** Runtime capabilities assumed present: what [offered] and the reconcile's first look judge on. */
-        val ASSUMED_PRESENT = Capabilities(networkAdb = true, hasBluetoothLe = true, microphone = MicrophonePresence.PROVEN)
+        val ASSUMED_PRESENT = Capabilities(
+            networkAdb = true, hasBluetoothLe = true, microphone = MicrophonePresence.PROVEN,
+            appCanSu = true, canControlBootChime = true,
+        )
 
         /** The group [key] belongs to; null for a setting no group holds. */
         fun of(key: String): CentralGroup? = ALL.firstOrNull { key in it.KEYS }
@@ -238,13 +253,19 @@ internal open class CentralGroup(
         /**
          * The capabilities availability is judged on: [observed] when the caller holds the panel's real ones, else
          * the last the server observed ([Config.observedCapabilities], read without probing). The navigation facts
-         * come from the panel's profile either way. Before the first observation a runtime fact counts as present.
+         * come from the panel's profile either way, and what never changes while the app runs (whether its profile
+         * has root, whether Android has its own dark mode) from the last observation even where [ASSUMED_PRESENT] is
+         * asked about. Before the first observation a runtime fact counts as present.
          * Reconcile, the only writer of All panels values, always passes the real capabilities, so nothing is
          * written on a guess; own-set upkeep uses [offered].
          */
         fun capabilities(config: Config, observed: Capabilities? = null): Capabilities {
-            val known = observed ?: runCatching { config.observedCapabilities() }.getOrNull()
-            val base = known ?: ASSUMED_PRESENT
+            val last = runCatching { config.observedCapabilities() }.getOrNull()
+            val known = observed ?: last ?: ASSUMED_PRESENT
+            val base = known.copy(
+                appCanSu = last?.appCanSu ?: known.appCanSu,
+                hasSystemDarkMode = last?.hasSystemDarkMode ?: (known.hasSystemDarkMode || Build.VERSION.SDK_INT >= 29),
+            )
             return runCatching {
                 base.copy(hasNativeNavbar = config.hasNativeNavbar, hasAndroidStatusBar = config.hasAndroidStatusBar)
             }.getOrDefault(base)
@@ -323,3 +344,29 @@ internal object AssistCentral : CentralGroup(
     STATUS = "assist_central",
     followUnset = true,
 )
+
+/**
+ * How the panel itself behaves (`settings.behaviour`, `behaviour_central`): dark mode, touch sound, the silenced boot
+ * chime and Lock Android to dashboard. Dark mode takes effect as a Configure save does; the others drive hardware, so
+ * the command worker applies them. A panel unlocked by its owner, by any door, keeps its own Off: All panels never
+ * locks it again until its Reset.
+ */
+internal object BehaviourCentral : CentralGroup(
+    SECTION = "behaviour",
+    KEYS = listOf("dark_mode", "touch_sound", "silence_boot_chime", "kiosk_lock"),
+    FLEET_PREF = "device_local_shared_settings_behaviour",
+    OWN_PREF = "device_local_behaviour_own",
+    CLEAR_OWN = "behaviour_own_clear",
+    STATUS = "behaviour_central",
+    reconcileOnWorker = setOf("touch_sound", "silence_boot_chime", "kiosk_lock"),
+    followUnset = true,
+) {
+    const val DARK_MODE = "dark_mode"
+    const val TOUCH_SOUND = "touch_sound"
+    const val BOOT_CHIME = "silence_boot_chime"
+    const val KIOSK = "kiosk_lock"
+
+    /** Every panel stores a touch sound at its first start; one read from Android is nobody's choice. */
+    override fun chosen(config: Config, key: String): Boolean =
+        super.chosen(config, key) && !(key == TOUCH_SOUND && config.touchSoundUnchosen)
+}
