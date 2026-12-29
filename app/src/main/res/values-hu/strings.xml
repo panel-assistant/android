@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Hangerő növelése</string>
     <string name="nav_brightness">Fényerő</string>
     <string name="nav_volume">Hangerő</string>
+    <string name="nav_show">Navigációs sáv megjelenítése</string>
     <string name="guard_db_reading_journal">A root napló olvasása…</string>
     <string name="guard_db_journal_status">Root napló: %1$s · generáció: %2$d</string>
     <string name="guard_db_outcome">\" · eredmény: %1$s\"</string>

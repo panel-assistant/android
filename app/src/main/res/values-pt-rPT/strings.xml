@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Aumentar o volume</string>
     <string name="nav_brightness">Brilho</string>
     <string name="nav_volume">Volume</string>
+    <string name="nav_show">Mostrar barra de navegação</string>
     <string name="guard_db_reading_journal">A ler o diário do auxiliar com privilégios de root…</string>
     <string name="guard_db_journal_status">Diário do auxiliar com privilégios de root: %1$s · geração %2$d</string>
     <string name="guard_db_outcome">\" · resultado %1$s\"</string>

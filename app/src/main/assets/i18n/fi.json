@@ -3484,9 +3484,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.page": {
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "text": "Tämän paneelin kojelaudan sivu käyttää kameraa esimerkiksi videopuheluun. Avaa suoratoisto uudelleen, kun sivu ei enää käytä kameraa.",
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistantilla ei ole lupaa käyttää kameraa. Poista Kamera käytöstä ja ota se uudelleen käyttöön kohdassa Määritä → Kamera. Salli sitten kameran käyttö, kun Android pyytää lupaa paneelilla. Jos Android ei pyydä lupaa, salli Panel Assistantin käyttää kameraa paneelin Android-asetuksissa.",
@@ -5099,9 +5099,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.page": {
-      "text": "camera in use by this panel's dashboard; {stream}",
+      "text": "kamera on tämän paneelin kojelaudan käytössä · {stream}",
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "kamera on käytössä, mutta Android ei ole myöntänyt käyttöoikeutta",
@@ -5319,9 +5319,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.keys": {
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "text": "Siirrä ristiä nuolinäppäimillä. Pidä Shift pohjassa, jos haluat edetä pienin askelin. Napauta kohtaa paneelissa painamalla Enter.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Avaa täysikokoisena uuteen ikkunaan",
@@ -9424,9 +9424,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "text": "Oletuksena pois käytöstä. Tarjoaa RTSP-videota ja välittää myös huoneen äänet, jos mikrofoni on käytettävissä ja sen käyttö on sallittu. Home Assistant ottaa valokuvat samasta videosta. Kamera avautuu vain pyynnöstä, ja paneelissa palaa punainen valo niin kauan kuin kamera on auki. Tämän paneelin Home Assistant -sivu voi käyttää kameraa esimerkiksi videopuheluun myös silloin, kun kamerasta ei suoratoisteta mitään.",
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.camera_enabled.label": {
       "text": "Kamera",

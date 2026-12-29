@@ -3974,9 +3974,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.page": {
-   "text": "camera in use by this panel's dashboard; {stream}",
+   "text": "камеру використовує інформаційна панель цього пристрою; {stream}",
    "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.permission_needed": {
    "text": "камера увімкнена, але Android не надав дозволу",
@@ -4164,9 +4164,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.keys": {
-   "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+   "text": "Переміщуйте хрестик клавішами зі стрілками. Для малих кроків утримуйте Shift. Натисніть Enter, щоб торкнутися панелі в цьому місці.",
    "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.open_full_size": {
    "text": "Відкрити у повному розмірі в новому вікні",
@@ -7309,9 +7309,9 @@
    "state": "machine-cross-checked"
   },
   "settings.camera_enabled.help": {
-   "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+   "text": "За замовчуванням вимкнено. Передає відео через RTSP зі звуком із приміщення, якщо мікрофон доступний і його використання дозволено. Home Assistant робить знімки з того самого відео. Камера вмикається лише за запитом. Поки вона ввімкнена, на панелі світиться червоний індикатор. Сторінка Home Assistant на цій панелі також може використовувати камеру, наприклад для відеодзвінка, навіть коли з камери не передається жоден потік.",
    "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.camera_enabled.label": {
    "text": "Камера",
@@ -10289,9 +10289,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.action.page": {
-   "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+   "text": "Сторінка інформаційної панелі цього пристрою використовує камеру, наприклад для відеодзвінка. Коли сторінка звільнить камеру, знову відкрийте потік.",
    "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.proximity.setup.required": {
    "text": "Виявлення наближення на цій панелі не налаштовано. Налаштування необов’язкове.",

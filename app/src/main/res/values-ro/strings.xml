@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Mărește volumul</string>
     <string name="nav_brightness">Luminozitate</string>
     <string name="nav_volume">Volum</string>
+    <string name="nav_show">Afișează bara de navigare</string>
     <string name="guard_db_reading_journal">Se citește jurnalul root…</string>
     <string name="guard_db_journal_status">Jurnal root: %1$s · generația %2$d</string>
     <string name="guard_db_outcome">" · rezultat %1$s"</string>

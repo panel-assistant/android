@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Zwiększ głośność</string>
     <string name="nav_brightness">Jasność</string>
     <string name="nav_volume">Głośność</string>
+    <string name="nav_show">Pokaż pasek nawigacji</string>
     <string name="guard_db_reading_journal">Odczytywanie dziennika root…</string>
     <string name="guard_db_journal_status">Dziennik root: %1$s · generacja %2$d</string>
     <string name="guard_db_outcome">" · wynik %1$s"</string>

@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Zvýšit hlasitost</string>
     <string name="nav_brightness">Jas</string>
     <string name="nav_volume">Hlasitost</string>
+    <string name="nav_show">Zobrazit navigační lištu</string>
     <string name="guard_db_reading_journal">Čtení žurnálu root…</string>
     <string name="guard_db_journal_status">Žurnál root: %1$s · generace %2$d</string>
     <string name="guard_db_outcome">" · výsledek %1$s"</string>

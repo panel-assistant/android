@@ -406,6 +406,9 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("pl", "shell.runtime.duration_seconds"): "{count} s",
 }
 TARGET_LITERAL_EXCEPTIONS = {
+    ("uk", "dashboard.screenshot.keys"): ("Shift", "Enter"),
+    ("zh-Hans", "dashboard.screenshot.keys"): ("Shift", "Enter"),
+    ("zh-Hant", "dashboard.screenshot.keys"): ("Shift", "Enter"),
     ("da", "install.presentation.status_no_renderer"): ("ℹ",),
     ("nb", "install.presentation.status_no_renderer"): ("ℹ",),
     ("pt-PT", "install.presentation.status_no_renderer"): ("ℹ",),

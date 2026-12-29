@@ -3484,9 +3484,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.page": {
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "text": "O pagină din tabloul de bord al acestui panou folosește camera, de exemplu pentru un apel video. Redeschide fluxul când pagina nu mai folosește camera.",
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant nu are permisiunea de a folosi camera. Dezactivează și reactivează opțiunea Cameră în Configurare → Cameră, apoi permite accesul când Android îți cere permisiunea pe panou. Dacă Android nu îți cere permisiunea, acordă aplicației Panel Assistant acces la cameră în setările Android ale panoului.",
@@ -5099,9 +5099,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.page": {
-      "text": "camera in use by this panel's dashboard; {stream}",
+      "text": "camera este folosită de tabloul de bord al acestui panou · {stream}",
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "Camera este activată, dar Android nu a acordat permisiunea",
@@ -5319,9 +5319,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.keys": {
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "text": "Mută crucea cu tastele săgeți sau ține apăsată tasta Shift pentru pași mici. Apasă Enter pentru a atinge panoul în acel punct.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Deschide la dimensiune completă într-o fereastră nouă",
@@ -9424,9 +9424,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "text": "Dezactivată implicit. Transmite video prin RTSP, cu sunetul din încăpere dacă există un microfon și utilizarea lui este permisă. Home Assistant extrage imaginile statice din același flux video. Camera se activează doar la cerere, iar pe panou se aprinde un indicator roșu cât timp camera este activă. O pagină Home Assistant de pe acest panou poate folosi camera, de exemplu pentru un apel video, chiar și atunci când camera nu transmite niciun flux.",
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.camera_enabled.label": {
       "text": "Cameră",

@@ -2769,9 +2769,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.page": {
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "text": "Uma página do dashboard deste painel está usando a câmera, por exemplo, para uma videochamada. Abra a transmissão novamente quando a página liberar a câmera.",
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "O Panel Assistant não tem permissão para usar a câmera. Desative e reative Câmera em Configurar → Câmera e permita o uso quando o Android solicitar no painel. Se o Android não solicitar, permita que o Panel Assistant use a câmera nas configurações do Android do painel.",
@@ -4384,9 +4384,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.page": {
-      "text": "camera in use by this panel's dashboard; {stream}",
+      "text": "câmera em uso pelo dashboard deste painel · {stream}",
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "câmera ligada, mas o Android não concedeu a permissão",
@@ -4604,9 +4604,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.keys": {
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "text": "Mova a cruz com as teclas de seta ou mantenha Shift pressionado para movimentos menores. Pressione Enter para tocar nesse ponto do painel.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Abrir em tamanho original em uma nova janela",
@@ -8584,9 +8584,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "text": "Desativada por padrão. Transmite vídeo via RTSP, com áudio do ambiente se houver um microfone disponível e permissão para usá-lo. O Home Assistant captura imagens estáticas do mesmo vídeo. A câmera só é ativada quando solicitada, e o painel exibe uma luz vermelha enquanto ela está ativa. Uma página do Home Assistant neste painel também pode usar a câmera, por exemplo, em uma videochamada, mesmo quando não há transmissão de vídeo da câmera.",
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.camera_enabled.label": {
       "text": "Câmera",

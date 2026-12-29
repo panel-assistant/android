@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Збільшити гучність</string>
     <string name="nav_brightness">Яскравість</string>
     <string name="nav_volume">Гучність</string>
+    <string name="nav_show">Показати панель навігації</string>
     <string name="guard_db_reading_journal">Читання журналу root…</string>
     <string name="guard_db_journal_status">Журнал root: %1$s · генерація %2$d</string>
     <string name="guard_db_outcome">" · результат %1$s"</string>
