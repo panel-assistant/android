@@ -9,6 +9,7 @@ import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.security.AndroidTls13
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.HaTransportEvidence
@@ -104,7 +105,7 @@ internal suspend fun haRestGet(
     connectTimeoutMs: Int,
     readTimeoutMs: Int,
     missingIsNull: Boolean = false,
-    openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    openConnection: (URL) -> HttpURLConnection,
 ): String? = withContext(Dispatchers.IO) {
     val connection = openConnection(URL(baseUrl.trim().trimEnd('/') + path)).apply {
         instanceFollowRedirects = false
@@ -132,7 +133,7 @@ internal suspend fun haRestGet(
 }
 
 internal class KtorHaAmbientTransport(
-    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    private val openConnection: (URL) -> HttpURLConnection = { AndroidTls13.openRacingConnection(it) },
 ) : HaAmbientTransport {
     override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? =
         restGet(baseUrl, accessToken, "/api/states/$entityId", MAX_STATE_BYTES, missingIsNull = true)

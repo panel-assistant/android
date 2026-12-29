@@ -45,6 +45,8 @@ window.ConfigurePage = {};
   cfg.filterText = "";
   cfg.CONFIG_VIEW_STORAGE_KEY = "ha-paneld.configure.view.v1";
   cfg.haSourceItems = [];
+  // The panel's newest answer covering the chosen light sensor, whether the picker or the page asked.
+  cfg.chosenSourceItems = [];
   cfg.homeDashboardItems = [];
   cfg.homeDashboardRequest = 0;
   cfg.homeDashboardQueried = false;

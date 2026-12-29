@@ -6,8 +6,10 @@ import android.util.Log
 import okhttp3.Authenticator
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import org.conscrypt.Conscrypt
+import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
 import java.net.URLConnection
@@ -142,4 +144,11 @@ object AndroidTls13 {
         proxy: Proxy? = null,
         client: OkHttpClient = sharedClient,
     ): HttpsURLConnection = OkHttpHttpsURLConnection(url, client, proxy)
+
+    /**
+     * A connection for `http` or `https` that races the host's addresses. `URL.openConnection` tries them one at a
+     * time, so where IPv6 is dead every request waits out its connect timeout before it reaches IPv4.
+     */
+    internal fun openRacingConnection(url: URL, dns: Dns = Dns.SYSTEM): HttpURLConnection =
+        OkHttpHttpsURLConnection(url, sharedClient.newBuilder().fastFallback(true).dns(dns).build())
 }

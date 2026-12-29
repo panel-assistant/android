@@ -294,3 +294,81 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await input.count(), 0);
   });
 }
+
+// With Auto-brightness off the panel does not read the chosen sensor, so its status has no level to unlock the switch.
+/** The page for a panel whose chosen sensor is sensor.office_lux; [state] can change while it is open. */
+async function openChosenSensor(t, state) {
+  const settings = { auto_brightness_ha_entity: 'sensor.office_lux', auto_brightness: state.on ? 'true' : 'false' };
+  const source = (entityId, available) => ({ entityId, friendlyName: entityId, unit: 'lx', currentLux: available ? 42 : null, available });
+  const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json([
+      { key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' },
+      { key: 'auto_brightness', label: 'Auto-brightness', group: 'Display', type: 'BOOL', tier: 'BASIC', available: true },
+    ]);
+    if (path === '/api/v1/config' && request.method === 'POST') {
+      Object.assign(settings, Object.fromEntries(new URLSearchParams(await requestBody(request))));
+      return json({ ok: true, status: 'saved' });
+    }
+    if (path === '/api/v1/config' || path === '/api/v1/config/values') return json({ settings, ha_expose: {}, ha_auth: {} });
+    if (path === '/api/v1/auto-brightness/sources') {
+      const query = new URL(request.url, 'http://panel.test').searchParams;
+      const items = [...Array.from({ length: state.others || 0 }, (_, i) => source(`sensor.a${i}_lux`, true)), source('sensor.office_lux', state.reporting !== false)];
+      return json({ available: state.answered !== false, items: items.filter((item) => item.entityId.includes(query.get('q') || '')).slice(0, Number(query.get('limit'))) });
+    }
+    if (path === '/api/v1/auto-brightness') {
+      const on = settings.auto_brightness === 'true';
+      return json({ available: true, state: on ? 'enabled' : 'disabled', mode: 'waiting', entityId: 'sensor.office_lux', sourceAvailable: on, sourceRevision: 'a', latestLux: on ? 42 : null });
+    }
+    if (path === '/api/v1/auto-brightness/history') return json({ points: [], sourceRevision: 'a', latestEpochMinute: 1 });
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    return json({});
+  }, configureVisualFixture);
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5_000);
+  await page.goto(harness.url, { waitUntil: 'networkidle' });
+  const toggle = page.locator('#cfg-auto_brightness [role=switch]');
+  const switchIs = async (blocked) => {
+    await page.waitForLoadState('networkidle');
+    await page.locator(`#cfg-auto_brightness [role=switch][aria-disabled="${blocked}"]`).waitFor();
+  };
+  return { page, toggle, switchIs };
+}
+
+for (const [when, blocked, state] of [
+  ['can be switched on when its chosen sensor reports a light level', false, {}],
+  ['can be switched on when more sensors than one answer holds come before its chosen sensor', false, { others: 200 }],
+  ['stays blocked when its chosen sensor does not report a light level', true, { reporting: false }],
+  ['stays blocked when Home Assistant did not answer and the panel repeats an earlier level', true, { answered: false }],
+]) {
+  browserTest(`Auto-brightness that is off ${when}`, async (t) => {
+    const { switchIs } = await openChosenSensor(t, state);
+    await switchIs(blocked);
+  });
+}
+
+for (const [when, change] of [['the chosen sensor has stopped reporting', { reporting: false }], ['Home Assistant no longer answers', { answered: false }]]) {
+  browserTest(`Auto-brightness that is off is blocked again once the sensor list shows ${when}`, async (t) => {
+    const state = {};
+    const { page, switchIs } = await openChosenSensor(t, state);
+    await switchIs(false);
+    Object.assign(state, change);
+    const answer = page.waitForResponse((response) => response.url().includes('/auto-brightness/sources'));
+    await page.locator('.ha-entity-input').focus();
+    await answer;
+    await page.locator('.ha-entity-input').blur();
+    await switchIs(true);
+  });
+}
+
+browserTest('Auto-brightness switched off can be switched on again while its chosen sensor reports', async (t) => {
+  const { page, toggle, switchIs } = await openChosenSensor(t, { on: true });
+  await switchIs(false);
+  const status = page.waitForResponse((response) => response.url().endsWith('/api/v1/auto-brightness'));
+  await toggle.click();
+  assert.equal((await (await status).json()).latestLux, null, 'the panel stopped reading the sensor');
+  await switchIs(false);
+  await toggle.click();
+  await page.locator('#cfg-auto_brightness [role=switch][aria-checked="true"]').waitFor();
+});

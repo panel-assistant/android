@@ -12,7 +12,7 @@
       typeof statusLux === "number" && isFinite(statusLux));
     if (!selected) return statusReady && !statusEntity;
     if (statusReady && statusEntity === selected) return true;
-    return cfg.haSourceItems.some(function (item) {
+    return cfg.chosenSourceItems.some(function (item) {
       var id = item.entity_id || item.entityId || "";
       var lux = item.current_lux != null ? item.current_lux : item.currentLux;
       return id === selected && item.available === true && typeof lux === "number" && isFinite(lux);
@@ -465,6 +465,16 @@
     var read = function (op, args) {
       return window.PaneldTransport.request(op, args).then(function (r) { if (r.outcome !== "applied") throw r.code || r.outcome; return r.result; });
     };
+    // While Auto-brightness is off the panel does not read its chosen sensor, so ask whether that sensor reports.
+    var chosenSource = String(cfg.values.auto_brightness_ha_entity || "").trim();
+    if (chosenSource && cfg.values.auto_brightness === "false") {
+      read("auto_brightness.sources", { q: chosenSource, limit: 200 }).then(function (body) {
+        // Without an answer from Home Assistant the panel repeats its earlier list, which says nothing about now.
+        var wasReady = ambientLightSourceReady();
+        cfg.chosenSourceItems = body && body.available !== false && body.items || [];
+        if (ambientLightSourceReady() !== wasReady) cfg.render();
+      }).catch(function () {});
+    }
     var succeeded = false;
     Promise.all([
       read("auto_brightness"),
