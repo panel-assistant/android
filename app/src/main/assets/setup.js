@@ -456,7 +456,6 @@
   /* ---------- step 4: sign in ---------- */
 
   function signinCard(inFlight) {
-    var haUrl = step("ha_url").detail;
     // Browser sign-in is recommended: in practice it shows the Home Assistant login and lets you sign in
     // as whichever account you want (confirmed in Safari), so it is both the easiest to type on and gives
     // you control over the panel's account. The "connects as you" case is softened to "may", because it
@@ -473,11 +472,16 @@
       el("p", { class: "muted", text: i18nText("setup.sign_in.browser.account_note", "If this browser is already signed in to Home Assistant, the panel may connect as you. To keep the panel on its own account, sign in as that account when the login appears.") }),
       el("button", { class: "wiz-primary", type: "button", text: i18nText("setup.sign_in.browser.action", "Sign in from this browser"), onclick: function (e) {
         e.target.disabled = true;
-        postForm("ha.oauth.start", {
-          ha_url: haUrl,
-          ui_locale: requestedLocale(),
-          return_surface: "setup",
-          preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+        // The card does not show the address, and this page can have missed a change to it, so ask for it now.
+        // postForm for its retry and its wording: a panel that restarts briefly answers a moment later.
+        postForm("setup", { presence: "active" }).then(function (j) {
+          journey = j;
+          return postForm("ha.oauth.start", {
+            ha_url: step("ha_url").detail,
+            ui_locale: requestedLocale(),
+            return_surface: "setup",
+            preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+          });
         })
           .then(function (body) { location.assign(body.authorization_url); })
           .catch(function (err) { e.target.disabled = false; stepErr(err.message); });
@@ -1195,7 +1199,11 @@
     }
   }
 
-  window.addEventListener("hashchange", function () { renderedKey = ""; render(); });
+  window.addEventListener("hashchange", function () {
+    renderedKey = "";
+    // A completed journey is no longer followed, so read it again before an earlier step opens on old values.
+    if (journeyFeed) render(); else refresh().then(render);
+  });
 
   /* ---------- the journey: one read on demand, then the setup family until the journey completes ---------- */
 
