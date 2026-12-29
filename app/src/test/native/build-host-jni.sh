@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Build JNI binding code for the host JVM, so a unit test can load them against the
-# real Kotlin classes: libhapaneld_mww registers its natives by class name in JNI_OnLoad and
-# libhapaneld_led exports Java_<package>_<class>_<method> symbols, and a package or class rename that
-# misses either fails only at load time on a panel, where the wake word silently reports unavailable.
+# Build the JNI libraries' binding code for the host JVM, so a unit test can load them against the
+# real Kotlin classes: libhapaneld_mww and libhapaneld_apm register their natives by class name in
+# JNI_OnLoad and libhapaneld_led exports Java_<package>_<class>_<method> symbols, and a package or class
+# rename that misses one fails only at load time on a panel, where the wake word or voice processing
+# silently reports unavailable.
 #
 #   build-host-jni.sh <output-directory>
 #
-# Only the binding is compiled. The wake-word engine stays unresolved: shared objects may leave
-# symbols undefined, and lazy binding (-z lazy) resolves them at their first call, which JNI_OnLoad
-# never makes. The shipped wake-word prebuilts are tied to these same sources by
-# tools/wakeword/build-prebuilt.sh verify.
+# Only the binding is compiled. The wake-word engine and the WebRTC module stay unresolved: shared
+# objects may leave symbols undefined, and lazy binding (-z lazy) resolves them at their first call,
+# which JNI_OnLoad never makes. The shipped prebuilts are tied to these same sources by
+# tools/wakeword/build-prebuilt.sh verify and tools/voiceprocessing/build-prebuilt.sh verify.
 set -euo pipefail
 
 out=${1:?usage: build-host-jni.sh <output-directory>}
@@ -30,3 +31,8 @@ c++ -std=c++17 -shared -fPIC -Wall -Wno-write-strings "${jni[@]}" -I"$mww" \
   -I"$mww/third_party/flatbuffers/include" -I"$mww/third_party/gemmlowp" -I"$mww/third_party/ruy" \
   -DFIXED_POINT=16 -DTF_LITE_STATIC_MEMORY -DTF_LITE_DISABLE_X86_NEON \
   "$mww/MicroWakeWord_jni.cpp" -Wl,-z,lazy -o "$out/libhapaneld_mww.so"
+apm="$cpp/voiceprocessing"
+c++ -std=c++17 -shared -fPIC -Wall -Wno-write-strings "${jni[@]}" -I"$here/include" -I"$apm/third_party/webrtc-audio-processing" \
+  -I"$apm/third_party/webrtc-audio-processing/webrtc" -I"$apm/third_party/abseil-cpp" \
+  -DWEBRTC_POSIX -DWEBRTC_LINUX -DWEBRTC_APM_DEBUG_DUMP=0 \
+  "$apm/VoiceProcessing_jni.cpp" -Wl,-z,lazy -o "$out/libhapaneld_apm.so"

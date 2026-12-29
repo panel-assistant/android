@@ -40,6 +40,8 @@ class AndroidMicrophoneSource(
     context: Context,
     private val route: CaptureRoute = CaptureRoute(),
     held: () -> Boolean = { false },
+    /** What the panel plays of the other end during a conversation; null cleans nothing. See [ConversationStage]. */
+    caller: EchoReference? = null,
 ) : MicrophoneSource, MicrophoneSourceLifecycle, CaptureRouteReporting {
 
     private val applicationContext = context.applicationContext
@@ -55,6 +57,7 @@ class AndroidMicrophoneSource(
         ),
         logger = { message, error -> if (error != null) Log.w(TAG, message, error) else Log.i(TAG, message) },
         held = held,
+        stageFactory = { caller?.let(::ConversationStage) },
     )
 
     override val state: StateFlow<MicState> get() = fanOut.state

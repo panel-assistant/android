@@ -19,8 +19,9 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Both JNI libraries bind to Kotlin classes by name: the wake-word library registers its natives on
- * a class path in JNI_OnLoad, and the LED library exports `Java_<package>_<class>_<method>` symbols.
+ * The JNI libraries bind to Kotlin classes by name: the wake-word and voice processing libraries
+ * register their natives on a class path in JNI_OnLoad, and the LED library exports
+ * `Java_<package>_<class>_<method>` symbols.
  * A package or class rename that misses either side fails only when a panel loads the library, and
  * for the wake word silently (it reports unavailable). These load the binding sources, built for the
  * host by `buildHostJniLibraries`, against the real classes.
@@ -31,6 +32,13 @@ class NativeLibraryBindingTest {
     @Test fun `the wake-word library registers every native on the wake-word class`() {
         // JNI_OnLoad fails, and System.load throws, if the class or any registered method is missing.
         System.load(library("libhapaneld_mww.so").absolutePath)
+    }
+
+    @Test fun `the voice processing library registers every native on its class`() {
+        // As the wake word: a missing class or method makes JNI_OnLoad fail and System.load throw. The
+        // class is named here so the load resolves it against the real one, not a stand-in.
+        Class.forName("io.panelassistant.android.audio.NativeVoiceProcessing")
+        System.load(library("libhapaneld_apm.so").absolutePath)
     }
 
     @Test fun `the LED library exports the natives the LED class declares`() {

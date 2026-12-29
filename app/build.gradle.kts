@@ -691,6 +691,7 @@ val buildHostJniLibraries = tasks.register<Exec>("buildHostJniLibraries") {
         file("src/main/cpp/microwakeword/MicroWakeWordEngine.h"),
         file("src/main/cpp/microwakeword/MicroFrontendWrapper.h"),
         file("src/main/cpp/microwakeword/Logging.h"),
+        file("src/main/cpp/voiceprocessing/VoiceProcessing_jni.cpp"),
     )
     outputs.dir(hostJniLibraries)
 }
