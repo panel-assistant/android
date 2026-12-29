@@ -74,6 +74,12 @@ class WakeWordCatalogTest {
         assertEquals(WakeWordCatalog.MAX_WAKE_WORDS, catalog().available().size)
     }
 
+    @Test fun `an id cut to the longest length is its own id`() {
+        assertEquals("a".repeat(63), WakeWordCatalog.idFor("a".repeat(63) + "-.tflite"))
+        val cut = requireNotNull(WakeWordCatalog.idFor("a".repeat(63) + "-demo.tflite"))
+        assertEquals("an id is its own id", cut, WakeWordCatalog.idFor(cut))
+    }
+
     @Test fun `a name with nothing usable in it is refused`() {
         assertEquals(null, WakeWordCatalog.idFor("---.tflite"))
         assertEquals(null, WakeWordCatalog.idFor("9lives"))

@@ -426,6 +426,8 @@ class WakeWordCatalog(
 
         /** The id an imported wake word gets from its name, or null when nothing usable remains. */
         fun idFor(name: String): String? {
+            // An id cut to 64 characters may end in an underscore, and a restored backup must keep it.
+            if (name.length == 64 && ID.matches(name)) return name
             val reduced = name.substringBeforeLast('.').lowercase()
                 .replace(Regex("[^a-z0-9]+"), "_").trim('_').take(64)
             return reduced.takeIf(ID::matches)
