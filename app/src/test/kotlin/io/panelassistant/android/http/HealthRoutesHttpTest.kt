@@ -159,15 +159,15 @@ class HealthRoutesHttpTest {
             HaCredentialManager.forgetRefusal()
         }
     }
+}
 
-    private fun initializeHealth(fixture: PaneldServerHttpFixture) {
-        fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract panel")
-        // Fill the existing fixture's runtime collaborators, not an alternate route or admission path.
-        PaneldServer::class.java.getDeclaredField("configLiveValues").apply {
-            isAccessible = true
-        }.set(fixture.server, { emptyMap<String, String>() })
-        PaneldServer::class.java.getDeclaredField("panelAssistantTransport").apply {
-            isAccessible = true
-        }.set(fixture.server, TestTransportOwners.idle().apply { announceRestart("app", "settings", 29_000L) })
-    }
+/** Fills the fixture's runtime collaborators the health line reads, not an alternate route or admission path. */
+internal fun initializeHealth(fixture: PaneldServerHttpFixture) {
+    fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract panel")
+    PaneldServer::class.java.getDeclaredField("configLiveValues").apply {
+        isAccessible = true
+    }.set(fixture.server, { emptyMap<String, String>() })
+    PaneldServer::class.java.getDeclaredField("panelAssistantTransport").apply {
+        isAccessible = true
+    }.set(fixture.server, TestTransportOwners.idle().apply { announceRestart("app", "settings", 29_000L) })
 }

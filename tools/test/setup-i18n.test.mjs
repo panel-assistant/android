@@ -1016,7 +1016,8 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     // The warning names the component the guide, Home Assistant and the :8888 banner call WebView.
     assert.match(await warning.innerText(), /browser engine \(Android System WebView\) has Chromium 107/);
     rig.state.current = { ...webViewJourney(), complete: true, next: null };
-    await eventually(() => rig.page.locator('.card h2').textContent(), (text) => text.includes('set up'), 8_000);
+    const heading = 'Configure the panel';
+    assert.equal(await eventually(() => rig.page.locator('.card h2').textContent(), (text) => text === heading, 8_000), heading);
     const text = await rig.page.locator('#wiz-step').textContent();
     assert.match(text, /浏览器引擎需要更新/);
     assert.doesNotMatch(text, /Home Assistant is rendering|Dashboard confirmed by you/);
