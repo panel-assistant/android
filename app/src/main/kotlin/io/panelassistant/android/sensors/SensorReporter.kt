@@ -494,6 +494,8 @@ class SensorReporter internal constructor(
 
     fun proximityPresenceNear(): Boolean = proximityRuntime?.isPresenceNear() == true
 
+    fun reportedPresence(): Boolean? = proximityRuntime?.reportedPresence()
+
     /** Notify the service only when [hasLearnedProximity] changes. Notifications carry no truth: every
      *  active consumer re-reads this service-owned reporter before acting. A reset made after confidence
      *  was already lost sends none; the session sees the withdrawn channels on its next pass. */

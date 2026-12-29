@@ -448,9 +448,7 @@ internal class ServiceDisplay(
     fun refreshAutoSleepPresence(): Boolean {
         val accepted = autoSleep.refresh()
         if (accepted && sensorsReady()) {
-            autoSleep.noteProximityState(
-                sensors().proximityPresenceNear().takeIf { sensors().proximityPresenceReady() },
-            )
+            autoSleep.noteProximityState(sensors().reportedPresence())
         }
         return accepted
     }
