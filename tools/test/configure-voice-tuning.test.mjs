@@ -17,7 +17,7 @@ const chrome = process.env.CHROME || '/usr/bin/chromium';
 const SCRIPTS = ['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/configure-cards.js', '/configure-render.js', '/configure-voice-tuning.js', '/configure.js'];
 
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-  <button id="tab-basic"></button><button id="tab-adv"></button>
+  <button id="tab-basic"></button><button id="tab-adv"></button><input id="cfg-filter" aria-label="Search">
   <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
   <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
@@ -490,6 +490,24 @@ for (const engine of engines) {
     await eventually('saved', async () => (await text(p, 'voice-tuning-status')) === 'Saved.' || await text(p, 'voice-tuning-status'));
     assert.equal(h.settings.voice_audio_source, 'mic');
     assert.equal(h.settings.voice_mic_gain_db, '24', 'the suggested gain is saved too');
+  });
+
+  test(`${engine.name}: a level meter that leaves the page lets the microphone go`, async (t) => {
+    const { p, h } = await open(t);
+    const search = (words) => p.fill('#cfg-filter', words);
+    const view = (advanced) => p.evaluate((on) => window.cfgTab(on), advanced);
+    for (const [what, hide, show] of [
+      ['a search', () => search('Capture rate'), () => search('')],
+      ['the Basic view', () => view(false), () => view(true)],
+    ]) {
+      await p.click('#voice-level-toggle');
+      await eventually('a meter in view is kept', async () => h.voice.session !== null && h.voice.actions.includes('heartbeat'), 8000);
+      await hide();
+      await p.locator('#voice-level-toggle').waitFor({ state: 'detached' });
+      await eventually(`${what} releases the microphone`, async () => h.voice.session === null, 8000);
+      await show();
+      await eventually(`after ${what}, the meter is off`, async () => (await text(p, 'voice-level-toggle')) === 'Show the microphone level' || await text(p, 'voice-level-toggle'));
+    }
   });
 
   test(`${engine.name}: cancelling the wizard puts back the audio source it tried`, async (t) => {

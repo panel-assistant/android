@@ -196,6 +196,8 @@
     heartbeat = setTimeout(function () {
       heartbeat = null;
       if (!(metering || testing)) return;
+      // A search, the Basic view or voice turned off has taken away what shows and stops it.
+      if (!(wizard ? root : diagnosticsRoot).isConnected) { stopAll(); return; }
       post("heartbeat").then(keepAlive, function () { metering = testing = false; paint(); });
     }, HEARTBEAT_MS);
   }
