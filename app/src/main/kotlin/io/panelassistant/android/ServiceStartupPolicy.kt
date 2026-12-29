@@ -56,6 +56,19 @@ internal fun proveScreenSafeForBoundary(
     existingOwner: CompletableFuture<Boolean>,
 ): Boolean = existingOwner.getNow(false)
 
+/** The unlocked [lengthMs] after a start, in which nothing but a choice made at the panel or in Home Assistant locks it. */
+internal class KioskEscapeWindow(
+    private val lengthMs: Long,
+    private val now: () -> Long = android.os.SystemClock::elapsedRealtime,
+) {
+    @Volatile private var openedAt: Long? = null
+
+    fun open() { openedAt = now() }
+
+    /** False until [open] too: a start that has not got that far has not given anybody the window yet. */
+    fun over(): Boolean = openedAt?.let { now() - it >= lengthMs } ?: false
+}
+
 /** Retry pending durable kiosk cleanup after the boot escape window without blocking unrelated service
  * startup. The retry count is finite so permanently unavailable root never creates steady background
  * load; retained recovery markers make the next service start retry again. [recover] and [enable] answer

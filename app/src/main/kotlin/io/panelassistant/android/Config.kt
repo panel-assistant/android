@@ -1821,6 +1821,9 @@ class Config private constructor(
 
     private val centralWrite = ThreadLocal<Boolean?>()
 
+    /** Whether this thread is inside [writingCentral]. */
+    internal val isWritingCentral: Boolean get() = centralWrite.get() == true
+
     /**
      * Run [block], whose settings writes on this thread carry the All panels value and so are never this panel's own
      * choice, even when All panels changes again before they are stored.

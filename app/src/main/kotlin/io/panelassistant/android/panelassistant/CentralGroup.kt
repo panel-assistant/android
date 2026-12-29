@@ -48,7 +48,7 @@ internal open class CentralGroup(
     val reconcileThroughHandler: Set<String> = emptySet(),
     /**
      * Live keys with hardware behind them, brought to the All panels value by the command worker's own handler
-     * (`PanelCommandDispatcher.applyCentral`), so a stored value always is one that took effect.
+     * (`PanelCommandDispatcher.applyCentral`), which stores it only once it took effect: until then it stays due.
      */
     val reconcileOnWorker: Set<String> = emptySet(),
     /** Whether a section naming a key outside [KEYS] is refused whole, rather than the extra key ignored. */
@@ -158,13 +158,15 @@ internal open class CentralGroup(
     /**
      * Keep the own set as a write of [spec] to [normalized] is staged into [editor]. Only while a fleet record
      * exists, only for an available key whose value changes: a write of the All panels value follows All panels again;
-     * any other value becomes this panel's own. Reconcile writes the All panels value, so it never marks a key.
+     * any other value becomes this panel's own. Reconcile writes the All panels value, so it never marks a key. A key
+     * with hardware behind it can wait for its All panels value while still storing the old one ([reconcileOnWorker]):
+     * choosing that old value here is a choice too, so it is kept although nothing changes.
      */
     fun stageOwn(config: Config, editor: SharedPreferences.Editor, spec: SettingSpec, normalized: String) {
         if (spec.key !in KEYS) return
         val fleet = fleet(config.prefs) ?: return
         val target = fleet[spec.key] ?: return
-        if (normalized == config.getRaw(spec)) return
+        if (normalized == config.getRaw(spec) && (normalized == target || spec.key !in reconcileOnWorker)) return
         if (!offered(config, spec.key)) return
         synchronized(staged) {
             staged.removeAll { it.first.get() == null }

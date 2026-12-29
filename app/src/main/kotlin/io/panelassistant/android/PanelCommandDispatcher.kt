@@ -98,6 +98,7 @@ internal class PanelCommandDispatcher(
     private val cpu = controls.cpu
     private val adb = controls.adb
     private val kioskApply = controls.kioskApply
+    private val kioskEscapeOver = controls.kioskEscapeOver
     private val kioskRecover = controls.kioskRecover
     private val onZigbeeExplicitRetry = controls.onZigbeeExplicitRetry
     private val onZigbeeSupervisionChanged = controls.onZigbeeSupervisionChanged
@@ -501,11 +502,16 @@ internal class PanelCommandDispatcher(
         // value straight back and flip the switch in Home Assistant. The HTTP path has already committed
         // the same value through applyLiveSettingObserved, which makes this idempotent rather than
         // redundant: a command from Home Assistant reaches this handler without it.
-        check(config.commitTouchSound(on)) { "touch sound intent could not be persisted" }
-        // Durable from here, so a failed actuation below must not leave an older queued HTTP value alive
-        // to be replayed over this one. The actuation throws past consumeCommand's ordinary supersession.
-        externalIntentCommitted.set("touch_sound")
+        // The All panels value is stored after it took effect instead, so one that failed stays due (applyCentral).
+        val central = config.isWritingCentral
+        if (!central) {
+            check(config.commitTouchSound(on)) { "touch sound intent could not be persisted" }
+            // Durable from here, so a failed actuation below must not leave an older queued HTTP value alive
+            // to be replayed over this one. The actuation throws past consumeCommand's ordinary supersession.
+            externalIntentCommitted.set("touch_sound")
+        }
         requireControlApplied("touch_sound", touchSound.apply(on)) { "touch sound transition failed" }
+        if (central) check(config.commitTouchSound(on)) { "touch sound could not be persisted" }
         core.reconcile("touch_sound")
     }
 
@@ -586,7 +592,7 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleSilenceBootChime(on: Boolean) {
-        val outcome = bootChime.apply(on)
+        val outcome = bootChime.apply(on, storeOnceApplied = config.isWritingCentral)
         // ON is persisted before the hardware write, so once durable it is newer truth than any queued HTTP
         // value, even when the write fails (as touch_sound).
         if (bootChime.isEnabled() == on) externalIntentCommitted.set("silence_boot_chime")
@@ -1164,6 +1170,8 @@ internal class PanelCommandDispatcher(
     /**
      * Runs the setting's own handler on the command worker, so it orders with every command and stores only what took
      * effect. It conflates only with other converges, never displacing a queued choice made here or in Home Assistant.
+     * A lock waits, as a failure the caller tries again, until the unlocked window after a start is over: whoever is
+     * at the panel then keeps the time to recover it that the panel's own lock leaves.
      */
     override fun applyCentral(key: String, value: String, due: () -> Boolean): PanelAssistantCommandResult {
         val failed = PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED)
@@ -1174,11 +1182,13 @@ internal class PanelCommandDispatcher(
                 outcome.complete(PanelAssistantCommandResult.Superseded)
                 return@runLatestResult
             }
+            // A choice made here is stored, and so this panel's own, before it waits for a replay: one still waiting
+            // while the All panels value is due is older, and replaying it would make it this panel's own again.
+            check(onExternalSettingApplied(key)) { "failed to supersede pending HTTP setting $key" }
+            check(key != "kiosk_lock" || value != "true" || kioskEscapeOver()) { "the unlocked window after a start is not over" }
             config.writingCentral {
                 dispatchLiveSetting(key, liveSettingValue(config.specOf(key), value), previousValue = null, handlers = this)
             }
-            // An older value still waiting to be replayed must not come back over this one.
-            onExternalSettingApplied(key)
             outcome.complete(PanelAssistantCommandResult.Applied)
         }
         if (!result.observeLateCompletion { outcome.complete(failed) }) outcome.complete(failed)

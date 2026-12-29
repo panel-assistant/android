@@ -53,6 +53,8 @@ internal class CommandControlInputs(
     // dispatcher's worker, whichever door it came through, so they apply in the order they were asked for.
     val kioskApply: (Boolean) -> Boolean,
     val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
+    /** Whether the unlocked window after a start is over, before which All panels may not lock this panel. */
+    val kioskEscapeOver: () -> Boolean,
     val onZigbeeExplicitRetry: () -> Unit = {},
     val onZigbeeSupervisionChanged: () -> Unit = {},
     val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {

@@ -103,6 +103,7 @@ internal class ServiceSystemControls(
     private val launcherHomePolicyGeneration = java.util.concurrent.atomic.AtomicLong()
     private val launcherHomeFailedGeneration = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
     @Volatile private var kioskReassert: OwnedThread? = null
+    private val kioskEscape = KioskEscapeWindow(KIOSK_REASSERT_MS)
     @Volatile var vendorServiceStarter: io.panelassistant.android.control.VendorServiceStarter? = null
         private set
     lateinit var led: LedController
@@ -539,6 +540,8 @@ internal class ServiceSystemControls(
         // Kiosk lock: a reboot CLEARS the runtime lock (by design — the anti-brick net), so
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
+        // A lock All panels asks for waits for the same window (kioskEscapeOver).
+        kioskEscape.open()
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
         // A rootless update that gives up on its confirmation leaves Android's dead prompt in front.
         io.panelassistant.android.util.ConfirmedSelfInstaller.configuredSurface = {
@@ -733,6 +736,7 @@ internal class ServiceSystemControls(
         navigate, volume, system, navbar, watchdog, touchSound, bootChime, firmwareLogRecorder, zigbee, relay, cpu, adb,
         kioskApply = kiosk::apply,
         kioskRecover = kiosk::recoverPersistentState,
+        kioskEscapeOver = kioskEscape::over,
         onZigbeeExplicitRetry = zigbeeHealth::explicitRetry,
         onZigbeeSupervisionChanged = { if (::zigbeeSupervision.isInitialized) zigbeeSupervision.reconcileNow() },
         applyUsbAdbPersist = ::applyUsbAdbPersist,

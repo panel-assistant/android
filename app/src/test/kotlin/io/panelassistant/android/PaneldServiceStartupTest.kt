@@ -598,4 +598,15 @@ class PaneldServiceStartupTest {
         pending.complete(true)
         assertTrue(proveScreenSafeForBoundary(pending))
     }
+
+    @Test fun `the unlocked window after a start is over only once it opened and its time passed`() {
+        var now = 1_000L
+        val window = KioskEscapeWindow(60_000L) { now }
+        assertFalse("not opened yet", window.over())
+        window.open()
+        now += 59_999L
+        assertFalse(window.over())
+        now += 1L
+        assertTrue(window.over())
+    }
 }

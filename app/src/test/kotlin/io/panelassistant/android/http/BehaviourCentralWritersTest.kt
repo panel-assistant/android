@@ -45,6 +45,8 @@ internal class BehaviourCentralWritersTest : PanelRuntimeRig() {
     /** What happens once, while the hardware is being driven. */
     @Volatile private var meanwhile: (() -> Unit)? = null
     @Volatile private var lockable = true
+    @Volatile private var working = true
+    @Volatile private var escapeOver = true
 
     private fun did(what: String) {
         done += what
@@ -56,19 +58,24 @@ internal class BehaviourCentralWritersTest : PanelRuntimeRig() {
         rigs.forEach { it.close() }
     }
 
+    /** What the hardware answers for [what]: recorded and applied, or a failure while it is not [working]. */
+    private fun drive(what: String): ControlApplyOutcome =
+        if (working) ControlApplyOutcome.APPLIED.also { did(what) } else ControlApplyOutcome.FAILED
+
     private fun started(): Rig = rig(
         touchSoundHardware = object : TouchSoundHardware {
             override fun capture() = TouchSoundState(effectsSetting = 1)
-            override fun enable() = ControlApplyOutcome.APPLIED.also { did("click on") }
-            override fun restore(state: TouchSoundState) = ControlApplyOutcome.APPLIED.also { did("click off") }
-            override fun disableConservatively() = ControlApplyOutcome.APPLIED.also { did("click off") }
+            override fun enable() = drive("click on")
+            override fun restore(state: TouchSoundState) = drive("click off")
+            override fun disableConservatively() = drive("click off")
         },
         bootChimeHardware = object : BootChimeHardware {
             override fun capture() = BootChimeState(5, 5, 5, 5, 5)
-            override fun silence() = ControlApplyOutcome.APPLIED.also { did("chime silenced") }
-            override fun restore(state: BootChimeState) = ControlApplyOutcome.APPLIED.also { did("chime restored") }
+            override fun silence() = drive("chime silenced")
+            override fun restore(state: BootChimeState) = drive("chime restored")
         },
         kioskApply = { on -> did(if (on) "lock" else "unlock"); !on || lockable },
+        kioskEscapeOver = { escapeOver },
         onExternalSettingApplied = authority::discard,
         configure = { config ->
             config.ensurePanelId { "behaviour_panel" }
@@ -210,6 +217,86 @@ internal class BehaviourCentralWritersTest : PanelRuntimeRig() {
         lockable = true
         assertEquals("it is still due", listOf(BehaviourCentral.KIOSK), server.reconcileRendererFleet())
         assertEquals(true, rig.config.kioskLock)
+        assertEquals(emptySet<String>(), own(rig))
+    }
+
+    @Test fun anUnlockWhileTheLockIsStillWaitingKeepsThisPanelUnlocked() = runBlocking {
+        val doors = mapOf<String, (Rig) -> Unit>(
+            "Home Assistant" to { assertEquals(PanelAssistantCommandResult.Applied, submitNative(it, "kiosk_lock", "OFF")) },
+            "Configure page" to { assertEquals(LiveSettingRequestOutcome.APPLIED, apply(it, "kiosk_lock", "false")) },
+        )
+        for ((door, unlock) in doors) {
+            val rig = started()
+            val server = server(rig)
+            household(rig, 1)
+            household(rig, 2, lock = true)
+            lockable = false
+            server.reconcileRendererFleet()
+            assertEquals(door, emptySet<String>(), own(rig))
+
+            unlock(rig)
+            lockable = true
+            assertEquals(door, emptyList<String>(), server.reconcileRendererFleet())
+            assertEquals(door, false, rig.config.kioskLock)
+            assertEquals(door, setOf(BehaviourCentral.KIOSK), own(rig))
+
+            assertNull(server.applyManagedSettings(mapOf(BehaviourCentral.CLEAR_OWN to BehaviourCentral.KIOSK)) { true })
+            assertEquals("$door: until its Reset", true, rig.config.kioskLock)
+        }
+    }
+
+    @Test fun aLockWaitsForTheUnlockedWindowAfterAStart() = runBlocking {
+        val rig = started()
+        val server = server(rig)
+        household(rig, 1)
+        household(rig, 2, lock = true)
+        escapeOver = false
+        assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+        assertEquals("not even asked to lock", emptyList<String>(), done.toList())
+        escapeOver = true
+        assertEquals("it is still due", listOf(BehaviourCentral.KIOSK), server.reconcileRendererFleet())
+
+        escapeOver = false
+        household(rig, 3)
+        assertEquals("an unlock never waits", listOf(BehaviourCentral.KIOSK), server.reconcileRendererFleet())
+    }
+
+    @Test fun aValueThatDidNotTakeEffectStaysDue() = runBlocking {
+        val failing = mapOf<String, (Rig, Long, Boolean) -> Unit>(
+            BehaviourCentral.TOUCH_SOUND to { rig, revision, on -> household(rig, revision, click = on) },
+            BehaviourCentral.BOOT_CHIME to { rig, revision, on -> household(rig, revision, silent = on) },
+        )
+        for ((key, set) in failing) {
+            val rig = started()
+            val server = server(rig)
+            if (key == BehaviourCentral.BOOT_CHIME) submitNative(rig, key, "ON")
+            set(rig, 1, true)
+            for ((step, on) in listOf(false, true).withIndex()) {
+                set(rig, 2L + step, on)
+                working = false
+                assertEquals("$key $on", emptyList<String>(), server.reconcileRendererFleet())
+                assertEquals("$key $on shows what it does", (!on).toString(), value(rig, key))
+                working = true
+                assertEquals("$key $on is still due", listOf(key), server.reconcileRendererFleet())
+                assertEquals("$key $on", on.toString(), value(rig, key))
+                assertEquals("$key $on", emptySet<String>(), own(rig))
+            }
+        }
+    }
+
+    @Test fun anOlderChoiceStillWaitingForItsReplayIsDroppedByAReset() = runBlocking {
+        val rig = started()
+        val server = server(rig)
+        household(rig, 1)
+        working = false
+        assertEquals(LiveSettingRequestOutcome.FAILED_PENDING, apply(rig, BehaviourCentral.TOUCH_SOUND, "false"))
+        assertEquals(setOf(BehaviourCentral.TOUCH_SOUND), authority.pendingSnapshot().keys)
+        assertEquals(setOf(BehaviourCentral.TOUCH_SOUND), own(rig))
+
+        assertNull(server.applyManagedSettings(mapOf(BehaviourCentral.CLEAR_OWN to BehaviourCentral.TOUCH_SOUND)) { true })
+        assertEquals(emptyMap<String, String>(), authority.pendingSnapshot())
+        working = true
+        assertEquals(listOf(BehaviourCentral.TOUCH_SOUND), server.reconcileRendererFleet())
         assertEquals(emptySet<String>(), own(rig))
     }
 
