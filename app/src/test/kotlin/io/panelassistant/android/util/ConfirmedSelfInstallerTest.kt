@@ -57,6 +57,25 @@ class ConfirmedSelfInstallerTest {
         )
     }
 
+    @Test fun aVerifierRefusalIsToldApartFromACancel() = runTest {
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(
+                SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
+                SessionReport(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: rejected"),
+            ),
+            beforeConfirmation = {},
+            showConfirmation = { true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            canPressItself = { true },
+        )
+        // Released Panel Assistant versions know a final refusal by "install blocked on the panel (…)".
+        assertEquals(
+            "install blocked on the panel (Android's package verifier refused it: INSTALL_FAILED_VERIFICATION_FAILURE)",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
     @Test fun aConfirmationThePanelCannotShowEndsTheAttempt() = runTest {
         var announced = false
         val outcome = ConfirmedSelfInstaller.follow(

@@ -45,7 +45,11 @@ internal fun portalSetupRequired(secure: (String) -> String?, global: (String) -
         global("package_verifier_enable") != "0"
 }.getOrDefault(true)
 
-/** Live, read-only commissioning facts for the authenticated Panel Assistant session. */
+/**
+ * Live, read-only commissioning facts for the authenticated Panel Assistant session. `package_verifier_enable` is the
+ * setting's own text, "unset" where the panel has none, and left out when it cannot be read: a Meta Portal whose
+ * verifier is on refuses every update of this app.
+ */
 internal fun deviceSetupStatus(
     context: Context,
     secure: (String) -> String? = { Settings.Secure.getString(context.contentResolver, it) },
@@ -71,6 +75,8 @@ internal fun deviceSetupStatus(
         .put("admin_active", adminActive)
         .put("admin_required", required)
         .put("vendor_setup_required", vendorRequired)
+        .put("device", device)
+        .put("package_verifier_enable", runCatching { global("package_verifier_enable") ?: "unset" }.getOrNull())
 }
 
 /** Health inputs and live observations read at their original positions in the status response. */
