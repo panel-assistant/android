@@ -296,18 +296,26 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
 }
 
 // With Auto-brightness off the panel does not read the chosen sensor, so its status has no level to unlock the switch.
-for (const [reporting, blocked] of [[true, 'false'], [false, 'true']]) {
-  browserTest(`Auto-brightness that is off ${reporting ? 'can be switched on' : 'stays blocked'} when its chosen sensor ${reporting ? 'reports' : 'does not report'} a light level`, async (t) => {
+for (const { when, blocked, reporting = true, answered = true, others = 0 } of [
+  { when: 'can be switched on when its chosen sensor reports a light level', blocked: false },
+  { when: 'can be switched on when more sensors than one answer holds come before its chosen sensor', blocked: false, others: 200 },
+  { when: 'stays blocked when its chosen sensor does not report a light level', blocked: true, reporting: false },
+  { when: 'stays blocked when Home Assistant did not answer and the panel repeats an earlier level', blocked: true, answered: false },
+]) {
+  browserTest(`Auto-brightness that is off ${when}`, async (t) => {
+    const source = (entityId, available) => ({ entityId, friendlyName: entityId, unit: 'lx', currentLux: available ? 42 : null, available });
+    const items = [...Array.from({ length: others }, (_, i) => source(`sensor.a${i}_lux`, true)), source('sensor.office_lux', reporting)];
     const settings = { auto_brightness_ha_entity: 'sensor.office_lux', auto_brightness: 'false' };
-    const harness = await startHarness(async (path) => {
+    const harness = await startHarness(async (path, request) => {
       if (path === '/api/v1/config/schema') return json([
         { key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' },
         { key: 'auto_brightness', label: 'Auto-brightness', group: 'Display', type: 'BOOL', tier: 'BASIC', available: true },
       ]);
       if (path === '/api/v1/config' || path === '/api/v1/config/values') return json({ settings, ha_expose: {}, ha_auth: {} });
-      if (path === '/api/v1/auto-brightness/sources') return json({
-        available: true, items: [{ entityId: 'sensor.office_lux', friendlyName: 'Office light', unit: 'lx', currentLux: reporting ? 42 : null, available: reporting }],
-      });
+      if (path === '/api/v1/auto-brightness/sources') {
+        const query = new URL(request.url, 'http://panel.test').searchParams;
+        return json({ available: answered, items: items.filter((item) => item.entityId.includes(query.get('q') || '')).slice(0, Number(query.get('limit'))) });
+      }
       if (path === '/api/v1/auto-brightness') return json({
         available: true, state: 'disabled', mode: 'waiting', entityId: 'sensor.office_lux', sourceAvailable: false, sourceRevision: 'a', latestLux: null,
       });
@@ -322,6 +330,7 @@ for (const [reporting, blocked] of [[true, 'false'], [false, 'true']]) {
     const sources = page.waitForResponse((response) => response.url().includes('/auto-brightness/sources')).catch(() => null);
     await page.goto(harness.url, { waitUntil: 'domcontentloaded' });
     assert.ok(await sources, 'the page asked for the sensors that report');
+    await page.waitForLoadState('networkidle');
     await page.locator(`#cfg-auto_brightness [role=switch][aria-disabled="${blocked}"]`).waitFor();
   });
 }
