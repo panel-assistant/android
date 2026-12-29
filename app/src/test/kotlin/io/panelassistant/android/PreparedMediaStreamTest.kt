@@ -4,11 +4,19 @@ import io.panelassistant.android.media.MediaStream
 import io.panelassistant.android.media.PanelMediaCommand
 import io.panelassistant.android.media.PanelMediaPlayer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -18,6 +26,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Home Assistant's media through the panel's media player, down to the source each speaker player is given. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,6 +59,7 @@ class PreparedMediaStreamTest {
         download: () -> Unit = {},
         decode: suspend () -> Unit = {},
         private val refuseDirect: Boolean = false,
+        private val refuseCopy: Boolean = false,
     ) {
         val speakers = mutableListOf<Speaker>()
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)
@@ -71,10 +83,11 @@ class PreparedMediaStreamTest {
                         )
                     },
                     open = { source, prepared, ended ->
-                        if (refuseDirect && source == url) throw IllegalStateException("no player")
+                        if (if (source == url) refuseDirect else refuseCopy) throw IllegalStateException("no player")
                         Speaker(source, prepared, ended).also { speakers += it }
                     },
-                    url = url, onPrepared = onPrepared, onEnded = onEnded, owner = dispatcher, io = dispatcher,
+                    url = url, onPrepared = onPrepared, onEnded = onEnded,
+                    post = { block -> scope.backgroundScope.launch(dispatcher) { block() } }, io = dispatcher,
                 )
             },
             post = { it() },
@@ -116,10 +129,11 @@ class PreparedMediaStreamTest {
         assertEquals(listOf("start", "pause", "start"), rig.speakers.single().calls)
     }
 
-    @Test fun aSourceThatCannotBeFetchedOrDecodedPlaysStraightFromItsUrl() = runTest {
+    @Test fun aSourceThatCannotBeFetchedDecodedOrOpenedPlaysStraightFromItsUrl() = runTest {
         val refused = Rig(this, download = { throw IOException("audio length not declared") })
         val undecodable = Rig(this, decode = { throw IOException("media contains no audio track") })
-        for (rig in listOf(refused, undecodable)) {
+        val unopenable = Rig(this, refuseCopy = true)
+        for (rig in listOf(refused, undecodable, unopenable)) {
             rig.play()
             runCurrent()
             assertEquals(URL, rig.speakers.single().source)
@@ -174,6 +188,52 @@ class PreparedMediaStreamTest {
         assertEquals(listOf("start", "release"), rig.speakers.single().calls)
         runCurrent()
         assertEquals(0, rig.files())
+    }
+
+    /**
+     * The service ends on the main thread: it cancels its scope and waits there for the jobs in it, so nothing
+     * posted to that thread runs meanwhile. A stalled server or a sound still playing must not make it wait.
+     */
+    @Test fun theServiceEndsAtOnceWhileADownloadIsStalledOrASoundIsPlaying() {
+        for (stalled in listOf(true, false)) {
+            val main = ConcurrentLinkedQueue<() -> Unit>()
+            val opened = mutableListOf<String>()
+            val service = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val reading = CountDownLatch(1)
+            val closed = CountDownLatch(1)
+            val stream = PreparedMediaStream(
+                scope = service,
+                createRun = { clip ->
+                    DownloadedAudioRun(
+                        URL,
+                        { File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, temporary.root) },
+                        object : AudioTransfer {
+                            override fun download(url: String, destination: File) {
+                                reading.countDown()
+                                if (stalled) {
+                                    closed.await(15, TimeUnit.SECONDS)
+                                    throw IOException("closed")
+                                }
+                            }
+                            override fun cancel() = closed.countDown()
+                            override fun close() = cancel()
+                        },
+                        clip,
+                    )
+                },
+                open = { source, prepared, ended -> Speaker(source, prepared, ended).also { opened += source } },
+                url = URL, onPrepared = {}, onEnded = {}, post = { main += it },
+            )
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            if (!stalled) while (main.isEmpty()) Thread.sleep(2)
+            service.cancel()
+            val drained = runBlocking { withTimeoutOrNull(2_000) { service.coroutineContext[Job]!!.join(); true } }
+            assertEquals("stalled download: $stalled", true, drained)
+            assertEquals(0, temporary.root.listFiles()!!.size)
+            stream.release()
+            main.forEach { it() }
+            assertEquals("nothing opens once the sound is released", emptyList<String>(), opened)
+        }
     }
 
     private companion object {

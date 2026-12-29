@@ -15,8 +15,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -104,7 +106,7 @@ object AudioPlayer {
     }
 
     /** Home Assistant's media: a short sound from a prepared copy, everything else straight from its URL. */
-    internal fun mediaStreams(cacheDir: File, scope: CoroutineScope) = MediaStreamFactory { url, onPrepared, onEnded ->
+    internal fun mediaStreams(cacheDir: File, scope: CoroutineScope, post: (() -> Unit) -> Unit) = MediaStreamFactory { url, onPrepared, onEnded ->
         PreparedMediaStream(
             scope = scope,
             createRun = { clip ->
@@ -124,6 +126,7 @@ object AudioPlayer {
             url = url,
             onPrepared = onPrepared,
             onEnded = onEnded,
+            post = post,
         )
     }
 
@@ -449,43 +452,63 @@ internal class AndroidMediaStream(
  * endless, large or cannot be fetched plays straight from [url].
  */
 internal class PreparedMediaStream(
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     createRun: (AudioClip) -> AudioPlaybackRun,
     private val open: (source: String, onPrepared: () -> Unit, onEnded: () -> Unit) -> MediaStream,
     private val url: String,
     private val onPrepared: () -> Unit,
     private val onEnded: () -> Unit,
-    /** Android's main looper, where `MediaPlayer` is made and [MediaStream] is called. */
-    owner: CoroutineDispatcher = Dispatchers.Main,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Runs a block on the main thread, where `MediaPlayer` is made and [MediaStream] is called. */
+    private val post: (() -> Unit) -> Unit,
+    io: CoroutineDispatcher = Dispatchers.IO,
 ) : MediaStream {
+    // Both belong to the main thread.
     private var stream: MediaStream? = null
-    private val copy = createRun(object : AudioClip {
-        override suspend fun play(file: File) = withContext(owner) {
-            val finished = CompletableDeferred<Unit>()
-            stream = open(file.absolutePath, onPrepared) { finished.complete(Unit) }
-            finished.await()
+    private var released = false
+
+    // Never waits for the main thread, which waits for this job when the service ends.
+    private val job = scope.launch(io) {
+        val copy = createRun(object : AudioClip {
+            override suspend fun play(file: File) {
+                val finished = CompletableDeferred<Unit>()
+                post {
+                    if (!released) {
+                        runCatching { stream = open(file.absolutePath, onPrepared) { finished.complete(Unit) } }
+                            .onFailure(finished::completeExceptionally)
+                    }
+                }
+                finished.await()
+            }
+            override fun cancel() = Unit
+            override suspend fun close() = Unit
+        })
+        // However this job is cancelled, its connection closes at once, so a stalled read cannot hold it.
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { copy.cancel() }
         }
-        override fun cancel() = Unit
-        override suspend fun close() = Unit
-    })
-    private val job = scope.launch(owner) {
-        try {
+        val played = try {
             copy.execute()
-            onEnded()
+            true
         } catch (_: Exception) {
             // A download closed by release fails like any other: only a stream still wanted plays directly.
             ensureActive()
-            runCatching { stream = open(url, onPrepared, onEnded) }.onFailure { onEnded() }
+            false
+        }
+        closer.cancel()
+        post {
+            when {
+                released -> Unit
+                played -> onEnded()
+                else -> runCatching { stream = open(url, onPrepared, onEnded) }.onFailure { onEnded() }
+            }
         }
     }
 
     override fun start() { stream?.start() }
     override fun pause() { stream?.pause() }
     override fun release() {
+        released = true
         job.cancel()
-        // Closing a connection is network work, which Android refuses on the main thread.
-        scope.launch(io) { copy.cancel() }
         stream?.release()
         stream = null
     }

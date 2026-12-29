@@ -247,7 +247,7 @@ internal class ServiceVoiceAudio(
         // Home Assistant's media player. Announcements (speech, with the silent tail that keeps the last
         // syllable) go to the announcement lane below; other media streams here.
         media = io.panelassistant.android.media.PanelMediaPlayer(
-            streams = AudioPlayer.mediaStreams(service.cacheDir, scope),
+            streams = AudioPlayer.mediaStreams(service.cacheDir, scope) { block -> mainHandler().post(block) },
             post = { block -> mainHandler().post(block) },
             announce = { url, stream ->
                 if (stream != null && ::voice.isInitialized) voice.announceStreamedMedia(url, stream) else (if (stream != null) audio.submitStreamForGeneration(stream) else audio.submitForGeneration(url, speech = true)) != null
