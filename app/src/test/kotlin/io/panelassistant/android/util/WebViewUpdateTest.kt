@@ -1103,6 +1103,48 @@ class WebViewUpdateTest {
         return WebViewUpdate(scope, { "pin" to spec }, adapter, rebind)
     }
 
+    @Test fun `clean-up removes only a stage that no install reads or can use again`() = runBlocking {
+        val fixture = Fixture()
+        fun stage(name: String) = File(fixture.directory, name).apply { writeBytes(fixture.bytes) }
+        val wanted = stage(fixture.spec.apkSha256 + ".apk")
+        val partial = stage(fixture.spec.apkSha256 + ".apk.part")
+        val earlier = stage("b".repeat(64) + ".apk")
+        val owner = fixture.owner(this)
+
+        assertNull("the update this panel can still make resumes from it", owner.deleteUnusedStage(wanted) { true })
+        assertNull("staged again since the clean-up looked", owner.deleteUnusedStage(earlier) { false })
+        assertEquals(true, owner.deleteUnusedStage(earlier) { true })
+        assertEquals("a partial download is never resumed", true, owner.deleteUnusedStage(partial) { true })
+        assertTrue(wanted.exists())
+
+        // Another route brought the panel to this version, so nothing will install the stage any more.
+        fixture.observed = fixture.observed.copy(versionCode = 900000000)
+        assertEquals(true, owner.deleteUnusedStage(wanted) { true })
+        assertEquals(listOf(false, false, false), listOf(wanted, partial, earlier).map(File::exists))
+    }
+
+    @Test fun `clean-up keeps the stage of an install that is running or not settled`() = runBlocking {
+        val fixture = Fixture()
+        val stage = File(fixture.directory, fixture.spec.apkSha256 + ".apk")
+        val earlier = File(fixture.directory, "b".repeat(64) + ".apk").apply { writeBytes(fixture.bytes) }
+        var whileInstalling: List<Boolean?>? = null
+        lateinit var owner: WebViewUpdate
+        fixture.reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+        fixture.afterInstall = {
+            whileInstalling = listOf(stage, earlier).map { owner.deleteUnusedStage(it) { true } }
+        }
+        owner = fixture.owner(this)
+        assertEquals(202, owner.install("owner", fixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals(listOf(null, null), whileInstalling)
+
+        // The package manager may still be reading it, whichever version this panel wants next.
+        fixture.setInstalledReadback(null)
+        fixture.selectNextRelease()
+        assertNull(fixture.owner(this).deleteUnusedStage(stage) { true })
+        assertTrue(stage.exists())
+    }
+
     @Test fun `interrupted download becomes deferred without installing until a new owner request`() = runBlocking {
         val fixture = Fixture()
         fixture.durable = JSONObject().put("schema", 1).put("request_id", "old").put("artifact_sha256", fixture.spec.apkSha256)

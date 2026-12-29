@@ -61,6 +61,11 @@ internal class LocalAdbAsset(
         return Bundled(bytes, sha256(bytes))
     }
 
+    /** The name [prepare] publishes under; a file with another digest is an earlier build's. */
+    fun publishedName(): String = synchronized(publicationLock) { "helper-${currentDigest()}" }
+
+    private fun currentDigest(): String = bundledDigest ?: readBundled().digest.also { bundledDigest = it }
+
     fun prepare(): JSONObject = synchronized(publicationLock) {
         val asset = readBundled()
         val directory = publicationDirectory()
@@ -129,7 +134,7 @@ internal class LocalAdbAsset(
         check(runningBuild() == buildId)
         if (previous == null || request.lease !in previous.leases) return@synchronized
 
-        val current = bundledDigest ?: readBundled().digest.also { bundledDigest = it }
+        val current = currentDigest()
         val directory = File(cacheDirectory(), LOCAL_ADB_CACHE_DIRECTORY)
         val directoryAttributes = attributes(directory.toPath())
         check(directoryAttributes == null || directoryAttributes.isDirectory)

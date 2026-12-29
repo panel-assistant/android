@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
+internal const val WEBVIEW_STAGE_DIRECTORY = "webview-install"
+
 /** Superseded receipts are kept by digest until their install outcome and both stage paths are resolved. */
 internal class WebViewStageLeases(private val directory: File) {
     private val records = File(directory, "leases")

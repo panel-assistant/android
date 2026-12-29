@@ -1,12 +1,22 @@
 package io.panelassistant.android.storage
 
+import io.panelassistant.android.dashboard.EntityCatalogSchema
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.RECOVERY_INSPECTION_COPY
 import io.panelassistant.android.dashboard.RECOVERY_INSPECTION_DIRECTORY_PREFIX
+import io.panelassistant.android.dashboard.RecoveryDatabaseKind
+import io.panelassistant.android.dashboard.RecoveryDatabaseObservation
+import io.panelassistant.android.dashboard.newestEligibleRecovery
+import io.panelassistant.android.dashboard.recoveryCompanionsAbsent
 import io.panelassistant.android.http.ApkUploadStaging
+import io.panelassistant.android.panelassistant.LOCAL_ADB_CACHE_DIRECTORY
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionHelperProtocol
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
+import io.panelassistant.android.util.HelperInstallStaging
+import io.panelassistant.android.util.HelperInstallTransaction
+import io.panelassistant.android.util.WEBVIEW_STAGE_DIRECTORY
 import io.panelassistant.android.util.guardDbCandidateName
 import io.panelassistant.android.util.guardDbCandidatePendingName
 import java.io.File
@@ -27,6 +37,10 @@ enum class DisposableDataClass {
     TEMPORARY_DIRECTORIES,
     /** A Guard DB candidate claim's temporary copy, and a staged candidate pair no ARM can use. */
     GUARD_DB_CANDIDATES,
+    /** An APK or helper staged for an install that is over. */
+    INSTALL_STAGES,
+    /** A copy of the app database that no start can use, or that low storage no longer allows. */
+    DATABASE_COPIES,
 }
 
 /**
@@ -243,21 +257,35 @@ private fun disposableTree(top: File): DisposableTree {
 /**
  * Every disposable file class the app writes, each confined to one app-private directory and to the
  * exact names its writer produces (`File.createTempFile` adds only decimal digits). Configuration,
- * the config vault, revisions, imported profiles, database files and their restore or superseded
- * copies and the platform-owned WebView store are absent by construction: no rule names their
- * directory or their names.
+ * the config vault, revisions, imported profiles, the live database with its restore record and the
+ * platform-owned WebView store are absent by construction: no rule names their directory or their names.
  *
  * Every Guard DB file is admitted only through [guardDbFileOwned], the staging's own file proof. The
  * staged `guard-db-candidate-<role>.apk` pair is process-independent by design, so a process-start
  * proof alone cannot show it abandoned; each member is deleted only through [guardDbPair]'s
  * [GuardDbAppStaging.deleteIfUnarmable], which proves under the lock a claim takes that no ARM can use
  * the pair against [installedApk]. Without both, no pair is deleted.
+ *
+ * The root helper installs from a path, and Panel Assistant copies the helper over ADB, so either can still be
+ * reading a file when the process that wrote it is gone. [outsideReadersDone] says this process has run longer
+ * than any of them takes; until then those files stay. An install running in this process keeps its own.
+ *
+ * The database keeps the newest copy a rollback of this build restores from. The older ones, and a newer
+ * database set aside by a rollback, go at [lowStorage] only, and not in the first hour, so that Home Assistant
+ * can take the one set aside. It is asked after the other files have gone, which may have made room enough.
+ * [whileDatabaseCopiesIdle] runs a deletion only while nothing can start using one.
  */
 internal fun appOwnedDisposableFileRules(
     cacheDir: File,
     filesDir: File,
     guardDbPair: GuardDbAppStaging? = null,
     installedApk: File? = null,
+    outsideReadersDone: Boolean = false,
+    bundledHelperName: () -> String = { error("the bundled helper was not read") },
+    deleteWebViewStage: (File, stillEligible: () -> Boolean) -> Boolean? = { _, _ -> null },
+    database: File = File(filesDir.resolveSibling("databases"), EntityCatalogStore.DATABASE_NAME),
+    lowStorage: () -> Boolean = { false },
+    whileDatabaseCopiesIdle: (delete: () -> Boolean?) -> Boolean? = { null },
     guardDbFileOwned: (File) -> Boolean,
 ): List<DisposableFileRule> = listOf(
     DisposableFileRule(
@@ -309,7 +337,56 @@ internal fun appOwnedDisposableFileRules(
         // The verdict rests on A: once A is gone a lone B proves nothing, so B goes first.
         deleteLast = { file -> file.name == guardDbCandidateName(GuardDbMaintenanceProtocol.Role.A) },
     ),
+    DisposableFileRule(
+        DisposableDataClass.INSTALL_STAGES,
+        File(filesDir, HelperInstallTransaction.STAGING_DIR),
+        HELPER_STAGE_NAMES,
+        retain = { candidates ->
+            if (!outsideReadersDone) names(candidates)
+            else names(candidates) - names(HelperInstallStaging.shared.staleFiles(File(filesDir, HelperInstallTransaction.STAGING_DIR)))
+        },
+    ),
+    DisposableFileRule(
+        DisposableDataClass.INSTALL_STAGES,
+        File(cacheDir, LOCAL_ADB_CACHE_DIRECTORY),
+        // The `managed-` helpers belong to Panel Assistant's leases, which delete them.
+        Regex("""helper-[0-9a-f]{64}"""),
+        retain = { candidates -> if (!outsideReadersDone) names(candidates) else setOf(bundledHelperName()) },
+    ),
+    DisposableFileRule(
+        DisposableDataClass.INSTALL_STAGES,
+        File(filesDir, WEBVIEW_STAGE_DIRECTORY),
+        WEBVIEW_STAGE_NAMES,
+        delete = deleteWebViewStage,
+    ),
+    DisposableFileRule(
+        DisposableDataClass.DATABASE_COPIES,
+        checkNotNull(database.parentFile),
+        Regex(Regex.escape(database.name) + """\.v[1-9][0-9]*\.(premigrate(\.tmp)?|superseded)"""),
+        retain = { candidates ->
+            val whole = candidates.filterNot { it.name.endsWith(".tmp") }
+            if (outsideReadersDone && lowStorage()) setOfNotNull(newestRollbackCopy(whole)) else names(whole)
+        },
+        ownedFile = ::recoveryCompanionsAbsent,
+        delete = { file, stillEligible ->
+            whileDatabaseCopiesIdle { if (stillEligible()) Files.deleteIfExists(file.toPath()) else null }
+        },
+    ),
 )
+
+private fun names(files: List<File>): Set<String> = files.mapTo(mutableSetOf()) { it.name }
+
+/** The copy the pre-open check would restore from: it looks at no other, even when this one is damaged. */
+private fun newestRollbackCopy(copies: List<File>): String? = newestEligibleRecovery(
+    copies.filter { it.name.endsWith(".premigrate") }.map { file ->
+        RecoveryDatabaseObservation(
+            file, RecoveryDatabaseKind.PREMIGRATE,
+            namedSchema = file.name.removeSuffix(".premigrate").substringAfterLast(".v").toIntOrNull(),
+            actualSchema = null, integrityValid = false, regularFile = true,
+        )
+    },
+    EntityCatalogSchema.DATABASE_COMPATIBILITY,
+)?.file?.name
 
 /** The cache upload has no process-independent reader. Android owns its install copy, and the
  * legacy helper and Guard DB take separate custody before using a path across processes. An exact
@@ -392,6 +469,8 @@ internal class ProcessStartBoundary(startWallMillis: Long, private val startElap
         lowest = minOf(lowest, nowWallMillis - (nowElapsedMillis - startElapsedMillis))
         return lowest
     }
+
+    fun ageMillis(nowElapsedMillis: Long): Long = nowElapsedMillis - startElapsedMillis
 }
 
 /** The process's [ProcessStartBoundary], captured once as early as the process runs. */
@@ -412,6 +491,9 @@ object ProcessStartWallClock {
     /** Null until captured; with no known start, nothing is provably orphaned. */
     fun orphanBoundary(nowWallMillis: Long, nowElapsedMillis: Long): Long? =
         boundary?.observe(nowWallMillis, nowElapsedMillis)
+
+    /** How long this process has run, by the clock that no time change moves. Zero until captured. */
+    fun ageMillis(nowElapsedMillis: Long): Long = boundary?.ageMillis(nowElapsedMillis) ?: 0L
 }
 
 internal const val SCREENSHOT_DIRECTORY = "panel-screenshots"
@@ -684,7 +766,8 @@ data class StorageRemediationSummary(
 
 /** What the daily storage maintenance should do for one completed observation. */
 internal enum class StorageMaintenancePlan {
-    NONE,
+    /** The database failed or was not read: only the clean-up of leftover files, which never opens it. */
+    FILES_ONLY,
     /** Converge existing retention limits even when no write path triggers them. */
     RETENTION,
     /** Pressure is elevated: run the remediation ladder. */
@@ -696,18 +779,22 @@ internal fun storageMaintenancePlan(snapshot: StorageHealthSnapshot): StorageMai
         StorageHealthSeverity.WARNING,
         StorageHealthSeverity.CRITICAL -> StorageMaintenancePlan.REMEDIATE
         StorageHealthSeverity.HEALTHY ->
-            if (snapshot.severity == StorageHealthSeverity.DATABASE_FAILURE) StorageMaintenancePlan.NONE
+            if (snapshot.severity == StorageHealthSeverity.DATABASE_FAILURE) StorageMaintenancePlan.FILES_ONLY
             else StorageMaintenancePlan.RETENTION
-        else -> StorageMaintenancePlan.NONE
+        else -> StorageMaintenancePlan.FILES_ONLY
     }
 
+/** Removes orphaned app-owned files, unless another owner holds the data directory. */
+internal fun StorageRemediationOperations.sweepFilesWhileOwned() {
+    if (lifecycleOwned()) sweepDisposableFiles()
+}
+
 /**
- * Daily maintenance on a healthy panel: orphaned app-owned files first, unless another owner holds the data
- * directory (a self-update ends this process before it deletes its upload, so they pile up without pressure),
- * then the existing retention limits.
+ * Daily maintenance on a healthy panel: orphaned app-owned files first (a self-update ends this process before it
+ * deletes its upload, so they pile up without pressure), then the existing retention limits.
  */
 internal fun runHealthyStorageMaintenance(operations: StorageRemediationOperations): RetentionResult {
-    if (operations.lifecycleOwned()) operations.sweepDisposableFiles()
+    operations.sweepFilesWhileOwned()
     return operations.enforceRetention()
 }
 

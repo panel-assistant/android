@@ -160,6 +160,13 @@ internal class SupersededDatabaseBackups(
             } ?: Result("retained", reason = "busy")
         }
 
+    /** Runs [delete] while no open, restore, Guard session or package install can be about to use a copy; null when one might. */
+    fun whileCopiesIdle(delete: () -> Boolean?): Boolean? = lease.whileIdle {
+        RemoteDebugSecurityTransitionGate.withLock {
+            InstallProgress.whileIdle { if (guardActive() || transaction.hasRestoreEvidence()) null else delete() }
+        }
+    }
+
     private fun <T> owned(action: (DatabaseCompatibilityObservation?, String?) -> T): T {
         if (guardActive() || transaction.hasRestoreEvidence()) return action(null, "busy")
         if (!Files.isDirectory(target.parentFile?.toPath(), LinkOption.NOFOLLOW_LINKS)) {

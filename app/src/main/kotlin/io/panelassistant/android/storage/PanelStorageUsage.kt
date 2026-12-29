@@ -6,6 +6,7 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.http.ApkUploadStaging
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.HelperInstallTransaction
+import io.panelassistant.android.util.WEBVIEW_STAGE_DIRECTORY
 import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
@@ -163,7 +164,7 @@ internal fun measurePanelStorage(
     val stages = sumKnown(
         files(paths.cache, "", CACHE_STAGE_NAMES),
         files(paths.files, HelperInstallTransaction.STAGING_DIR, HELPER_STAGE_NAMES),
-        files(paths.files, "webview-install", WEBVIEW_STAGE_NAMES),
+        files(paths.files, WEBVIEW_STAGE_DIRECTORY, WEBVIEW_STAGE_NAMES),
     )
     val httpCache = reader.observe {
         // Chromium stores compiled JavaScript and Wasm in a sibling of Cache_Data.
@@ -203,8 +204,8 @@ private val CACHE_STAGE_NAMES = Regex(
         """|companion-restore-[0-9]+\.payload|companion-prepare-[0-9]+\.db(-wal|-shm|-journal)?""" +
         """|database-recovery-[0-9]+\.db|bundle[0-9]+\.zip""",
 )
-private val HELPER_STAGE_NAMES = Regex(HelperInstallTransaction.STAGING_PREFIX + """[0-9]+\.apk""")
-private val WEBVIEW_STAGE_NAMES = Regex("""[0-9a-f]{64}\.apk(\.part)?""")
+internal val HELPER_STAGE_NAMES = Regex(HelperInstallTransaction.STAGING_PREFIX + """[0-9]+\.apk""")
+internal val WEBVIEW_STAGE_NAMES = Regex("""[0-9a-f]{64}\.apk(\.part)?""")
 
 private class StorageMetadata(private val withinTime: () -> Boolean) {
     fun observe(read: (StorageMetadata) -> Long?): Long? = try {

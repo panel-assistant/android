@@ -255,6 +255,24 @@ internal class WebViewUpdate(
         answer(202, true)
     }
 
+    /**
+     * Deletes a staged APK that no install reads or will use again; null keeps it. An install still running, or one
+     * that may have been submitted and is not settled, keeps its stage, and so does the update this panel can still
+     * make. A partial download is never resumed. [stillEligible] repeats the clean-up's own proof under this lock.
+     */
+    fun deleteUnusedStage(stage: File, stillEligible: () -> Boolean): Boolean? = synchronized(lock) {
+        val observation = io.observe()
+        val spec = candidate()?.second
+        val pendingReadback = loadAndReconcile(observation, spec)
+        val running = active != null || (InstallProgress.running && InstallProgress.component == "WebView")
+        val unsettled = (listOfNotNull(receipt) + retained).any {
+            stage.name.startsWith(it.optString("artifact_sha256")) && needsReadback(it)
+        }
+        val wanted = spec != null && stage.name == stage(spec).name &&
+            refusal(observation, spec, pendingReadback = pendingReadback) != "current"
+        if (unreadable || running || unsettled || wanted || !stillEligible()) null else stage.delete()
+    }
+
     private fun loadAndReconcile(observation: WebViewObservation, spec: WebViewSpec?): InstalledApkReadback? {
         // A replacement HTTP owner in the same process must see the running owner's final receipt.
         if (!loaded || active == null) {

@@ -4,6 +4,7 @@ import android.database.SQLException
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.os.CancellationSignal
+import io.panelassistant.android.storage.ProcessStartWallClock
 import io.panelassistant.android.storage.StorageHealthObservation
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageQuickCheck
@@ -11,12 +12,14 @@ import io.panelassistant.android.storage.VacuumOutcome
 import io.panelassistant.android.storage.VacuumResult
 import io.panelassistant.android.storage.WalCheckpointOutcome
 import io.panelassistant.android.storage.WalCheckpointResult
+import io.panelassistant.android.util.InstallProgress
 import java.io.File
 import java.nio.file.Files
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -34,7 +37,7 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ServiceStorageHealthTest {
-    private class RecordingDatabase(private val observation: StorageHealthObservation) : ServiceStorageHealth.Database {
+    private open class RecordingDatabase(private val observation: StorageHealthObservation) : ServiceStorageHealth.Database {
         val calls: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override fun storageHealthObservation(cancellationSignal: CancellationSignal): StorageHealthObservation {
@@ -69,6 +72,8 @@ class ServiceStorageHealthTest {
     private val context = object : ContextWrapper(null) {
         override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
         override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
+        override fun getNoBackupFilesDir(): File = File(root, "no_backup").apply { mkdirs() }
+        override fun getDatabasePath(name: String): File = File(root, "databases/$name")
         override fun getApplicationInfo(): ApplicationInfo =
             ApplicationInfo().apply { sourceDir = File(root, "base.apk").path }
     }
@@ -77,6 +82,8 @@ class ServiceStorageHealthTest {
     @Before fun clearDatabaseFailureLatch() {
         StorageHealthRuntime.refresh(observation(usedPercent = 50))
         StorageHealthRuntime.recordDatabaseWriteSuccess()
+        // A process that has run for two hours; the clock since boot stands at zero here.
+        ProcessStartWallClock.capture(System.currentTimeMillis(), -2 * HOUR_MS)
     }
 
     @Test fun aStatusRefreshReportsTheCleanObservationItJustTook() = runBlocking {
@@ -190,6 +197,105 @@ class ServiceStorageHealthTest {
         health.close()
     }
 
+    @Test fun aFailedDatabaseCheckStillRemovesLeftoverFilesAndKeepsThoseInUse() = runTest {
+        val failures = mapOf(
+            "the read throws" to object : RecordingDatabase(observation(usedPercent = 50)) {
+                override fun storageHealthObservation(cancellationSignal: CancellationSignal): StorageHealthObservation =
+                    throw SQLException("damaged")
+            },
+            "the check finds damage" to RecordingDatabase(observation(usedPercent = 50).copy(quickCheck = StorageQuickCheck.FAILED)),
+        )
+        for ((failure, database) in failures) {
+            val leftover = leftover("cache/hapaneld-dl-1.apk")
+            val used = write("cache/hapaneld-dl-2.apk")
+            val health = unit(database, backgroundScope)
+
+            health.startStorageHealthChecks()
+            advanceTimeBy(60_000L)
+            runCurrent()
+
+            assertFalse("$failure: the leftover goes", leftover.exists())
+            assertTrue("$failure: this process may still use its own file", used.exists())
+            assertFalse("$failure: the database is left alone", "retention" in database.calls)
+            health.close()
+        }
+    }
+
+    @Test fun leftoverFilesWaitWhileACompanionOperationOwnsTheDataAndGoAtALaterRound() = runTest {
+        var pending = true
+        val leftover = leftover("files/helper-install-staging/hapaneld-helper-install-1.apk")
+        val health = ServiceStorageHealth(
+            context, backgroundScope, { false }, RecordingDatabase(observation(usedPercent = 50)), { pending }, { _, _ -> null },
+        )
+
+        health.startStorageHealthChecks()
+        runCurrent()
+        assertTrue(leftover.exists())
+
+        pending = false
+        advanceTimeBy(HOUR_MS + 1)
+        runCurrent()
+        assertFalse(leftover.exists())
+        health.close()
+    }
+
+    /** At low storage the copy a rollback set aside goes, but not while anything can be about to use it. */
+    @Test fun lowStorageRemovesADatabaseCopyOnlyWhileNothingCanUseOne() = runTest {
+        val copy = leftover("databases/ha-paneld.db.v99.superseded")
+        fun afterOneRound(database: RecordingDatabase, freeBytes: Long? = LOW_SPACE): Boolean {
+            val health = unit(database, backgroundScope, freeBytes = { freeBytes })
+            health.startStorageHealthChecks()
+            runCurrent()
+            health.close()
+            return copy.exists()
+        }
+        val low = observation(usedPercent = 90)
+
+        val installing = checkNotNull(InstallProgress.start("app"))
+        assertTrue("an install may be about to start the build that needs it", afterOneRound(RecordingDatabase(low)))
+        InstallProgress.finish(installing, "done")
+        val restoring = write("databases/.ha-paneld.db.restore.v1")
+        assertTrue("a restore is not finished", afterOneRound(RecordingDatabase(low)))
+        assertTrue(restoring.delete())
+        assertTrue("a damaged database may need it", afterOneRound(RecordingDatabase(low.copy(quickCheck = StorageQuickCheck.FAILED))))
+        clearDatabaseFailureLatch()
+        assertTrue("storage is not low", afterOneRound(RecordingDatabase(observation(usedPercent = 50)), LOW_SPACE + 1))
+        val largeLog = observation(usedPercent = 50).copy(walBytes = 64L * 1024L * 1024L)
+        assertTrue("a large write-ahead log is not low storage", afterOneRound(RecordingDatabase(largeLog), LOW_SPACE + 1))
+        assertTrue("storage the app cannot read is not low storage", afterOneRound(RecordingDatabase(largeLog), null))
+
+        assertFalse(afterOneRound(RecordingDatabase(low)))
+    }
+
+    /** The good check before it says nothing about the database now. */
+    @Test fun aDatabaseCopyStaysAfterALaterCheckThatCouldNotReadTheDatabase() = runTest {
+        var readable = true
+        var free = LOW_SPACE + 1
+        val database = object : RecordingDatabase(observation(usedPercent = 90)) {
+            override fun storageHealthObservation(cancellationSignal: CancellationSignal): StorageHealthObservation =
+                if (readable) super.storageHealthObservation(cancellationSignal) else throw SQLException("not read")
+        }
+        val copy = leftover("databases/ha-paneld.db.v99.superseded")
+        val health = unit(database, backgroundScope, freeBytes = { free })
+        health.startStorageHealthChecks()
+        runCurrent()
+
+        readable = false
+        free = LOW_SPACE
+        assertNull(health.refreshStorageHealthForStatus())
+        advanceTimeBy(HOUR_MS + 1)
+        runCurrent()
+        assertTrue(copy.exists())
+
+        readable = true
+        advanceTimeBy(24 * HOUR_MS)
+        runCurrent()
+        assertFalse(copy.exists())
+        health.close()
+    }
+
+    private fun leftover(path: String) = write(path).apply { assertTrue(setLastModified(System.currentTimeMillis() - 4 * HOUR_MS)) }
+
     private fun write(path: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText("left") }
 
     private fun unit(
@@ -197,7 +303,8 @@ class ServiceStorageHealthTest {
         scope: CoroutineScope,
         stopping: Boolean = false,
         companionPending: Boolean = false,
-    ) = ServiceStorageHealth(context, scope, { stopping }, database, { companionPending })
+        freeBytes: (File) -> Long? = { null },
+    ) = ServiceStorageHealth(context, scope, { stopping }, database, { companionPending }, { _, _ -> null }, freeBytes)
 
     /** A clean SQLite read on a 10 GiB filesystem with [usedPercent] of it used and an empty WAL. */
     private fun observation(usedPercent: Int): StorageHealthObservation {
@@ -215,5 +322,11 @@ class ServiceStorageHealthTest {
             schemaVersion = 14,
             quickCheck = StorageQuickCheck.OK,
         )
+    }
+
+    private companion object {
+        const val HOUR_MS = 3_600_000L
+        /** The most free space that still counts as low. */
+        const val LOW_SPACE = 512L * 1024L * 1024L
     }
 }

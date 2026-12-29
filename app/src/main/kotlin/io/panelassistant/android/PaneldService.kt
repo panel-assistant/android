@@ -222,6 +222,9 @@ class PaneldService internal constructor(
             override fun vacuumDatabase() = entityLearning.vacuumDatabase()
         },
         { ::companionDataOperationState.isInitialized && companionDataOperationState.isPending() },
+        { stage, stillEligible ->
+            if (::server.isInitialized) server.deleteUnusedWebViewStage(stage, stillEligible) else null
+        },
     )
     private lateinit var companionDataOperationState: CompanionDataOperationState
     private val core: PanelStateCore get() = runtime.current().core
