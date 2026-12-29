@@ -336,9 +336,8 @@ internal class AudioPlaybackCoordinator(
                                 }
                             }
                             factory.createNotification(notification.url, route) {
-                                val currentRoute = routeForStart(notification)
-                                currentRoute != null &&
-                                    (route == NotificationAudioRoute.MEDIA || route == currentRoute)
+                                routeForStart(notification) != null &&
+                                    (route == NotificationAudioRoute.MEDIA || alarmPlaybackAllowed())
                             }
                         }
                         request.stream != null ->
