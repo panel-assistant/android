@@ -129,10 +129,24 @@ class NoiseMeterTest {
         assertEquals(listOf(0), levels)
     }
 
-    @Test fun digitalSilenceStaysFinite() {
+    @Test fun aMicrophoneThatGoesSilentDoesNotMoveTheRoomsQuietLevel() {
         val meter = NoiseMeter(onLevel = {})
-        feed(meter, 0.0, 2)
+        feed(meter, 100.0, 5)
+        feed(meter, 0.0, 30) // muted, or held by another app
+        feed(meter, 100.0, 10)
+        assertEquals(0, meter.level)
+        feed(meter, 1000.0, 30)
+        assertEquals(20, meter.level)
+    }
+
+    @Test fun aMicrophoneThatIsSilentBetweenSoundsReadsQuietAgainAfterEach() {
+        val meter = NoiseMeter(onLevel = {})
+        feed(meter, 0.0, 5)
+        assertEquals("nothing heard yet", 0, meter.level)
+        feed(meter, 100.0, 5)
         feed(meter, 1000.0, 10)
-        assertTrue(meter.level!! in 1..100)
+        assertTrue("read ${meter.level} dB", meter.level!! >= 17)
+        feed(meter, 0.0, 20)
+        assertTrue("read ${meter.level} dB", meter.level!! <= 3)
     }
 }

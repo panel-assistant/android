@@ -74,15 +74,22 @@ class NoiseMeter(
         val tainted = playedSince(windowStartNs)
         discardWindow()
         if (tainted) return
-        // dBFS of the window; 1e-10 keeps digital silence finite (-100 dBFS).
-        val db = 10 * log10(max(meanSquare / (32768.0 * 32768.0), 1e-10))
         val rel = synchronized(baseline) {
             if (baseline.owner !== this) return
-            val s = baseline.smoothed?.let { it + smoothing * (db - it) } ?: db
-            baseline.smoothed = s
-            val f = baseline.floor?.let { if (s < it) s else it + floorRiseDbPerWindow } ?: s
-            baseline.floor = f
-            max(0.0, s - f).roundToInt()
+            val floor = baseline.floor
+            // Every sample zero is a muted microphone, or one that sends nothing between sounds: it reads as quiet
+            // but teaches no floor, because one far below the room's own quiet would take days to rise again.
+            val silent = meanSquare == 0.0
+            val db = if (silent) floor else 10 * log10(meanSquare / (32768.0 * 32768.0)) // dBFS of the window
+            if (db == null) {
+                0 // silent since the start: nothing heard yet
+            } else {
+                val s = baseline.smoothed?.let { it + smoothing * (db - it) } ?: db
+                baseline.smoothed = s
+                val f = if (floor == null || s < floor) s else if (silent) floor else floor + floorRiseDbPerWindow
+                baseline.floor = f
+                max(0.0, s - f).roundToInt()
+            }
         }
         val last = reported
         if (last == null || kotlin.math.abs(rel - last) >= reportStepDb) {
