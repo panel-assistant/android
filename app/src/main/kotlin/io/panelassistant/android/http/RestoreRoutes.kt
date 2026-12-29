@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
-import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.canonicalHaTrustOrigin
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.config.Capabilities
@@ -238,7 +237,7 @@ internal class RestoreRoutes(
                 HttpStatusCode.BadRequest,
             )
             val plannedConfig = planRestoreConfig(
-                cfgObj, backupSchema, { canonicalHaOrigin(config.haUrl) }, { config.zigbeeRouterConfigured },
+                cfgObj, backupSchema, { config.zigbeeRouterConfigured },
             ).let { plan ->
                 SettingsRegistry.automaticBrightnessBoundsError(
                     plan.values, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,

@@ -17,7 +17,6 @@ class BackupArchiveReaderTest {
         val plan = planRestoreConfig(
             JSONObject().put("friendly_name", JSONObject().put("nested", "value")),
             SettingsRegistry.SCHEMA,
-            { throw AssertionError("Malformed settings must not sample the current HA origin") },
             { throw AssertionError("Malformed settings must not sample Zigbee ownership") },
         )
         assertTrue(plan.values.isEmpty())
@@ -30,7 +29,6 @@ class BackupArchiveReaderTest {
                 .put("log_ship_system_enabled", false).put("log_ship_host", "collector.lan")
                 .put("log_ship_port", 514).put("log_ship_protocol", "syslog-udp"),
             SettingsRegistry.SCHEMA,
-            currentHaOrigin = { null },
             zigbeeRouterConfigured = { true },
         )
         assertEquals(emptyList<String>(), plan.errors)
@@ -38,26 +36,20 @@ class BackupArchiveReaderTest {
     }
 
     @Test fun restorePlanningSamplesLiveSettingsAfterArchiveValuesAndInOriginalOrder() {
-        var origin = "http://old.example:8123"
         var zigbeeConfigured = true
         val reads = mutableListOf<String>()
         val archive = JSONObject().put("home_dashboard", object {
             override fun toString(): String {
                 reads += "archive"
-                origin = "http://current.example:8123"
-                return "http://current.example:8123/lovelace/home"
+                zigbeeConfigured = false
+                return "/lovelace/home"
             }
         }).put("zigbee_router", "false")
         val plan = planRestoreConfig(
             archive, SettingsRegistry.SCHEMA,
-            currentHaOrigin = {
-                reads += "origin"
-                zigbeeConfigured = false
-                origin
-            },
             zigbeeRouterConfigured = { reads += "zigbee"; zigbeeConfigured },
         )
-        assertEquals(listOf("archive", "origin", "zigbee"), reads)
+        assertEquals(listOf("archive", "zigbee"), reads)
         assertEquals(emptyList<String>(), plan.errors)
         assertEquals("/lovelace/home", plan.values["home_dashboard"])
         assertTrue("Unconfigured vendor ownership must be preserved", "zigbee_router" !in plan.values)

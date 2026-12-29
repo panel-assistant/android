@@ -84,6 +84,21 @@ object SettingsRegistry {
 
     /** Bump whenever the persisted shape changes; drives bundle migration. */
     const val SCHEMA = 19
+
+    /** Where the settings store keeps the schema it was written under. */
+    const val SCHEMA_KEY = "config_schema"
+
+    /** 0.9.11 and older stored at most schema 14; only the 1.0 line stored more. */
+    private const val FIRST_SUPPORTED_SCHEMA = 15
+
+    /** Whether settings stored under [schema] are from before version 1.0, which this app refuses unchanged. */
+    fun isBeforeVersion1(schema: Int): Boolean = schema < FIRST_SUPPORTED_SCHEMA
+
+    /** Shown by an import, a restore and a rollback that refuse such settings. */
+    const val BEFORE_VERSION_1_REFUSAL =
+        "These settings are from before version 1.0 of Panel Assistant, and this version cannot read them. " +
+            "Nothing was changed. Choose settings saved by version 1.0 or later."
+
     const val MAX_PANEL_ID_CHARS = 63
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
@@ -92,8 +107,6 @@ object SettingsRegistry {
     internal const val STOP_FIRMWARE_LOG_RECORDER_KEY = "stop_firmware_log_recorder"
     internal const val ZIGBEE_SUPERVISION_KEY = "zigbee_supervision"
     internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
-    /** The address family key before schema 15, carried forward by migration. */
-    const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
     const val DEFAULT_UI_LANGUAGE = "auto"
     val UI_LANGUAGES: List<String> = listOf(DEFAULT_UI_LANGUAGE) + AppLocale.RELEASE_LOCALES
 
@@ -116,53 +129,20 @@ object SettingsRegistry {
      */
     const val MAX_AUTOMATIC_MINIMUM_PERCENT = 99
 
-    /**
-     * Schema 6 carries the adaptive response under a NEW key rather than redefining the schema-5 one.
-     *
-     * The scales are incompatible: schema 5 read 100 as double response, schema 6 reads it as full
-     * response. Older builds deliberately tolerate a newer bundle and keep the values they recognise, so
-     * reusing the key would let a rollback or a cross-version import read a schema-6 number under
-     * schema-5 meaning and then make that reading durable at its next migration. A distinct key cannot be
-     * misread: a schema-5 build simply does not know it and falls back to its own stored value.
-     */
     const val RESPONSE_PERCENT_KEY = "auto_brightness_response_percent"
 
-    /** Storage keys the network ADB and Zigbee controllers used beside their setting's own key, mapped to
-     *  that key. The live-store migration carries each value across and removes the old key. */
-    val LEGACY_CONTROLLER_KEYS: Map<String, String> = mapOf(
-        "network_adb_enabled" to "network_adb",
-        "zigbee_router_enabled" to "zigbee_router",
-    )
-
     /**
-     * Keys earlier builds wrote into backups and bundles that no current setting owns. A restore drops
-     * them rather than refusing the whole backup, including automatic update preferences and their
-     * old HA exposure flags. Applying any bundle must never resurrect a retired update owner.
+     * Keys a 1.0 release still stored that no current setting owns. The live store, a restore and an import
+     * drop them rather than refusing the rest.
      */
-    val RETIRED_KEYS: Set<String> = setOf(
-        LEGACY_ADDRESS_FAMILY_KEY,
+    private val RETIRED_KEYS: Set<String> = setOf(
         // Replaced by presence_mode at schema 18; that step reads it before it is dropped.
         LEGACY_AUTO_SLEEP_SOURCE_KEY,
-        *LEGACY_CONTROLLER_KEYS.keys.toTypedArray(),
-        "kiosk_companion_packages",
-        "voice_state",
-        "${HA_EXPOSE_PREFIX}voice_enabled",
-        "${HA_EXPOSE_PREFIX}voice_state",
-        "webview_auto_last_version",
-        "dashboard_overscroll",
-        // The camera image's exposure flag, whose entity went with the broker client.
-        "${HA_EXPOSE_PREFIX}camera_enabled",
         // The Companion app's update notice: its dismissals and the last release it found.
         "update_ignored",
         "update_target_paneld",
         "update_target_companion",
-    ) + setOf(
-        "self_update",
-        "update_channel",
-        "companion_auto_update",
-        "companion_update_channel",
-        "webview_auto_update",
-    ).let { keys -> keys + keys.map { "$HA_EXPOSE_PREFIX$it" } }
+    )
 
     /**
      * The panel's retired direct log sink. Bundles and backups drop them; the live store keeps an
@@ -173,49 +153,8 @@ object SettingsRegistry {
         "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
     )
 
-    /**
-     * State the removed broker client kept: the persisted Panel Assistant authority and discovery claim,
-     * the update-entity lease, discovery bookkeeping and broker route memory. Every `mqtt_*` key goes too
-     * ([isRetired]), the broker address and credentials among them. None of it is a setting any more, so
-     * an upgrade deletes it and a restore or a write drops it rather than refusing the rest.
-     */
-    val RETIRED_STATE_KEYS: Set<String> = setOf(
-        "panel_assistant_authority",
-        "panel_assistant_mqtt_discovery",
-        "panel_assistant_update_owner_seen_ms",
-        "last_discovery_version",
-        "device_local_legacy_aid_bridge_pending_v1",
-        "device_local_mqtt_family_broker",
-        "device_local_mqtt_family_ipv4",
-        "device_local_mqtt_announcement_boundary_consumed",
-    )
-
-    /** The prefix every removed broker setting and its stored bookkeeping carry. */
-    const val BROKER_PREFIX = "mqtt_"
-
     /** Whether [key] is retired: dropped from the live store, from bundles and backups, and from writes. */
-    fun isRetired(key: String): Boolean = key in RETIRED_KEYS || isBrokerEra(key)
-
-    /** Whether [key] is state only a broker-era (pre-1.0) install wrote. */
-    fun isBrokerEra(key: String): Boolean = key in RETIRED_STATE_KEYS || key.startsWith(BROKER_PREFIX)
-
-    /** The retired schema-5 key. Read only by migration, and never registered as a current setting. */
-    const val LEGACY_SENSITIVITY_KEY = "auto_brightness_sensitivity"
-
-    /** The sensitivity default that schema 5 and earlier stored, in that era's doubled-gain units. */
-    const val LEGACY_NEUTRAL_SENSITIVITY = 50
-
-    /**
-     * Lowest live-store schema that can carry a schema-5 sensitivity choice worth preserving.
-     *
-     * Verified against release history rather than assumed: v0.9.4 shipped `SCHEMA = 1` with no
-     * sensitivity setting at all, while v0.9.5-rc1 and v0.9.5 shipped `SCHEMA = 2` with the setting and
-     * called `migrateLiveStore()` at startup. Any panel that has the setting has therefore booted 0.9.5
-     * or later and been stamped with a schema marker of at least 2. A store still presenting the
-     * schema-1 sentinel is either genuinely fresh or predates the setting, and in both cases has no
-     * previous response to carry forward.
-     */
-    const val FIRST_SCHEMA_WITH_SENSITIVITY = 2
+    fun isRetired(key: String): Boolean = key in RETIRED_KEYS
 
     const val NATIVE_KIOSK_KEY = "dashboard_native_kiosk"
     private const val MAX_PANEL_ID_INPUT_CHARS = 255
@@ -1597,12 +1536,6 @@ object SettingsRegistry {
 
     fun isPersistedExposure(key: String): Boolean =
         parseExposure(key) != null
-
-    /** Config entities that were implicitly exposed before schema 4; used only to preserve upgrades. */
-    val LEGACY_DEFAULT_ON_HA_EXPOSURES: Set<String> = setOf(
-        "wake_on_wave", "auto_sleep", "navbar_mode",
-        "auto_brightness", "touch_sound", "cpu_governor",
-    )
 
     /** The persisted config key for a spec's expose-to-HA pip — byte-identical to `"ha_expose_$key"`. */
     fun exposureKey(spec: SettingSpec): String = "$HA_EXPOSE_PREFIX${spec.key}"

@@ -88,22 +88,6 @@ class AdaptiveBrightnessSettingTest {
         assertTrue(SettingValue.validate(spec, "101") is Validation.Bad)
     }
 
-    /**
-     * The registry default and the migration are coupled: a live store that never materialized the key
-     * presents its default to the migration, which cannot tell that value from a stored one. That is
-     * harmless only while the default is numerically the schema-5 default, because both then rescale to
-     * the same answer. Changing the default alone silently breaks upgrades, so this pins the coupling.
-     */
-    @Test fun `the sensitivity default rescales to the same value a stored legacy default would`() {
-        val default = SettingsRegistry.spec("auto_brightness_response_percent")!!.default.toInt()
-
-        assertEquals(SettingsRegistry.LEGACY_NEUTRAL_SENSITIVITY, default)
-        assertEquals(
-            Migrations.rescaleSensitivity(SettingsRegistry.LEGACY_NEUTRAL_SENSITIVITY),
-            Migrations.rescaleSensitivity(default),
-        )
-    }
-
     @Test fun `HA source accepts only blank or an exact sensor entity id`() {
         val spec = SettingsRegistry.spec("auto_brightness_ha_entity")!!
 

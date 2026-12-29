@@ -44,7 +44,7 @@ internal class RestoreNavbarCapabilitiesTest : PanelRuntimeRig() {
                     append("navbar_mode", "Native")
                 }, caps)
                 assertTrue(direct is ConfigPostParameters.Bad)
-                val decision = planRestoreSettings(source, null)
+                val decision = planRestoreSettings(source)
                 assertTrue(decision.errors.isEmpty())
                 val archivePlan = RestoreConfigPlan(decision.accepted, emptyList(), emptyList())
                 val preview = archivePlan.withAvailableLiveSettings(caps)

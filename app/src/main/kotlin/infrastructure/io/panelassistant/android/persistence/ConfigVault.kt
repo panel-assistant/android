@@ -1,5 +1,7 @@
 package io.panelassistant.android.persistence
 
+import io.panelassistant.android.PreDatabaseSettings
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.replace
@@ -42,7 +44,11 @@ object ConfigVault {
         val updatedAt: Long,
     )
 
-    data class Export(val rows: List<StateRow>, val profiles: Map<String, String>)
+    data class Export(val rows: List<StateRow>, val profiles: Map<String, String>) {
+        internal val beforeVersion1: Boolean
+            get() = rows.firstOrNull { it.namespace == PreDatabaseSettings.NAMESPACE && it.key == SettingsRegistry.SCHEMA_KEY }
+                ?.valueText?.toIntOrNull()?.let(SettingsRegistry::isBeforeVersion1) == true
+    }
 
     /** A later start may read what this one could not. Never thrown for damage, which would keep the panel off for good. */
     class NotReadableNow(cause: Throwable) : IOException("the saved settings cannot be read now", cause)
@@ -84,9 +90,9 @@ object ConfigVault {
     /** The newest generation, or null when it is damaged, whatever the older ones hold. Throws [NotReadableNow]. */
     fun newest(vaultDir: File): Export? = generations(vaultDir).firstOrNull()?.exportOrNull()
 
-    /** The newest generation that verifies, or null when none does. Throws [NotReadableNow]. */
+    /** The newest generation from version 1.0 or later that verifies, or null when none does. Throws [NotReadableNow]. */
     fun newestValid(vaultDir: File): Export? =
-        generations(vaultDir).firstNotNullOfOrNull { it.exportOrNull() }
+        generations(vaultDir).firstNotNullOfOrNull { file -> file.exportOrNull()?.takeUnless { it.beforeVersion1 } }
 
     /**
      * Parses and verifies a generation. Returns null for anything unrecognised, truncated or whose

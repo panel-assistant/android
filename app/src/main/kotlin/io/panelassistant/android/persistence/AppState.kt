@@ -44,7 +44,6 @@ object AppState {
         val process = process(appContext)
         process.stores[namespace]?.let { return it }
         return process.admission.initializeWhenOpen {
-            if (process.legacyStoresSwept.compareAndSet(false, true)) deleteLegacyStores(appContext)
             process.stores.getOrCreate(namespace) {
                 val sqlite = SqliteNamespacePersistence(process.helper, namespace)
                 SqliteStatePreferences(
@@ -170,7 +169,6 @@ object AppState {
         val executor: ExecutorService,
         val admission: StateMutationAdmission,
         val stores: AtomicFactoryCache<String, SqliteStatePreferences> = AtomicFactoryCache(),
-        val legacyStoresSwept: AtomicBoolean = AtomicBoolean(),
     ) {
         fun quiesce(timeoutMs: Long): StateQuiescence? =
             quiesceStateWrites(admission) { flush(timeoutMs) }
@@ -218,34 +216,6 @@ object AppState {
     }
 
     private val processes = AtomicFactoryCache<String, ProcessState>()
-
-    /**
-     * XML stores builds before 1.0 kept beside SQLite: the per-namespace import sources, the downgrade
-     * journal's marker file and stores whose feature is gone. Every supported upgrade crossed a 0.9.x
-     * build that imported them, so they only hold stale copies, some of a Home Assistant credential.
-     */
-    internal val LEGACY_XML_STORES = listOf(
-        "", // applyRestoredRows opened an unnamed journal for a namespace not yet cached
-        "ha-paneld-auto-brightness-runtime",
-        "ha-paneld-auto-sleep-learning",
-        "ha-paneld-controller-state",
-        "ha-paneld-device-profiles",
-        "ha-paneld-live-setting-journal",
-        "ha-paneld-performance-binding",
-        "ha-paneld-power-safety-acknowledgement",
-        "ha-paneld-profile-calibration",
-        "ha-paneld-shizuku",
-        "ha-paneld-startup-recovery",
-        "ha-paneld-state-bridge",
-        "ha-paneld-wifi-stability",
-    )
-
-    private fun deleteLegacyStores(appContext: Context) {
-        LEGACY_XML_STORES.forEach { name ->
-            runCatching { appContext.deleteSharedPreferences(name) }
-                .onFailure { Log.w("ha-paneld/state", "could not delete legacy preference store", it) }
-        }
-    }
 }
 
 internal class AtomicFactoryCache<K : Any, V : Any> {

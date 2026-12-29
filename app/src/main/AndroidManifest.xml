@@ -152,6 +152,11 @@
             android:exported="false"
             android:label="@string/guard_db_activity_label" />
 
+        <activity
+            android:name="io.panelassistant.android.SettingsBeforeVersion1Activity"
+            android:exported="false"
+            android:label="@string/app_name" />
+
         <!-- Built-in dashboard renderer. exported so the privileged am start path can
              open it; singleTask so a repeat launch reaches the running instance (onNewIntent = reload)
              instead of stacking a second WebView. Declares CATEGORY_HOME (like AdminLauncherActivity) so

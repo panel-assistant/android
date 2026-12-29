@@ -14,7 +14,6 @@ import io.panelassistant.android.completeHomeTakeover
 import io.panelassistant.android.platform.ActivityRef
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -104,35 +103,6 @@ class HealthRoutesHttpTest {
                 }
             }
         }
-    }
-
-    @Test fun `a broker-era upgrade that never met Panel Assistant gets no notice on its pages or health`() {
-        PaneldServerHttpFixture().use { fixture ->
-            fixture.values.putAll(BROKER_ERA_STORE)
-            initializeHealth(fixture)
-            fixture.enablePages()
-            assertTrue(fixture.config.migrateLiveStore())
-            testApplication {
-                application { fixture.mount(this) }
-                for (path in listOf("/health", "/api/v1/health")) {
-                    val line = client.get(path).bodyAsText()
-                    assertFalse(line, line.contains("pa_notice"))
-                }
-                val page = client.get("/configure?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
-                assertFalse(page.contains("migrationbar"))
-                assertFalse(page.contains("go/migration"))
-                assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/migration-notice/dismiss").status)
-            }
-        }
-    }
-
-    private companion object {
-        /** What a 0.9.11 panel that ran the broker client leaves in its store. */
-        val BROKER_ERA_STORE = mapOf<String, Any?>(
-            "config_schema" to 14,
-            "mqtt_broker" to "tcp://ha.local:1883",
-            "last_discovery_version" to "0.9.11",
-        )
     }
 
     @Test fun `health reports a sign-in Home Assistant refused until the panel signs in again`() {

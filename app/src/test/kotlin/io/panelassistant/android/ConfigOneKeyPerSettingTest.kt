@@ -1,7 +1,5 @@
 package io.panelassistant.android
 
-import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.persistence.ConfigVault
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,66 +30,4 @@ class ConfigOneKeyPerSettingTest {
         }
     }
 
-    @Test fun aConfigurationVaultWrittenBeforeTheOneKeyChangeRestoresWhatThePanelWasDoing() {
-        // The rows a build before the change vaulted: each controller's state under its own key, and a
-        // registry copy of network ADB that the controller had not followed.
-        fun row(key: String, type: String, text: String) =
-            ConfigVault.StateRow("config", key, type, text, 0L)
-        val vaulted = ConfigVault.encode(
-            ConfigVault.Export(
-                listOf(
-                    row("config_schema", "int", SettingsRegistry.SCHEMA.toString()),
-                    row("network_adb_enabled", "boolean", "1"),
-                    row("network_adb", "boolean", "0"),
-                    row("zigbee_router_enabled", "boolean", "1"),
-                    row("zigbee_router_configured", "boolean", "1"),
-                ),
-                emptyMap(),
-            ),
-        )
-        val restored = requireNotNull(ConfigVault.decode(vaulted)).rows
-            .filter { it.namespace == "config" }
-            .associate { it.key to if (it.type == "boolean") it.valueText == "1" else it.valueText!!.toInt() }
-        val prefs = fakePreferences(initial = restored)
-
-        // Recovery writes the rows into a fresh database; the next service start runs the live-store migration.
-        assertTrue(Config(prefs.instance).migrateLiveStore())
-        val config = Config(prefs.instance)
-        assertTrue(config.networkAdbEnabled)
-        assertTrue(config.zigbeeRouterEnabled)
-        assertTrue(config.zigbeeRouterConfigured)
-        assertEquals("true", config.getRaw(SettingsRegistry.spec("network_adb")!!))
-        assertEquals("true", config.getRaw(SettingsRegistry.spec("zigbee_router")!!))
-        // After the restore, the owner's next save is what the panel acts on.
-        assertTrue(config.commitRaw(SettingsRegistry.spec("zigbee_router")!!, "false"))
-        assertFalse(config.zigbeeRouterEnabled)
-        assertTrue(config.setNetworkAdbEnabled(false))
-        assertEquals("false", config.getRaw(SettingsRegistry.spec("network_adb")!!))
-    }
-
-    @Test fun liveMigrationFoldsTheControllerKeysIntoEachSettingsOwnKey() {
-        for (schema in listOf(14, SettingsRegistry.SCHEMA)) {
-            // The controllers acted on their own keys; a registry write they had not followed disagrees.
-            val prefs = fakePreferences(initial = mapOf(
-                "config_schema" to schema,
-                "network_adb_enabled" to true, "network_adb" to false,
-                "zigbee_router_enabled" to false, "zigbee_router_configured" to true,
-            ))
-            val config = Config(prefs.instance)
-
-            assertTrue("migration from schema $schema", config.migrateLiveStore())
-            assertTrue(config.networkAdbEnabled)
-            assertFalse(config.zigbeeRouterEnabled)
-            assertTrue(config.zigbeeRouterConfigured)
-            assertEquals(true, prefs.values["network_adb"])
-            assertEquals(false, prefs.values["zigbee_router"])
-            assertEquals("true", config.getRaw(SettingsRegistry.spec("network_adb")!!))
-            assertEquals("false", config.getRaw(SettingsRegistry.spec("zigbee_router")!!))
-            assertFalse(prefs.values.containsKey("network_adb_enabled"))
-            assertFalse(prefs.values.containsKey("zigbee_router_enabled"))
-            val committed = prefs.values.toMap()
-            assertTrue(Config(prefs.instance).migrateLiveStore())
-            assertEquals("a second startup must be a no-op", committed, prefs.values)
-        }
-    }
 }

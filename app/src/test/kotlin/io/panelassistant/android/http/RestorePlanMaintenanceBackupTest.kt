@@ -140,7 +140,7 @@ class RestorePlanMaintenanceBackupTest {
 
     private fun plan(archived: Map<String, String>): RestoreSettingsDecision {
         val (migrated, _) = Migrations.migrate(SettingsRegistry.SCHEMA, archived)
-        return planRestoreSettings(migrated, null)
+        return planRestoreSettings(migrated)
     }
 
     @Test fun `a 1_0_10 Meta Portal backup with Keep USB ADB on restores`() {

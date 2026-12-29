@@ -32,11 +32,10 @@ class EffectiveIntegerProjectionTest {
 
     @Test fun effectiveReadsPreserveRawValuesForLiveStoreMigration() {
         val prefs = fakePreferences(mapOf(
-            "config_schema" to 5,
+            "config_schema" to 17,
             "panel_id" to "integer_control",
             "friendly_name" to "Contract panel",
             "camera_fps" to 50,
-            SettingsRegistry.LEGACY_SENSITIVITY_KEY to 35,
         ))
         val config = Config(prefs.instance)
         val before = prefs.values.toMap()
@@ -45,7 +44,6 @@ class EffectiveIntegerProjectionTest {
         assertEquals(before, prefs.values)
 
         assertTrue(config.migrateLiveStore())
-        assertEquals(70, config.autoBrightnessResponsePercent)
         assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
         assertEquals(50, prefs.values["camera_fps"])
         assertEquals("30", projection(config).currentValues()["camera_fps"])
@@ -64,7 +62,7 @@ class EffectiveIntegerProjectionTest {
         assertEquals(message, expected.toString(), values.currentValues()[key])
         assertEquals(message, expected.toString(), values.revisionValues()[key])
         val bundle = requireNotNull(ConfigBundle.parse(ConfigBundle.fromValues(values.currentValues()).serialize()))
-        val plan = planRestoreSettings(bundle.values, configuredOrigin = null)
+        val plan = planRestoreSettings(bundle.values)
         assertEquals(message, emptyList<String>(), plan.errors)
         assertEquals(message, expected.toString(), plan.accepted[key])
         assertEquals(message, (stored ?: expected).toString(), config.getRaw(requireNotNull(SettingsRegistry.spec(key))))

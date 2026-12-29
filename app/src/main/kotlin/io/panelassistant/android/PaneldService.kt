@@ -36,6 +36,7 @@ import io.panelassistant.android.hardware.LedFactory
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
+import io.panelassistant.android.dashboard.SettingsBeforeVersion1
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.security.LocalApprovalBroker
@@ -184,7 +185,7 @@ class PaneldService internal constructor(
         io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime)?,
 ) : Service() {
     constructor() : this(io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.runtimeFactory())
-    private var guardDbRedirect = false
+    private var startRefused = false
     private val teardownBoundary = ServiceTeardownBoundary()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One dedicated transition lane owns initial start, config rebuilds, reconnects, and final teardown.
@@ -361,9 +362,15 @@ class PaneldService internal constructor(
             // package replacement. Promote promptly, hand off to the narrow writer-free service, and
             // return before Config/AppState/profile/controller construction.
             notifications.startForegroundCompat(nativeString(R.string.guard_db_activity_label), silent = true)
-            guardDbRedirect = true
+            startRefused = true
             GuardDbMaintenanceService.start(this)
             stopSelf()
+            return
+        }
+        if (SettingsBeforeVersion1.present(this)) {
+            // Stays in the foreground, so that the reason stays in the notifications.
+            notifications.startForegroundCompat(nativeString(R.string.settings_before_version_1), silent = true)
+            startRefused = true
             return
         }
         // Android starts the foreground-service deadline before onCreate. Promote before profile/DB/
@@ -397,6 +404,7 @@ class PaneldService internal constructor(
         })
         val preparedConfig = Config(this@PaneldService)
         preparedConfig.migrateLiveStore() // carry persisted settings across a schema bump before anything reads them
+        EntityCatalogStorePreOpen.replaceCopyFromBeforeVersion1(this@PaneldService)
         // These migrations and generated identities precede every renderer and network owner.
         io.panelassistant.android.platform.reconcileSetupDeviceAdmin(
             preparedConfig, io.panelassistant.android.platform.AndroidScreenPower(this@PaneldService),
@@ -746,7 +754,7 @@ class PaneldService internal constructor(
     )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (guardDbRedirect) return START_NOT_STICKY
+        if (startRefused) return START_NOT_STICKY
         // Start subsystems once. Android re-delivers onStartCommand on every startForegroundService()
         // re-issue and on START_STICKY re-create; re-running this block would call server.start() again,
         // binding a second Ktor server on :8888 -> BindException crashes the process (and would also
@@ -1093,7 +1101,7 @@ class PaneldService internal constructor(
         portalStartupOverlayDismissal?.close()
         bluetoothProxy?.close()
         bluetoothProxy = null
-        if (guardDbRedirect) {
+        if (startRefused) {
             stopForeground(true)
             super.onDestroy()
             return

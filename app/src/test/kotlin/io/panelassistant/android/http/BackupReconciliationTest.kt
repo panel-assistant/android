@@ -101,7 +101,7 @@ class BackupReconciliationTest {
                 application { fixture.mount(this) }
                 for (section in listOf("{}", "null", "1")) {
                     val response = client.post("/api/v1/restore?dry_run=1") {
-                        setBody("""{"kind":"ha-paneld-backup","schema":1,"config":{},"wake_words":$section}""")
+                        setBody("""{"kind":"ha-paneld-backup","schema":19,"config":{"dark_mode":"true"},"wake_words":$section}""")
                     }
                     assertEquals(HttpStatusCode.BadRequest, response.status)
                     assertEquals("invalid wake_words object", JSONObject(response.bodyAsText()).getString("error"))
@@ -141,7 +141,7 @@ class BackupReconciliationTest {
             outputStream().use {
                 PanelBackup.writeArchive(
                     it,
-                    """{"kind":"ha-paneld-backup","schema":1,"config":{},"wake_words":$section}""",
+                    """{"kind":"ha-paneld-backup","schema":19,"config":{"dark_mode":"true"},"wake_words":$section}""",
                     listOf(PanelBackup.ArchiveSource(WakeWordBackup.ENTRY, entry)),
                 )
             }

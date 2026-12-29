@@ -2382,7 +2382,6 @@ HSPLio/panelassistant/android/Config;-><init>(Landroid/content/Context;)V
 HSPLio/panelassistant/android/Config;-><init>(Landroid/content/SharedPreferences;Landroid/content/ContentResolver;Landroid/content/SharedPreferences;Landroid/content/SharedPreferences;Landroid/content/res/Resources;)V
 HSPLio/panelassistant/android/Config;->intPrefInRange$app(Ljava/lang/String;)I
 HSPLio/panelassistant/android/Config;->intPref(Ljava/lang/String;)I
-HSPLio/panelassistant/android/ConfigKt;->sameOriginDashboardRoute(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 HSPLio/panelassistant/android/ConfigKt;->stableOwner(Lio/panelassistant/android/HaAuthSnapshot;)Lio/panelassistant/android/HaAuthOwner;
 HSPLio/panelassistant/android/Config;->migrateLiveStore()Z
 HSPLio/panelassistant/android/Config;->migrateStartupSettleMarkers$app()V
@@ -2402,8 +2401,6 @@ HSPLio/panelassistant/android/Config;->registerChangeListener$app(Landroid/conte
 HSPLio/panelassistant/android/config/RendererApply;->$values()[Lio/panelassistant/android/config/RendererApply;
 HSPLio/panelassistant/android/config/RendererApply;-><init>(Ljava/lang/String;I)V
 HSPLio/panelassistant/android/config/RendererApply;->values()[Lio/panelassistant/android/config/RendererApply;
-HSPLio/panelassistant/android/Config;->rerootDashboardEntityOwners()V
-HSPLio/panelassistant/android/Config;->sameOriginDashboardRoute(Ljava/lang/String;)Ljava/lang/String;
 HSPLio/panelassistant/android/config/Scope;->$values()[Lio/panelassistant/android/config/Scope;
 HSPLio/panelassistant/android/config/Scope;-><init>(Ljava/lang/String;I)V
 HSPLio/panelassistant/android/ConfigServedEntityFilterKt;->getDashboardEntityServerManaged(Lio/panelassistant/android/Config;)Z
@@ -2582,7 +2579,6 @@ HSPLio/panelassistant/android/config/SettingsRegistry;->getMachineOwnedKeys()Lja
 HSPLio/panelassistant/android/config/SettingsRegistry;->getOwnerOnlyKeys()Ljava/util/Set;
 HSPLio/panelassistant/android/config/SettingsRegistry;->haCapable()Ljava/util/List;
 HSPLio/panelassistant/android/config/SettingsRegistry;-><init>()V
-HSPLio/panelassistant/android/config/SettingsRegistry;->isBrokerEra(Ljava/lang/String;)Z
 HSPLio/panelassistant/android/config/SettingsRegistry;->isRetired(Ljava/lang/String;)Z
 HSPLio/panelassistant/android/config/SettingsRegistry;->liveApplyKeys()Ljava/util/List;
 HSPLio/panelassistant/android/config/SettingsRegistry;->percentageChannel$lambda$0(Lio/panelassistant/android/config/SettingSpec;Lio/panelassistant/android/config/ChannelFactsBuilder;)Lkotlin/Unit;
@@ -6357,7 +6353,6 @@ HSPLio/panelassistant/android/persistence/AppState$ProcessState;-><init>(Lio/pan
 HSPLio/panelassistant/android/persistence/AppState$ProcessState;-><init>(Lio/panelassistant/android/dashboard/EntityCatalogStore;Ljava/util/concurrent/ExecutorService;Lio/panelassistant/android/persistence/StateMutationAdmission;Lio/panelassistant/android/persistence/AtomicFactoryCache;Ljava/util/concurrent/atomic/AtomicBoolean;)V
 HSPLio/panelassistant/android/persistence/AppState;->$r8$lambda$WcW-b3lPhPH2AivI7U1iFokHCkM(Lio/panelassistant/android/persistence/AppState$ProcessState;Ljava/lang/String;Landroid/content/Context;)Lio/panelassistant/android/persistence/SqliteStatePreferences;
 HSPLio/panelassistant/android/persistence/AppState$StateWriterThreadFactory;-><init>()V
-HSPLio/panelassistant/android/persistence/AppState;->deleteLegacyStores(Landroid/content/Context;)V
 HSPLio/panelassistant/android/persistence/AppState;-><init>()V
 HSPLio/panelassistant/android/persistence/AppStateKt;->access$decodeStateValue(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;
 HSPLio/panelassistant/android/persistence/AppStateKt;->decodeStateValue(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;

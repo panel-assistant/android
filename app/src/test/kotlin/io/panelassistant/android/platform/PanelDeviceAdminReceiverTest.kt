@@ -3,6 +3,7 @@ package io.panelassistant.android.platform
 import android.content.ContextWrapper
 import android.content.Intent
 import io.panelassistant.android.Config
+import io.panelassistant.android.dashboard.SettingsBeforeVersion1
 import io.panelassistant.android.control.FakeScreenPower
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.profile.BundledProfileFixtures
@@ -36,6 +37,14 @@ class PanelDeviceAdminReceiverTest {
         assertFalse(config.setupEverCompleted)
         assertFalse(power.isDeviceAdminActive())
         assertFalse(power.lockNow())
+    }
+
+    @Test fun anAdminClaimedWhileSettingsFromBeforeVersion1AreRefusedCannotBlockUninstall() {
+        val power = FakeScreenPower().apply { adminActive = true }
+
+        PanelDeviceAdminReceiver({ throw SettingsBeforeVersion1.Refused() }, { power }).onEnabled(ContextWrapper(null), Intent())
+
+        assertFalse(power.isDeviceAdminActive())
     }
 
     @Test fun startupReleasesAnAdminLeftByAnAbandonedInstallation() {

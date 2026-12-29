@@ -7,6 +7,7 @@ import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.Migrations
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.managedHaRefreshFingerprint
@@ -308,23 +309,14 @@ internal fun planEntityBackup(obj: org.json.JSONObject): DashboardEntityBackupSt
     )
 }
 
-/**
- * A stored value from an older archive, in the form the current validator can read.
- *
- * `home_dashboard` had no validator before this release, so a backup taken then can hold anything the
- * panel was given, including a whole URL. Validating it verbatim now fails, and because a restore is
- * all-or-nothing that one historical value makes the entire archive unrestorable — precisely when the
- * owner needs it. Canonicalizing first is the same rule the live store applies on upgrade, so an old
- * archive restores to exactly what saving it today would produce. A value that cannot be canonicalized
- * still fails, with its own reason.
- */
-
 internal fun planRestoreConfig(
     cfgObj: org.json.JSONObject,
     schema: Int,
-    currentHaOrigin: () -> String?,
     zigbeeRouterConfigured: () -> Boolean,
 ): RestoreConfigPlan {
+    if (SettingsRegistry.isBeforeVersion1(schema)) {
+        return RestoreConfigPlan(emptyMap(), emptyList(), listOf(SettingsRegistry.BEFORE_VERSION_1_REFUSAL))
+    }
     val raw = LinkedHashMap<String, String>()
     for (key in cfgObj.keys()) {
         val value = cfgObj.opt(key)
@@ -334,7 +326,7 @@ internal fun planRestoreConfig(
         raw[key] = value.toString()
     }
     val (migrated, warnings) = Migrations.migrate(schema, raw)
-    val decided = planRestoreSettings(migrated, currentHaOrigin())
+    val decided = planRestoreSettings(migrated)
     val accepted = LinkedHashMap(decided.accepted)
     val errors = ArrayList(decided.errors)
     val ownershipPreserved = preserveUnconfiguredZigbeeOwnership(
