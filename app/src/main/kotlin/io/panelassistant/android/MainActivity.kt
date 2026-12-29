@@ -186,10 +186,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (maintenanceFence.stop(this)) return
         supportActionBar?.hide()
-        setContentView(TextView(this).apply {
-            text = getString(applicationInfo.labelRes)
-            gravity = android.view.Gravity.CENTER
-        })
+        // A start that goes on to the dashboard must show nothing of its own on the way.
+        holdFirstFrame { presentedIntro != null }
         restoredIntroState = savedInstanceState?.takeIf { it.getBoolean(STATE_INTRO_PRESENTED, false) }?.let {
             SavedLaunchIntroState(
                 explicitAdminEntry = it.getBoolean(STATE_INTRO_EXPLICIT, false),
@@ -240,9 +238,8 @@ class MainActivity : AppCompatActivity() {
         }
         val target = dashboardIntent()
         val explicitAdminEntry = intent?.getBooleanExtra(EXTRA_EXPLICIT_ADMIN_ENTRY, false) == true
-        // ACTION_MAIN/CATEGORY_LAUNCHER cannot distinguish a genuine icon tap from Android restoring the
-        // launcher task after update/boot. The Admin Launcher tile is the deliberately explicit route;
-        // treating every launcher intent as explicit would reopen #31 for routine task restoration.
+        // The Admin Launcher tile is the deliberately explicit route. ACTION_MAIN/CATEGORY_LAUNCHER cannot
+        // distinguish a genuine icon tap from Android restoring the launcher task, so it is not (#31).
         // Do not flash the QR screen while waiting for cold service health. A known crash latch is
         // actionable here; otherwise DashboardActivity owns native network/auth recovery and a foreign
         // renderer owns its own startup surface.
@@ -254,9 +251,12 @@ class MainActivity : AppCompatActivity() {
             dashboardRecoveryBlocked = dashboardRecoveryState() != PanelStatus.DashboardRecoveryState.NONE,
             currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
             lastShownVersionCode = config.lastLaunchScreenVersionCode,
-            explicitAdminEntry = explicitAdminEntry,
+            entry = launchEntry(intent?.categories, explicitAdminEntry),
         )
         if (decision.destination == LaunchDestination.DASHBOARD && target != null) {
+            // Panel Assistant confirms an update with `am start -W`, which on Android 8.1 waits for this page to
+            // draw. It closes without drawing, so say it is done, before the dashboard takes over the wait.
+            reportFullyDrawn()
             val launched = runCatching { startActivity(target) }.isSuccess
             if (launched) {
                 startupChosen = true

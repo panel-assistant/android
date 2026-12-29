@@ -1,7 +1,8 @@
 <resources>
     <!-- The window behind the loading screen, in the loading screen's own background colour. -->
     <color name="dashboard_launch">#FFFFFF</color>
-    <!-- For every screen that can be the panel's home screen: Android shows no empty window before the app runs.
+    <!-- For every screen that can be the panel's home screen, and the set-up page, which an app update opens over it:
+         Android shows no empty window before the app runs.
          That window's colour cannot follow the panel's own dark mode, a white flash on a dark panel. On Android 11
          it also costs storage: Android starts the home screen over and over while it updates the app, and each
          window it could not show keeps the replaced app file on disk until the panel restarts. -->

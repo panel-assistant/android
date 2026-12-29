@@ -475,7 +475,7 @@ class DashboardActivity private constructor(
         // Home stays put on Back: Android 11 finished this task root, dropping the panel onto Shelly's Stargate.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() = Unit })
         supportActionBar?.hide()
-        holdFirstFrame()
+        holdFirstFrame { page.root != null || isFinishing }
         // Android 14's HOME role resolves at package granularity when one package exposes multiple HOME
         // activities: set-home-activity can report success for AdminLauncherActivity yet still resolve
         // DashboardActivity. Route an actual HOME intent according to the explicit Launcher app policy;
@@ -488,19 +488,6 @@ class DashboardActivity private constructor(
                 initializeRenderer(config)
             }
         }
-    }
-
-    /** Keep Android's starting window up until there is something to draw, instead of showing an empty window. */
-    private fun holdFirstFrame() {
-        val content = findViewById<android.view.View>(android.R.id.content)
-        val giveUpAt = SystemClock.uptimeMillis() + FIRST_FRAME_HOLD_MS
-        content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                if (page.root == null && !isFinishing && SystemClock.uptimeMillis() < giveUpAt) return false
-                content.viewTreeObserver.removeOnPreDrawListener(this)
-                return true
-            }
-        })
     }
 
     /** The settings the first page opens with, read off the main thread before the renderer starts. */
@@ -2120,7 +2107,6 @@ class DashboardActivity private constructor(
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
         private const val GESTURE_PAGE_WAIT_MS = 10_000L
         private const val GESTURE_PAGE_RETRY_MS = 250L
-        private const val FIRST_FRAME_HOLD_MS = 5_000L          // a config store still opening may not hide the app for longer
     }
 }
 

@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.content.Intent
 import io.panelassistant.android.control.SystemController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,7 +9,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LaunchScreenPolicyTest {
-    @Test fun kioskOffPreservesIntroForBuiltinAndExternalRenderers() {
+    @Test fun aStartNobodyAskedForOpensAReadyDashboardWithKioskOff() = assertUnaskedOpensDashboard(kiosk = false)
+
+    @Test fun aStartNobodyAskedForOpensAReadyDashboardOnANewVersionWithKioskOn() = assertUnaskedOpensDashboard(kiosk = true)
+
+    private fun assertUnaskedOpensDashboard(kiosk: Boolean) {
+        for (renderer in listOf(SystemController.BUILTIN_DASHBOARD, "com.example.renderer")) {
+            for (lastShown in listOf<Long?>(null, VERSION - 1, VERSION)) {
+                val decision = decide(kiosk, renderer, lastShown = lastShown, entry = LaunchEntry.UNASKED)
+                assertEquals("$renderer $lastShown", LaunchDestination.DASHBOARD, decision.destination)
+                assertFalse("the page was not shown", decision.rememberVersionShown)
+            }
+        }
+    }
+
+    @Test fun onlyTheAppIconAndTheAdminTileCountAsAsked() {
+        assertEquals(LaunchEntry.UNASKED, launchEntry(categories = null, explicitAdminEntry = false))
+        assertEquals(LaunchEntry.APP_ICON, launchEntry(setOf(Intent.CATEGORY_LAUNCHER), explicitAdminEntry = false))
+        assertEquals(LaunchEntry.ADMIN_TILE, launchEntry(categories = null, explicitAdminEntry = true))
+    }
+
+    @Test fun appIconWithKioskOffKeepsIntroForBuiltinAndExternalRenderers() {
         assertIntro(decide(kiosk = false, renderer = SystemController.BUILTIN_DASHBOARD))
         assertIntro(decide(kiosk = false, renderer = "com.example.renderer"))
     }
@@ -41,13 +62,17 @@ class LaunchScreenPolicyTest {
     }
 
     @Test fun unavailableUnconfiguredAndCrashLoopingTargetsKeepRecoveryVisible() {
-        assertIntro(decide(launchAvailable = false))
-        assertIntro(decide(builtInUrlConfigured = false))
-        assertIntro(decide(crashLooping = true))
+        for (entry in LaunchEntry.entries) {
+            for (kiosk in listOf(false, true)) {
+                assertIntro(decide(kiosk, launchAvailable = false, entry = entry))
+                assertIntro(decide(kiosk, builtInUrlConfigured = false, entry = entry))
+                assertIntro(decide(kiosk, crashLooping = true, entry = entry))
+            }
+        }
     }
 
     @Test fun explicitAdminEntryAlwaysKeepsIntroVisible() {
-        val decision = decide(explicitAdmin = true, lastShown = VERSION)
+        val decision = decide(entry = LaunchEntry.ADMIN_TILE)
         assertIntro(decision)
         assertFalse(decision.rememberVersionShown)
     }
@@ -193,7 +218,7 @@ class LaunchScreenPolicyTest {
         launchAvailable: Boolean = true,
         crashLooping: Boolean = false,
         lastShown: Long? = VERSION,
-        explicitAdmin: Boolean = false,
+        entry: LaunchEntry = LaunchEntry.APP_ICON,
     ): LaunchScreenDecision = LaunchScreenPolicy.decide(
         kioskEnabled = kiosk,
         configuredRenderer = renderer,
@@ -202,7 +227,7 @@ class LaunchScreenPolicyTest {
         dashboardRecoveryBlocked = crashLooping,
         currentVersionCode = VERSION,
         lastShownVersionCode = lastShown,
-        explicitAdminEntry = explicitAdmin,
+        entry = entry,
     )
 
     private fun assertIntro(decision: LaunchScreenDecision) {

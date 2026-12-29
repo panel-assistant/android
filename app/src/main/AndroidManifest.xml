@@ -111,6 +111,7 @@
 
         <activity
             android:name="io.panelassistant.android.MainActivity"
+            android:theme="@style/HomeScreen"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
