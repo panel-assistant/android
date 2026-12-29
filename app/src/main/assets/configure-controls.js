@@ -145,7 +145,7 @@
         .then(function (body) {
           if (request !== sourceRequest) return;
           sourceItems = (body && (body.items || body.candidates)) || [];
-          if (options.onItems) options.onItems(sourceItems);
+          if (options.onItems) options.onItems(sourceItems, !!body && body.available !== false);
           populate();
           if (!body || body.available === false) {
             note.textContent = options.messages.unavailable;
@@ -710,7 +710,7 @@
           noneReporting: cfg.i18nText("configure.brightness.sources_none_reporting", "Illuminance sensors were found, but none is reporting a light level; an exact sensor entity id can still be entered."),
           failed: cfg.i18nText("configure.brightness.sources_load_failed", "The list of light sensors could not be read from this panel. Start typing to try again, or enter the sensor's full entity ID.")
         },
-        onItems: function (items) { cfg.haSourceItems = items; },
+        onItems: function (items, answered) { cfg.haSourceItems = items; cfg.chosenSourceItems = answered ? items : []; },
         onChange: function (value) { cfg.values[f.key] = value; cfg.localChange(f.key); },
         onBlur: function () { if (sourceReadyAtRender !== cfg.ambientLightSourceReady()) cfg.render(); }
       });
