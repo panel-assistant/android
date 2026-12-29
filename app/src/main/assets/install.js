@@ -1011,8 +1011,13 @@
     }).then(function (result) {
       var applied = presentation(result.presentation, result.message || t('install.backup.dynamic.form_applied', 'Applied.'));
       note.textContent = applied.text + ' ' + t('install.backup.dynamic.form_returning', 'Returning to this card…');
-      var target = installCardHref(path === tame ? '#cfg-tame' : '#cfg-display');
-      setTimeout(function () { location.href = target; }, path === tame ? 1800 : 900);
+      var card = path === tame ? '#cfg-tame' : '#cfg-display';
+      setTimeout(function () {
+        location.href = installCardHref(card);
+        // From the Install page itself that only moves to the card, so load the panel's new values too. Firefox
+        // carries edited fields and a disabled button over a reload unless they are put back first.
+        if (location.hash === card) { form.reset(); if (submitter) submitter.disabled = false; location.reload(); }
+      }, path === tame ? 1800 : 900);
     }).catch(function (error) {
       var answer = error && error.answer, detail = error && error.message;
       if (answer && answer.error === 'rest_api_off') show(note, t(REST_API_OFF[0], REST_API_OFF[1]));

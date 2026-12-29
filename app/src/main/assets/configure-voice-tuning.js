@@ -196,6 +196,8 @@
     heartbeat = setTimeout(function () {
       heartbeat = null;
       if (!(metering || testing)) return;
+      // A search, the Basic view or voice turned off has taken away what shows and stops it.
+      if (!(wizard ? root : diagnosticsRoot).isConnected) { stopAll(); return; }
       post("heartbeat").then(keepAlive, function () { metering = testing = false; paint(); });
     }, HEARTBEAT_MS);
   }
@@ -531,7 +533,7 @@
     for (var i = 0; i < order.length; i++) {
       var key = order[i];
       if (values[key] === "" || setting(key) === values[key]) continue;
-      var reply = await window.PaneldTransport.command(key, values[key]);
+      var reply = await cfg.requestSettings({ [key]: values[key] });
       if (reply && reply.outcome && reply.outcome !== "applied") {
         // Not applied: the panel keeps its value, so a later write of this key must not be skipped.
         refused = true;
@@ -613,7 +615,7 @@
   async function write(values) {
     for (var key in values) {
       if (values[key] == null || values[key] === "" || setting(key) === values[key]) continue;
-      var reply = await window.PaneldTransport.command(key, values[key]);
+      var reply = await cfg.requestSettings({ [key]: values[key] });
       if (reply && reply.outcome && reply.outcome !== "applied") throw new Error(reply.code || reply.outcome);
       cfg.values[key] = values[key];
     }

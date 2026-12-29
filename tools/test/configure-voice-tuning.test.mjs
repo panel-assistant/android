@@ -10,13 +10,14 @@ import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { drawn, tabTo } from './fixtures/keyboard.mjs';
+import { attachUiSocket, loopbackAnswer } from './fixtures/ui-socket.mjs';
 
 const root = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
 const SCRIPTS = ['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/configure-cards.js', '/configure-render.js', '/configure-voice-tuning.js', '/configure.js'];
 
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-  <button id="tab-basic"></button><button id="tab-adv"></button>
+  <button id="tab-basic"></button><button id="tab-adv"></button><input id="cfg-filter" aria-label="Search">
   <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
   <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
@@ -38,7 +39,7 @@ const SCHEMA = [
  * A panel's voice diagnostics as the coordinator keeps them: one session owns the meter and the wake-word test;
  * the test drives what the microphone "hears" through [voice].
  */
-async function panel() {
+async function panel(extra) {
   const settings = { voice_enabled: 'true', voice_audio_source: 'voice_recognition', voice_sensitivity: 'normal', voice_mic_gain_db: '0', voice_capture_rate: 'auto', voice_capture_channels: 'auto', dashboard_package: 'builtin' };
   const voice = {
     session: null, level: false, test: null, lastTest: { state: 'idle', model: null, peak: null, cutoff: null, fired: 0, remaining_ms: 0 },
@@ -49,7 +50,7 @@ async function panel() {
   // Settings the panel cannot open (it falls back to its standard route) and writes it refuses, as `key=value`.
   const unopened = new Set(), refuse = new Set();
   // A write held unanswered until the test releases it, as `key=value`: the reply that lands after Cancel.
-  const held = { write: null, waiting: false, release: null };
+  const held = { write: null, waiting: false, release: null, open: false };
   // Tuning replies held unanswered after the panel has applied the action, in arrival order: the next `level`,
   // `stop` or `wake_test` whose action is listed in holdNext waits until the test releases it. A held `read`
   // captures the diagnostics at request time, so it can arrive after a newer action has answered.
@@ -76,7 +77,7 @@ async function panel() {
     const path = url.pathname;
     const send = (body, type = 'application/json', status = 200) => { response.statusCode = status; response.setHeader('content-type', type); response.end(body); };
     const body = async () => { let text = ''; for await (const chunk of request) text += chunk; return new URLSearchParams(text); };
-    if (path === '/') return send(page, 'text/html');
+    if (path === '/') return send(url.searchParams.has('socket') ? page.replace('</head><body>', '</head><body data-ui-socket="ui">') : page, 'text/html');
     if (SCRIPTS.includes(path)) return send(await readFile(join(root, path.slice(1)), 'utf8'), 'application/javascript');
     if (path === '/info.css') return send(await readFile(join(root, 'info.css'), 'utf8'), 'text/css');
     if (path === '/api/v1/voice/microphone') return send(JSON.stringify({ presence: 'proven', check: 'not_run', detail: null, muted: false }));
@@ -120,13 +121,15 @@ async function panel() {
       }
       return send(reply, 'application/json', 202);
     }
-    if (path === '/api/v1/config/schema') return send(JSON.stringify(SCHEMA));
+    if (path === '/api/v1/config/schema') return send(JSON.stringify([...SCHEMA, ...extra]));
     if (path === '/api/v1/config' && request.method === 'POST') {
       const form = await body();
+      // The panel saves one request at a time and refuses another that arrives meanwhile.
+      if (held.open) return send('{"error":"operation-busy"}', 'application/json', 409);
       for (const [key, value] of form) {
         writes.push(`${key}=${value}`);
         if (refuse.has(`${key}=${value}`)) return send('{"error":"refused"}', 'application/json', 409);
-        if (held.write === `${key}=${value}`) { held.write = null; await new Promise((resolve) => { held.waiting = true; held.release = resolve; }); }
+        if (held.write === `${key}=${value}`) { held.write = null; held.open = true; await new Promise((resolve) => { held.waiting = true; held.release = resolve; }); held.open = false; }
         settings[key] = value;
       }
       return send('{}');
@@ -171,10 +174,11 @@ const engines = [
 
 for (const engine of engines) {
   // Both engines are required here: an engine that cannot launch fails rather than skips.
-  async function open(t) {
+  async function open(t, { socket = false, extra = [] } = {}) {
     assert.ok(engine.available, `${engine.name} is installed`);
     const browser = await engine.type.launch(engine.launch);
-    const h = await panel();
+    const h = await panel(extra);
+    if (socket) await attachUiSocket(h.server, loopbackAnswer(h.server));
     t.after(async () => { await browser.close(); await new Promise((resolve) => h.server.close(resolve)); });
     const p = await browser.newPage({ viewport: { width: 480, height: 1400 } });
     // Uncaught errors and unhandled rejections, recorded in the page so both engines report them alike.
@@ -183,7 +187,7 @@ for (const engine of engines) {
       window.addEventListener('error', (e) => window.__uncaught.push(String(e.message)));
       window.addEventListener('unhandledrejection', (e) => window.__uncaught.push(String(e.reason && e.reason.message || e.reason)));
     });
-    await p.goto(h.url);
+    await p.goto(h.url + (socket ? '/?socket' : ''));
     await p.locator('#voice-tuning').waitFor();
     return { p, h };
   }
@@ -465,6 +469,53 @@ for (const engine of engines) {
     await p.click('#voice-tuning-skip');
     await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
     assert.match(await text(p, 'voice-tuning-progress'), /Wake word sensitivity: Normal/);
+  });
+
+  test(`${engine.name}: over the panel's own socket, a tried microphone is used and then saved`, async (t) => {
+    const { p, h } = await open(t, { socket: true, extra: [{ key: 'dashboard_fullscreen', type: 'BOOL', group: 'Dashboard', tier: 'BASIC', available: true, label: 'Fullscreen' }] });
+    await p.click('#voice-tuning-start');
+    await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+    h.voice.lastTest = { ...h.voice.test, peak: 0.6, cutoff: 0.97, fired: 0, state: 'done', remaining_ms: 0 };
+    h.voice.test = null;
+    await eventually('the test ran out', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+    await p.click('#voice-tuning-next');
+    await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
+    await p.click('#voice-tuning-try');
+    await eventually('the trial listens', async () => h.voice.test !== null || JSON.stringify(sent(h)), 6000);
+    assert.equal(h.settings.voice_audio_source, 'mic', 'the panel uses the tried microphone');
+    h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+    await eventually('the score is read', async () => (await text(p, 'voice-tuning-progress')) === 'Heard 3 of 3. Best score 0.99, needs 0.97.' || await text(p, 'voice-tuning-progress'));
+    await p.click('#voice-tuning-skip');
+    await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
+    assert.match(await text(p, 'voice-tuning-progress'), /Heard best with Audio source: Microphone/);
+    // The panel is still saving a switch when Save is pressed.
+    h.held.write = 'dashboard_fullscreen=true';
+    await p.click('#cfg-dashboard_fullscreen [role=switch]');
+    await eventually('the switch is being saved', async () => h.held.waiting);
+    await p.click('#voice-tuning-save');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    h.held.release();
+    await eventually('saved', async () => (await text(p, 'voice-tuning-status')) === 'Saved.' || await text(p, 'voice-tuning-status'));
+    assert.equal(h.settings.voice_audio_source, 'mic');
+    assert.equal(h.settings.voice_mic_gain_db, '24', 'the suggested gain is saved too');
+  });
+
+  test(`${engine.name}: a level meter that leaves the page lets the microphone go`, async (t) => {
+    const { p, h } = await open(t);
+    const search = (words) => p.fill('#cfg-filter', words);
+    const view = (advanced) => p.evaluate((on) => window.cfgTab(on), advanced);
+    for (const [what, hide, show] of [
+      ['a search', () => search('Capture rate'), () => search('')],
+      ['the Basic view', () => view(false), () => view(true)],
+    ]) {
+      await p.click('#voice-level-toggle');
+      await eventually('a meter in view is kept', async () => h.voice.session !== null && h.voice.actions.includes('heartbeat'), 8000);
+      await hide();
+      await p.locator('#voice-level-toggle').waitFor({ state: 'detached' });
+      await eventually(`${what} releases the microphone`, async () => h.voice.session === null, 8000);
+      await show();
+      await eventually(`after ${what}, the meter is off`, async () => (await text(p, 'voice-level-toggle')) === 'Show the microphone level' || await text(p, 'voice-level-toggle'));
+    }
   });
 
   test(`${engine.name}: cancelling the wizard puts back the audio source it tried`, async (t) => {
