@@ -123,7 +123,7 @@
     "setup.home_dashboard": "POST setup/home-dashboard", "setup.identity": "POST setup/identity",
     "status": "GET status",
     "tame": ["POST tame", { H: JSON_ANSWER }], "tame.record": "POST tame/record", "tame.suggest": "GET tame/suggest",
-    "uninstall": "POST uninstall", "updates.ignore": "POST updates/ignore",
+    "uninstall": "POST uninstall",
     "voice.microphone": "GET voice/microphone", "voice.pipelines": "GET voice/pipelines",
     "voice.wake_words": "GET voice/wake-words", "voice.wake_words.set": ["POST voice/wake-words", { b: "json" }],
     "voice.test": "POST voice/test",

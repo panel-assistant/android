@@ -69,7 +69,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.CompanionOperationStatus
 import io.panelassistant.android.util.AppInstaller
@@ -323,7 +322,6 @@ class PaneldService internal constructor(
         onPackageChanged = { pkg ->
             vendorSoftware.observe(pkg)
             displayPower.refreshScreenOffRoute(pkg)
-            componentOperations.packageChanged(pkg)
             controls.vendorServiceStarter?.recheckPolicy()
         },
     )
@@ -897,21 +895,6 @@ class PaneldService internal constructor(
             // Stream daemon-instrumented hardware buttons into the same event entity as a11y capture.
             // It starts and stops with this runtime so a recreated service cannot inherit a blocked reader.
             EvdevButtonClient.start(profile.evdevButtons)
-            scope.periodic(
-                intervalMs = 24 * 3_600 * 1_000L,
-                initialDelayMs = 30_000L, // let startup settle before hitting the network
-                tag = TAG,
-                name = "update-check",
-            ) {
-                // Refresh release observations only, never without a Companion app; installs need a request.
-                runCatching {
-                    UpdateChecker.scheduledCheck(
-                        this@PaneldService,
-                        "stable",
-                        profile.companionMaxVersion,
-                    )
-                }
-            }
             startStateObservationTick()
             val selfCompile = SelfCompile(this@PaneldService) {
                 !teardownBoundary.isStopping && !InstallProgress.running && !UpgradeShutdownCoordinator.isArmed() &&

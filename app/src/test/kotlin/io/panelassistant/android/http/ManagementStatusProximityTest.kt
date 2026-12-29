@@ -32,7 +32,7 @@ class ManagementStatusProximityTest {
             managementStatusJson(
                 fixture.config, snapshot, CompanionDb.ServerObservation.EMPTY, power,
                 null, HealthAudit.storage(StorageHealthSnapshot.UNCHECKED),
-                StatusHealth(emptyList(), emptyList(), { PanelStatus.DashboardRecoveryState.NONE }, { null to null }, { null }),
+                StatusHealth(emptyList(), { PanelStatus.DashboardRecoveryState.NONE }, { null to null }, { null }),
                 renderer = { RendererAdmissionPresentation.of(RendererMode.NONE, "", "auto", null, 0, 0, null, 0) },
                 camera = { CameraPresentation.absent() },
                 databaseObservationNonce = null,

@@ -75,18 +75,7 @@ class InstallationRoutesTest {
                 val versions = client.get("/api/v1/install/versions?name=unknown&channel=")
                 assertEquals(HttpStatusCode.BadRequest, versions.status)
                 assertEquals("""{"status":"bad-component"}""", versions.bodyAsText())
-                val invalidIgnore = client.post("/api/v1/updates/ignore") {
-                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
-                    setBody("label=app")
-                }
-                assertEquals(HttpStatusCode.BadRequest, invalidIgnore.status)
-                assertEquals("""{"ok":false}""", invalidIgnore.bodyAsText())
-                val ignored = client.post("/api/v1/updates/ignore") {
-                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
-                    setBody("label=app&version=1.2")
-                }
-                assertEquals(HttpStatusCode.OK, ignored.status)
-                assertEquals(mapOf("app" to "1.2"), fixture.config.ignoredUpdates)
+                assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/updates/ignore").status)
                 val disabled = client.post("/api/v1/install/apk/allow") {
                     header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
                     setBody("on=false")

@@ -85,7 +85,6 @@ internal class PanelAssistantChannelCatalogTest : PanelRuntimeRig() {
 
     @Test fun uniqueSuffixIsTheHistoricalUniqueIdAfterThePanelPrefix() {
         assertEquals("ha_paneld_update", PanelAssistantChannelCatalog.describe("update_paneld")?.uniqueSuffix)
-        assertEquals("ha_companion_update", PanelAssistantChannelCatalog.describe("update_companion")?.uniqueSuffix)
         assertEquals("navbar", PanelAssistantChannelCatalog.describe("navbar")?.uniqueSuffix)
         // A registry entity takes its object suffix, not its channel name, when the two differ.
         val navbar = requireNotNull(SettingsRegistry.spec("navbar_mode"))
@@ -101,12 +100,11 @@ internal class PanelAssistantChannelCatalogTest : PanelRuntimeRig() {
         assertNull(PanelAssistantChannelCatalog.describe("relay0"))
     }
 
-    @Test fun retiredAutoUpdateSettingsAreAbsentWhileExplicitUpdateDescriptorsRemain() {
-        listOf("self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update").forEach { channel ->
+    @Test fun retiredUpdateChannelsAreAbsentWhileThePanelAppsOwnRemains() {
+        listOf("self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update", "update_companion").forEach { channel ->
             assertNull(channel, PanelAssistantChannelCatalog.describe(channel))
         }
         assertEquals(PanelAssistantValueKind.UPDATE, PanelAssistantChannelCatalog.describe("update_paneld")?.kind)
-        assertEquals(PanelAssistantValueKind.UPDATE, PanelAssistantChannelCatalog.describe("update_companion")?.kind)
     }
 
     @Test fun selectsAndClosedSensorsCarrySnakeCaseOptionCodes() {

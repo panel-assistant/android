@@ -43,16 +43,6 @@ internal fun Route.installationRoutes(
     rootObserved: () -> Boolean = Su::observedUsable,
     runRoot: (String) -> String? = Su::runOutput,
 ) = ops {
-    // Dismiss a component update from the DASHBOARD banner only (per-version; re-surfaces when
-    // a newer release ships). The Install tab still lists it. See Config.ignoreUpdate.
-    post("/updates/ignore") {
-        val p = receiveBoundedFormParameters(call) ?: return@post
-        val label = p["label"]?.trim().orEmpty()
-        val version = p["version"]?.trim().orEmpty()
-        if (label.isEmpty() || version.isEmpty())
-            call.respondText("""{"ok":false}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
-        else { config.ignoreUpdate(label, version); call.respondText("""{"ok":true}""", ContentType.Application.Json) }
-    }
     // Recent installable versions for a component's picker (name = companion;
     // channel ∈ {stable,prerelease}). Up to 10 choices plus one unavailable explanation on capped panels.
     get("/install/versions") {

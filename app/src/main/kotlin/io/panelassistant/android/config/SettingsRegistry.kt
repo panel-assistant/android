@@ -152,6 +152,10 @@ object SettingsRegistry {
         "dashboard_overscroll",
         // The camera image's exposure flag, whose entity went with the broker client.
         "${HA_EXPOSE_PREFIX}camera_enabled",
+        // The Companion app's update notice: its dismissals and the last release it found.
+        "update_ignored",
+        "update_target_paneld",
+        "update_target_companion",
     ) + setOf(
         "self_update",
         "update_channel",

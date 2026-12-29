@@ -675,7 +675,10 @@ class ConfigTransactionTest {
         )
         return keys.associateWith { key -> if (key.endsWith("channel")) "prerelease" else true } +
             keys.associate { key -> "ha_expose_$key" to true } +
-            mapOf("webview_auto_last_version" to "137.0.7151.119")
+            mapOf(
+                "webview_auto_last_version" to "137.0.7151.119", "update_ignored" to "HA Companion\t2026.6.5",
+                "update_target_paneld" to "", "update_target_companion" to "{}",
+            )
     }
 
     @Test fun dashboardNetworkWarningUpgradeMaterializesDefaultAndPreservesOptOut() {

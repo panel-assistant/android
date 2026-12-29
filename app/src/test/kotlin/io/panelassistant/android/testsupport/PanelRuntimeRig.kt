@@ -147,8 +147,6 @@ internal abstract class PanelRuntimeRig {
         val storage: java.util.concurrent.atomic.AtomicReference<StorageHealthSnapshot>,
         val storageReads: AtomicInteger,
         val updateSources: java.util.concurrent.atomic.AtomicReference<SoftwareUpdateSources>,
-        /** How many times the state core asked what software is installed. */
-        val updateSourceReads: AtomicInteger,
         val autoSleepConfigChanges: AtomicInteger,
         /** The music stream volume the panel reads; a test changes it as the volume keys would. */
         val audio: android.media.ScriptedAudioManager,
@@ -403,7 +401,6 @@ internal abstract class PanelRuntimeRig {
         val storage = java.util.concurrent.atomic.AtomicReference(storageSnapshot(StorageHealthSeverity.HEALTHY, walBytes = 4_096))
         val storageReads = AtomicInteger()
         val updateSources = java.util.concurrent.atomic.AtomicReference(updateSources())
-        val updateSourceReads = AtomicInteger()
         val autoSleepConfigChanges = AtomicInteger()
         val autoSleepInputChanges = AtomicInteger()
         val lightSourceRestarts = AtomicInteger()
@@ -483,7 +480,7 @@ internal abstract class PanelRuntimeRig {
             hasCamera = cameraAvailability,
             canBack = navigation::canBack,
             canCapture = navigation::canCapture,
-            softwareUpdateSources = { updateSourceReads.incrementAndGet(); updateSources.get() },
+            softwareUpdateSources = { updateSources.get() },
             storageHealth = { storageReads.incrementAndGet(); storage.get() },
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,
         )
@@ -554,7 +551,7 @@ internal abstract class PanelRuntimeRig {
             commandLog = commandLog,
         )
         return Rig(
-            tmp, automatic, config, sysfs, core, commands, storage, storageReads, updateSources, updateSourceReads, autoSleepConfigChanges,
+            tmp, automatic, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
             context.audio, metrics, screen, cpuShell, adb, autoSleepInputChanges,
             lightSourceRestarts,
         )
@@ -706,11 +703,6 @@ internal abstract class PanelRuntimeRig {
                 paneldVersion = "1.2.3",
                 paneldChannel = "stable",
                 paneldTarget = paneldTarget,
-                companionMinimalVersion = "2026.1.1-minimal",
-                companionFullVersion = null,
-                companionChannel = "stable",
-                companionCap = null,
-                companionTarget = null,
                 runningOperation = null,
             )
 

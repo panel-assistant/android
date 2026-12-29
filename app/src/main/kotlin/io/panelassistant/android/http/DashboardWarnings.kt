@@ -230,9 +230,7 @@ internal fun schemaRollbackNotice(detail: String, strings: AppStrings): String =
     action = """<a href="${localizedHref("configure", strings)}">${esc(strings.get("dashboard.banner.schema_rollback.configure_action"))}</a>""",
 )
 
-/** One dashboard banner for a health finding. Update findings link to the Install tab (where the user
- *  manages versions) and carry an "Ignore this version" button — a per-version dismissal that stays
- *  hidden until a newer release ships (see Config.ignoreUpdate / UpdateChecker.visible). */
+/** One dashboard banner for a health finding. */
 internal fun bannerFor(
     f: HealthAudit.Finding,
     strings: AppStrings,
@@ -243,16 +241,5 @@ internal fun bannerFor(
         f.detail, strings, manageInstall = true, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(f, strings)
-    HealthAudit.Kind.UPDATE -> {
-        val u = f.update!!
-        notice(
-            NoticeSeverity.UPDATE, strings,
-            title = esc(u.label),
-            detail = """${esc(formattedString(strings, "dashboard.banner.update.available", "latest" to u.latestVersion, "current" to u.currentVersion))} — """ +
-                """<a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.manage_install"))}</a>""",
-            action = """<button class="pbtn" onclick="ignoreUpdate(this)">${esc(strings.get("dashboard.banner.update.ignore"))}</button>""",
-            attrs = """ data-update="${esc(u.label)}" data-version="${esc(u.latestVersion)}"""",
-        )
-    }
     HealthAudit.Kind.SCHEMA_ROLLED_BACK -> schemaRollbackNotice(f.detail, strings)
 }

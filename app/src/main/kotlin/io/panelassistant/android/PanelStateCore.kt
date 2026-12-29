@@ -26,8 +26,6 @@ import io.panelassistant.android.state.SyncGate
 import io.panelassistant.android.state.SyncLog
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
-import io.panelassistant.android.state.SoftwareComponent
-import io.panelassistant.android.state.SoftwareUpdateInputs
 import io.panelassistant.android.state.SoftwareUpdateSources
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.HelperClient
@@ -153,10 +151,6 @@ internal class PanelStateCore(
     @Volatile private var lastTemperature: Float? = null
     @Volatile private var lastHumidity: Float? = null
 
-    // Whether a Companion is installed, as its update channel last observed it; null until that is settled.
-    // The transport reads the channel shape on every wake, so the shape uses this instead of asking Android.
-    @Volatile private var observedCompanionInstalled: Boolean? = null
-
     private val converger = createStateConverger()
 
     /** The process-wide convergence pump is only a scheduler; this core's lifecycle gate remains the
@@ -184,18 +178,7 @@ internal class PanelStateCore(
             val health = storageHealth()
             Observation.Known(health.severity.name.lowercase(Locale.ROOT), storageHealthAttributes(health))
         }
-        // An update channel withheld (ha-paneld's under a Panel Assistant lease, or the Companion's while no
-        // Companion is installed) is unavailable rather than leaving a stale version behind.
-        if (softwareUpdateSources != null) for (component in SoftwareComponent.entries) {
-            channel(SoftwareUpdates.stateChannelKey(component)) {
-                val inputs = softwareUpdateInputs(component)
-                if (component == SoftwareComponent.COMPANION) observedCompanionInstalled = companionInstalled(inputs)
-                inputs?.let {
-                    if (SoftwareUpdates.withheld(it)) Observation.Unavailable
-                    else known(SoftwareUpdates.stateJson(it))
-                } ?: unknown
-            }
-        }
+        if (softwareUpdateSources != null) channel(SoftwareUpdates.CHANNEL) { softwareUpdateState()?.let(known) ?: unknown }
         channel("screen") {
             when (screen.observedDark() ?: if (screen.isConfirmedDark()) true else null) {
                 true -> {
@@ -408,14 +391,8 @@ internal class PanelStateCore(
         "auto_brightness_maximum_percent" -> automaticLightSource()
         in BatteryTelemetry.channels -> battery?.present
         "led" -> if (led.confirmedAbsent) false else null
-        SoftwareUpdates.stateChannelKey(SoftwareComponent.COMPANION) ->
-            observedCompanionInstalled ?: companionInstalled(softwareUpdateInputs(SoftwareComponent.COMPANION))
         else -> null
     }
-
-    /** Null when the lookup failed, so presence is not settled. */
-    private fun companionInstalled(inputs: SoftwareUpdateInputs?): Boolean? =
-        inputs?.takeUnless { it.presenceUnknown }?.let { !SoftwareUpdates.companionAbsent(it) }
 
     /**
      * Add newly confirmed hardware channels without replacing the runtime. The possible shape never
@@ -800,26 +777,18 @@ internal class PanelStateCore(
         dispatchStateWork { reconcile(MEDIA_CHANNEL) }
     }
 
-    /** Re-evaluate both update channels: catalog refreshes, install start and finish, package changes. */
+    /** Re-evaluate the panel app's update channel: install start and finish. */
     fun publishSoftwareUpdates() {
-        dispatchStateWork(::reconcileSoftwareUpdatesNow)
+        dispatchStateWork { reconcile(SoftwareUpdates.CHANNEL) }
     }
 
-    /** [publishSoftwareUpdates] on the caller's thread, which must be the convergence thread: a second writer
-     *  could replace [observedCompanionInstalled] with an older answer. */
-    fun reconcileSoftwareUpdatesNow() = SoftwareComponent.entries.forEach {
-        reconcile(SoftwareUpdates.stateChannelKey(it))
-    }
-
-    fun softwareUpdateInputs(component: SoftwareComponent): SoftwareUpdateInputs? {
-        val sources = softwareUpdateSources ?: return null
-        val snapshot = try {
-            sources()
-        } catch (e: Exception) {
-            Log.w(TAG, "update entity inputs unavailable", e)
-            return null
+    private fun softwareUpdateState(): String? = try {
+        softwareUpdateSources?.invoke()?.let {
+            SoftwareUpdates.stateJson(it, canInstall = capabilities.cached()?.canInstallVerifiedApps == true)
         }
-        return snapshot.inputs(component, capabilities.cached()?.canInstallVerifiedApps == true)
+    } catch (e: Exception) {
+        Log.w(TAG, "update entity inputs unavailable", e)
+        null
     }
 
     /** Report screen=OFF and reset the brightness baseline used by local-state reconciliation. */

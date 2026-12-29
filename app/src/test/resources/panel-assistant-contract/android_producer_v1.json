@@ -138,6 +138,7 @@
           "notification_rich_v1"
         ],
         "support_report": {"version": 1},
+        "assist_central": 1,
         "type": "panel_assistant/hello",
         "http_port": 8888,
         "features": [
@@ -160,6 +161,7 @@
           "self_update",
           "temperature",
           "update_channel",
+          "update_companion",
           "webview_auto_update"
         ],
         "channels": [{
@@ -181,14 +183,13 @@
           "force_update": false
         }],
         "system_central": 1,
-        "assist_central": 1,
-        "behaviour_central": 1,
         "contract_digest": "f722137f900fec93e4444c8ef9e6ee69a9455ef561c7afaa03a3df2bae1e1f6d",
         "managed_profiles": {"version": 1},
         "bluetooth_central": 1,
         "id": 1,
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "voice_central": 1
+        "voice_central": 1,
+        "behaviour_central": 1
       }
     },
     {
@@ -255,7 +256,7 @@
       }
     }
   ],
-  "sourceRevision": "0ea497914db2131e6998474c9154d1dbd19b7b3e",
+  "sourceRevision": "8dc1f32195adad04e6cd4c0c8c25133c49fad35c",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -1603,24 +1604,6 @@
       "translation_key": "touch_sound",
       "step": null,
       "enabled_default": false,
-      "state_class": null,
-      "family": null,
-      "force_update": false
-    },
-    {
-      "entity_category": "config",
-      "unique_suffix": "ha_companion_update",
-      "max": null,
-      "channel": "update_companion",
-      "index": null,
-      "platform": "update",
-      "unit": null,
-      "min": null,
-      "options": null,
-      "device_class": null,
-      "translation_key": "update_companion",
-      "step": null,
-      "enabled_default": true,
       "state_class": null,
       "family": null,
       "force_update": false

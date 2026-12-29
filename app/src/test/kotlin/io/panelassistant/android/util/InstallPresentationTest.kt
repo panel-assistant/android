@@ -10,21 +10,16 @@ import org.json.JSONObject
 
 class InstallPresentationTest {
     @Test fun frozenVocabularyAndCanonicalEnvelopeAreExact() {
-        assertEquals(122, InstallPresentation.SUPPORTED_CODES.size)
+        assertEquals(121, InstallPresentation.SUPPORTED_CODES.size)
         val presentation = InstallPresentation(
-            "status-update-available",
-            mapOf(
-                "component" to "paneld",
-                "current" to "0.9.6",
-                "latest" to "0.9.7",
-                "release_url" to "https://example.invalid/release",
-            ),
+            "managed-pinned",
+            mapOf("component" to "companion", "current" to "0.9.6", "latest" to "0.9.7", "cap" to "0.9.6"),
         )
 
         val json = JSONObject(presentation.json())
         assertEquals(setOf("code", "params"), json.keys().asSequence().toSet())
-        assertEquals("status-update-available", json.getString("code"))
-        assertEquals("paneld", json.getJSONObject("params").getString("component"))
+        assertEquals("managed-pinned", json.getString("code"))
+        assertEquals("companion", json.getJSONObject("params").getString("component"))
     }
 
     @Test fun codeSpecificRequiredOptionalAndUnknownParametersFailClosed() {
@@ -42,13 +37,8 @@ class InstallPresentationTest {
         assertNull(InstallPresentation.create("package-uninstalled", mapOf("package" to "not a package")))
         assertNull(
             InstallPresentation.create(
-                "status-update-available",
-                mapOf(
-                    "component" to "paneld",
-                    "current" to "1",
-                    "latest" to "2",
-                    "release_url" to "javascript:alert(1)",
-                ),
+                "status-webview-old",
+                mapOf("current_engine" to "1", "target_chromium" to "2", "guide_url" to "javascript:alert(1)"),
             ),
         )
         assertNull(

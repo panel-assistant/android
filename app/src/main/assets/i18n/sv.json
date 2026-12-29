@@ -3393,16 +3393,6 @@
       "sourceHash": "c6b434eb6d5f96ee9185ae968a89e7a1039ba9b2aad65bde00e6555a02b7fc78",
       "state": "machine-cross-checked"
     },
-    "dashboard.banner.update.available": {
-      "text": "{latest} är tillgänglig (installerad: {current})",
-      "sourceHash": "e726d7045129a6d908ceb5f9d5ad758e78268c09aca52d104d2e9158709a4b45",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.update.ignore": {
-      "text": "Ignorera den här versionen",
-      "sourceHash": "72d0f08eee13ed1268875490b1f5cdc24e103edcb2a16d55862ace2c9223aa63",
-      "state": "machine-cross-checked"
-    },
     "dashboard.banner.webview_old.explanation": {
       "text": "kontrollpanelen i Home Assistant kan bli tom eller visas fel.",
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
@@ -8241,11 +8231,6 @@
     "install.presentation.status_storage_warning": {
       "text": "Lagringsutrymmet börjar ta slut — panelen fungerar fortfarande, men uppdateringar kanske inte får plats. Ta bort appar du inte längre behöver från panelen. Panel Assistant rensar redan sina egna tillfälliga filer en gång om dagen.",
       "sourceHash": "9864c24e85470b6a97c5735e2d0f8f5a0bccfc7c0b29a3033f976781a16327be",
-      "state": "machine-cross-checked"
-    },
-    "install.presentation.status_update_available": {
-      "text": "⬆ {component} {latest} är tillgänglig (installerad version: {current}). Ladda ner: {release_url}",
-      "sourceHash": "109e7a98b964b60067ff03fa7416d4a17cbb4584970ccf60fdc9fb66a564d4ce",
       "state": "machine-cross-checked"
     },
     "install.presentation.status_webview_old": {

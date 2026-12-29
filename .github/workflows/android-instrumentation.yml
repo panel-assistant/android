@@ -291,7 +291,6 @@ jobs:
             run_one io.panelassistant.android.util.OwnUpdateStatePreparationTest own-update-state 90;
             clear_app_data io.panelassistant.android;
             clear_app_data io.panelassistant.android.test;
-            run_one io.panelassistant.android.ScheduledInstallInstrumentedTest scheduled-install 150;
             for method in urlWithoutTokenShowsPhysicalSignIn entityLearningWithoutTokenStillShowsPhysicalSignIn configuredTokenWaitsForTheUnansweredSetupQuestion; do
             adb shell am force-stop io.panelassistant.android;
             adb shell am force-stop io.panelassistant.android.test;

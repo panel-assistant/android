@@ -56,7 +56,7 @@ internal class ConfigurePageHandler(
         if (haSignInNeededForEffectiveDashboard()) {
             return banners + haSignInBanner(strings)
         }
-        val noRenderer = pageHealth.healthFindings(pageHealth.healthInputs(), "", emptyList()).firstOrNull { it.kind == HealthAudit.Kind.NO_RENDERER }
+        val noRenderer = pageHealth.healthFindings(pageHealth.healthInputs(), "").firstOrNull { it.kind == HealthAudit.Kind.NO_RENDERER }
         // Only a panel past setup runs a filtered dashboard, so only this path can carry the strategy note.
         if (noRenderer == null) return banners + strategySelectorAllowedBanner(strings)
         return banners + noRendererNotice(noRenderer, strings)

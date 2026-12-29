@@ -164,7 +164,10 @@ class MigrationsTest {
         )
         val retired = keys.associateWith { key -> if (key.endsWith("channel")) "prerelease" else "true" } +
             keys.associate { key -> "ha_expose_$key" to "true" } +
-            mapOf("webview_auto_last_version" to "137.0.7151.119")
+            mapOf(
+                "webview_auto_last_version" to "137.0.7151.119", "update_ignored" to "HA Companion\t2026.6.5",
+                "update_target_paneld" to "", "update_target_companion" to "{}",
+            )
         for (schema in listOf(13, SettingsRegistry.SCHEMA, SettingsRegistry.SCHEMA + 1)) {
             val bundle = ConfigBundle.fromValues(retired + ("friendly_name" to "My panel"), schema = schema)
             val parsed = requireNotNull(ConfigBundle.parse(bundle.serialize()))

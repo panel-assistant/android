@@ -21,26 +21,18 @@ import io.panelassistant.android.storage.StorageDatabaseFailureKind
 import io.panelassistant.android.storage.StorageHealthSeverity
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.storage.StorageQuickCheck
-import io.panelassistant.android.util.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallHealthPresentationTest {
-    @Test fun companionUpdateFindingReportsTheInstalledVersion() {
-        val update = UpdateChecker.UpdateInfo("a translated name", "0.9.9", "1.0.0", "https://example.test/release", "companion")
-        val finding = HealthAudit.evaluate(false, "", true, true, listOf(update)).single()
-        assertEquals("0.9.9", HealthAudit.presentation(finding, updateComponent = "companion")?.params?.get("current"))
-    }
-
     @Test fun healthAuditUsesStructuredInputsWithoutParsingLegacyDetail() {
         val findings = HealthAudit.evaluate(
             webViewTooOld = true,
             webViewDisplay = "System WebView 107.0",
             hasRenderer = false,
             homeAssistantConfigured = true,
-            updates = emptyList(),
             schemaRolledBack = true,
             schemaRollbackDetail = "localized-hostile detail",
         )
@@ -65,32 +57,6 @@ class InstallHealthPresentationTest {
             "status-dashboard-app-missing",
             HealthAudit.presentation(findings[2], separateDashboardApp = true)?.code,
         )
-    }
-
-    @Test fun updatePresentationRequiresTheProducerOwnedComponentToken() {
-        val update = UpdateChecker.UpdateInfo(
-            "arbitrary localized label",
-            "0.9.6",
-            "0.9.7",
-            "https://example.test/release",
-        )
-        val finding = HealthAudit.evaluate(false, "", true, true, listOf(update)).single()
-
-        assertNull(HealthAudit.presentation(finding))
-        assertEquals(
-            mapOf(
-                "component" to "paneld",
-                "current" to "0.9.6",
-                "latest" to "0.9.7",
-                "release_url" to "https://example.test/release",
-            ),
-            HealthAudit.presentation(finding, updateComponent = "paneld")?.params,
-        )
-        assertEquals(
-            "status-update-available",
-            HealthAudit.presentation(finding, updateComponent = "paneld")?.code,
-        )
-        assertNull(HealthAudit.presentation(finding, updateComponent = "arbitrary localized label"))
     }
 
     @Test fun storageWarningsExposeOnlyBoundedTypedMetrics() {
