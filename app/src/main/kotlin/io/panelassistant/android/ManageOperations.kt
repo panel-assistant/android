@@ -99,6 +99,11 @@ internal interface ManageDoor {
         origin: CommandOrigin,
         done: (io.panelassistant.android.panelassistant.PanelAssistantCommandResult) -> Unit,
     )
+    /**
+     * Bring one central setting with hardware behind it to the All panels [value], if [due] still says so when its
+     * turn comes. `superseded` when it does not; null when nothing here runs commands. Waits for the answer.
+     */
+    fun applyCentral(key: String, value: String, due: () -> Boolean): io.panelassistant.android.panelassistant.PanelAssistantCommandResult? = null
     /** [args] reach every read of the family, as a one-off read's do (a visible wizard's `presence`). */
     fun subscribe(family: String, origin: CommandOrigin, args: JSONObject = JSONObject(), sink: ManageSink): ManageSubscription?
     fun closeOrigin(origin: CommandOrigin)

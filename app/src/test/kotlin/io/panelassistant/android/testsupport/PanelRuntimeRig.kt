@@ -283,6 +283,7 @@ internal abstract class PanelRuntimeRig {
         /** The kiosk controller's lock and its start-up recovery; a test records the calls. */
         kioskApply: (Boolean) -> Boolean = { true },
         kioskRecover: (Boolean) -> Boolean = { true },
+        kioskEscapeOver: () -> Boolean = { true },
         /** The identify overlay; a test records the names it was asked to show. */
         identify: (String) -> Boolean = { false },
         applyUsbAdbPersist: (Boolean) -> ControlApplyOutcome = { ControlApplyOutcome.UNAVAILABLE },
@@ -529,6 +530,7 @@ internal abstract class PanelRuntimeRig {
                 adb = adb,
                 kioskApply = kioskApply,
                 kioskRecover = kioskRecover,
+                kioskEscapeOver = kioskEscapeOver,
                 onZigbeeExplicitRetry = onZigbeeExplicitRetry,
                 onZigbeeSupervisionChanged = onZigbeeSupervisionChanged,
                 applyUsbAdbPersist = applyUsbAdbPersist,

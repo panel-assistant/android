@@ -125,9 +125,9 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    // renderer_own_clear, system_own_clear, bluetooth_own_clear: Reset on a panel that differs in Panel Assistant's
-    // Built-in renderer, System or Bluetooth card names one central setting of that group, and the panel follows
-    // All panels for it again (CentralGroup).
+    // `<group>_own_clear` (renderer_own_clear, system_own_clear and so on): Reset on a panel that differs, on Panel
+    // Assistant's All panels page, names one central setting of that group, and the panel follows All panels for it
+    // again (CentralGroup).
     // ha_trusted_certificates: the certificate the bound Home Assistant serves, which Panel Assistant reads from
     // its own Core; the session is the one door that may always change it (HaTrustedCertificatesAdmission).
     // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,

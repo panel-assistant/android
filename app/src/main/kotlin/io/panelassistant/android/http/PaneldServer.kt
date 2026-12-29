@@ -1156,6 +1156,7 @@ class PaneldServer internal constructor(
     ): ApplyAcceptedResult? {
         val accepted = validateManagedSettings(mapOf(key to value)) ?: return null
         val normalized = accepted[key] ?: value
+        if (key in group.reconcileOnWorker) return convergeOnWorker(group, key, normalized)
         if (key !in SettingsRegistry.liveApplyKeys() || key in group.reconcileThroughHandler) {
             if (key in group.reconcileThroughHandler) {
                 // The door has side effects (it writes the value, gives the lease back, clears an explicit Off): it runs
@@ -1195,6 +1196,28 @@ class PaneldServer internal constructor(
         }
         if (result is ApplyAcceptedResult.Applied) storedOutsideCommand(io.panelassistant.android.settingConflationKey(key))
         return result
+    }
+
+    /** [writeRendererFleetValue] for a key with hardware behind it: its handler applies and stores it on the command worker. */
+    private suspend fun convergeOnWorker(
+        group: io.panelassistant.android.panelassistant.CentralGroup,
+        key: String,
+        value: String,
+    ): ApplyAcceptedResult {
+        val ticket = io.panelassistant.android.util.InstallProgress.startConfigMutation()
+            ?: return ApplyAcceptedResult.CompatibilityRefused("Another panel operation is running. Try again when it finishes.")
+        val result = try {
+            withContext(Dispatchers.IO) {
+                door()?.applyCentral(key, value) { config.synchronizedTransaction { group.stillDue(config, key, value) } }
+            }
+        } finally {
+            io.panelassistant.android.util.InstallProgress.finishConfigMutation(ticket)
+        }
+        return when (result) {
+            io.panelassistant.android.panelassistant.PanelAssistantCommandResult.Applied -> ApplyAcceptedResult.Applied(listOf(key), emptyList())
+            io.panelassistant.android.panelassistant.PanelAssistantCommandResult.Superseded -> ApplyAcceptedResult.Stale
+            else -> ApplyAcceptedResult.CompatibilityRefused("$key did not take effect")
+        }
     }
 
     private fun directConfigPost() = acceptedConfigTransaction().directPost(

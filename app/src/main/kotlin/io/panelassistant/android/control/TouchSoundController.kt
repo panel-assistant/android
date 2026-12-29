@@ -328,6 +328,8 @@ internal fun settleTouchSoundAtStart(
     if (resolution.needsAdoption) {
         // Unsettled first, so a crash between the two commits can never read as a settled flag.
         if (config.commitTouchSoundSettled(false) && config.commitTouchSound(resolution.enabled)) {
+            // Neither stored nor ever applied here: a new panel, which follows All panels until somebody chooses.
+            if (recordedState == null) config.commitTouchSoundUnchosen()
             Log.i(TOUCH_SOUND_START_TAG, "adopted touch sound intent ${resolution.enabled} (${resolution.origin})")
         } else {
             Log.w(TOUCH_SOUND_START_TAG, "could not adopt touch sound intent (${resolution.origin}); retrying next start")

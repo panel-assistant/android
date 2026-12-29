@@ -645,6 +645,10 @@ class Config private constructor(
     /** Durably record the touch-sound intent. Persist-before-actuation, like every other live setting. */
     fun commitTouchSound(on: Boolean): Boolean = commitRaw(specOf("touch_sound"), on.toString())
 
+    /** The stored touch sound was read from Android at a new panel's first start, and nobody has chosen one since. */
+    val touchSoundUnchosen: Boolean get() = prefs.getBoolean(TOUCH_SOUND_UNCHOSEN_PREF, false)
+    fun commitTouchSoundUnchosen(): Boolean = durableCommit { putBoolean(TOUCH_SOUND_UNCHOSEN_PREF, true) }
+
     // Camera trial: the master switch and the hard caps that clamp every stream/snapshot request. The
     // HTTP config route persists all five through the registry writer; only the master switch needs a
     // typed commit, used by the Panel Assistant command before it is acknowledged.
@@ -662,9 +666,7 @@ class Config private constructor(
     // user does not remain away from the dashboard. Persisted, off by default, with recovery routes and a
     // startup escape window before enforcement is reasserted (see KioskController and PaneldService).
     val kioskLock: Boolean get() = boolPref("kiosk_lock")
-    fun commitKioskLock(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
-        durableCommit { putBoolean("kiosk_lock", on) }
-    }
+    fun commitKioskLock(on: Boolean): Boolean = commitRaw(specOf("kiosk_lock"), on.toString())
 
     // Voice assistant: on-panel wake-word listener + Home Assistant Assist pipeline routing. Off by
     // default (no microphone-capable panel exists yet); the actual pipeline runtime is a separate lane.
@@ -1447,7 +1449,7 @@ class Config private constructor(
     // Silence the firmware startup chime by zeroing the ring/notification volume via Settings.System.
     // Default on: fresh panels should reboot silently; an explicit saved choice remains authoritative.
     val silenceBootChime: Boolean get() = boolPref("silence_boot_chime")
-    fun setSilenceBootChime(on: Boolean) { edit { putBoolean("silence_boot_chime", on) } }
+    fun setSilenceBootChime(on: Boolean) { commitRaw(specOf("silence_boot_chime"), on.toString()) }
 
     /** Last measured DashboardActivity-start → Android default-network wait. Used only to make the
      * next boot's launch progress honest for this particular panel; zero means no learned estimate. */
@@ -1817,6 +1819,24 @@ class Config private constructor(
         }
     }
 
+    private val centralWrite = ThreadLocal<Boolean?>()
+
+    /** Whether this thread is inside [writingCentral]. */
+    internal val isWritingCentral: Boolean get() = centralWrite.get() == true
+
+    /**
+     * Run [block], whose settings writes on this thread carry the All panels value and so are never this panel's own
+     * choice, even when All panels changes again before they are stored.
+     */
+    internal fun <T> writingCentral(block: () -> T): T {
+        centralWrite.set(true)
+        try {
+            return block()
+        } finally {
+            centralWrite.remove()
+        }
+    }
+
     /** Stage a typed write into [editor] (no commit) — used by the transactional bundle import. */
     fun stage(editor: SharedPreferences.Editor, spec: SettingSpec, normalized: String) {
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
@@ -1829,7 +1849,10 @@ class Config private constructor(
         }
         // A central setting changed here becomes this panel's own, or follows All panels again when set to the All
         // panels value; the fleet's own writes carry that value, so they never mark it.
-        io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
+        if (centralWrite.get() != true) {
+            io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
+        }
+        if (spec.key == "touch_sound") editor.remove(TOUCH_SOUND_UNCHOSEN_PREF)
         // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
         if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         if (spec.key == "wake_on_wave") {
@@ -2266,6 +2289,7 @@ class Config private constructor(
         private const val PORTAL_AMBIENT_PENDING = "device_local_portal_ambient_pending"
         private const val PREVENT_IDLE_DIM_APPLIED_PREF = "device_local_prevent_idle_dim_applied"
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
+        private const val TOUCH_SOUND_UNCHOSEN_PREF = "device_local_touch_sound_unchosen"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"
         private const val HA_AREA_USER_OVERRIDE_PREF = "device_local_ha_area_user_override"
         private const val LIGHT_SENSOR_REPORTED_PREF = "device_local_light_sensor_reported"

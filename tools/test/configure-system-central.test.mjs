@@ -41,6 +41,7 @@ const SCHEMA = [
   field('adb_keep_off', 'Keep ADB off'),
   field('bluetooth_proxy', 'Bluetooth proxy'),
   field('voice_thinking_sound', 'Thinking sound', { group: 'Voice' }),
+  field('kiosk_lock', 'Lock Android to dashboard'),
 ];
 const FLEET = { ui_language: 'de', notifications_enabled: true, dashboard_network_warning: true, adb_keep_off: true };
 
@@ -52,13 +53,14 @@ async function harness({ fleet = FLEET, own = ['ui_language', 'adb_keep_off'], n
     settings: {
       ui_language: 'fr', notifications_enabled: true, dashboard_network_warning: true, cpu_governor: 'Auto',
       rest_api: false, network_adb: networkAdb, adb_keep_off: false, bluetooth_proxy: false,
-      voice_thinking_sound: true,
+      voice_thinking_sound: true, kiosk_lock: false,
     },
     ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
     renderer_central: null,
     system_central: fleet ? { fleet, own, unavailable: [] } : null,
     bluetooth_central: bluetooth && { fleet: { bluetooth_proxy: true }, own: bluetooth, unavailable: [] },
     assist_central: fleet ? { fleet: { voice_thinking_sound: false }, own: ['voice_thinking_sound'], unavailable: [] } : null,
+    behaviour_central: fleet ? { fleet: { kiosk_lock: true }, own: ['kiosk_lock'], unavailable: [] } : null,
   };
   const posts = [];
   const server = createServer(async (request, response) => {
@@ -78,6 +80,11 @@ async function harness({ fleet = FLEET, own = ['ui_language', 'adb_keep_off'], n
         if (key === 'assist_own_clear') {
           state.assist_central.own = [];
           state.settings[value] = state.assist_central.fleet[value];
+          continue;
+        }
+        if (key === 'behaviour_own_clear') {
+          state.behaviour_central.own = [];
+          state.settings[value] = state.behaviour_central.fleet[value];
           continue;
         }
         if (key === 'system_own_clear') {
@@ -208,6 +215,14 @@ for (const engine of engines) {
     await h.p.locator('#cfg-voice_thinking_sound-central-reset').click();
     await until('the follow line', async () => await line(h.p, 'voice_thinking_sound').textContent() === 'From All panels.');
     assert.deepEqual(h.posts, [{ assist_own_clear: 'voice_thinking_sound' }]);
+  });
+
+  engineTest(`${engine.name}: a panel unlocked by its owner says so and resets to All panels`, async (t) => {
+    const h = await open(engine, t);
+    assert.match(await line(h.p, 'kiosk_lock').textContent(), /This panel\s*All panels: On\./);
+    await h.p.locator('#cfg-kiosk_lock-central-reset').click();
+    await until('the follow line', async () => await line(h.p, 'kiosk_lock').textContent() === 'From All panels.');
+    assert.deepEqual(h.posts, [{ behaviour_own_clear: 'kiosk_lock' }]);
   });
 
   engineTest(`${engine.name}: with no central values the card is today's`, async (t) => {
