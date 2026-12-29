@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Skru op for lydstyrken</string>
     <string name="nav_brightness">Lysstyrke</string>
     <string name="nav_volume">Lydstyrke</string>
+    <string name="nav_show">Vis navigationslinjen</string>
     <string name="guard_db_reading_journal">Læser root-journalen…</string>
     <string name="guard_db_journal_status">Root-journal: %1$s · generation %2$d</string>
     <string name="guard_db_outcome">" · resultat %1$s"</string>

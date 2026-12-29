@@ -2765,8 +2765,8 @@
     },
     "dashboard.camera.action.page": {
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback",
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished."
+      "state": "machine-cross-checked",
+      "text": "此面板仪表盘上的某个页面正在使用摄像头，例如进行视频通话。请在该页面停止使用摄像头后重新打开视频流。"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant 没有使用摄像头的权限。请在“配置 → 摄像头”中先关闭再开启“摄像头”，然后在面板上收到 Android 提示时允许使用摄像头。如果 Android 未显示提示，请在面板的 Android 设置中允许 Panel Assistant 使用摄像头。",
@@ -4380,8 +4380,8 @@
     },
     "dashboard.runtime.camera.page": {
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback",
-      "text": "camera in use by this panel's dashboard; {stream}"
+      "state": "machine-cross-checked",
+      "text": "此面板的仪表盘正在使用摄像头；{stream}"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "摄像头设置已启用，但 Android 尚未授予摄像头权限",
@@ -4600,8 +4600,8 @@
     },
     "dashboard.screenshot.keys": {
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback",
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there."
+      "state": "machine-cross-checked",
+      "text": "使用方向键移动十字光标，按住 Shift 可小幅移动。按 Enter 即可点按面板上的对应位置。"
     },
     "dashboard.screenshot.open_full_size": {
       "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",
@@ -8525,8 +8525,8 @@
     },
     "settings.camera_enabled.help": {
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback",
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it."
+      "state": "machine-cross-checked",
+      "text": "默认关闭。提供 RTSP 视频流，有可用的麦克风且已获使用权限时，还会传输室内声音。Home Assistant 从同一视频流中截取静态图像。摄像头仅在收到使用请求时开启，开启期间面板上的红灯会亮起。即使摄像头没有传输视频流，此面板上的 Home Assistant 页面也可能使用摄像头，例如进行视频通话。"
     },
     "settings.camera_enabled.label": {
       "sourceHash": "03494b0d1f803522a3497d751eaaf6f987883cd4fe0b0e66baf67a662ae231b2",

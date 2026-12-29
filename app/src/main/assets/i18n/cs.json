@@ -2759,9 +2759,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.page": {
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "text": "Stránka na nástěnce tohoto panelu používá kameru, například k videohovoru. Až ji přestane používat, otevřete stream znovu.",
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "Aplikace Panel Assistant nemá oprávnění používat kameru. V části Konfigurovat → Kamera vypněte a znovu zapněte volbu Kamera a na výzvu systému Android na panelu povolte přístup ke kameře. Pokud Android výzvu nezobrazí, povolte aplikaci Panel Assistant přístup ke kameře v nastavení systému Android na panelu.",
@@ -4374,9 +4374,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.page": {
-      "text": "camera in use by this panel's dashboard; {stream}",
+      "text": "kameru používá nástěnka tohoto panelu; {stream}",
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "kamera je zapnutá, ale systém Android neudělil oprávnění",
@@ -4594,9 +4594,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.keys": {
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "text": "Křížkem pohybujte pomocí šipek. Pro menší kroky podržte Shift. Stisknutím Enter klepnete na dané místo na panelu.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Otevřít v plné velikosti v novém okně",
@@ -8554,9 +8554,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "text": "Ve výchozím nastavení vypnuto. Poskytuje video přes RTSP včetně zvuku z místnosti, pokud je mikrofon k dispozici a jeho použití je povoleno. Home Assistant ze stejného videa pořizuje snímky. Kamera se zapne jen na vyžádání a po dobu jejího zapnutí svítí na panelu červená kontrolka. Stránka Home Assistant na tomto panelu může kameru používat například k videohovoru, i když z kamery neprobíhá žádný přenos.",
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.camera_enabled.label": {
       "text": "Kamera",

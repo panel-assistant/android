@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Höj volymen</string>
     <string name="nav_brightness">Ljusstyrka</string>
     <string name="nav_volume">Volym</string>
+    <string name="nav_show">Visa navigeringsfältet</string>
     <string name="guard_db_reading_journal">Läser root-hjälpens journal…</string>
     <string name="guard_db_journal_status">Root-hjälpens journal: %1$s · generation %2$d</string>
     <string name="guard_db_outcome">" · resultat %1$s"</string>

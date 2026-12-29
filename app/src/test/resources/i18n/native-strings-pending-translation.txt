@@ -1,3 +1,2 @@
 # Panel screen texts (string resources) that still show English in every other language.
 # The translation pass that adds a text to every values-* folder removes its line.
-nav_show

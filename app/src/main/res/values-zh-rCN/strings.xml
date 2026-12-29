@@ -127,6 +127,7 @@
     <string name="nav_volume_up">提高音量</string>
     <string name="nav_brightness">亮度</string>
     <string name="nav_volume">音量</string>
+    <string name="nav_show">显示导航栏</string>
 
     <string name="guard_db_reading_journal">正在读取 root 日志…</string>
     <string name="guard_db_journal_status">Root 日志：%1$s · 轮次 %2$d</string>

@@ -127,6 +127,7 @@
     <string name="nav_volume_up">Lautstärke erhöhen</string>
     <string name="nav_brightness">Helligkeit</string>
     <string name="nav_volume">Lautstärke</string>
+    <string name="nav_show">Navigationsleiste einblenden</string>
 
     <string name="guard_db_reading_journal">Root-Journal wird gelesen…</string>
     <string name="guard_db_journal_status">Root-Journal: %1$s · Generation %2$d</string>

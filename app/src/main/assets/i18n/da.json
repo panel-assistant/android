@@ -3494,9 +3494,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.camera.action.page": {
-      "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+      "text": "En side på dette panels dashboard bruger kameraet, f.eks. til et videoopkald. Åbn streamen igen, når siden er færdig med at bruge kameraet.",
       "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.camera.action.reenable_permission": {
       "text": "Panel Assistant har ikke tilladelse til at bruge kameraet. Slå Kamera fra og til igen under Konfigurér → Kamera, og giv adgang, når Android spørger på panelet. Hvis Android ikke spørger, skal du give Panel Assistant adgang til kameraet i panelets Android-indstillinger.",
@@ -5109,9 +5109,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.page": {
-      "text": "camera in use by this panel's dashboard; {stream}",
+      "text": "kameraet bruges af dette panels dashboard · {stream}",
       "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.runtime.camera.permission_needed": {
       "text": "kameraet er slået til, men Android har ikke givet tilladelse",
@@ -5329,9 +5329,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.keys": {
-      "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+      "text": "Flyt krydset med piletasterne, eller hold Shift nede for at flytte det i små trin. Tryk på Enter for at trykke på panelet dér.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Åbn i fuld størrelse i et nyt vindue",
@@ -9439,9 +9439,9 @@
       "state": "machine-cross-checked"
     },
     "settings.camera_enabled.help": {
-      "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+      "text": "Slået fra som standard. Leverer RTSP-video med lyd fra rummet, hvis der er en mikrofon, og det er tilladt at bruge den. Home Assistant henter stillbilleder fra samme video. Kameraet åbnes kun, når der anmodes om adgang til det, og panelet viser et rødt lys, mens kameraet er åbent. En Home Assistant-side på dette panel kan også bruge kameraet, f.eks. til et videoopkald, selv når der ikke streames fra det.",
       "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.camera_enabled.label": {
       "text": "Kamera",

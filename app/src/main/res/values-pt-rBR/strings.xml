@@ -120,6 +120,7 @@
     <string name="nav_volume_up">Aumentar volume</string>
     <string name="nav_brightness">Brilho</string>
     <string name="nav_volume">Volume</string>
+    <string name="nav_show">Mostrar barra de navegação</string>
     <string name="guard_db_reading_journal">Lendo o diário do root…</string>
     <string name="guard_db_journal_status">Diário do root: %1$s · geração %2$d</string>
     <string name="guard_db_outcome">" · resultado %1$s"</string>

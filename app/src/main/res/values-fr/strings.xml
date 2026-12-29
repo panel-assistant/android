@@ -127,6 +127,7 @@
     <string name="nav_volume_up">Augmenter le volume</string>
     <string name="nav_brightness">Luminosité</string>
     <string name="nav_volume">Volume audio</string>
+    <string name="nav_show">Afficher la barre de navigation</string>
 
     <string name="guard_db_reading_journal">Lecture du journal root…</string>
     <string name="guard_db_journal_status">Journal root : %1$s · génération %2$d</string>

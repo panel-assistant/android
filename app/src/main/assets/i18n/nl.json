@@ -3984,9 +3984,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.page": {
-   "text": "camera in use by this panel's dashboard; {stream}",
+   "text": "camera in gebruik door het dashboard van dit paneel · {stream}",
    "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.permission_needed": {
    "text": "camera aan, maar Android heeft de toestemming niet verleend",
@@ -4174,9 +4174,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.keys": {
-   "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+   "text": "Verplaats het kruis met de pijltjestoetsen. Houd Shift ingedrukt voor kleine stappen. Druk op Enter om daar op het paneel te tikken.",
    "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.open_full_size": {
    "text": "Open op volledige grootte in een nieuw venster",
@@ -7324,9 +7324,9 @@
    "state": "machine-cross-checked"
   },
   "settings.camera_enabled.help": {
-   "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+   "text": "Standaard uit. Biedt RTSP-video met omgevingsgeluid als er een microfoon beschikbaar is en het gebruik ervan is toegestaan. Home Assistant haalt foto's uit dezelfde video. De camera wordt alleen op verzoek geopend. Zolang de camera open is, brandt er een rood lampje op het paneel. Ook als er geen video van de camera wordt gestreamd, kan een Home Assistant-pagina op dit paneel de camera gebruiken, bijvoorbeeld voor een videogesprek.",
    "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.camera_enabled.label": {
    "text": "Camera",
@@ -10304,9 +10304,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.action.page": {
-   "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+   "text": "Een pagina op het dashboard van dit paneel gebruikt de camera, bijvoorbeeld voor een videogesprek. Open de stream opnieuw zodra de camera vrij is.",
    "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.proximity.setup.required": {
    "text": "Nabijheidsdetectie is op dit paneel niet ingesteld. Instellen is optioneel.",

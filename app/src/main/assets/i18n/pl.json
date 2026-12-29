@@ -3984,9 +3984,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.page": {
-   "text": "camera in use by this panel's dashboard; {stream}",
+   "text": "z kamery korzysta pulpit tego panelu · {stream}",
    "sourceHash": "96dbb946dbd4ada55beb48488a030ebc809130ca863598b50e667ee4f49876f3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.runtime.camera.permission_needed": {
    "text": "kamera włączona, ale Android nie przyznał uprawnienia",
@@ -4174,9 +4174,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.keys": {
-   "text": "Move the cross with the arrow keys, or hold Shift for small steps. Press Enter to tap the panel there.",
+   "text": "Przesuwaj krzyżyk klawiszami strzałek. Przytrzymaj Shift, aby zmniejszyć krok. Naciśnij Enter, aby dotknąć panelu w tym miejscu.",
    "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.open_full_size": {
    "text": "Otwórz w pełnym rozmiarze w nowym oknie",
@@ -7324,9 +7324,9 @@
    "state": "machine-cross-checked"
   },
   "settings.camera_enabled.help": {
-   "text": "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. Home Assistant takes its still pictures from the same video. The camera opens only when something asks for it, and the panel shows a red light while it is open. A Home Assistant page on this panel, such as a video call, may also use the camera while nothing is streaming from it.",
+   "text": "Domyślnie wyłączona. Udostępnia obraz wideo przez RTSP wraz z dźwiękiem z pomieszczenia, jeśli mikrofon jest dostępny i zezwolono na jego użycie. Home Assistant pobiera zdjęcia z tego samego obrazu wideo. Kamera włącza się tylko na żądanie. Gdy jest włączona, na panelu świeci się czerwona kontrolka. Strona Home Assistant na tym panelu może też korzystać z kamery, np. podczas rozmowy wideo, nawet gdy kamera nie przesyła żadnego strumienia.",
    "sourceHash": "8c931349d35c0c84e4b9b99095cfc768ef07073339cd83cf9eae9bffe8631d22",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.camera_enabled.label": {
    "text": "Kamera",
@@ -10304,9 +10304,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.camera.action.page": {
-   "text": "A page on this panel's dashboard is using the camera, for example for a video call. Open the stream again when it has finished.",
+   "text": "Strona na pulpicie tego panelu korzysta z kamery, np. podczas rozmowy wideo. Otwórz strumień ponownie, gdy strona przestanie korzystać z kamery.",
    "sourceHash": "c6ccd8a681a05020a846635438793362da70f9bf888f4135e91524682a95231b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.proximity.setup.required": {
    "text": "Na tym panelu nie skonfigurowano wykrywania zbliżenia. Konfiguracja jest opcjonalna.",
