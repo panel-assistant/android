@@ -96,6 +96,8 @@ internal class ProximityCalibrationRuntime(
     @Volatile private var lastScalarDiag = scalarProcessor.tick(0L)
     private var lastScalarNear = false
     private var adopted: ProximityCalibrationEngine.Calibration? = null
+    /** A restore wrote a calibration while setup held the panel; [applyMode] takes it up unless setup saves one. */
+    private var reloadPending = false
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
         // This is the only calibration write. Other rows of this sensor (one a restore brought back while
@@ -110,7 +112,7 @@ internal class ProximityCalibrationRuntime(
             )
         }.isSuccess.also {
             if (it) {
-                userOverride = true; readFailed = false; driftUnsafe = false
+                userOverride = true; readFailed = false; driftUnsafe = false; reloadPending = false
                 wizard = candidate; adopted = candidate
                 syncManualToScalar(scalarProcessor, candidate)
                 runCatching(onExplicitSave).onFailure { Log.w(TAG, "presence mode could not follow setup", it) }
@@ -332,7 +334,10 @@ internal class ProximityCalibrationRuntime(
         adopt(now)
     }
 
+    /** Setup keeps the panel: a mode or calibration changed meanwhile waits for the first reading or tick after it. */
     private fun applyMode(now: Long) {
+        if (view.active || saving) return
+        if (reloadPending) reload(now)
         val mode = presenceMode()
         if (mode == appliedMode) return
         appliedMode = mode
@@ -349,7 +354,8 @@ internal class ProximityCalibrationRuntime(
             // calibration another mode adopted rather than keep it under a mode that never chose it.
             if (adopted == null && view.calibration == null) return
             adopted = null
-            view = engine.reset(null, now)
+            // Not reset: a setup that has just ended still has to say why.
+            view = engine.replaceCalibrationKeepingWizard(null, now)
             reportGate.reset()
             return
         }
@@ -503,14 +509,24 @@ internal class ProximityCalibrationRuntime(
 
     /**
      * Takes up a calibration a restore has just written to the store. Only a stored calibration that differs
-     * from the one running is adopted: a read that fails or finds nothing leaves the panel exactly as it was,
-     * and so does a setup in progress. A restored calibration passes the same drift check as one read at
+     * from the one running is adopted: a read that fails or finds nothing leaves the panel exactly as it was.
+     * A setup in progress is not interrupted: the calibration is taken up when it ends without a save. A
+     * restored calibration passes the same drift check as one read at
      * start, so reloading now leaves the panel where a restart would: one inside the band is declined, or on
      * a route that keeps such calibrations, kept as saved.
      */
     @Synchronized
     fun reloadStored(): Boolean {
-        if (closed || view.active || saving) return false
+        if (closed) return false
+        if (view.active || saving) {
+            reloadPending = true
+            return false
+        }
+        return reload(processingTime(elapsed()))
+    }
+
+    private fun reload(now: Long): Boolean {
+        reloadPending = false
         val restored = runCatching { storedOrCarried() }.getOrNull()?.second ?: return false
         val margined = admitStored(restored)
         if (margined == null) {
@@ -518,7 +534,7 @@ internal class ProximityCalibrationRuntime(
             driftUnsafe = true
             userOverride = false
             readFailed = false
-            view = engine.reset(baseline, processingTime(elapsed()))
+            view = engine.replaceCalibrationKeepingWizard(baseline, now)
             reportGate.reset()
             return true
         }
@@ -529,7 +545,7 @@ internal class ProximityCalibrationRuntime(
         wizard = margined
         syncManualToScalar(scalarProcessor, margined)
         adopted = margined
-        view = engine.reset(margined, processingTime(elapsed()))
+        view = engine.replaceCalibrationKeepingWizard(margined, now)
         reportGate.reset()
         return true
     }

@@ -271,6 +271,8 @@ class SensorReporter internal constructor(
             val now = SystemClock.elapsedRealtime()
             if (stkScalarPoller?.expire(now) == true) deliverUnavailable(run)
             proximityRuntime?.tick(now, reportingSparse(), heldEvidence = canRetainStableHalReading())?.let { deliverProximity(it, run) }
+            // The first tick after setup may take up a calibration or mode changed during it.
+            updateLearnedEligibility()
             scheduleCalibrationTick()
         }
     }
