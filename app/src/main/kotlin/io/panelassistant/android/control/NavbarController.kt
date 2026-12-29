@@ -101,7 +101,8 @@ class NavbarController(
     private val onBrightnessApplied: () -> Unit = {},
     private val onVolumeChanged: () -> Unit = {},
     private val overlayHeld: () -> Boolean = { Settings.canDrawOverlays(context) },
-    private val overscanRoot: RootShell = Su,
+    // Not [Su]: `wm` takes seconds while the app starts, and all other root work would wait behind it.
+    private val overscanRoot: RootShell = SuShell(),
     private val overlayRoot: RootShell = Su,
     // How a physical mode change reaches the main thread; a JVM test runs it inline to see the windows added.
     private val postModeToMain: ((Runnable) -> Boolean)? = null,
@@ -117,8 +118,9 @@ class NavbarController(
     private val overscanApplyLock = Any()
     private val overscanRecovery = NavbarOverscanRecovery(
         marker = DurableRecoveryMarker(context.noBackupFilesDir.resolve(OVERSCAN_RECOVERY_FILE)),
-        run = overscanRoot::run,
-        runOutput = overscanRoot::runOutput,
+        // One process a command: a second root shell kept open would serve nothing else.
+        run = { overscanRoot.runSingleAttempt(it) },
+        runOutput = { overscanRoot.runOutputIsolatedBounded(it, OVERSCAN_OUTPUT_BYTES) },
     )
 
     private var bar: View? = null      // the visible button row
@@ -1200,6 +1202,7 @@ class NavbarController(
         private const val CLEANUP_DRAIN_MS = 4_000L
         private const val MAIN_ACK_TIMEOUT_MS = 2_000L
         private const val OVERSCAN_RECOVERY_FILE = "navbar-overscan-reset-pending"
+        private const val OVERSCAN_OUTPUT_BYTES = 1L shl 20 // two whole dumpsys reports
         private const val ICON_SIZE_DP = 30    // fixed icon size, centred in its cell (uniform across all buttons)
         private const val TIGHTEN = 0.65f      // triple-member cell weight vs nav's 1.0 → ~35% tighter spacing
         private val BAR_BG = PanelTokens.Overlay.NAVBAR_BAR

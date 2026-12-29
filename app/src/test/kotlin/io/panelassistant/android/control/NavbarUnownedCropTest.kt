@@ -12,6 +12,7 @@ import java.util.Collections
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Before
 import org.junit.Test
 
@@ -59,11 +60,37 @@ class NavbarUnownedCropTest {
         assertEquals(emptyList<String>(), commands.toList())
     }
 
+    /** The probe outlasts five seconds on some panels at start, when a shared lane holds up the service's own start. */
+    @Test fun otherRootWorkNeverWaitsForACropCommand() {
+        val lane = NavbarController::class.java.getDeclaredField("overscanRoot").apply { isAccessible = true }
+        assertNotSame("the bar's crop commands run on everyone's root shell", Su, lane.get(NavbarController(
+            context = RecordingContext(),
+            system = allocate(SystemController::class.java),
+            volume = allocate(VolumeController::class.java),
+            brightness = allocate(BrightnessController::class.java),
+            launcherPkg = { "" },
+            dashboardPkg = { "" },
+            appCanSu = true,
+            hasRecents = false,
+        )))
+    }
+
+    @Test fun cropCommandsLeaveNoRootShellOpen() {
+        val kept = mutableListOf<String>()
+        val navbar = navbar(appCanSu = true, overscanRoot = object : RootShell by RecordingRoot() {
+            override fun run(cmd: String): Boolean { kept += cmd; return true }
+            override fun runOutput(cmd: String): String? { kept += cmd; return null }
+        })
+        navbar.switchTo(NavbarController.MODE_OFF)
+        assertEquals(listOf(ZERO_CROP), crops())
+        assertEquals(emptyList<String>(), kept)
+    }
+
     private fun NavbarController.switchTo(mode: String) = applyAsync(mode).get(10, TimeUnit.SECONDS).status
 
     private fun crops() = commands.filter { it.startsWith("wm overscan") }.map { it.substringBefore(" 2>&1") }
 
-    private fun navbar(appCanSu: Boolean) = NavbarController(
+    private fun navbar(appCanSu: Boolean, overscanRoot: RootShell = RecordingRoot()) = NavbarController(
         context = RecordingContext(),
         system = allocate(SystemController::class.java),
         volume = allocate(VolumeController::class.java),
@@ -73,7 +100,7 @@ class NavbarUnownedCropTest {
         appCanSu = appCanSu,
         hasRecents = false,
         overlayHeld = { true },
-        overscanRoot = RecordingRoot(),
+        overscanRoot = overscanRoot,
     )
 
     /** Answers the crop command as Android 8.1 does (it exists and succeeds), or not at all. */
