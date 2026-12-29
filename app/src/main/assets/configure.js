@@ -212,6 +212,21 @@
       : unconfirmedText();
   }
 
+  // The panel refuses a settings request while it is still saving another, so each waits for the one before it.
+  var lastSettings = Promise.resolve();
+  function requestSettings(args) {
+    var reply = lastSettings.then(function () { return window.PaneldTransport.request("settings", args); });
+    lastSettings = reply.catch(function () {});
+    return reply;
+  }
+  cfg.requestSettings = requestSettings;   // the microphone wizard's writes wait their turn too
+
+  // The language needs a new page, which would drop a change still waiting.
+  function reloadWhenSaved() {
+    var last = lastSettings;
+    last.then(function () { if (last === lastSettings) cfg.reloadForSavedUiLanguage(); else reloadWhenSaved(); });
+  }
+
   // Sends one finished gesture. [queued] is a gesture finished while an earlier one was in flight: it carries
   // the value as it was finished, and leaves alone any step or typing begun since.
   function send(key, expose, queued) {
@@ -236,7 +251,7 @@
       args.ha_url = cfg.values.ha_url;
       delete holds.ha_url;
     }
-    window.PaneldTransport.request("settings", args).then(function (reply) {
+    requestSettings(args).then(function (reply) {
       settle(id, key, expose, call, reply);
     }, function () {
       settle(id, key, expose, call, null);
@@ -282,7 +297,7 @@
     if (expose) cfg.expose[key] = value;
     else if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
     showRowMessage(key, partial ? refusal(reply, body) : "");
-    if (!expose && key === "ui_language") { cfg.reloadForSavedUiLanguage(); return; }
+    if (!expose && key === "ui_language") { reloadWhenSaved(); return; }
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;
     adoptStatus(body);
     var haChanged = haConnectionChanged(previousUrl, previousAuth, key === "ha_url" || key === "ha_token");
@@ -378,7 +393,7 @@
     showRowMessage(key, "");
     var args = {};
     args[clear || "renderer_own_clear"] = key;
-    window.PaneldTransport.request("settings", args).then(function (reply) {
+    requestSettings(args).then(function (reply) {
       var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
       if (reply.outcome === "applied") { adopt(body); return; }
       showRowMessage(key, refusal(reply, body));
