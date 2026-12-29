@@ -74,7 +74,7 @@ internal interface PanelAssistantVoiceStreamPeer {
     fun receive(frame: ByteArray, text: Boolean, streamId: String?) = receive(frame, text)
 
     /** Permit this stream to open the speaker in the current native session. Returns an exact revoker. */
-    fun permitOutput(streamId: String): () -> Unit = {}
+    fun permitOutput(streamId: String, broadcast: Boolean = false): () -> Unit = {}
 
     /** This stream ended locally without successful speaker playback. */
     fun outputDeclined(streamId: String): Boolean = false

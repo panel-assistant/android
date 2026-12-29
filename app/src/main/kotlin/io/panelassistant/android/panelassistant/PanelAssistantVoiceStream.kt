@@ -244,7 +244,7 @@ internal class PanelAssistantVoiceStream(
             val playable = accepted && (completed == null ||
                 (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED))
             val revokeOutput = if (mine != null && playable) {
-                player.permitOutput(streamId)
+                player.permitOutput(streamId, isBroadcast(streamId))
             } else {
                 {}
             }

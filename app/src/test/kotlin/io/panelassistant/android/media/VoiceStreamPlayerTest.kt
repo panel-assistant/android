@@ -38,7 +38,9 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Base64
+import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -46,6 +48,12 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -1618,6 +1626,146 @@ class VoiceStreamPlayerTest {
         handle.destroy()
         assertEquals(9L, freed)
         assertNull(handle.call(null) { "reached" })
+    }
+
+    /** Panel Assistant's chime as every broadcast opens with it: two falling notes, then 50 ms of silence. */
+    private val chime: ShortArray = note(880.0, 0.14) + note(659.25, 0.26) + ShortArray(RATE / 20)
+
+    private fun note(hz: Double, seconds: Double) = (RATE * seconds).toInt().let { count ->
+        ShortArray(count) { i ->
+            val shape = minOf(1.0, i / (RATE * 0.005)) * (1 - i.toDouble() / count).pow(2)
+            (9_000 * shape * sin(2 * PI * hz * i / RATE)).toInt().toShort()
+        }
+    }
+
+    /** Someone talking for [seconds] at [db] dBFS: syllables with gaps between them, over room noise at [room] dBFS. */
+    private fun talking(db: Double, seconds: Int = 4, room: Double = -60.0): ShortArray {
+        val noise = Random(1)
+        val syllable = RATE / 4
+        val voice = DoubleArray(RATE * seconds) { i ->
+            val at = (i % syllable).toDouble() / (syllable * 7 / 10)
+            if (at >= 1) 0.0 else sin(PI * at) * (1..8).sumOf { sin(2 * PI * 150 * it * i / RATE) / it }
+        }
+        val scale = 32_768 * 10.0.pow(db / 20) / sqrt(voice.sumOf { it * it } / voice.size)
+        val hiss = 32_768 * 10.0.pow(room / 20)
+        return ShortArray(voice.size) { (voice[it] * scale + hiss * noise.nextGaussian()).toInt().toShort() }
+    }
+
+    private fun room(db: Double, seconds: Int = 1) = talking(-200.0, seconds, db)
+
+    private fun level(pcm: ShortArray, from: Int = 0, to: Int = pcm.size) =
+        10 * log10((from until to).sumOf { pcm[it].toDouble() * pcm[it] } / (to - from) / (32_768.0 * 32_768.0))
+
+    private fun loudestSecond(pcm: ShortArray) = (0..pcm.size - RATE step RATE / 20).maxOf { level(pcm, it, it + RATE) }
+
+    /** The samples the speaker was given and the frame counts the library was told had played. */
+    private class Heard(val pcm: ShortArray, val reports: List<Int>)
+
+    /** Announces [pcm], a person's [broadcast] or anything else, handed over [frames] at a time. */
+    private fun announced(pcm: ShortArray, broadcast: Boolean, frames: Int = RATE / 50): Heard = runBlocking {
+        val library = Library()
+        val output = Speaker()
+        val speech = openSpeech(library, output)
+        try {
+            assertTrue(speech.accept("speech", broadcast = broadcast))
+            val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+            library.request(SendspinNative.OPEN, 5)
+            await("native transport open") { library.delivered.any { it.second == SendspinNative.OPEN } }
+            val reads = pcm.toList().chunked(frames) { part ->
+                ByteBuffer.allocate(part.size * FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply { part.forEach(::putShort) }.array()
+            }
+            library.pcm += reads.dropLast(1)
+            sendSpeechStart(library, speech, "speech", "start", reads.last())
+            await("the stream was consumed") { library.playedFrames.get() >= pcm.size }
+            library.end()
+            val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+            withTimeout(5_000) { announcement.await() }
+            val heard = ShortArray(pcm.size)
+            ByteBuffer.wrap(output.written()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(heard)
+            Heard(heard, library.reports.map { it.first })
+        } finally {
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun aQuietBroadcastReachesTheSpeakerNearTheLevelOfAReplyFromItsFirstWord() {
+        val voice = talking(-26.0)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        assertArrayEquals("the chime is not made louder", chime, heard.copyOf(chime.size))
+        val lifted = heard.copyOfRange(chime.size, heard.size)
+        assertEquals("the voice", -16.0, level(lifted), 1.5)
+        val firstWord = RATE / 5
+        assertTrue("the first word", level(lifted, 0, firstWord) - level(voice, 0, firstWord) > 8)
+    }
+
+    @Test fun aBroadcastIsNeverLiftedToMoreThanMinus13DbfsForASecond() {
+        for (db in listOf(-15.0, -16.0, -18.0, -20.0, -23.0, -26.0)) {
+            val heard = announced(chime + talking(db), broadcast = true).pcm
+            val loudest = loudestSecond(heard.copyOfRange(chime.size, heard.size))
+            assertTrue("a voice at $db dBFS reaches $loudest", loudest <= -13)
+        }
+    }
+
+    @Test fun aReplyOrTimerIsPlayedSampleForSampleHoweverQuiet() {
+        for (sound in listOf(talking(-16.0), chime + talking(-26.0))) {
+            assertArrayEquals(sound, announced(sound, broadcast = false).pcm)
+        }
+    }
+
+    @Test fun aBroadcastAlreadyAtTheLevelOfAReplyIsHardlyChanged() {
+        val voice = talking(-16.0)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        assertEquals(level(voice), level(heard, chime.size), 1.5)
+    }
+
+    @Test fun aLoudClickInAQuietBroadcastStaysUnderTheCeilingAndTheVoiceAfterItIsStillLifted() {
+        val voice = talking(-26.0)
+        val click = RATE + RATE / 20
+        for (i in click until click + 16) voice[i] = if (i % 2 == 0) 26_000 else -26_000
+        val heard = announced(chime + voice, broadcast = true).pcm
+        val peak = heard.maxOf { abs(it.toInt()) }
+        assertTrue("peak $peak is above -1.5 dBFS", peak <= 27_571)
+        val after = click + RATE / 50
+        val lifted = heard.copyOfRange(chime.size, heard.size)
+        val raised = level(lifted, after, after + RATE / 10) - level(voice, after, after + RATE / 10)
+        assertTrue("the rest of that word is raised by only $raised dB", raised > 7)
+    }
+
+    @Test fun aSuddenlyLoudWordIsTurnedDownRatherThanFlattened() {
+        val voice = talking(-26.0, 2) + talking(-12.0, 1)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        val flattened = voice.indices.count { abs(heard[chime.size + it].toInt()) >= 27_560 && abs(voice[it].toInt()) < 27_000 }
+        assertTrue("$flattened samples flattened, more than 5 ms", flattened <= RATE / 200)
+    }
+
+    @Test fun theRoomIsNotMadeLouderInAPauseAndSilenceStaysSilent() {
+        val silence = ShortArray(RATE)
+        for (noise in listOf(-55.0, -45.0, -38.0)) {
+            val pause = room(noise)
+            val said = chime + talking(-26.0, 3, noise)
+            val heard = announced(said + pause + silence, broadcast = true).pcm
+            val settled = RATE * 2 / 5
+            val raised = level(heard, said.size + settled, said.size + pause.size) - level(pause, settled)
+            assertTrue("a room at $noise dBFS is raised by $raised dB", raised < 1)
+            assertArrayEquals(silence, heard.copyOfRange(said.size + pause.size, heard.size))
+        }
+    }
+
+    @Test fun liftingABroadcastChangesNeitherItsLengthNorWhatTheLibraryIsToldHasPlayed() {
+        val sound = chime + talking(-26.0)
+        val lifted = announced(sound, broadcast = true)
+        assertEquals(announced(sound, broadcast = false).reports, lifted.reports)
+        assertEquals(sound.size, lifted.reports.sum())
+    }
+
+    @Test fun aBroadcastIsLiftedAlikeHoweverTheLibraryHandsItOver() {
+        val sound = chime + talking(-26.0)
+        val whole = level(announced(sound, broadcast = true).pcm, chime.size)
+        for (frames in listOf(8, 100)) {
+            assertEquals("$frames frames at a time", whole, level(announced(sound, broadcast = true, frames).pcm, chime.size), 1.0)
+        }
     }
 
     private companion object {

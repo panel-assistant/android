@@ -331,7 +331,8 @@ internal class VoiceStreamPlayer(
 
     private class Inbound(val text: Boolean, val data: ByteArray, val receiveUs: Long)
 
-    private class OutputPermission(val streamId: String)
+    /** [broadcast]: a person is speaking on this stream, so a quiet voice is lifted. */
+    private class OutputPermission(val streamId: String, val broadcast: Boolean)
 
     private class InboundSession {
         val frames = LinkedBlockingQueue<Inbound>()
@@ -458,8 +459,8 @@ internal class VoiceStreamPlayer(
         synchronized(streams) { inbound?.receive(text, frame, native.nowUs(), streamId, attributed) }
     }
 
-    override fun permitOutput(streamId: String): () -> Unit {
-        val permission = OutputPermission(streamId)
+    override fun permitOutput(streamId: String, broadcast: Boolean): () -> Unit {
+        val permission = OutputPermission(streamId, broadcast)
         val permitted = synchronized(streams) {
             inbound?.takeUnless { it.outputDeclined(streamId) }?.also { it.pendingPermission = permission }
         }
@@ -768,6 +769,7 @@ internal class VoiceStreamPlayer(
 
         // Reserve before opening the track, so retirement also fences a factory call already in flight.
         @Volatile private var outputPending = false
+        private var lift: BroadcastLift? = null
 
         private val retired get() = silenced || aborted
         // Read under streams so permission, reservation and retirement are ordered together.
@@ -799,6 +801,7 @@ internal class VoiceStreamPlayer(
                     // Keep this read buffered until the lane permits this stream and earlier writers release output.
                     val earlierOutput = streams.asSequence().takeWhile { it !== this }.any { it.canOwnOutput }
                     if (outputPermitted && !earlierOutput) {
+                        if (streamId != null && channels == 1 && inbound?.outputPermission?.broadcast == true) lift = BroadcastLift(rate)
                         outputPending = true
                         return true
                     }
@@ -859,6 +862,7 @@ internal class VoiceStreamPlayer(
                     val speaker = output ?: break
                     buffer.get(bytes, 0, read)
                     buffer.clear()
+                    lift?.apply(bytes, read)
                     val audible = !silent(bytes, read)
                     if (timed || audible) {
                         val count = writeFully(speaker, bytes, read)

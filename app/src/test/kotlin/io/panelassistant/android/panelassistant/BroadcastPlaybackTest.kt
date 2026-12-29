@@ -56,7 +56,7 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
     private class Player : PanelAssistantVoiceStreamPeer {
         /** The gain each stream's output starts at, read as it is let at the speaker. */
         val gains = mutableListOf<Float>()
-        override fun permitOutput(streamId: String): () -> Unit {
+        override fun permitOutput(streamId: String, broadcast: Boolean): () -> Unit {
             gains += SpeechGain.forStream()
             return {}
         }
