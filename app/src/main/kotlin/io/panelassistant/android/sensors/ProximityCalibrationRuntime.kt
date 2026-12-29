@@ -703,7 +703,9 @@ internal class ProximityCalibrationRuntime(
         val scalarWaveAllowed = scalarPreTouchAuthoritative || (wizard != null && state.waveSupported)
         val gesture = when {
             saturated -> false
-            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed ->
+            // Counts wake through the engine, which waits out a single noisy reading.
+            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed &&
+                !(isScreenWake && scalarProcessor.manualReadsCounts()) ->
                 if (isScreenWake) scalar.approachWave else scalar.wave
             scalarActive && (dedicatedScalarTier || !isScreenWake) -> false
             else -> state.gesture && sourceProven && !saving
@@ -904,7 +906,12 @@ internal class ProximityCalibrationRuntime(
             proc.setManualCalibration(null)
             return
         }
-        val range = maxRangeFor(proc.tier)
+        // An Android sensor whose readings rise toward the panel counts instead of reporting centimetres. A
+        // declared range would clamp every anchor to one strength, so counts are used as they are.
+        val declared = maxRangeFor(proc.tier)
+        val counts = proc.tier == ProximityAcquisitionTier.ANDROID_SCALAR && declared > 0f &&
+            calibration.nearRaw > calibration.clearRaw
+        val range = if (counts) 0f else declared
         val clearS = normalizeProximityStrength(calibration.clearRaw, proc.tier, range)
         val nearS = normalizeProximityStrength(calibration.nearRaw, proc.tier, range)
         val nearDelta = nearS - clearS
@@ -921,6 +928,7 @@ internal class ProximityCalibrationRuntime(
             clearS, nearDelta,
             waveTriggerDelta = wave?.let { boundary(it, it.nearEnter) }?.takeIf { it.isFinite() && it > 0f },
             waveReleaseDelta = wave?.let { boundary(it, it.clearExit) },
+            counts = counts,
         ))
     }
 

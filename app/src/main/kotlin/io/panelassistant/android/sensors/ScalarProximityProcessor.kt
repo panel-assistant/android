@@ -242,6 +242,8 @@ internal class ScalarProximityProcessor(
         val waveTriggerDelta: Float? = null,
         /** Where setup saw a wave end; one below the usual share of the trigger might never be reached. */
         val waveReleaseDelta: Float? = null,
+        /** The anchors are raw counts, so readings are compared as raw counts too. */
+        val counts: Boolean = false,
     ) {
         init {
             require(baseline.isFinite() && nearTriggerDelta.isFinite() && nearTriggerDelta > 0f)
@@ -342,6 +344,8 @@ internal class ScalarProximityProcessor(
         return null
     }
 
+    fun manualReadsCounts(): Boolean = manualCalibration?.counts == true
+
     fun effectiveWaveTriggerDelta(): Float? {
         manualCalibration?.let { return it.waveTriggerDelta ?: (it.nearTriggerDelta * 0.65f) }
         val median = touchPeakMedian
@@ -368,7 +372,9 @@ internal class ScalarProximityProcessor(
     fun observe(raw: Float, now: Long): Diagnostics {
         if (!raw.isFinite() || now < 0L) return snapshot(now, wave = false, approachWave = false)
         val strength = normalizeProximityStrength(raw, tier, maxRange)
-        lastStrength = strength
+        // Learning below always keeps the source's own range.
+        val signal = if (manualReadsCounts()) normalizeProximityStrength(raw, tier, 0f) else strength
+        lastStrength = signal
 
         // Push into fixed-capacity 2.0 s ring buffer
         if (ring.size >= RING_CAPACITY) ring.removeFirst()
@@ -390,7 +396,7 @@ internal class ScalarProximityProcessor(
         var waveEmitted = false
         var approachWaveEmitted = false
         if (baseline != null && !saturated) {
-            val delta = strength - baseline
+            val delta = signal - baseline
 
             // Near (hysteretic, release = 0.75 * trigger)
             val nearTrig = effectiveNearTriggerDelta()
