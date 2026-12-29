@@ -158,6 +158,10 @@
         var parameter = request.schema.properties[key];
         var required = (request.schema.required || []).indexOf(key) >= 0;
         fields[key] = addInput(body, key + (required ? " *" : ""), parameter);
+        if (parameter.enum && !required) {
+          fields[key].insertBefore(el("option"), fields[key].firstChild);
+          fields[key].value = "";
+        }
       });
     } else if (request) {
       var label = el("label", null, t("api.request.body", "request body ({type})", { type: request.type }));
