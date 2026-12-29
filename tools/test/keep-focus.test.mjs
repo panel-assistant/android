@@ -107,6 +107,20 @@ for (const engine of engines) {
     await tab(2); await enter(); await tab(1, true); await enter();
     assert.equal(await log(), 'Runb Runa');
   });
+  // First and Last each stay busy once pressed; Under stands before the dialog in the page and Below after it.
+  const modal = () => {
+    const dialog = document.createElement('dialog'), busy = (b) => { b.disabled = true; };
+    dialog.append(button('First', busy), button('Middle'), button('Last', busy));
+    host.replaceChildren(button('Under'), dialog, button('Below'));
+    dialog.showModal();
+  };
+  for (const [from, steps, back, to] of [['First', 0, true, 'Last'], ['First', 0, false, 'Middle'], ['Last', 2, true, 'Middle'], ['Last', 2, false, 'First']]) {
+    scenario(`${back ? 'Shift+Tab' : 'Tab'} in a modal dialog while ${from} is busy goes to ${to}`, modal, async ({ page, tab, enter, log }) => {
+      await page.locator('dialog button').first().focus();
+      await tab(steps); await enter(); await tab(1, back); await enter();
+      assert.equal(await log(), `${from} ${to}`);
+    });
+  }
   scenario('a button that hides itself hands over to the one shown instead', () => {
     const stop = button('Stop'), start = button('Start', (b) => { b.hidden = true; stop.hidden = false; }); stop.hidden = true;
     host.replaceChildren(start, stop);

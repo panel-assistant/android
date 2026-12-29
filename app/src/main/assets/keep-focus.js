@@ -51,12 +51,13 @@ var KeepFocus = (function (global, panel) {
         || (place && place.tagName === step.tag ? place : null);
     }
 
-    // The first usable control at or after mark inside box, else the last one before it.
+    // The first usable control at or after mark inside box, else the last one before it. For a Tab press, back says
+    // which way it goes, and it goes round at either end.
     function near(box, mark, back) {
       const all = Array.from(box.querySelectorAll(CONTROLS)).filter(node => node.tabIndex >= 0 && usable(node));
       const after = all.filter(node => mark && (node === mark || mark.compareDocumentPosition(node) & 4));
       const before = all.filter(node => after.indexOf(node) < 0);
-      return back ? before.pop() || after[0] : after[0] || before.pop();
+      return back ? before.pop() || after.pop() : after[0] || (back === false ? before[0] : before.pop());
     }
 
     function focus(node, options) {
@@ -135,7 +136,9 @@ var KeepFocus = (function (global, panel) {
       if (event.repeat && again) { event.preventDefault(); event.stopPropagation(); return; }
       if (event.key !== 'Tab' || event.defaultPrevented || !held || !held.lost || focused()) return;
       // Still waiting for a busy control: carry on from its place, not from the top.
-      const found = resolve(), node = near(root, found[found.length - 1], event.shiftKey);
+      // What is behind a modal dialog cannot take focus.
+      const modal = held.layer && held.layer.matches('dialog,[aria-modal=true]') ? held.layer : root;
+      const found = resolve(), node = near(modal, found[found.length - 1], event.shiftKey);
       if (node) { event.preventDefault(); focus(node); }
     }, first);
     const redraws = new global.MutationObserver(settle);
