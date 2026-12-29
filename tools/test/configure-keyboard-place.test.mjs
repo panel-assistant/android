@@ -84,7 +84,7 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
       await page.locator(`#cfg-dashboard_fullscreen [role=switch][aria-checked=${value}]`).waitFor();
       await drawn(page);
     }
-    return { page, sent, enter, elsewhere };
+    return { page, sent, enter, elsewhere, loaded: () => harness.loaded(page) };
   }
 
   const refused = (path) => ({ answer: (name) => (name === path ? json({ error: 'busy', message: 'Try again.' }, 409) : undefined) });
@@ -99,10 +99,10 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
     ['Download a wake word', button('Download'), 'voice/wake-words', refused('voice/wake-words')],
   ]) {
     browserTest(`${engine}: ${what} is pressed twice from the keyboard without looking for it again`, async (t) => {
-      const { page, enter } = await open(t, setup);
+      const { page, enter, loaded } = await open(t, setup);
       const target = control(page);
       await target.waitFor();
-      await page.waitForLoadState('networkidle');
+      await loaded();
       await tabTo(page, target, 200);
       await enter(path, 1);
       await enter(path, 2);
@@ -116,13 +116,13 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
     ]) {
       const all = [place('x.a', 'First'), place('x.b', 'Second'), place('x.c', 'Third')];
       let chosen = all;
-      const { page, sent, enter } = await open(t, {
+      const { page, sent, enter, loaded } = await open(t, {
         get: (name) => (name === list ? { ...options, chosen, candidates: all } : undefined),
         answer: (name, body) => { if (name === `${list}/choose`) chosen = all.filter((row) => JSON.parse(body).entity_ids.includes(row.entity_id)); },
       });
       const first = page.locator(heading).getByRole('button', { name: 'Remove First' });
       await first.waitFor();
-      await page.waitForLoadState('networkidle');
+      await loaded();
       await tabTo(page, first, 200);
       await enter(`${list}/choose`, 1);
       await enter(`${list}/choose`, 2);
@@ -131,10 +131,10 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
   });
 
   browserTest(`${engine}: Import asks for the files and then imports them from the same button`, async (t) => {
-    const { page, enter } = await open(t);
+    const { page, enter, loaded } = await open(t);
     const row = page.locator('.voice-wake-word-import');
     await row.waitFor();
-    await page.waitForLoadState('networkidle');
+    await loaded();
     await tabTo(page, row.getByRole('button', { name: 'Import', exact: true }), 200);
     await page.keyboard.press('Enter');
     await row.getByText('Choose the .json manifest and the .tflite model first.').waitFor();
@@ -146,10 +146,10 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
   });
 
   browserTest(`${engine}: a setting changed elsewhere leaves the keyboard on Clear renderer storage and on a row's link`, async (t) => {
-    const { page, elsewhere, enter } = await open(t);
+    const { page, elsewhere, enter, loaded } = await open(t);
     const clear = page.getByRole('button', { name: 'Clear renderer storage' });
     await clear.waitFor();
-    await page.waitForLoadState('networkidle');
+    await loaded();
     await tabTo(page, clear, 200);
     await enter('dashboard/clear-storage', 1);
     await elsewhere('true');
@@ -163,10 +163,10 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
   });
 
   browserTest(`${engine}: Show advanced settings opens and closes with two presses, through a change made elsewhere`, async (t) => {
-    const { page, elsewhere } = await open(t, { advanced: false });
+    const { page, elsewhere, loaded } = await open(t, { advanced: false });
     const more = page.locator('.cfg-more');
     await more.waitFor();
-    await page.waitForLoadState('networkidle');
+    await loaded();
     await tabTo(page, more, 200);
     await page.keyboard.press('Enter');
     await page.locator('#cfg-dashboard_zoom').waitFor();
@@ -177,7 +177,7 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
 
   browserTest(`${engine}: proximity setup is started and cancelled, then started again, and its defaults restored twice`, async (t) => {
     let status = { present: true, phase: 'ready', signalMode: 'binary', profileDefaultAvailable: true, available: true };
-    const { page, sent, enter } = await open(t, {
+    const { page, sent, enter, loaded } = await open(t, {
       get: (name) => (name === 'proximity' ? status : undefined),
       answer: (name, body) => {
         if (name !== 'proximity/calibration') return undefined;
@@ -189,7 +189,7 @@ for (const [engine, launcher, options] of [['chromium', chromium, { executablePa
     });
     const start = page.getByRole('button', { name: 'Set up proximity on panel' });
     await page.getByText('Proximity is ready', { exact: true }).waitFor();
-    await page.waitForLoadState('networkidle');
+    await loaded();
     await tabTo(page, start, 200);
     await enter('proximity/calibration', 1);
     await enter('proximity/calibration', 2);

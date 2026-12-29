@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
+import { startHarness as startPanel } from './fixtures/configure-page.mjs';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 
 const root = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
@@ -300,7 +301,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
 async function openChosenSensor(t, state) {
   const settings = { auto_brightness_ha_entity: 'sensor.office_lux', auto_brightness: state.on ? 'true' : 'false' };
   const source = (entityId, available) => ({ entityId, friendlyName: entityId, unit: 'lx', currentLux: available ? 42 : null, available });
-  const harness = await startHarness(async (path, request) => {
+  const harness = await startPanel(async (path, request) => {
     if (path === '/api/v1/config/schema') return json([
       { key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' },
       { key: 'auto_brightness', label: 'Auto-brightness', group: 'Display', type: 'BOOL', tier: 'BASIC', available: true },
@@ -327,10 +328,10 @@ async function openChosenSensor(t, state) {
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   const page = await browser.newPage();
   page.setDefaultTimeout(5_000);
-  await page.goto(harness.url, { waitUntil: 'networkidle' });
+  await page.goto(harness.url);
   const toggle = page.locator('#cfg-auto_brightness [role=switch]');
   const switchIs = async (blocked) => {
-    await page.waitForLoadState('networkidle');
+    await harness.loaded(page);
     await page.locator(`#cfg-auto_brightness [role=switch][aria-disabled="${blocked}"]`).waitFor();
   };
   return { page, toggle, switchIs };
