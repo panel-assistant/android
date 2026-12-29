@@ -3,7 +3,12 @@ package io.panelassistant.android
 import android.content.Context
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
+import android.os.StatFs
 import android.util.Log
+import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.dashboard.SupersededDatabaseBackups
+import io.panelassistant.android.panelassistant.LocalAdbAsset
+import io.panelassistant.android.storage.DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
 import io.panelassistant.android.storage.DisposableFileSweeper
 import io.panelassistant.android.storage.DisposableSweepResult
 import io.panelassistant.android.storage.ProcessStartWallClock
@@ -12,7 +17,9 @@ import io.panelassistant.android.storage.StorageHealthObservation
 import io.panelassistant.android.storage.StorageHealthObservationQueue
 import io.panelassistant.android.storage.StorageHealthRecoveryLifecycle
 import io.panelassistant.android.storage.StorageHealthRuntime
+import io.panelassistant.android.storage.StorageHealthSeverity
 import io.panelassistant.android.storage.StorageHealthSnapshot
+import io.panelassistant.android.storage.StorageHealthThresholds
 import io.panelassistant.android.storage.StorageMaintenancePlan
 import io.panelassistant.android.storage.StorageQuickCheck
 import io.panelassistant.android.storage.StorageRemediationLadder
@@ -25,6 +32,7 @@ import io.panelassistant.android.storage.WalCheckpointResult
 import io.panelassistant.android.storage.appOwnedDisposableDirectoryRules
 import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.storage.storageMaintenancePlan
+import io.panelassistant.android.storage.sweepFilesWhileOwned
 import io.panelassistant.android.util.guardDbAppStaging
 import io.panelassistant.android.util.periodic
 import io.panelassistant.android.util.validGuardDbAppFile
@@ -35,9 +43,10 @@ import kotlinx.coroutines.CoroutineScope
 
 /**
  * The service's storage-health owner: the daily observation loop with its bounded retries, the daily
- * maintenance and remediation ladder, prompt recovery after a recorded database failure, the HTTP
- * status refresh, and the subscription that forwards each new snapshot. Every SQLite read and
- * maintenance step goes through the one observation queue, so none of them overlaps another.
+ * maintenance and remediation ladder, the clean-up of leftover files, prompt recovery after a
+ * recorded database failure, the HTTP status refresh, and the subscription that forwards each new
+ * snapshot. Every SQLite read and maintenance step goes through the one observation queue, so none
+ * of them overlaps another.
  *
  * [isStopping], [companionPending] and every [Database] call are read when used, never captured:
  * the service creates this unit before the learner that owns the database exists.
@@ -48,6 +57,9 @@ internal class ServiceStorageHealth(
     private val isStopping: () -> Boolean,
     private val database: Database,
     private val companionPending: () -> Boolean,
+    private val deleteWebViewStage: (File, stillEligible: () -> Boolean) -> Boolean?,
+    /** Bytes free where the file is, or null when that cannot be read. */
+    private val freeBytes: (File) -> Long? = { runCatching { StatFs(it.path).availableBytes }.getOrNull() },
 ) {
     /** The app database operations this owner observes and maintains through. */
     interface Database {
@@ -60,6 +72,8 @@ internal class ServiceStorageHealth(
 
     private var storageHealthSubscription: AutoCloseable? = null
     private var failureSubscription: AutoCloseable? = null
+    /** Whether the latest check read the database. Used only in turn on [storageHealthObservationQueue]. */
+    @Volatile private var databaseRead = false
     private val storageHealthLifecycleLock = Any()
     private var storageHealthRecoveryLifecycle: StorageHealthRecoveryLifecycle? = null
     private val storageHealthObservationQueue = StorageHealthObservationQueue(
@@ -131,12 +145,26 @@ internal class ServiceStorageHealth(
                 }
                 if (attempt == STORAGE_HEALTH_CHECK_ATTEMPTS) {
                     Log.w(TAG, "storage health check remained incomplete after $attempt attempts")
+                    sweepFiles()
                     return@periodic
                 }
                 Log.w(TAG, "storage health check retrying ($attempt/$STORAGE_HEALTH_CHECK_ATTEMPTS)")
                 kotlinx.coroutines.delay(STORAGE_HEALTH_RETRY_MS)
             }
         }
+        // The check at start comes too early for the files another process may still be reading.
+        scope.periodic(
+            intervalMs = STORAGE_HEALTH_CHECK_MS,
+            initialDelayMs = DISPOSABLE_ORPHAN_MINIMUM_AGE_MS,
+            tag = TAG,
+            name = "storage-files",
+            onError = { error -> Log.w(TAG, "storage sweep failed (${error.javaClass.simpleName})") },
+        ) { sweepFiles() }
+    }
+
+    /** The part of the maintenance that needs nothing from the database, in turn with everything that does. */
+    private suspend fun sweepFiles() {
+        storageHealthObservationQueue.run { signal -> storageRemediationOperations(signal).sweepFilesWhileOwned() }
     }
 
     /**
@@ -150,7 +178,7 @@ internal class ServiceStorageHealth(
             if (isStopping()) return@run Unit
             val snapshot = StorageHealthRuntime.snapshot()
             when (storageMaintenancePlan(snapshot)) {
-                StorageMaintenancePlan.NONE -> Unit
+                StorageMaintenancePlan.FILES_ONLY -> storageRemediationOperations(signal).sweepFilesWhileOwned()
                 StorageMaintenancePlan.RETENTION ->
                     if (runHealthyStorageMaintenance(storageRemediationOperations(signal)) == RetentionResult.FAILED) {
                         Log.w(TAG, "history retention failed")
@@ -187,9 +215,23 @@ internal class ServiceStorageHealth(
                 android.os.SystemClock.elapsedRealtime(),
             )
             val sweeper = DisposableFileSweeper(boundary() ?: return emptyList(), liveProcessStart = ::boundary)
+            val databaseFile = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
             val files = appOwnedDisposableFileRules(
                 context.cacheDir, context.filesDir, guardDbAppStaging(context),
                 installedApk = File(context.applicationInfo.sourceDir),
+                outsideReadersDone = ProcessStartWallClock.ageMillis(android.os.SystemClock.elapsedRealtime()) >=
+                    DISPOSABLE_ORPHAN_MINIMUM_AGE_MS,
+                bundledHelperName = LocalAdbAsset(context)::publishedName,
+                deleteWebViewStage = deleteWebViewStage,
+                database = databaseFile,
+                // Free space read now, never the last check's severity: that also rises with the write-ahead
+                // log, and outlives a check that failed. A failed or unread database may need every copy of it.
+                lowStorage = {
+                    databaseRead && StorageHealthRuntime.snapshot().severity != StorageHealthSeverity.DATABASE_FAILURE &&
+                        freeBytes(checkNotNull(databaseFile.parentFile))
+                            ?.let { it <= StorageHealthThresholds.DEFAULT.warningFreeBytesEntry } == true
+                },
+                whileDatabaseCopiesIdle = SupersededDatabaseBackups(context)::whileCopiesIdle,
                 guardDbFileOwned = ::validGuardDbAppFile,
             ).map(sweeper::sweep)
             val directories = appOwnedDisposableDirectoryRules(context.cacheDir).map(sweeper::sweep)
@@ -245,6 +287,7 @@ internal class ServiceStorageHealth(
         cancellationSignal: CancellationSignal,
     ): StorageHealthObservationAttempt {
         if (isStopping()) return StorageHealthObservationAttempt.Stopped
+        databaseRead = false
         return try {
             // Capture immediately before the read. A database failure recorded while this observation
             // is in flight must remain newer truth when the result returns.
@@ -261,6 +304,7 @@ internal class ServiceStorageHealth(
                     Log.w(TAG, "storage health observation ${quality.name.lowercase(Locale.ROOT)}")
                     StorageHealthObservationAttempt.Retry
                 } else {
+                    databaseRead = true
                     StorageHealthObservationAttempt.Complete
                 }
             }

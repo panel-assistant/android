@@ -288,6 +288,10 @@ class PaneldServer internal constructor(
         },
         { setupState.setupNeedsUser() },
     )
+    /** The clean-up's way to a staged WebView; its owner decides whether anything still needs it. */
+    internal fun deleteUnusedWebViewStage(stage: java.io.File, stillEligible: () -> Boolean): Boolean? =
+        webViewUpdate.deleteUnusedStage(stage, stillEligible)
+
     private val webViewUpdate by lazy {
         io.panelassistant.android.util.WebViewUpdate(
             scope,

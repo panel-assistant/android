@@ -32,7 +32,7 @@ internal class AndroidWebViewUpdateIo(
     private val systemPathPrefixes: List<String> = listOf("/system/", "/product/", "/system_ext/", "/vendor/", "/apex/"),
     private val singleUserFallback: (Int) -> Boolean? = { userId -> querySingleUserFromUserManager(context, userId) },
 ) : WebViewUpdateIo {
-    override val directory = File(context.filesDir, "webview-install")
+    override val directory = File(context.filesDir, WEBVIEW_STAGE_DIRECTORY)
     private val receipt = AtomicFile(File(directory, "receipt.json"))
     private val ownershipFile = AtomicFile(File(directory, "ownership.json"))
     private val witnessFile = File(directory, "witness.json")

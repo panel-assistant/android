@@ -494,10 +494,10 @@ class StorageRemediationTest {
     }
 
     @Test fun maintenancePlanFollowsPressure() {
-        assertEquals(StorageMaintenancePlan.NONE, storageMaintenancePlan(StorageHealthSnapshot.UNCHECKED))
+        assertEquals(StorageMaintenancePlan.FILES_ONLY, storageMaintenancePlan(StorageHealthSnapshot.UNCHECKED))
         assertEquals(StorageMaintenancePlan.RETENTION, storageMaintenancePlan(snapshot(StorageHealthSeverity.HEALTHY)))
         assertEquals(
-            StorageMaintenancePlan.NONE,
+            StorageMaintenancePlan.FILES_ONLY,
             storageMaintenancePlan(snapshot(StorageHealthSeverity.HEALTHY, severity = StorageHealthSeverity.DATABASE_FAILURE)),
         )
         assertEquals(StorageMaintenancePlan.REMEDIATE, storageMaintenancePlan(snapshot(StorageHealthSeverity.WARNING)))

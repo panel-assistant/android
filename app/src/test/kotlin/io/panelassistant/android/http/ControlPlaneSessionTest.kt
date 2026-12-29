@@ -221,13 +221,14 @@ class ControlPlaneSessionTest {
         syncDirectory: ((File) -> Boolean)? = null,
         directory: File = temporary.root,
         state: (File) -> SupersededDatabaseBackups.FileState? = ::fileState,
+        newer: Int = boundary.maximumSchema + 1,
         unlink: (File) -> Int? = {
             Files.delete(it.toPath())
             null
         },
     ): File {
         val database = File(directory, "ha-paneld.db")
-        writeDatabase(database, boundary.maximumSchema + 1)
+        writeDatabase(database, newer)
         writeDatabase(preMigrationBackupFile(database, boundary.maximumSchema), boundary.maximumSchema)
         val observe = { observeDatabaseCompatibility(database, inspectDatabase = ::inspectRealDatabase) }
         val producer = DatabaseRestoreTransaction(database, supersededFileState = ::fileState)
@@ -247,7 +248,7 @@ class ControlPlaneSessionTest {
             guardActive = guardActive,
             lease = DatabaseRestoreOpenLease(),
         )
-        return supersededFile(database, boundary.maximumSchema + 1)
+        return supersededFile(database, newer)
     }
 
     private fun fileState(file: File): SupersededDatabaseBackups.FileState? = runCatching {
@@ -261,6 +262,7 @@ class ControlPlaneSessionTest {
     }.getOrNull()
 
     private fun writeDatabase(file: File, schema: Int) {
+        file.delete()
         DriverManager.getConnection("jdbc:sqlite:${file.path}").use { connection ->
             connection.createStatement().use { statement ->
                 statement.execute("PRAGMA user_version=$schema")
@@ -426,6 +428,22 @@ class ControlPlaneSessionTest {
         assertEquals("ambiguous", reclaimRequest("inventory").getString("reason"))
         assertEquals("retained", reclaimRequest("commit", exact).getString("status"))
         assertTrue(artifact.isFile)
+    }
+
+    @Test fun aRollbackFromAnotherVersionReplacesTheCopyOfferedToHomeAssistant() {
+        val first = prepareReclaim()
+        val offered = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        assertTrue(first.isFile)
+
+        val second = prepareReclaim(newer = boundary.maximumSchema + 2)
+        assertFalse("only the newest copy stays on the panel", first.exists())
+        val answer = reclaimRequest("commit", offered)
+        assertEquals("the integration settles this and asks again", "retained changed 0",
+            "${answer.getString("status")} ${answer.getString("reason")} ${answer.getLong("bytes")}")
+        val replacement = reclaimRequest("inventory").getJSONArray("artifacts").getJSONObject(0)
+        assertEquals(sha256(second.readBytes()), replacement.getString("sha256"))
+        assertEquals("reclaimed", reclaimRequest("commit", replacement).getString("status"))
+        assertFalse(second.exists())
     }
 
     @Test fun reclaimRetriesDirectorySyncBeforeAcknowledgingAbsence() {

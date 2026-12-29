@@ -1,7 +1,9 @@
 package io.panelassistant.android.dashboard
 
+import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
-
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -722,20 +724,71 @@ class DatabaseRestoreTransactionTest {
         }
     }
 
-    @Test fun `unknown partial and foreign topologies hold`() = withFiles { directory, target, staged ->
-        File(directory, ".ha-paneld.db.restore.v1").writeText("corrupt")
-        assertTrue(DatabaseRestoreTransaction(target, guard).reconcile() is DatabaseRestoreResult.Hold)
-        File(directory, ".ha-paneld.db.restore.v1").delete()
-
-        supersededFile(target, 16).writeText("foreign")
-        val result = DatabaseRestoreTransaction(target, guard)
-            .restore(staged, 15, 14, checkpoint = { true })
-        assertTrue(result is DatabaseRestoreResult.Hold)
-        assertEquals("schema15", target.readText())
-        assertEquals("foreign", supersededFile(target, 16).readText())
+    /** Each start restores when an older build finds the newer database, then opens it, as the app does. */
+    private fun startOlderBuild(root: File, files: DurableFiles): DatabaseRestoreOpenedReceipt {
+        val target = File(root, "ha-paneld.db")
+        val transaction = DatabaseRestoreTransaction(
+            target,
+            guard = null,
+            supersededFileState = { SupersededDatabaseBackups.FileState(1, 1, 1, 1, it.length()) },
+            files = files,
+        )
+        var result = transaction.reconcile()
+        if (result == DatabaseRestoreResult.Absent && target.readText() == NEWER) {
+            result = transaction.restore(File(root, "validated-v14"), 15, 14, checkpoint = { true })
+        }
+        if (result is DatabaseRestoreResult.Hold) throw AssertionError("the start is held: ${result.reason}")
+        return transaction.settleRestoredAfterOpen()
     }
 
-    @Test fun `malformed companion and multiple superseded topologies remain fail closed`() {
+    /** The copies left by earlier rollbacks can be of a lower or a higher version than the one now set aside. */
+    private val secondRollback = PowerCut(prepare = { root ->
+        File(root, "ha-paneld.db").writeText(NEWER)
+        File(root, "validated-v14").writeText("schema14")
+        listOf(13, 16).forEach { supersededFile(File(root, "ha-paneld.db"), it).writeText("older copy") }
+    }) { root, files -> startOlderBuild(root, files) }
+
+    /** The next start, once the record it found names the directory this simulated start was given. */
+    private fun startAgain(root: File): DatabaseRestoreOpenedReceipt {
+        listOf(".ha-paneld.db.restore.v1", ".ha-paneld.db.restore.v1.tmp").map { File(root, it) }.filter(File::exists).forEach {
+            val record = parseDatabaseRestoreRecord(it.readBytes()) ?: return@forEach
+            it.writeBytes(encodeDatabaseRestoreRecord(record.copy(targetDirectory = root.absoluteFile.normalize().path)))
+        }
+        return startOlderBuild(root, DeviceFiles)
+    }
+
+    private fun olderCopies(root: File) = listOf(13, 16).map { supersededFile(File(root, "ha-paneld.db"), it) }
+
+    private fun assertNewerDatabaseIsNeverLost(root: File) {
+        val target = File(root, "ha-paneld.db")
+        val aside = supersededFile(target, 15)
+        if (aside.exists()) assertEquals(NEWER, aside.readText()) else assertEquals(NEWER, target.readText())
+        if (olderCopies(root).any { !it.exists() }) {
+            assertTrue("an older copy goes only once the new one is stored", aside.exists())
+            assertTrue(File(root, ".ha-paneld.db.restore.v1").exists() || target.readText() == "schema14")
+        }
+    }
+
+    @Test fun `a second rollback from another version starts after a power cut at any step and keeps only the new copy`() {
+        secondRollback.afterEveryStep { start ->
+            assertNewerDatabaseIsNeverLost(start.root)
+            assertFalse(startAgain(start.root) is DatabaseRestoreOpenedReceipt.Hold)
+            assertEquals("schema14", File(start.root, "ha-paneld.db").readText())
+            assertEquals(NEWER, supersededFile(File(start.root, "ha-paneld.db"), 15).readText())
+            assertTrue(olderCopies(start.root).none(File::exists))
+        }
+    }
+
+    @Test fun `a second rollback whose storage refuses any step loses no copy and never holds the next start`() {
+        secondRollback.whenEveryStepIsRefused { start ->
+            assertNewerDatabaseIsNeverLost(start.root)
+            assertFalse(startAgain(start.root) is DatabaseRestoreOpenedReceipt.Hold)
+            assertEquals("schema14", File(start.root, "ha-paneld.db").readText())
+            assertEquals(NEWER, supersededFile(File(start.root, "ha-paneld.db"), 15).readText())
+        }
+    }
+
+    @Test fun `malformed superseded topologies remain fail closed`() {
         fun assertHeld(label: String, arrange: (File, File, File) -> Unit) =
             withFiles { directory, target, staged ->
                 arrange(directory, target, staged)
@@ -765,9 +818,10 @@ class DatabaseRestoreTransactionTest {
             supersededFile(target, 15).writeText("prior")
             File(supersededFile(target, 15).path + "-wal").writeText("retained-wal")
         }
-        assertHeld("expected and foreign destinations both exist") { _, target, _ ->
+        assertHeld("a copy of another version has a SQLite companion") { _, target, _ ->
             supersededFile(target, 15).writeText("prior")
-            supersededFile(target, 16).writeText("foreign")
+            supersededFile(target, 16).writeText("older")
+            File(supersededFile(target, 16).path + "-wal").writeText("retained-wal")
         }
         assertHeld("malformed superseded name exists") { directory, target, _ ->
             File(directory, "${target.name}.vbad.superseded").writeText("malformed")
@@ -850,4 +904,8 @@ class DatabaseRestoreTransactionTest {
             ?.readBytes()?.toList()
 
     private data object SimulatedProcessDeath : Error()
+
+    private companion object {
+        const val NEWER = "SQLite format 3\u0000schema15"
+    }
 }

@@ -156,6 +156,7 @@ class DisposableFileSweeperTest {
             file(filesDir, "guard-db-candidate-a.apk"),
             file(filesDir, "hapaneld-dl-1.apk"),
             file(root, "databases/ha-paneld.db"),
+            // Only low storage lets go of a whole copy (KeptInstallAndDatabaseFilesTest).
             file(root, "databases/ha-paneld.db.v11.superseded"),
             file(root, "databases/ha-paneld.db.v10.premigrate"),
             file(cacheDir, "WebView/Default/data_1"),

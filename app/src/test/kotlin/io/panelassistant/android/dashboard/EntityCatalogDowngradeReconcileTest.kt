@@ -720,34 +720,23 @@ class EntityCatalogDowngradeReconcileTest {
         assertFalse(superseded(13).exists())
     }
 
-    @Test fun preexistingSupersededArtifactHoldsWithoutPruning() {
-        writeDb(superseded(12), "old-superseded")
-        writeDb(premig(11), "snap11")
-        writeDb(target, "v13")
-        try {
-            reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20)
-            throw AssertionError("expected retained-state hold")
-        } catch (_: DatabaseRestoreHoldException) {
-            // Unknown retained data is never silently pruned by the final-A transaction.
-        }
-        assertEquals("v13", markerOf(target))
-        assertEquals("old-superseded", markerOf(superseded(12)))
-        assertFalse(superseded(13).exists())
-    }
+    @Test fun aRollbackAfterOneFromAnotherVersionStartsAndKeepsOnlyTheLatestNewerDatabase() {
+        for (earlier in listOf(12, 14)) {
+            writeDb(superseded(earlier), "earlier-rollback")
+            writeDb(premig(11), "snap11")
+            writeDb(target, "v13-live")
 
-    @Test fun staleHigherSupersededArtifactAlsoHoldsWithoutMutation() {
-        writeDb(superseded(14), "stale-v14") // stale HIGHER-version recovery copy from an earlier downgrade
-        writeDb(premig(11), "snap11")
-        writeDb(target, "v13-live") // current live DB, lower version than the stale aside
-        try {
-            reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20)
-            throw AssertionError("expected retained-state hold")
-        } catch (_: DatabaseRestoreHoldException) {
-            // The app cannot establish which superseded artifact owns rollback authority.
+            val start = runCatching {
+                reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20).action
+            }
+
+            assertEquals("after v$earlier", Result.success(SchemaReconcileAction.RESTORED), start)
+            assertEquals("snap11", markerOf(target))
+            assertTrue("the newest copy stays", superseded(13).exists())
+            assertEquals("v13-live", markerOf(superseded(13)))
+            assertFalse("the v$earlier copy is replaced", superseded(earlier).exists())
+            assertTrue(DatabaseRestoreTransaction(target).settleRestoredAfterOpen() !is DatabaseRestoreOpenedReceipt.Hold)
         }
-        assertEquals("v13-live", markerOf(target))
-        assertEquals("stale-v14", markerOf(superseded(14)))
-        assertFalse(superseded(13).exists())
     }
 
     @Test fun downgradeCheckpointsTooNewDbBeforePreserving() {
