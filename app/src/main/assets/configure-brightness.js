@@ -533,11 +533,16 @@
     });
   }
 
+  // While off, only a failed read is tried again: without a status the switch cannot be turned on.
+  function autoBrightnessRefreshWanted() {
+    return cfg.values.auto_brightness === "true" || !!cfg.autoBrightStatus && cfg.autoBrightStatus.available === false;
+  }
+
   function scheduleAutoBrightnessRefresh() {
     if (cfg.autoBrightRefreshTimer) clearTimeout(cfg.autoBrightRefreshTimer);
     cfg.autoBrightRefreshTimer = null;
     if (cfg.autoBrightSourceTransition) return;
-    if (cfg.values.auto_brightness !== "true" || document.hidden) return;
+    if (!autoBrightnessRefreshWanted() || document.hidden) return;
     cfg.autoBrightRefreshTimer = setTimeout(function () {
       cfg.autoBrightRefreshTimer = null;
       if (document.hidden) return;
@@ -552,7 +557,7 @@
         cfg.autoBrightRefreshTimer = null;
         if (cfg.autoBrightTransitionTimer) clearTimeout(cfg.autoBrightTransitionTimer);
         cfg.autoBrightTransitionTimer = null;
-      } else if (cfg.values.auto_brightness === "true") {
+      } else if (autoBrightnessRefreshWanted()) {
         loadAutoBrightnessData(false);
       }
     });
