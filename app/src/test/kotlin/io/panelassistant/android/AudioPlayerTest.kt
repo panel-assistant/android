@@ -315,6 +315,30 @@ class AudioPlayerTest {
         assertTrue(undeclared.disconnected)
     }
 
+    /** A radio station never ends: its body must not be read while looking for a short sound. */
+    @Test fun aTransferThatNeedsALengthRefusesAnEndlessSourceWithoutReadingIt() {
+        val radio = FakeConnection(byteArrayOf(1, 2, 3), -1L, object : InputStream() {
+            override fun read(): Int = throw AssertionError("an endless body was read")
+        })
+        val destination = temporary.newFile("radio")
+        try {
+            HttpAudioTransfer(4L, openConnection = { radio }, requireLength = true).download("http://example/audio", destination)
+            fail("a source without a length is not a short sound")
+        } catch (_: IOException) {
+        }
+        assertTrue(destination.readBytes().isEmpty())
+        assertTrue(radio.disconnected)
+        val known = FakeConnection(byteArrayOf(1, 2, 3), 3L)
+        HttpAudioTransfer(4L, openConnection = { known }, requireLength = true).download("http://example/audio", destination)
+        assertArrayEquals(byteArrayOf(1, 2, 3), destination.readBytes())
+    }
+
+    @Test fun onlyHomeAssistantsOwnSpeechIsKnownToEndWithoutALength() {
+        assertTrue(AudioPlayer.isGeneratedSpeech("https://ha.example:8123/api/tts_proxy/abc.mp3?authSig=secret"))
+        assertFalse(AudioPlayer.isGeneratedSpeech("http://radio.example/live.mp3?next=/api/tts_proxy/"))
+        assertFalse(AudioPlayer.isGeneratedSpeech("not a url"))
+    }
+
     @Test fun transferCanRejectARedirectBeforeWritingItsResponseBody() {
         val redirect = FakeConnection(byteArrayOf(1, 2, 3), 3L, status = 302)
         val destination = temporary.newFile("redirect")
