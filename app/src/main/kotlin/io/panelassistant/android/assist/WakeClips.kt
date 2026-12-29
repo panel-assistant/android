@@ -57,8 +57,12 @@ internal class WakeClips @JvmOverloads constructor(
     private val microphone: () -> Boolean = { true },
     /** The configured Home Assistant account's owner key; the end time is the consent of the account that set it. */
     private val configuredOwner: () -> String? = { null },
-    /** Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. */
-    private val endConsent: () -> Unit = {},
+    /**
+     * Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. Never called
+     * under this monitor, which the settings listener takes inside a configuration commit ([consentChanged]). So the
+     * new account may opt in first: the write asks `unclaimed` under the configuration lock and leaves its end time.
+     */
+    private val endConsent: (unclaimed: () -> Boolean) -> Unit = {},
     /** The capture clock [PcmFrame.timestampNs] is read from. */
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
@@ -130,12 +134,17 @@ internal class WakeClips @JvmOverloads constructor(
      * deleted first, granted or not, so one home's audio never reaches another. Capture needs the grant; hand-over
      * also needs the session to be live.
      */
-    @Synchronized fun grant(on: Boolean, ownerKey: String) {
+    fun grant(on: Boolean, ownerKey: String) {
+        if (grantEndsConsent(on, ownerKey)) endConsent { consentOwner == null }
+    }
+
+    /** Applies the grant; true when it dropped another account's opt-in, whose end time is still stored. */
+    @Synchronized private fun grantEndsConsent(on: Boolean, ownerKey: String): Boolean {
         for (entry in entries.filter { it.metadata.optString(OWNER) != ownerKey }) remove(entry.id)
-        if (consentOwner.let { it != null && it != ownerKey }) {
+        val foreignConsent = consentOwner.let { it != null && it != ownerKey }
+        if (foreignConsent) {
             consentOwner = null
             mark(consentMarker, null)
-            endConsent()
         }
         owner = ownerKey
         epochStartNs = nanoTime()
@@ -144,6 +153,7 @@ internal class WakeClips @JvmOverloads constructor(
         connected = true
         abandon()
         if (on) wake.trySend(Unit)
+        return foreignConsent
     }
 
     /** The session ended. The grant stays, so clips keep queuing until Panel Assistant is back or the queue is full. */

@@ -73,7 +73,7 @@ internal class ServiceVoiceAudio(
             },
             microphone = { microphonePresence().offered },
             configuredOwner = { io.panelassistant.android.HaConnectionRoutes.ownerKey(config()) },
-            endConsent = { config().edit { putLong("voice_wake_clips_until", 0L) } },
+            endConsent = { unclaimed -> config().endWakeClipConsent(unclaimed) },
         )
     }
     lateinit var media: io.panelassistant.android.media.PanelMediaPlayer
@@ -526,6 +526,11 @@ internal class ServiceVoiceAudio(
 
         private const val AUDIO_SHUTDOWN_MS = 2_000L
     }
+}
+
+/** Clears the wake clips' end time unless an account has opted in since [io.panelassistant.android.assist.WakeClips] dropped the earlier one. */
+internal fun Config.endWakeClipConsent(unclaimed: () -> Boolean) = synchronizedTransaction {
+    if (unclaimed()) edit { putLong("voice_wake_clips_until", 0L) }
 }
 
 /** The service's existing configuration subscription also resumes ownership after first setup. */

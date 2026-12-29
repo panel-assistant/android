@@ -55,6 +55,12 @@ internal class ServiceRuntimeOwner<T : Any>(
     private data class View<T : Any>(val state: State, val generation: Long, val value: T)
 
     private val lock = Any()
+    /**
+     * Held for the whole of a [runIfRunning] block, and taken before [lock] to close admission. The block never runs
+     * under [lock]: it may wait for another owner's lock, whose holder may be asking this owner for work
+     * ([requestLatest]) from inside a configuration commit.
+     */
+    private val activationLock = Any()
     private val lane: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, threadName).apply { isDaemon = true }
     }
@@ -177,7 +183,7 @@ internal class ServiceRuntimeOwner<T : Any>(
 
     /** Close every transition admission immediately while letting already admitted lane work drain. */
     fun closeAdmission() {
-        val ticket = synchronized(lock) { closeAdmissionLocked() }
+        val ticket = closing { closeAdmissionLocked() }
         cancelLatestWatchdog(ticket)
     }
 
@@ -203,10 +209,11 @@ internal class ServiceRuntimeOwner<T : Any>(
         started
     }
 
-    /** A short, non-blocking activation is atomic with closing admission; never wait for work here. */
-    fun runIfRunning(block: (T) -> Unit): Boolean = synchronized(lock) {
-        if (view.state != State.RUNNING) return@synchronized false
-        block(view.value)
+    /** A short activation, one at a time and atomic with closing admission; never wait for work here. */
+    fun runIfRunning(block: (T) -> Unit): Boolean = synchronized(activationLock) {
+        val current = view
+        if (current.state != State.RUNNING) return@synchronized false
+        block(current.value)
         true
     }
 
@@ -302,8 +309,8 @@ internal class ServiceRuntimeOwner<T : Any>(
      */
     fun shutdown(timeoutMs: Long, block: (T) -> Unit): Boolean {
         var cancelledTicket: LatestTicket? = null
-        val future = synchronized(lock) {
-            shutdownFuture?.let { return@synchronized it }
+        val future = closing {
+            shutdownFuture?.let { return@closing it }
             cancelledTicket = closeAdmissionLocked()
             lane.submit<Boolean> {
                 var success = true
@@ -507,6 +514,9 @@ internal class ServiceRuntimeOwner<T : Any>(
     private fun admitReconfigurePhase(stillAdmitted: () -> Boolean): Boolean = synchronized(lock) {
         view.state == State.RECONFIGURING && stillAdmitted()
     }
+
+    /** Runs [block] under [lock] once no activation is running. */
+    private fun <R> closing(block: () -> R): R = synchronized(activationLock) { synchronized(lock, block) }
 
     private fun closeAdmissionLocked(): LatestTicket? {
         if (view.state != State.STOPPED) view = view.copy(state = State.STOPPING)
