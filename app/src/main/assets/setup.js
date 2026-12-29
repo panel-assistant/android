@@ -589,6 +589,9 @@
   }
 
   function homeDashboardCard() {
+    // Painting the list records its preselection as the answer, so each visit starts from the panel's own.
+    delete typed.home_dashboard;
+    hdCustom = false;
     var body = [
       el("p", { class: "wiz-lead", text: i18nText("setup.dashboard.lead", "The dashboard this panel keeps returning to — after a reload, after idle, on boot.") }),
       el("div", { id: "hd-host" }, [statusLine(i18nText("setup.dashboard.state.fetching", "Fetching your dashboards from Home Assistant…"))]),
@@ -601,6 +604,7 @@
   }
 
   function loadHomeDashboardCatalog() {
+    stepHost.querySelector("button.wiz-primary").disabled = true;   // until the list shows what it would save
     // Read-only list endpoints — allowed. Neither is the redacted config endpoint, and nothing from them
     // is ever posted back except the values the user explicitly selects.
     transport.request("config.home_dashboards")
@@ -700,13 +704,13 @@
     }
     var current = typed.home_dashboard !== undefined ? typed.home_dashboard
       : (journey.home_dashboard && journey.home_dashboard.value || "");
-    // Preselection: an already-configured value wins; else the account default's CONCRETE row; else
-    // Overview; else a placeholder that keeps the primary button waiting for a real choice.
+    // Preselection: an already-configured value wins; else an answered "follow"; else the account default's
+    // CONCRETE row; else Overview; else a placeholder that keeps the primary button waiting for a real choice.
     var overview = items.filter(function (d) { return panelTitle(d) && d.path.slice(1) === "home"; })[0];
     // A blank value is "follow the account's default" once chosen here or answered; before that it is unset.
     var answeredFollow = typed.home_dashboard === "" ||
       (typed.home_dashboard === undefined && !current && !!(journey.home_dashboard && journey.home_dashboard.answered));
-    var preselect = current || (def.explicit ? def.path : answeredFollow ? "" : (overview ? overview.path : null));
+    var preselect = current || (answeredFollow ? "" : def.explicit ? def.path : (overview ? overview.path : null));
     // One change handler, attached below once the custom-path controls exist: selecting Custom must
     // never leave the sentinel sitting in the answer, even transiently.
     var sel = el("select", { id: "wiz-home_dashboard",
