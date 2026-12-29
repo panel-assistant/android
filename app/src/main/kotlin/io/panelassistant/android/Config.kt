@@ -98,7 +98,31 @@ internal data class DashboardEntityBackupState(
     val servedInstance: String = "",
     val servedOrigin: String = "",
     val servedWantedIds: String = "",
-)
+) {
+    /** Whose entity list a revision holds. A restore refuses an applied list saved without these. */
+    fun revisionValues(): Map<String, String> = LinkedHashMap<String, String>().apply {
+        put("$ENTITY_REVISION_PREFIX.instance_key", instanceKey)
+        put("$ENTITY_REVISION_PREFIX.instance_origin", instanceOrigin)
+        put("$ENTITY_REVISION_PREFIX.instance_uuid", instanceUuid)
+        put("$ENTITY_REVISION_PREFIX.dashboard_path", dashboardPath)
+        put("$ENTITY_REVISION_PREFIX.filter_ids", filterIds)
+        put("$ENTITY_REVISION_PREFIX.filter_enabled", filterEnabled.toString())
+        put("$ENTITY_REVISION_PREFIX.filter_owner", filterOwner)
+        put("$ENTITY_REVISION_PREFIX.learning_applied", learningApplied.toString())
+        put("$ENTITY_REVISION_PREFIX.applied_owner", appliedOwner)
+        put("$ENTITY_REVISION_PREFIX.overrides", overrides)
+        put("$ENTITY_REVISION_PREFIX.override_owner", overrideOwner)
+        if (servedAuthority.isNotEmpty() || servedInstance.isNotEmpty() ||
+            servedOrigin.isNotEmpty() || servedWantedIds.isNotEmpty()) {
+            put("$ENTITY_REVISION_PREFIX.served_authority", servedAuthority)
+            put("$ENTITY_REVISION_PREFIX.served_instance", servedInstance)
+            put("$ENTITY_REVISION_PREFIX.served_origin", servedOrigin)
+            put("$ENTITY_REVISION_PREFIX.served_wanted_ids", servedWantedIds)
+        }
+    }
+}
+
+internal const val ENTITY_REVISION_PREFIX = "_local.entity_state"
 
 /** One-time migration input for the adaptive proximity learner. */
 internal data class ProximityLearningSeed(

@@ -31,7 +31,7 @@ import io.ktor.server.routing.Route
 import io.panelassistant.android.gesture.PanelGestureRuntime
 import io.panelassistant.android.gesture.PanelGestures
 import org.json.JSONObject
-import io.panelassistant.android.http.ConfigValueProjection.Companion.ENTITY_REVISION_PREFIX
+import io.panelassistant.android.ENTITY_REVISION_PREFIX
 
 /** Versioned config exchange and revision rollback use the same accepted-config transaction. */
 internal class ConfigBundleRoutes(

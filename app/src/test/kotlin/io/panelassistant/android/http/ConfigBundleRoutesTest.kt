@@ -62,6 +62,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStor
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.BorrowedRendererSettings
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import io.panelassistant.android.util.InstallProgress
@@ -1160,6 +1161,43 @@ class ConfigBundleRoutesTest {
             assertEquals("none", panel.wave)
             applied("/api/v1/config/import?mode=fleet", on)
             assertEquals("wake", panel.wave)
+        }
+    }
+
+    // The settings copy the installer takes before an update, put back through the revision restore route.
+    @Test fun restoreOrdinaryUpgradeSnapshot() = restoreSnapshot(false)
+    @Test fun restoreUpgradeSnapshotWithServedFilter() = restoreSnapshot(true)
+
+    private fun restoreSnapshot(served: Boolean) {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val url = "http://ha.example:8123"
+            assertTrue(config.setHaConnection(url, "test-account"))
+            config.setHomeDashboard("/lovelace")
+            if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_entity_learning")), "true")
+            }
+            if (served) {
+                val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
+                val ids = listOf("sensor.temperature")
+                assertEquals(ServedEntityFilterStatus.APPLIED, config.commitServedEntityFilter(
+                    instance, ids, EntityFilterProtocol.hash(ids), expectedFirstTarget = config.dashboardEntityTargetKey,
+                ).status)
+                assertEquals(ids, config.dashboardEntityFilterIds)
+            }
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, readEntityBackup = ::planEntityBackup) }
+                client.get("/api/v1/config/revisions")
+                assertEquals("Contract panel", config.friendlyName)
+                assertTrue(ConfigUpgradeBackup.snapshot(config, fixture.directory))
+                val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+                config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "New name")
+                assertEquals("New name", config.friendlyName)
+                val restored = client.post("/api/v1/config/revisions/$revision/restore")
+                assertEquals(restored.bodyAsText(), HttpStatusCode.OK, restored.status)
+                assertEquals("Contract panel", config.friendlyName)
+                if (served) assertEquals(listOf("sensor.temperature"), config.dashboardEntityFilterIds)
+            }
         }
     }
 

@@ -16,6 +16,7 @@ internal object ConfigUpgradeBackup {
         SettingsRegistry.haCapable().forEach { spec ->
             values[SettingsRegistry.exposureKey(spec)] = config.haExposed(spec.key).toString()
         }
+        values.putAll(config.dashboardEntityBackupState().revisionValues())
         RevisionStore(filesDir).snapshot { id ->
             ConfigBundle.fromValues(
                 values,
