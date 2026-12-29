@@ -67,6 +67,7 @@ class WatchdogController(
                 now = now,
                 builtinTarget = system.isBuiltinDashboardTarget(pkg),
                 calibrationActive = calibrationActive(),
+                installed = state != AppState.DEAD || system.isDashboardInstalled(pkg),
             )
             if (generation != runGeneration.get() || pkg != config.dashboardPackage) return@periodic
             val becameCrashLooping = publishCrashStatus(generation, pkg, decision.crashLooping) ?: return@periodic
@@ -129,6 +130,7 @@ internal fun evaluateDashboardRecovery(
     now: Long,
     builtinTarget: Boolean,
     calibrationActive: Boolean = false,
+    installed: Boolean = true,
 ): DashboardRecoveryPolicy.Decision {
     if (calibrationActive) {
         policy.reset()
@@ -137,7 +139,9 @@ internal fun evaluateDashboardRecovery(
     // Built-in state is DEAD only for its own renderer latch; unlike a foreign process it cannot be
     // absent while this service process is alive. Route on the observed state as one fact, so a latch
     // clear/expiry racing after that observation cannot leak a stale DEAD sample into the foreign budget.
-    if (builtinTarget && state == AppState.DEAD) {
+    // A foreign app that is not installed (removed, or mid-reinstall) has not crashed either: spending the
+    // budget on it would hold back its first launch when it returns.
+    if (state == AppState.DEAD && (builtinTarget || !installed)) {
         policy.reset()
         return DashboardRecoveryPolicy.Decision(DashboardRecoveryPolicy.Action.NONE, crashLooping = false)
     }

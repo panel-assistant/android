@@ -136,6 +136,8 @@ class SystemController(
     internal fun isBuiltinDashboardTarget(dashboardPkg: String): Boolean =
         isBuiltin(resolveDashboard(dashboardPkg))
 
+    internal fun isDashboardInstalled(dashboardPkg: String): Boolean = env.isInstalled(resolveDashboard(dashboardPkg))
+
     /** Bring the built-in DashboardActivity up (or, if already running, to the foreground — a singleTask
      *  relaunch reaches onNewIntent, which only reloads when [BuiltinDashboard.requestExplicitReload] was set).
      *  Refuses while the renderer is crash-latched so the kiosk/watchdog return loops can't churn a
