@@ -48,6 +48,23 @@ class BehaviourCentralTest {
         }
     }
 
+    @Test fun `updating changes nothing on a panel already set up its own way`() {
+        // Panel Assistant's defaults, which are what a panel nobody changed already shows.
+        val defaults = mapOf("dark_mode" to true, "touch_sound" to true, "silence_boot_chime" to true, "kiosk_lock" to false)
+        assertEquals(defaults.mapValues { it.value.toString() }, BehaviourCentral.KEYS.associateWith { BehaviourCentral.current(config(), it) })
+
+        // Every setting the other way round, stored as the app before this one stored it: no own set.
+        val config = config()
+        config.prefs.edit().apply { defaults.forEach { (key, value) -> putBoolean(key, !value) } }.commit()
+        start(config, recorded = false)
+        val section = JSONObject(defaults)
+        val args = JSONObject().put("id", "rev").put("revision", 1).put("settings", JSONObject().put("behaviour", section))
+        assertEquals("applied", PanelAssistantSharedSettings.apply(args, PanelAssistantSharedSettingsStore.of(config), false) { true }.outcome)
+        assertEquals(defaults.mapValues { (!it.value).toString() }, defaults.mapValues { BehaviourCentral.current(config, it.key) })
+        assertEquals(BehaviourCentral.KEYS.toSet(), BehaviourCentral.own(config.prefs))
+        assertEquals("nothing is due", emptyMap<String, String>(), BehaviourCentral.plan(config, rooted))
+    }
+
     @Test fun `a panel says which settings it cannot offer and is never written them`() {
         val android10 = Capabilities(hasSystemDarkMode = true)
         val config = config(android10)
