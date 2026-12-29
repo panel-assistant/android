@@ -193,8 +193,8 @@ internal class StkScalarPoller(
 
     fun initialHealth(): ProximitySensorHealth = supervisor.health()
 
-    fun onDeliberateInteraction() {
-        supervisor.onDeliberateInteraction()
+    fun onDeliberateInteraction(now: Long) {
+        supervisor.onDeliberateInteraction(now)
     }
 
     fun expire(now: Long): Boolean = gate.expire(now)

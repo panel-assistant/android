@@ -626,8 +626,9 @@ class SensorReporter internal constructor(
         if (hasProximity() && touchSubscription == null) {
             touchSubscription = runCatching {
                 subscribeToTouches {
-                    stkScalarPoller?.onDeliberateInteraction()
-                    proximityRuntime?.touch(SystemClock.elapsedRealtime(), woke = screenDark())
+                    val now = SystemClock.elapsedRealtime()
+                    stkScalarPoller?.onDeliberateInteraction(now)
+                    proximityRuntime?.touch(now, woke = screenDark())
                 }
             }.getOrNull()
         }

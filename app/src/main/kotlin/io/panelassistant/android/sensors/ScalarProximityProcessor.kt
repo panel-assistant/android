@@ -110,11 +110,11 @@ internal class ProximityTierSupervisor(
     private var tierIndex = 0
     private var tierStartedAt: Long? = null
     private var lastValue: Float? = null
-    private var lastChangedAt: Long? = null
     private var lastReadyAt: Long? = null
     private var consecutiveErrors = 0
     private var verifiedLive = false
-    private var valueAtInteraction: Float? = null
+    /** The first touch the value has not moved since; null once it moves. */
+    private var interactionAt: Long? = null
     private var demotionCount = 0
     private var health = if (orderedTiers.isEmpty()) ProximitySensorHealth.UNAVAILABLE else ProximitySensorHealth.HEALTHY
 
@@ -125,9 +125,10 @@ internal class ProximityTierSupervisor(
 
     fun demotions(): Int = demotionCount
 
-    /** Record a deliberate wake or screen touch; a sysfs tier that stays frozen across it is suspect. */
-    fun onDeliberateInteraction() {
-        valueAtInteraction = lastValue
+    /** Record a deliberate wake or screen touch; a sysfs tier that stays frozen for the lease after it is suspect.
+     *  Further touches keep the first one's time, so tapping cannot postpone finding a frozen source. */
+    fun onDeliberateInteraction(now: Long) {
+        if (interactionAt == null && lastValue != null) interactionAt = now
     }
 
     /**
@@ -169,19 +170,13 @@ internal class ProximityTierSupervisor(
         val changed = lastValue != null && lastValue != raw
         if (lastValue == null) {
             lastValue = raw
-            lastChangedAt = now
             verifiedLive = true
         } else if (changed) {
             lastValue = raw
-            lastChangedAt = now
             verifiedLive = true
-            valueAtInteraction = null
+            interactionAt = null
         } else if (current == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
-            val interactionFrozen = valueAtInteraction != null && valueAtInteraction == raw
-            val leaseExpired = lastChangedAt?.let { now - it >= frozenLeaseMs } == true
-            if (interactionFrozen && leaseExpired) {
-                return handleUnhealthy(now)
-            }
+            if (interactionAt?.let { now - it >= frozenLeaseMs } == true) return handleUnhealthy(now)
         }
 
         health = if (demotionCount > 0) ProximitySensorHealth.DEGRADED else ProximitySensorHealth.HEALTHY
@@ -201,11 +196,10 @@ internal class ProximityTierSupervisor(
             demotionCount++
             tierStartedAt = now
             lastValue = null
-            lastChangedAt = null
             lastReadyAt = null
             consecutiveErrors = 0
             verifiedLive = false
-            valueAtInteraction = null
+            interactionAt = null
             health = ProximitySensorHealth.DEGRADED
             return PollOutcome(activeTier(), health, demoted = true, reVerifiedSensorManager = reVerified, admittedSample = null)
         }
