@@ -10,6 +10,7 @@ import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { drawn, tabTo } from './fixtures/keyboard.mjs';
+import { attachUiSocket, loopbackAnswer } from './fixtures/ui-socket.mjs';
 
 const root = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
@@ -76,7 +77,7 @@ async function panel() {
     const path = url.pathname;
     const send = (body, type = 'application/json', status = 200) => { response.statusCode = status; response.setHeader('content-type', type); response.end(body); };
     const body = async () => { let text = ''; for await (const chunk of request) text += chunk; return new URLSearchParams(text); };
-    if (path === '/') return send(page, 'text/html');
+    if (path === '/') return send(url.searchParams.has('socket') ? page.replace('</head><body>', '</head><body data-ui-socket="ui">') : page, 'text/html');
     if (SCRIPTS.includes(path)) return send(await readFile(join(root, path.slice(1)), 'utf8'), 'application/javascript');
     if (path === '/info.css') return send(await readFile(join(root, 'info.css'), 'utf8'), 'text/css');
     if (path === '/api/v1/voice/microphone') return send(JSON.stringify({ presence: 'proven', check: 'not_run', detail: null, muted: false }));
@@ -171,10 +172,11 @@ const engines = [
 
 for (const engine of engines) {
   // Both engines are required here: an engine that cannot launch fails rather than skips.
-  async function open(t) {
+  async function open(t, { socket = false } = {}) {
     assert.ok(engine.available, `${engine.name} is installed`);
     const browser = await engine.type.launch(engine.launch);
     const h = await panel();
+    if (socket) await attachUiSocket(h.server, loopbackAnswer(h.server));
     t.after(async () => { await browser.close(); await new Promise((resolve) => h.server.close(resolve)); });
     const p = await browser.newPage({ viewport: { width: 480, height: 1400 } });
     // Uncaught errors and unhandled rejections, recorded in the page so both engines report them alike.
@@ -183,7 +185,7 @@ for (const engine of engines) {
       window.addEventListener('error', (e) => window.__uncaught.push(String(e.message)));
       window.addEventListener('unhandledrejection', (e) => window.__uncaught.push(String(e.reason && e.reason.message || e.reason)));
     });
-    await p.goto(h.url);
+    await p.goto(h.url + (socket ? '/?socket' : ''));
     await p.locator('#voice-tuning').waitFor();
     return { p, h };
   }
@@ -465,6 +467,29 @@ for (const engine of engines) {
     await p.click('#voice-tuning-skip');
     await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
     assert.match(await text(p, 'voice-tuning-progress'), /Wake word sensitivity: Normal/);
+  });
+
+  test(`${engine.name}: over the panel's own socket, a tried microphone is used and then saved`, async (t) => {
+    const { p, h } = await open(t, { socket: true });
+    await p.click('#voice-tuning-start');
+    await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+    h.voice.lastTest = { ...h.voice.test, peak: 0.6, cutoff: 0.97, fired: 0, state: 'done', remaining_ms: 0 };
+    h.voice.test = null;
+    await eventually('the test ran out', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+    await p.click('#voice-tuning-next');
+    await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
+    await p.click('#voice-tuning-try');
+    await eventually('the trial listens', async () => h.voice.test !== null || JSON.stringify(sent(h)), 6000);
+    assert.equal(h.settings.voice_audio_source, 'mic', 'the panel uses the tried microphone');
+    h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+    await eventually('the score is read', async () => (await text(p, 'voice-tuning-progress')) === 'Heard 3 of 3. Best score 0.99, needs 0.97.' || await text(p, 'voice-tuning-progress'));
+    await p.click('#voice-tuning-skip');
+    await eventually('the suggestions', async () => (await text(p, 'voice-tuning-step')) === 'Suggested settings' || await text(p, 'voice-tuning-step'));
+    assert.match(await text(p, 'voice-tuning-progress'), /Heard best with Audio source: Microphone/);
+    await p.click('#voice-tuning-save');
+    await eventually('saved', async () => (await text(p, 'voice-tuning-status')) === 'Saved.' || await text(p, 'voice-tuning-status'));
+    assert.equal(h.settings.voice_audio_source, 'mic');
+    assert.equal(h.settings.voice_mic_gain_db, '24', 'the suggested gain is saved too');
   });
 
   test(`${engine.name}: cancelling the wizard puts back the audio source it tried`, async (t) => {
