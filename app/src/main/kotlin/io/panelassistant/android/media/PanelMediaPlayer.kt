@@ -7,9 +7,15 @@ import java.net.URI
 internal sealed interface PanelMediaCommand {
     /**
      * [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url].
-     * [sender]: who is speaking on that stream, when it is a person's broadcast.
+     * [broadcast]: a person is speaking on that stream now. [sender]: who, when Panel Assistant knows a name.
      */
-    data class Play(val url: String, val announce: Boolean, val stream: String? = null, val sender: String? = null) : PanelMediaCommand
+    data class Play(
+        val url: String,
+        val announce: Boolean,
+        val stream: String? = null,
+        val sender: String? = null,
+        val broadcast: Boolean = false,
+    ) : PanelMediaCommand
     data object Pause : PanelMediaCommand
     data object Resume : PanelMediaCommand
     data object Stop : PanelMediaCommand
@@ -20,12 +26,20 @@ internal sealed interface PanelMediaCommand {
         private const val MAX_URL_CHARS = 16 * 1024
         private const val MAX_SENDER_CHARS = 64
 
-        /** The command [value] carries, or null when it is malformed. */
-        fun parse(value: Any?): PanelMediaCommand? {
+        /**
+         * The address beside every broadcast's stream. It is never played, and it is the one mark every Panel
+         * Assistant that broadcasts sends: a Home Assistant user without a name gives a broadcast no sender. It is
+         * read as sent, because resolving puts the path Home Assistant may live under in front of it.
+         */
+        private const val BROADCAST_PATH = "/panel_assistant/broadcast"
+
+        /** The command [value] carries, its address made absolute by [resolve], or null when it is malformed. */
+        fun parse(value: Any?, resolve: (String) -> String = { it }): PanelMediaCommand? {
             val json = value as? JSONObject ?: return null
             return when (json.opt("action")) {
                 "play" -> {
-                    val url = (json.opt("url") as? String)?.takeIf(::absoluteHttp) ?: return null
+                    val sent = json.opt("url") as? String ?: return null
+                    val url = resolve(sent).takeIf(::absoluteHttp) ?: return null
                     val announce = when (val raw = json.opt("announce")) {
                         null -> false
                         is Boolean -> raw
@@ -33,7 +47,8 @@ internal sealed interface PanelMediaCommand {
                     }
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
                     val stream = if (announce) streamedId(json) else null
-                    Play(url, announce, stream, if (stream != null) senderOf(json.opt("sender")) else null)
+                    if (stream == null) Play(url, announce)
+                    else Play(url, announce, stream, senderOf(json.opt("sender")), broadcast = URI(sent).path == BROADCAST_PATH)
                 }
                 "pause" -> Pause
                 "resume" -> Resume

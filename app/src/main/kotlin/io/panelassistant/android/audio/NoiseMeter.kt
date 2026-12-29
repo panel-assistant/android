@@ -12,8 +12,9 @@ import kotlin.math.roundToInt
  * window's first sample on (a [PlaybackActivity], which also counts the echo tail after a stop); such a
  * window is discarded, so the panel's own replies, announcements and media never raise the reading.
  *
- * The floor is the quietest smoothed window seen, rising slowly ([floorRiseDbPerWindow]) so a move
- * to a noisier home or a new fan does not pin the reading high forever. Reporting relative to that
+ * The floor is the quietest smoothed window seen, rising slowly ([floorRiseDbPerWindow], about 9 dB a
+ * day) so a move to a noisier home does not pin the reading high forever, while fans that run all day still
+ * read as noise: they measured about 12 dB above the same room's quiet (2026-12-27). Reporting relative to that
  * floor makes readings comparable between panel models whose microphones differ in absolute gain.
  *
  * The smoothed level and the floor live in a [NoiseBaseline] that may outlive the meter: a meter built on
@@ -31,7 +32,7 @@ import kotlin.math.roundToInt
 class NoiseMeter(
     private val windowMs: Int = 1_000,
     private val smoothing: Double = 0.3,
-    private val floorRiseDbPerWindow: Double = 0.01,
+    private val floorRiseDbPerWindow: Double = 0.0001,
     private val reportStepDb: Int = 3,
     private val playedSince: (Long) -> Boolean = { false },
     private val baseline: NoiseBaseline = NoiseBaseline(),
@@ -73,15 +74,22 @@ class NoiseMeter(
         val tainted = playedSince(windowStartNs)
         discardWindow()
         if (tainted) return
-        // dBFS of the window; 1e-10 keeps digital silence finite (-100 dBFS).
-        val db = 10 * log10(max(meanSquare / (32768.0 * 32768.0), 1e-10))
         val rel = synchronized(baseline) {
             if (baseline.owner !== this) return
-            val s = baseline.smoothed?.let { it + smoothing * (db - it) } ?: db
-            baseline.smoothed = s
-            val f = baseline.floor?.let { if (s < it) s else it + floorRiseDbPerWindow } ?: s
-            baseline.floor = f
-            max(0.0, s - f).roundToInt()
+            val floor = baseline.floor
+            // Every sample zero is a muted microphone, or one that sends nothing between sounds: it reads as quiet
+            // but teaches no floor, because one far below the room's own quiet would take days to rise again.
+            val silent = meanSquare == 0.0
+            val db = if (silent) floor else 10 * log10(meanSquare / (32768.0 * 32768.0)) // dBFS of the window
+            if (db == null) {
+                0 // silent since the start: nothing heard yet
+            } else {
+                val s = baseline.smoothed?.let { it + smoothing * (db - it) } ?: db
+                baseline.smoothed = s
+                val f = if (floor == null || s < floor) s else if (silent) floor else floor + floorRiseDbPerWindow
+                baseline.floor = f
+                max(0.0, s - f).roundToInt()
+            }
         }
         val last = reported
         if (last == null || kotlin.math.abs(rel - last) >= reportStepDb) {

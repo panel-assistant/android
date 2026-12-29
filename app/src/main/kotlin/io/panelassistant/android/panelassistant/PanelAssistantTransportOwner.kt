@@ -621,8 +621,8 @@ internal class PanelAssistantTransportOwner(
                                         approvalTtlMs = approvalTtlMs,
                                         baseUrl = session.baseUrl,
                                         log = log,
-                                        acceptVoiceStream = { streamId, from ->
-                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId, from) == true
+                                        acceptVoiceStream = { streamId, from, broadcast ->
+                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId, from, broadcast) == true
                                         },
                                     )
                                 }

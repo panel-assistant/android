@@ -27,6 +27,21 @@ class NoiseMeterTest {
         assertEquals(20, meter.level)
     }
 
+    @Test fun fansThatRunAllDayStillReadAsNoise() {
+        // One 10 ms frame per window, so eight hours of one-second windows take a moment.
+        val meter = NoiseMeter(windowMs = 10, onLevel = {})
+        repeat(60) { meter.onFrame(tone(67.0)) } // about -57 dBFS: a real room at night, 2026-12-27
+        repeat(8 * 3600) { meter.onFrame(tone(268.0)) } // its fans, 12 dB above that
+        assertTrue("read ${meter.level} dB", meter.level!! in 8..12)
+    }
+
+    @Test fun aNoisierHomeBecomesTheNewQuietWithinDays() {
+        val meter = NoiseMeter(windowMs = 10, onLevel = {})
+        repeat(60) { meter.onFrame(tone(67.0)) }
+        repeat(2 * 24 * 3600) { meter.onFrame(tone(268.0)) }
+        assertTrue("read ${meter.level} dB", meter.level!! <= 3)
+    }
+
     @Test fun aMeterOnAKeptBaselineCarriesOnFromTheRoomsFloor() {
         val baseline = NoiseBaseline()
         feed(NoiseMeter(smoothing = 1.0, baseline = baseline, onLevel = {}), 100.0, 3)
@@ -114,10 +129,24 @@ class NoiseMeterTest {
         assertEquals(listOf(0), levels)
     }
 
-    @Test fun digitalSilenceStaysFinite() {
+    @Test fun aMicrophoneThatGoesSilentDoesNotMoveTheRoomsQuietLevel() {
         val meter = NoiseMeter(onLevel = {})
-        feed(meter, 0.0, 2)
+        feed(meter, 100.0, 5)
+        feed(meter, 0.0, 30) // muted, or held by another app
+        feed(meter, 100.0, 10)
+        assertEquals(0, meter.level)
+        feed(meter, 1000.0, 30)
+        assertEquals(20, meter.level)
+    }
+
+    @Test fun aMicrophoneThatIsSilentBetweenSoundsReadsQuietAgainAfterEach() {
+        val meter = NoiseMeter(onLevel = {})
+        feed(meter, 0.0, 5)
+        assertEquals("nothing heard yet", 0, meter.level)
+        feed(meter, 100.0, 5)
         feed(meter, 1000.0, 10)
-        assertTrue(meter.level!! in 1..100)
+        assertTrue("read ${meter.level} dB", meter.level!! >= 17)
+        feed(meter, 0.0, 20)
+        assertTrue("read ${meter.level} dB", meter.level!! <= 3)
     }
 }
