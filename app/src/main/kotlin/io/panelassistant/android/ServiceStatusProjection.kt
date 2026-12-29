@@ -77,6 +77,7 @@ internal class ServiceStatusProjection(
         val zigbee: ZigbeeObservation,
         val relayCount: Int,
         val buttonLedCount: Int,
+        val outputCount: Int,
     )
 
     internal fun observeManagementControllers(privilege: PrivilegedRouteObservation): ManagementControllerObservation {
@@ -101,6 +102,7 @@ internal class ServiceStatusProjection(
             zigbee = controls().zigbee.observe(includeRole = true),
             relayCount = controls().relay.count(),
             buttonLedCount = controls().relay.ledCount(),
+            outputCount = controls().relay.outputCount(),
         )
     }
 
@@ -314,6 +316,7 @@ internal class ServiceStatusProjection(
                     ),
                 relays = controllers?.relayCount ?: controls().relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls().relay.ledCount(),
+                outputs = controllers?.outputCount ?: controls().relay.outputCount(),
                 hasAppExitInfo = Build.VERSION.SDK_INT >= 30,
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting
                 hasSpeaker = profile().hasSpeaker,

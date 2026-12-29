@@ -3,26 +3,23 @@
 // Read: cmd 0x80000000. Across vendor kernel builds, two read-back conventions are reported:
 //   (A) ioctl returns the level directly (0 or 1) and leaves *arg equal to the input index;
 //   (B) ioctl returns 0 and writes the level (0 or 1) back through *arg.
-// For every relay index (gpio >= 2), the two conventions are disjoint and decoded unambiguously.
+// For every relay index (gpio >= 2), the two conventions are disjoint and decoded unambiguously. On index 1,
+// (A) level 0 and (B) level 1 give the same reply, so that reply is settled by reading a relay index.
 // The node is world read-write on the panels that have it, so no root or helper is needed.
 // No vendor library is bundled or loaded.
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
-#ifndef HAPANELD_GPIO_CONTROL_HOST_TEST
 #include <jni.h>
-#endif
 
 #define GPIO_CONTROL_NODE "/dev/gpio_control"
 #define GPIO_CONTROL_WRITE 0x40000000UL
 #define GPIO_CONTROL_READ 0x80000000UL
+// A relay on every reviewed board whose profile also uses index 1 (GpioControlRelays.SMT_RELAY_GPIOS).
+#define GPIO_CONTROL_CONVENTION_INDEX 2
 
-#ifdef HAPANELD_GPIO_CONTROL_HOST_TEST
-int gpio_control_decode_read(int gpio, int result, int arg_after, int failure) {
-#else
 static int gpio_control_decode_read(int gpio, int result, int arg_after, int failure) {
-#endif
     if (result < 0) return failure > 0 ? -failure : -EIO;
     if (arg_after != gpio) {
         // Kernel wrote back through *arg: require ioctl success (0) and a binary level (0 or 1).
@@ -32,11 +29,11 @@ static int gpio_control_decode_read(int gpio, int result, int arg_after, int fai
     // *arg stayed unchanged: kernel returned the level as the ioctl return value (0 or 1).
     // Note: for gpio == 0 with (result=0, arg_after=0) both conventions agree on 0; for every
     // relay index (gpio >= 2), *arg == gpio cannot equal 0 or 1 so A and B never overlap.
+    // The caller settles gpio == 1 with (result=0, arg_after=1).
     if (result == 0 || result == 1) return result;
     return -EPROTO;
 }
 
-#ifndef HAPANELD_GPIO_CONTROL_HOST_TEST
 static int gpio_control_write_ioctl(unsigned long cmd, int gpio) {
     int fd = open(GPIO_CONTROL_NODE, O_RDWR | O_CLOEXEC);
     if (fd < 0) return -errno;
@@ -52,9 +49,16 @@ static int gpio_control_read_ioctl(int gpio) {
     if (fd < 0) return -errno;
     int arg = gpio;
     int result = ioctl(fd, GPIO_CONTROL_READ, &arg);
-    int failure = errno;
+    int level = gpio_control_decode_read(gpio, result, arg, errno);
+    if (gpio == 1 && result == 0 && arg == 1) {
+        int relay = GPIO_CONTROL_CONVENTION_INDEX;
+        result = ioctl(fd, GPIO_CONTROL_READ, &relay);
+        level = gpio_control_decode_read(GPIO_CONTROL_CONVENTION_INDEX, result, relay, errno);
+        // The relay's own level does not matter: a changed argument means (B), so index 1 read 1.
+        if (level >= 0) level = relay != GPIO_CONTROL_CONVENTION_INDEX;
+    }
     close(fd);
-    return gpio_control_decode_read(gpio, result, arg, failure);
+    return level;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -76,4 +80,3 @@ Java_io_panelassistant_android_hardware_NativeGpioControl_nativeRead(JNIEnv *env
     if (gpio < 0 || gpio > 255) return -EINVAL;
     return gpio_control_read_ioctl(gpio);
 }
-#endif

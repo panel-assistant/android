@@ -256,7 +256,7 @@
       }
     }
   ],
-  "sourceRevision": "8dc1f32195adad04e6cd4c0c8c25133c49fad35c",
+  "sourceRevision": "28d6728cebc5e3115fd01021fa941e44680fcb53",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -1216,6 +1216,24 @@
       "enabled_default": false,
       "state_class": null,
       "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": null,
+      "unique_suffix": "output1",
+      "max": null,
+      "channel": "output1",
+      "index": 1,
+      "platform": "switch",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "output",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": "output",
       "force_update": false
     },
     {

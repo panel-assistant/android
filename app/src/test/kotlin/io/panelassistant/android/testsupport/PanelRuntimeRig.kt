@@ -126,7 +126,7 @@ internal abstract class PanelRuntimeRig {
         val rig = rig(hasCamera = true, hasCht8305 = true)
         try {
             rig.core.ensureCapabilityChannels(
-                Capabilities(zigbeePresent = true, cpuGovernors = true, networkAdb = true, relays = 2, buttonLeds = 1),
+                Capabilities(zigbeePresent = true, cpuGovernors = true, networkAdb = true, relays = 2, buttonLeds = 1, outputs = 2),
             )
             return rig.core.stateChannelKeys()
         } finally {
@@ -394,6 +394,7 @@ internal abstract class PanelRuntimeRig {
             hasCamera = hasCamera,
             relays = if (relayController != null) relay.count() else 2,
             buttonLeds = if (relayController != null) relay.ledCount() else 1,
+            outputs = relay.outputCount(),
             canInstallVerifiedApps = true,
             hasWifi = true,
             cpuGovernors = cpuGovernor != null,

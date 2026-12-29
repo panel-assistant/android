@@ -714,6 +714,7 @@ val unitTestRuntimeReadDirectories = listOf(
 val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
     "src/main/AndroidManifest.xml",
+    "src/main/cpp/gpio_control_jni.c", // NativeGpioControlReadTest compiles and runs it
     "src/test/resources/i18n/native-strings-pending-translation.txt", // new English texts still to be translated
     "src/test/resources/panel-assistant-contract/android_producer_v1.json", // producer recorder reads the checked-in corpus
     "../docs/profiles/schema.json", // ProfileSchemaFileTest

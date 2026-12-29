@@ -45,6 +45,12 @@ data class ProfileHardware(
      * board has no relay sysfs class (the Electron SMT97T). Empty when the board has none.
      */
     val relayGpioControl: List<Int> = emptyList(),
+    /**
+     * GPIO numbers of low-voltage digital outputs switched through the same `/dev/gpio_control` ioctl
+     * (`hardware.output_gpio_control`), output 1 first: the ZX-SMT156 IO-1/IO-2 terminals. They are not relays
+     * and not inputs. Empty when the board has none.
+     */
+    val outputGpioControl: List<Int> = emptyList(),
     val buttonLedGpioBase: Int? = null,
     val touchClickGain: Float? = null,
     /**
@@ -123,6 +129,8 @@ data class ProfileHardware(
                 rule = oneOf(RelayPolarity.entries.map { it.yamlName }, "unknown-relay-polarity") { "Unknown relay polarity '$it'; expected normal or inverted." })
             value("relay_gpio_control", INTEGERS, ProfileHardware::relayGpioControl, { copy(relayGpioControl = it) },
                 "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first.", omitDefault = true)
+            value("output_gpio_control", INTEGERS, ProfileHardware::outputGpioControl, { copy(outputGpioControl = it) },
+                "GPIOs of low-voltage digital outputs on the vendor /dev/gpio_control ioctl, output 1 first.", omitDefault = true)
             value("button_led_gpio_base", INTEGER, ProfileHardware::buttonLedGpioBase, { copy(buttonLedGpioBase = it) },
                 "First GPIO in a button LED block.",
                 rule = within(0..4092, "GPIO block base must be between 0 and 4092.", "gpio-block-base-range"))
