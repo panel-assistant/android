@@ -465,6 +465,14 @@
     var read = function (op, args) {
       return window.PaneldTransport.request(op, args).then(function (r) { if (r.outcome !== "applied") throw r.code || r.outcome; return r.result; });
     };
+    // While Auto-brightness is off the panel does not read its chosen sensor, so the list says whether that sensor reports.
+    if (String(cfg.values.auto_brightness_ha_entity || "").trim() && cfg.values.auto_brightness !== "true" && !cfg.haSourceItems.length) {
+      read("auto_brightness.sources", { q: "", limit: 200 }).then(function (body) {
+        if (cfg.haSourceItems.length) return;
+        cfg.haSourceItems = body && body.items || [];
+        cfg.render();
+      }).catch(function () {});
+    }
     var succeeded = false;
     Promise.all([
       read("auto_brightness"),

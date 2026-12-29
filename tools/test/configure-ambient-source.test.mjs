@@ -294,3 +294,34 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await input.count(), 0);
   });
 }
+
+// With Auto-brightness off the panel does not read the chosen sensor, so its status has no level to unlock the switch.
+for (const [reporting, blocked] of [[true, 'false'], [false, 'true']]) {
+  browserTest(`Auto-brightness that is off ${reporting ? 'can be switched on' : 'stays blocked'} when its chosen sensor ${reporting ? 'reports' : 'does not report'} a light level`, async (t) => {
+    const settings = { auto_brightness_ha_entity: 'sensor.office_lux', auto_brightness: 'false' };
+    const harness = await startHarness(async (path) => {
+      if (path === '/api/v1/config/schema') return json([
+        { key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' },
+        { key: 'auto_brightness', label: 'Auto-brightness', group: 'Display', type: 'BOOL', tier: 'BASIC', available: true },
+      ]);
+      if (path === '/api/v1/config' || path === '/api/v1/config/values') return json({ settings, ha_expose: {}, ha_auth: {} });
+      if (path === '/api/v1/auto-brightness/sources') return json({
+        available: true, items: [{ entityId: 'sensor.office_lux', friendlyName: 'Office light', unit: 'lx', currentLux: reporting ? 42 : null, available: reporting }],
+      });
+      if (path === '/api/v1/auto-brightness') return json({
+        available: true, state: 'disabled', mode: 'waiting', entityId: 'sensor.office_lux', sourceAvailable: false, sourceRevision: 'a', latestLux: null,
+      });
+      if (path === '/api/v1/auto-brightness/history') return json({ points: [], sourceRevision: 'a', latestEpochMinute: 1 });
+      if (path === '/api/v1/apps') return json({ apps: [] });
+      return json({});
+    }, configureVisualFixture);
+    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    const sources = page.waitForResponse((response) => response.url().includes('/auto-brightness/sources')).catch(() => null);
+    await page.goto(harness.url, { waitUntil: 'domcontentloaded' });
+    assert.ok(await sources, 'the page asked for the sensors that report');
+    await page.locator(`#cfg-auto_brightness [role=switch][aria-disabled="${blocked}"]`).waitFor();
+  });
+}
