@@ -738,19 +738,22 @@
   }
 
   function loadWakeClips() {
-    if (wakeClipLoading) return;
-    wakeClipLoading = true;
+    if (wakeClipLoading) return wakeClipLoading;
+    // Delete all waits out every read, so the read it asks about always starts after its own click.
+    var deleteAll = document.getElementById("wake-clips-delete-all");
+    if (deleteAll) deleteAll.disabled = true;
     // Panel Assistant pages at most 50 clips a read.
-    window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
+    wakeClipLoading = window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : null;
       wakeClipList = r.outcome === "applied" && body && Array.isArray(body.clips) ? body
         : r.outcome === "refused" ? { refused: true, clips: [] } : { failed: true, clips: [] };
     }).catch(function () {
       wakeClipList = { failed: true, clips: [] };
     }).then(function () {
-      wakeClipLoading = false;
+      wakeClipLoading = null;
       cfg.render();
     });
+    return wakeClipLoading;
   }
 
   function wakeClipAction(op, args) {
@@ -760,6 +763,9 @@
       return r.result && typeof r.result === "object" ? r.result : {};
     });
   }
+
+  // 0 as well when the last read failed or was refused.
+  function wakeClipCount() { return Number(wakeClipList.count) || wakeClipList.clips.length; }
 
   function refreshWakeClips() { wakeClipList = null; loadWakeClips(); }
 
@@ -792,7 +798,7 @@
     if (wakeClipList.refused) return null; // A Panel Assistant that keeps no clips.
     if (wakeClipList.failed) return cfg.el("div", { class: "frow adv voice-wake-clips" }, [cfg.el("div", { class: "flabel" }, [
       cfg.el("small", { class: "fsum", role: "status", text: cfg.i18nText("configure.voice.wake_clips.list_failed", "The wake clips could not be read from Home Assistant. Reload this page to try again.") })])]);
-    var clips = wakeClipList.clips, count = Number(wakeClipList.count) || clips.length;
+    var clips = wakeClipList.clips, count = wakeClipCount();
     var box = cfg.el("div", { class: "frow adv voice-wake-clips" });
     var list = cfg.el("div", { class: "flabel" }, [
       cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.title", "Wake clips") }),
@@ -836,10 +842,15 @@
           document.body.appendChild(link); link.click(); link.remove();
         }).catch(wakeClipGetFailed);
       });
-      var deleteAll = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.delete_all", "Delete all") });
+      var deleteAll = cfg.el("button", { type: "button", class: "pbtn", id: "wake-clips-delete-all", text: cfg.i18nText("configure.voice.wake_clips.delete_all", "Delete all") });
+      deleteAll.disabled = !!wakeClipLoading; // Drawn again while the list is being read.
       deleteAll.addEventListener("click", function () {
-        if (!window.confirm(cfg.i18nText("configure.voice.wake_clips.delete_all_confirm", "Delete all {count} wake clips of this panel from Home Assistant?", { count: String(count) }))) return;
-        wakeClipAction("voice.wake_clips.delete", { all: true }).then(refreshWakeClips, function () { wakeClipDeleteFailed(); refreshWakeClips(); });
+        // Clips keep arriving while this page is open, so read the list again and ask about what is there now.
+        loadWakeClips().then(function () {
+          var now = wakeClipCount();
+          if (!now || !window.confirm(cfg.i18nText("configure.voice.wake_clips.delete_all_confirm", "Delete all {count} wake clips of this panel from Home Assistant?", { count: String(now) }))) return;
+          wakeClipAction("voice.wake_clips.delete", { all: true }).then(refreshWakeClips, function () { wakeClipDeleteFailed(); refreshWakeClips(); });
+        });
       });
       list.appendChild(cfg.el("div", { class: "frow frow-action" }, [
         cfg.el("div", { class: "flabel" }, [cfg.el("small", { class: "fsum", text: cfg.i18nText("configure.voice.wake_clips.download_help", "Each clip is the sound the wake word detector heard, before any gain. Downloads are WAV files with a list of times, wake words and scores.") })]),
