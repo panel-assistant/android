@@ -394,6 +394,7 @@ internal abstract class PanelRuntimeRig {
             hasCamera = hasCamera,
             relays = if (relayController != null) relay.count() else 2,
             buttonLeds = if (relayController != null) relay.ledCount() else 1,
+            outputs = relay.outputCount(),
             canInstallVerifiedApps = true,
             hasWifi = true,
             cpuGovernors = cpuGovernor != null,
