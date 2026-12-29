@@ -68,7 +68,7 @@ class PanelAssistantValueTranslationTest {
         )
         assertEquals(
             """{"installed_version":"2026.1.1","latest_version":null,"release_url":null,"in_progress":false}""",
-            json(translate("update_companion", """{"installed_version":"2026.1.1","title":"x"}""")),
+            json(translate("update_paneld", """{"installed_version":"2026.1.1","title":"x"}""")),
         )
         assertNull(translate("update_paneld", """{"installed_version":7}"""))
         assertNull(translate("update_paneld", """{"in_progress":"yes"}"""))

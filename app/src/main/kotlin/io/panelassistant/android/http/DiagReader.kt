@@ -35,7 +35,6 @@ import io.panelassistant.android.util.BoundedLaunchGate
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.SystemProps
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.runBoundedLaunch
 import java.io.File
 import java.util.Locale
@@ -432,19 +431,8 @@ object DiagReader {
         profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), vendorMetadata)) }
         vendorSoftware?.let { vendorSoftwareLines(it, vendorMetadata).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
-        val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
-        if (updates.isNotEmpty()) {
-            appendLine("[updates] " + updates.joinToString(" | ") { "${it.label}: ${it.currentVersion} → ${it.latestVersion}" })
-        }
-        appendLine(updateCheckLine(UpdateChecker.lastScheduled))
         }
     }
-
-    /** The daily Companion release lookup's last attempt, so a firewalled owner can see what the panel tried. */
-    internal fun updateCheckLine(attempt: UpdateChecker.ScheduledAttempt?): String =
-        if (attempt == null) "[update-check] scheduled Companion release lookup: not run yet"
-        else "[update-check] scheduled Companion release lookup at " +
-            "${java.time.Instant.ofEpochSecond(attempt.atMs / 1000)}: ${attempt.result}"
 
     /** Which profile the panel matched, so a report from an unknown panel shows a generic fallback. */
     internal fun profileLine(

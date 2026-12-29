@@ -391,22 +391,6 @@ class Config private constructor(
         }
     }
 
-    /** Update versions the user dismissed from the dashboard banner, label -> ignored latestVersion.
-     *  Stored as newline-joined "label\tversion" rows (component labels + semver never contain \t or \n).
-     *  Only the dashboard banner honours this — the Install tab always lists every available update. The
-     *  suppression is version-exact ([UpdateChecker.visible]), so a newer release re-surfaces the banner. */
-    val ignoredUpdates: Map<String, String>
-        get() = prefs.getString("update_ignored", "")!!.lineSequence()
-            .mapNotNull { row -> row.indexOf('\t').let { i -> if (i <= 0) null else row.substring(0, i) to row.substring(i + 1) } }
-            .toMap()
-
-    /** Record that [label]'s update to [version] was dismissed (merges with any existing ignores). */
-    fun ignoreUpdate(label: String, version: String) {
-        val raw = ignoredUpdates.toMutableMap().apply { put(label, version) }
-            .entries.joinToString("\n") { "${it.key}\t${it.value}" }
-        edit { putString("update_ignored", raw) }
-    }
-
     /** Owner preference for installing an arbitrary user-uploaded APK over root. */
     val apkUploadAllowed: Boolean get() = prefs.getBoolean("allow_apk_upload", true)
     fun setApkUploadAllowed(on: Boolean) { edit { putBoolean("allow_apk_upload", on) } }
@@ -887,16 +871,6 @@ class Config private constructor(
     }
 
 
-    // The last catalog targets (UpdateChecker.persistableTargets), kept only so a restart reports them.
-    val softwareUpdateTargets: Pair<String, String> get() =
-        (prefs.getString("update_target_paneld", "") ?: "") to (prefs.getString("update_target_companion", "") ?: "")
-    fun setSoftwareUpdateTargets(targets: Pair<String, String>) {
-        if (targets == softwareUpdateTargets) return
-        prefs.edit()
-            .putString("update_target_paneld", targets.first)
-            .putString("update_target_companion", targets.second)
-            .apply()
-    }
     /** An accepted session, an enrollment refusal or a setup handover proves Panel Assistant manages this panel. */
     val panelAssistantConnectionSeen: Boolean
         get() = haSetupHandover || prefs.getBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, false)

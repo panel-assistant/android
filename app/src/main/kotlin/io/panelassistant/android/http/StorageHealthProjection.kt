@@ -12,12 +12,10 @@ internal data class RefreshedStatusStorage(
 
 internal suspend fun refreshedStatusStorage(
     refreshRequested: Boolean,
-    refreshUpdates: suspend () -> Unit,
     refreshStorage: suspend () -> StorageHealthSnapshot?,
     cachedStorage: () -> StorageHealthSnapshot,
 ): RefreshedStatusStorage {
     if (!refreshRequested) return RefreshedStatusStorage(cachedStorage(), fresh = false)
-    refreshUpdates()
     val fresh = refreshStorage()
     // An incomplete check never stands in for a healthy one, but a known database failure stays visible.
     val shown = fresh ?: cachedStorage().takeIf { it.severity == StorageHealthSeverity.DATABASE_FAILURE }

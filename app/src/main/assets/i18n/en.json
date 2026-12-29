@@ -9652,37 +9652,6 @@
       "softMaxChars": 70,
       "hardMaxChars": 100
     },
-    "dashboard.banner.update.available": {
-      "text": "{latest} is available (installed: {current})",
-      "sourceHash": "e726d7045129a6d908ceb5f9d5ad758e78268c09aca52d104d2e9158709a4b45",
-      "surface": "dashboard",
-      "context": "Dashboard update banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.update.ignore"
-      ],
-      "placeholders": [
-        "{latest}",
-        "{current}"
-      ],
-      "frozen": [],
-      "softMaxChars": 62,
-      "hardMaxChars": 88
-    },
-    "dashboard.banner.update.ignore": {
-      "text": "Ignore this version",
-      "sourceHash": "72d0f08eee13ed1268875490b1f5cdc24e103edcb2a16d55862ace2c9223aa63",
-      "surface": "dashboard",
-      "context": "Dashboard update banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.update.available"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 27,
-      "hardMaxChars": 38
-    },
     "dashboard.banner.webview_old.explanation": {
       "text": "the Home Assistant dashboard may render blank or broken.",
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
@@ -24610,23 +24579,6 @@
       ],
       "softMaxChars": 237,
       "hardMaxChars": 339
-    },
-    "install.presentation.status_update_available": {
-      "text": "⬆ {component} {latest} is available (installed {current}) — download: {release_url}",
-      "sourceHash": "109e7a98b964b60067ff03fa7416d4a17cbb4584970ccf60fdc9fb66a564d4ce",
-      "surface": "install",
-      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
-      "risk": "setup",
-      "siblings": [],
-      "placeholders": [
-        "{component}",
-        "{latest}",
-        "{current}",
-        "{release_url}"
-      ],
-      "frozen": [],
-      "softMaxChars": 83,
-      "hardMaxChars": 150
     },
     "install.presentation.status_webview_old": {
       "text": "System WebView is too old ({current_engine}) — the Home Assistant dashboard may stay blank or look broken. This panel needs Chromium {target_chromium} or newer.",

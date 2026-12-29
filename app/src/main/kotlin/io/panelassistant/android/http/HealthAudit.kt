@@ -5,7 +5,6 @@ import io.panelassistant.android.storage.StorageHealthSeverity
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.storage.StorageHealthThresholds
 import io.panelassistant.android.util.InstallPresentation
-import io.panelassistant.android.util.UpdateChecker
 import org.json.JSONObject
 
 /**
@@ -14,19 +13,16 @@ import org.json.JSONObject
  * ([PaneldServer.bannersHtml]), the Install tab ([PaneldServer.installBody]), and GET /api/v1/status
  * ([PaneldServer.statusJson]) — so the WebView threshold + renderer detection can't drift between them.
  *
- * The three call sites render these findings differently (the dashboard banner adds an "Ignore this
- * version" button; the Install tab adds an "Update WebView now" heal button; the status endpoint emits
- * JSON), but they all agree on the SET of findings this returns. Pure — unit-tested in HealthAuditTest.
+ * The three call sites render these findings differently (the Install tab adds an "Update WebView now" heal button; the status
+ * endpoint emits JSON), but they all agree on the SET of findings this returns. Pure — unit-tested in HealthAuditTest.
  */
 object HealthAudit {
-    enum class Kind { SCHEMA_ROLLED_BACK, WEBVIEW_OLD, NO_RENDERER, UPDATE }
+    enum class Kind { SCHEMA_ROLLED_BACK, WEBVIEW_OLD, NO_RENDERER }
 
     data class Finding(
         val kind: Kind,
         /** WEBVIEW_OLD: the WebView version string. SCHEMA_ROLLED_BACK: the schema-version detail. Empty otherwise. */
         val detail: String = "",
-        /** Present only for [Kind.UPDATE] findings — the available component update. */
-        val update: UpdateChecker.UpdateInfo? = null,
         /** NO_RENDERER: the built-in dashboard is in use and only lacks a Home Assistant address. */
         val addressMissing: Boolean = false,
     )
@@ -37,7 +33,6 @@ object HealthAudit {
      * @param hasRenderer    a supported dashboard app (built-in / Companion / configured package) is present
      * @param homeAssistantConfigured whether the panel is set up for Home Assistant (a Panel Assistant
      *   connection); renderer setup follows it
-     * @param updates        available component updates, already filtered + ordered by the caller
      * @param schemaRolledBack   config was reset by a version downgrade (last reconcile was PRESERVED_FRESH)
      * @param schemaRollbackDetail the schema-version detail to show (e.g. "schema 13 → 11")
      */
@@ -46,7 +41,6 @@ object HealthAudit {
         webViewDisplay: String,
         hasRenderer: Boolean,
         homeAssistantConfigured: Boolean,
-        updates: List<UpdateChecker.UpdateInfo>,
         schemaRolledBack: Boolean = false,
         schemaRollbackDetail: String = "",
         addressMissing: Boolean = false,
@@ -55,7 +49,6 @@ object HealthAudit {
         if (schemaRolledBack) add(Finding(Kind.SCHEMA_ROLLED_BACK, detail = schemaRollbackDetail))
         if (webViewTooOld) add(Finding(Kind.WEBVIEW_OLD, detail = webViewDisplay))
         if (homeAssistantConfigured && !hasRenderer) add(Finding(Kind.NO_RENDERER, addressMissing = addressMissing))
-        updates.forEach { add(Finding(Kind.UPDATE, update = it)) }
     }
 
     /**
@@ -69,8 +62,6 @@ object HealthAudit {
         targetChromium: Int? = null,
         fromSchema: Int? = null,
         toSchema: Int? = null,
-        /** Pass [UpdateChecker.UpdateInfo.component] for an update finding after the producer resolves it. */
-        updateComponent: String? = null,
         guideUrl: String? = null,
         /** The Dashboard app setting names a separate app, so no renderer means that app is not installed. */
         separateDashboardApp: Boolean = false,
@@ -93,17 +84,6 @@ object HealthAudit {
         }
         Kind.NO_RENDERER ->
             InstallPresentation(if (separateDashboardApp) "status-dashboard-app-missing" else "status-no-renderer")
-        Kind.UPDATE -> finding.update?.let { update ->
-            InstallPresentation.create(
-                "status-update-available",
-                mapOf(
-                    "component" to (updateComponent ?: return@let null),
-                    "current" to update.currentVersion,
-                    "latest" to update.latestVersion,
-                    "release_url" to update.releaseUrl,
-                ),
-            )
-        }
     }
 
     /**

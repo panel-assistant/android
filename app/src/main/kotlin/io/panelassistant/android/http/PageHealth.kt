@@ -13,7 +13,6 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.dashboard.SchemaReconcileAction
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.util.UpdateChecker
 
 /** Shared health observations and findings for page, setup and status projections. */
 internal class PageHealth(
@@ -99,19 +98,15 @@ internal class PageHealth(
         ?.let { (from, to) -> "schema $from → $to" }
 
     /** HealthAudit findings for a render surface. The shared (WebView-too-old, no-renderer) inputs come from
-     *  the request snapshot; [webViewDisplay] (the version string to show) and [updates] stay per-surface —
-     *  the Install tab passes no updates, GET /api/v1/status the unfiltered list, and the dashboard banner
-     *  the ignore-filtered list. */
+     *  the request snapshot; [webViewDisplay] (the version string to show) stays per-surface. */
     fun healthFindings(
         h: Inputs,
         webViewDisplay: String,
-        updates: List<UpdateChecker.UpdateInfo>,
     ): List<HealthAudit.Finding> = HealthAudit.evaluate(
         webViewTooOld = h.webView.tooOld,
         webViewDisplay = webViewDisplay,
         hasRenderer = h.hasRenderer,
         homeAssistantConfigured = h.homeAssistantConfigured,
-        updates = updates,
         schemaRolledBack = schemaRollbackDetail() != null,
         schemaRollbackDetail = schemaRollbackDetail() ?: "",
         addressMissing = h.addressMissing,

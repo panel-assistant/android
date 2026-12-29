@@ -8,7 +8,7 @@ import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MIN_S
 import io.panelassistant.android.control.ZigbeeHealthState
 import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.BatteryTelemetry
-import io.panelassistant.android.state.SoftwareComponent
+import io.panelassistant.android.state.SoftwareUpdates
 import io.panelassistant.android.storage.StorageHealthSeverity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,6 +80,7 @@ internal object PanelAssistantChannelCatalog {
     /** Known former channels: hello states their retirement so existing native entities are removed. */
     val RETIRED_CHANNELS: Set<String> = setOf(
         "camera_snapshot", "self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update",
+        "update_companion",
     )
 
 
@@ -313,15 +314,9 @@ internal object PanelAssistantChannelCatalog {
         wireOnly("silence_boot_chime", "switch"),
         wireOnly("prevent_idle_dim", "switch"),
         wireOnly("zigbee_router", "switch"),
-    ).associateBy { it.channel } + SoftwareComponent.entries.associate { component ->
-        val wire = "update_${component.wire}"
-        wire to PanelAssistantChannelDescriptor(
-            channel = wire,
-            platform = "update",
-            translationKey = wire,
-            uniqueSuffix = "${component.objectSuffix}_update",
-            kind = PanelAssistantValueKind.UPDATE,
-            entityCategory = "config",
-        )
-    }
+        PanelAssistantChannelDescriptor(
+            channel = SoftwareUpdates.CHANNEL, platform = "update", translationKey = SoftwareUpdates.CHANNEL,
+            uniqueSuffix = "ha_paneld_update", kind = PanelAssistantValueKind.UPDATE, entityCategory = "config",
+        ),
+    ).associateBy { it.channel }
 }

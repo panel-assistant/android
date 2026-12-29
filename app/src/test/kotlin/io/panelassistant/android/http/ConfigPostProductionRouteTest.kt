@@ -965,7 +965,7 @@ class ConfigPostProductionRouteTest {
                 }
             }
             config.setPanelId("owner_panel")
-            config.ignoreUpdate("Panel Assistant", "1.0.0-preview1")
+            config.prefs.edit().putString("update_ignored", "HA Companion\t2026.6.5").apply()
             config.prefs.edit().putString("ui_dashboard_layout", "[{\"id\":\"presence\",\"x\":2}]").apply()
             config.setApkUploadAllowed(false)
             val hidden = config.prefs.all.filterKeys { it in setOf("update_ignored", "ui_dashboard_layout", "allow_apk_upload") }
@@ -980,7 +980,7 @@ class ConfigPostProductionRouteTest {
                 val bytes = rewriteManifest(artifact.file) { manifest ->
                     manifest.getJSONObject("entity_state").put("instance_key", "owner")
                 }
-                config.ignoreUpdate("Panel Assistant", "changed")
+                config.prefs.edit().remove("update_ignored").apply()
                 config.prefs.edit().putString("ui_dashboard_layout", "changed").apply()
                 config.setApkUploadAllowed(true)
                 setField(fixture.server, "dashboardIssueCustody", issues)
@@ -1005,12 +1005,12 @@ class ConfigPostProductionRouteTest {
                     }
                     repeat(2) {
                         val result = restore(bytes)
-                        assertEquals("1.0.0-preview1", config.ignoredUpdates["Panel Assistant"])
+                        assertEquals(false, config.prefs.contains("update_ignored"))
                         assertEquals("[{\"id\":\"presence\",\"x\":2}]", config.prefs.getString("ui_dashboard_layout", ""))
                         assertEquals(false, config.apkUploadAllowed)
                         assertEquals(setOf(row), issues.stored)
                         assertEquals("succeeded", result.getJSONObject("state").getString("status"))
-                        assertEquals(4, result.getJSONObject("state").getInt("items"))
+                        assertEquals(3, result.getJSONObject("state").getInt("items"))
                     }
                     issues.refuse = true
                     val failed = restore(bytes)

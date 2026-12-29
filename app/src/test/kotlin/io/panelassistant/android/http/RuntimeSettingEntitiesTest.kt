@@ -199,6 +199,12 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals("turning auto-brightness off does rebind it", 1, rig.lightSourceRestarts.get())
     }
 
+    @Test fun thePanelAppsOwnUpdateIsOfferedAndTheCompanionsIsStatedRetired() {
+        val shape = rig().also { rigs += it; it.start() }.core.nativeChannelShape()
+        assertEquals(listOf("update_paneld"), shape.served.filter { it.startsWith("update_") })
+        assertTrue("update_companion" in shape.unsupported)
+    }
+
     @Test fun ceilingWithoutAnyLightSourceIsUnavailable() {
         val key = "auto_brightness_maximum_percent"
         var light: Boolean? = null

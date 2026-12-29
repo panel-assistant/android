@@ -16,7 +16,7 @@ class ConfigOwnerChoicesTest {
         val plan = config.planOwnerChoices(
             listOf(
                 row("auto_sleep_source_exclusions_v1", """{"origin:https://ha.example":{"Office":["binary_sensor.occupied"]}}"""),
-                row("update_ignored", "Panel Assistant\t1.2.3\nCompanion\t4.5.6"),
+                row("update_ignored", "Companion\t4.5.6"),
                 row("last_led", "1,120,10,20,30"),
                 row("last_led_effect", "pulse"),
                 row(button, "123", "int"),
@@ -30,9 +30,9 @@ class ConfigOwnerChoicesTest {
         )
 
         repeat(2) {
-            assertEquals(7, config.applyOwnerChoices(plan))
+            assertEquals(6, config.applyOwnerChoices(plan))
             assertEquals(setOf("binary_sensor.occupied"), config.autoSleepExcludedEntityIds("office"))
-            assertEquals(mapOf("Panel Assistant" to "1.2.3", "Companion" to "4.5.6"), config.ignoredUpdates)
+            assertFalse("a retired dismissal came back", prefs.values.containsKey("update_ignored"))
             assertEquals("1,120,10,20,30", config.lastLed)
             assertEquals("pulse", config.lastLedEffect)
             assertEquals(123, config.lastButtonBacklight)
@@ -92,14 +92,12 @@ class ConfigOwnerChoicesTest {
             row("last_led_effect", "unknown"),
             row("last_led_effect", "pulse"),
             row(buttonKey(config), "256", "int"),
-            row("update_ignored", "label\tversion\textra"),
-            row("update_ignored", "label\tversion\nlabel\tother"),
             row("auto_sleep_source_exclusions_v1", """{"origin:https://ha.example":{"office":["switch.lamp"]}}"""),
             row("auto_sleep_source_exclusions_v1", """{"wrong-owner":{"office":["binary_sensor.motion"]}}"""),
             row("ui_dashboard_layout", "x".repeat(256 * 1024 + 1)),
         )
         invalid.forEach { bad ->
-            val untouched = if (bad.key == "ui_dashboard_layout") row("update_ignored", "sentinel\t1")
+            val untouched = if (bad.key == "ui_dashboard_layout") row("last_led", "0,0,0,0,0")
                 else row("ui_dashboard_layout", "must not land")
             assertThrows(IllegalArgumentException::class.java) {
                 config.planOwnerChoices(listOf(untouched, bad), false, false)
@@ -116,7 +114,7 @@ class ConfigOwnerChoicesTest {
         val config = Config(fakePreferences(mapOf("last_led_effect" to "pulse")).instance)
             .apply { attachProfile(BundledProfileFixtures.profile("tpa10")) }
         assertThrows(IllegalArgumentException::class.java) {
-            config.planOwnerChoices(listOf(row("update_ignored", ""), row("update_ignored", "")), true)
+            config.planOwnerChoices(listOf(row("ui_dashboard_layout", ""), row("ui_dashboard_layout", "")), true)
         }
         assertEquals(2, config.applyOwnerChoices(config.planOwnerChoices(listOf(row("last_led", "1,50,1,2,3")), true, true)))
         assertEquals("1,50,1,2,3", config.lastLed)

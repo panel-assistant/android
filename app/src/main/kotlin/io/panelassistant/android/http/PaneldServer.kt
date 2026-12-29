@@ -61,7 +61,6 @@ import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.GenerationSingleFlight
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
@@ -580,9 +579,6 @@ class PaneldServer internal constructor(
                             statusJson(storage, nonce, homeProof, setupForeground)
                         },
                         admitActiveRead = ::admitActiveRead,
-                        refreshUpdates = {
-                            UpdateChecker.check(appContext, "stable", profile.companionMaxVersion)
-                        },
                         refreshStorage = refreshStorageHealth,
                         cachedStorage = storageHealth,
                     )
@@ -698,10 +694,9 @@ class PaneldServer internal constructor(
         val radio = radioStatus()
         val storage = HealthAudit.storage(storageSnapshot)
         val h = pageHealth.healthInputs()
-        val updates = UpdateChecker.current(appContext)
-        val findings = pageHealth.healthFindings(h, h.webView.display, updates)
+        val findings = pageHealth.healthFindings(h, h.webView.display)
         val health = StatusHealth(
-            updates, findings, pageHealth::dashboardRecoveryState,
+            findings, pageHealth::dashboardRecoveryState,
             mdnsWarningProjection, pageHealth::schemaRollbackVersions,
         )
         return managementStatusJson(

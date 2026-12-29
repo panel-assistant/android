@@ -27,13 +27,12 @@ class StorageHealthHttpProjectionTest {
 
         val result = refreshedStatusStorage(
             refreshRequested = true,
-            refreshUpdates = { events += "updates" },
             refreshStorage = { events += "storage"; fresh },
             cachedStorage = { error("refresh must not reuse cached storage") },
         )
         events += "status-json"
 
-        assertEquals(listOf("updates", "storage", "status-json"), events)
+        assertEquals(listOf("storage", "status-json"), events)
         assertEquals(fresh, result.snapshot)
         assertTrue(result.fresh)
         assertEquals(
@@ -46,7 +45,6 @@ class StorageHealthHttpProjectionTest {
         val cachedHealthy = snapshot(StorageHealthSeverity.HEALTHY)
         val result = refreshedStatusStorage(
             refreshRequested = true,
-            refreshUpdates = {},
             refreshStorage = { null },
             cachedStorage = { cachedHealthy },
         )
@@ -59,7 +57,7 @@ class StorageHealthHttpProjectionTest {
 
     @Test fun incompleteRefreshStillShowsAKnownDatabaseFailure() = runBlocking {
         val failed = snapshot(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.CORRUPTION, null)
-        val result = refreshedStatusStorage(true, {}, { null }, { failed })
+        val result = refreshedStatusStorage(true, { null }, { failed })
 
         assertEquals(failed, result.snapshot)
         assertFalse(result.fresh)

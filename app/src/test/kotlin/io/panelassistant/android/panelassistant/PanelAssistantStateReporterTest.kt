@@ -27,17 +27,17 @@ class PanelAssistantStateReporterTest {
     }
 
     @Test fun knownRetiredChannelsStayUnsupportedWithoutDescriptorsWhileUnknownNamesAreOmitted() {
-        val retired = listOf("self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update")
+        val retired = listOf("self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update", "update_companion")
         val reporter = PanelAssistantStateReporter()
         reporter.bindShape {
             PanelAssistantChannelShape(
-                served = listOf("update_paneld", "update_companion"),
+                served = listOf("update_paneld"),
                 unsupported = retired + "future_channel",
             )
         }
         val offer = reporter.offer()
         assertEquals(retired.sorted(), offer.unsupported)
-        assertEquals(listOf("update_companion", "update_paneld"), offer.descriptors.map { it.channel })
+        assertEquals(listOf("update_paneld"), offer.descriptors.map { it.channel })
         retired.forEach { assertNull(it, PanelAssistantChannelCatalog.describe(it)) }
     }
 

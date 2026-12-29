@@ -40,7 +40,6 @@ class ManagementHomeProofTest {
                             managementRoutes(
                                 diagnostics = { error("Not requested") },
                                 admitActiveRead = { admitActiveRead(it) },
-                                refreshUpdates = { events += "updates" },
                                 refreshStorage = { events += "storage"; StorageHealthSnapshot.UNCHECKED },
                                 cachedStorage = { events += "cached"; StorageHealthSnapshot.UNCHECKED },
                                 status = { storage, nonce, requested, setupForeground ->
@@ -48,7 +47,7 @@ class ManagementHomeProofTest {
                                     managementStatusJson(
                                         fixture.config, snapshot, CompanionDb.ServerObservation.EMPTY, power,
                                         null, HealthAudit.storage(storage),
-                                        StatusHealth(emptyList(), emptyList(),
+                                        StatusHealth(emptyList(),
                                             { events += "recovery"; PanelStatus.DashboardRecoveryState.NONE },
                                             { events += "mdns"; null to null },
                                             { events += "rollback"; null }),
@@ -109,8 +108,7 @@ class ManagementHomeProofTest {
                         assertEquals(nonce, JSONObject(body).getString("database_observation_nonce"))
                         assertTrue(body.indexOf("database_observation_nonce") < body.indexOf("home_ui"))
                     }
-                    assertEquals((if (query.startsWith("refresh")) listOf("updates") else emptyList()) +
-                        listOf("storage", "recovery", "mdns", "rollback", "home", "renderer", "camera"), events)
+                    assertEquals(listOf("storage", "recovery", "mdns", "rollback", "home", "renderer", "camera"), events)
                 }
             }
         }

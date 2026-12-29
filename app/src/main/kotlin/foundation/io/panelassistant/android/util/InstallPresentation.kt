@@ -154,7 +154,6 @@ class InstallPresentation(
             "status-webview-old",
             "status-no-renderer",
             "status-dashboard-app-missing",
-            "status-update-available",
             "status-schema-rollback",
             "status-builtin-renderer-retries-stopped",
             "status-external-renderer-crash-loop",
@@ -213,7 +212,6 @@ class InstallPresentation(
             "install-retryable-failure" to setOf("component"),
             "companion-urls-repaired" to setOf("count"),
             "status-webview-old" to setOf("current_engine", "target_chromium"),
-            "status-update-available" to setOf("component", "current", "latest", "release_url"),
             "status-schema-rollback" to setOf("from_schema", "to_schema"),
             "status-companion-url-missing" to setOf("count"),
             "status-ha-time-zone" to setOf("zone", "ha_zone"),
@@ -284,7 +282,7 @@ class InstallPresentation(
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)
-            "release_url", "guide_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
+            "guide_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
             "usable_bytes", "total_bytes", "database_bytes", "wal_bytes" -> LARGE_COUNT.matches(value)
             "used_percent" -> PERCENT.matches(value)
             "zone", "ha_zone" -> value.isNotEmpty() && value.length <= 128

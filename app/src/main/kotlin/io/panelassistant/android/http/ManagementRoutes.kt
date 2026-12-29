@@ -15,7 +15,6 @@ internal fun Route.managementRoutes(
     diagnostics: () -> String,
     status: (StorageHealthSnapshot, String?, Boolean, Boolean) -> String,
     admitActiveRead: suspend (OpCall) -> Boolean,
-    refreshUpdates: suspend () -> Unit,
     refreshStorage: suspend () -> StorageHealthSnapshot?,
     cachedStorage: () -> StorageHealthSnapshot,
 ) = ops {
@@ -27,23 +26,17 @@ internal fun Route.managementRoutes(
         )
     }
     // Health + capabilities as JSON (warnings as ready-to-render HTML) — feeds every
-    // variant's Install/health section client-side. ?refresh=1 forces both the GitHub
-    // update check and a serialized SQLite observation for this exact response.
+    // variant's Install/health section client-side. ?refresh=1 forces a serialized
+    // SQLite observation for this exact response.
     get("/status") {
-        val updateRefreshRequested = call.request.queryParameters["refresh"] == "1"
         val homeProofRequested = call.request.queryParameters["home_proof"] == "1"
         val setupForegroundRequested = call.request.queryParameters["setup_foreground"] == "1"
         val observationNonce = call.request.queryParameters["database_observation_nonce"]
-        val refreshRequested = updateRefreshRequested || observationNonce != null
+        val refreshRequested = call.request.queryParameters["refresh"] == "1" || observationNonce != null
         if (refreshRequested && !admitActiveRead(call)) return@get
         val statusStorage = withContext(Dispatchers.IO) {
             refreshedStatusStorage(
                 refreshRequested = refreshRequested,
-                refreshUpdates = {
-                    if (updateRefreshRequested) runCatching {
-                        refreshUpdates()
-                    }
-                },
                 refreshStorage = refreshStorage,
                 cachedStorage = cachedStorage,
             )

@@ -22,7 +22,6 @@ import io.panelassistant.android.control.NetworkMacs
 import io.panelassistant.android.control.PowerSafetyAdvisory
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json.str as jsonStr
 import io.panelassistant.android.util.PanelAssistantDevice
@@ -75,7 +74,6 @@ internal fun deviceSetupStatus(
 
 /** Health inputs and live observations read at their original positions in the status response. */
 internal data class StatusHealth(
-    val updates: List<UpdateChecker.UpdateInfo>,
     val findings: List<HealthAudit.Finding>,
     val recovery: () -> PanelStatus.DashboardRecoveryState,
     val mdns: () -> Pair<String?, InstallPresentation?>,
@@ -126,10 +124,7 @@ internal fun managementStatusJson(
         PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
     fun vendorText(value: String): String? = if (vendorMetadata == null) value else vendorMetadata.vendorText(value)
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
-    // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
-    // (not the ignore-filtered view — Ignore only silences the dashboard banner). Plus two warnings not
-    // modelled by HealthAudit: renderer recovery suppression and a Companion with a blank internal_url.
-    val currentUpdates = health.updates
+    // set as the dashboard banner + Install tab (HealthAudit). Plus two warnings not modelled by HealthAudit: renderer recovery suppression and a Companion with a blank internal_url.
     val findings = health.findings
     val warns = mutableListOf<String>()
     val severities = mutableListOf<NoticeSeverity>()
@@ -191,7 +186,6 @@ internal fun managementStatusJson(
                 targetChromium = PanelHealth.MIN_CHROMIUM,
                 fromSchema = rollback?.first,
                 toSchema = rollback?.second,
-                updateComponent = finding.update?.component,
                 guideUrl = if (finding.kind == HealthAudit.Kind.WEBVIEW_OLD) {
                     webViewUpdateSteps(profileId(), webViewPolicy())
                 } else null,
@@ -296,12 +290,11 @@ internal fun managementStatusJson(
 internal fun homeUiProofJson(state: String, reason: String, evidence: String): String =
     "{\"state\":${jsonStr(state)},\"reason\":${jsonStr(reason)},\"evidence\":${jsonStr(evidence)}}"
 
-/** A health finding as a one-line HTML warning for GET /api/v1/status (no Ignore button; updates keep
- *  a direct download link — this is the machine-readable audit, not the dashboard banner). */
+/** A health finding as a one-line HTML warning for GET /api/v1/status (the
+ *  machine-readable audit, not the dashboard banner). */
 private fun statusWarningSeverity(f: HealthAudit.Finding): NoticeSeverity = when (f.kind) {
     HealthAudit.Kind.WEBVIEW_OLD, HealthAudit.Kind.SCHEMA_ROLLED_BACK -> NoticeSeverity.ACTION_NEEDED
     HealthAudit.Kind.NO_RENDERER -> NoticeSeverity.NOTE
-    HealthAudit.Kind.UPDATE -> NoticeSeverity.UPDATE
 }
 
 internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata): String? =
@@ -327,10 +320,6 @@ private fun statusWarning(
             "<b>This panel has no dashboard to show yet</b> — it does not have your Home Assistant address. " +
                 "Set it in Configure → Home Assistant connection."
         }
-    HealthAudit.Kind.UPDATE -> f.update!!.let { u ->
-        "⬆ <b>${esc(u.label)}</b> ${esc(u.latestVersion)} is available (installed ${esc(u.currentVersion)}) — " +
-            "<a href=\"${esc(u.releaseUrl)}\" target=\"_blank\" rel=\"noopener\">download</a>"
-    }
     HealthAudit.Kind.SCHEMA_ROLLED_BACK ->
         "⚠ <b>Newer database preserved after a version downgrade</b> (${esc(f.detail)}) — this build opened a " +
             "fresh state store because its schema is older; some settings may have reset. The previous database " +

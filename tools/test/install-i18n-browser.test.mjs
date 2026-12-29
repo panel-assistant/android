@@ -31,7 +31,7 @@ async function realCatalogueProjection(locale, prefixes) {
 const samples = Object.freeze({
   owner: 'paneld', component: 'paneld', channel: 'stable', count: '2', package: 'io.example.app',
   version: '1.2.3', current: '1.0', latest: '1.2', cap: '1.1', current_engine: 'WebView 130',
-  target_chromium: '130', from_schema: '8', to_schema: '7', release_url: 'https://example.invalid/release',
+  target_chromium: '130', from_schema: '8', to_schema: '7',
   usable_bytes: '1024', total_bytes: '2048', used_percent: '50.0', database_bytes: '512', wal_bytes: '16',
   zone: 'Europe/London', ha_zone: 'Europe/Paris', minutes: '7', percent: '55', bound_ip: '192.0.2.1', lan_ip: '192.0.2.2',
   attempts: '2', reason_code: 'no-response',
@@ -337,7 +337,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 122, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 121, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
     const { code, keys } = cases[index];
@@ -383,7 +383,7 @@ browserTest('Install rejects malformed, unknown and unsafe metadata exactly', as
     { code: 'managed-apk-missing', params: { component: 'paneld', version: '1', extra: 'x' } },
     { code: 'managed-apk-missing', params: { component: 7, version: '1' } },
     { code: 'managed-apk-missing', params: { component: 'paneld', version: 'x'.repeat(513) } },
-    { code: 'status-update-available', params: { component: 'paneld', current: '1', latest: '2', release_url: 'javascript:alert(1)' } },
+    { code: 'status-webview-old', params: { current_engine: '1', target_chromium: '2', guide_url: 'javascript:alert(1)' } },
     { code: 'version-install', params: {}, extra: true },
   ];
   const outcomes = await page.evaluate(({ cases, fallback }) => cases.map((item) => window.HaPaneldInstallPresentation.present(item, fallback)), { cases, fallback });
@@ -391,33 +391,30 @@ browserTest('Install rejects malformed, unknown and unsafe metadata exactly', as
 });
 
 browserTest('Install substitutes exact visible names for closed component parameters', async (t) => {
-  const { page } = await rig(t, { extraStrings: { 'install.presentation.status_update_available': 'Update {component}: {current} to {latest} at {release_url}' } });
+  const { page } = await rig(t, { extraStrings: { 'install.presentation.managed_apk_missing': 'No APK for {component} {version}' } });
   const outcomes = await page.evaluate(() => ['paneld', 'companion', 'webview', 'apk'].map((component) => window.HaPaneldInstallPresentation.present({
-    code: 'status-update-available', params: { component, current: '1', latest: '2', release_url: 'https://example.invalid/release' },
+    code: 'managed-apk-missing', params: { component, version: '1' },
   }, 'fallback').text));
   assert.deepEqual(outcomes, [
-    'Update Panel Assistant: 1 to 2 at https://example.invalid/release',
-    'Update Home Assistant Companion: 1 to 2 at https://example.invalid/release',
-    'Update System WebView: 1 to 2 at https://example.invalid/release',
-    'Update APK: 1 to 2 at https://example.invalid/release',
+    'No APK for Panel Assistant 1',
+    'No APK for Home Assistant Companion 1',
+    'No APK for System WebView 1',
+    'No APK for APK 1',
   ]);
 });
 
-browserTest('Install presentation rendering keeps hostile values as text, raw evidence English and HTTPS links explicit', async (t) => {
+browserTest('Install presentation rendering keeps hostile values as text, and raw evidence English', async (t) => {
   const { page } = await rig(t);
   const outcome = await page.evaluate(() => {
     const hostile = document.createElement('div'); document.body.appendChild(hostile);
     window.HaPaneldInstallPresentation.set(hostile, { code: 'managed-apk-missing', params: { component: 'paneld', version: '<img src=x onerror=window.__owned=1>' } }, 'RAW hostile');
     const raw = document.createElement('div'); document.body.appendChild(raw);
     window.HaPaneldInstallPresentation.set(raw, { code: 'package-uninstall-failed', params: { package: 'io.example.app' } }, '<img src=x onerror=window.__owned=2>');
-    const linked = document.createElement('div'); document.body.appendChild(linked);
-    window.HaPaneldInstallPresentation.set(linked, { code: 'status-update-available', params: { component: 'paneld', current: '1', latest: '2', release_url: 'https://example.invalid/release' } }, 'fallback');
-    return { hostile: hostile.textContent, raw: raw.textContent, rawLang: raw.querySelector('[lang="en"]')?.textContent, images: document.querySelectorAll('img').length, href: linked.querySelector('a')?.href, owned: window.__owned };
+    return { hostile: hostile.textContent, raw: raw.textContent, rawLang: raw.querySelector('[lang="en"]')?.textContent, images: document.querySelectorAll('img').length, owned: window.__owned };
   });
   assert.match(outcome.hostile, /<img src=x/);
   assert.equal(outcome.rawLang, '<img src=x onerror=window.__owned=2>');
   assert.equal(outcome.images, 0);
-  assert.equal(outcome.href, 'https://example.invalid/release');
   assert.equal(outcome.owned, undefined);
 });
 
