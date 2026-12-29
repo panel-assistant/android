@@ -455,10 +455,13 @@ class SystemController(
         }
         val curPkg = current?.pkg
         if (curPkg != null && curPkg != "android" && curPkg != env.ownPackage &&
-            curPkg !in KNOWN_RENDERER_HOMES && !isSystemFallbackHome(current) && !env.homeTakeoverPending()) return
+            !reclaimsRendererHome(curPkg) && !isSystemFallbackHome(current) && !env.homeTakeoverPending()) return
         Log.i(TAG, "ensureHome(builtin): default home was '${current?.component}' -> $comp")
         setHomeActivity(comp)
     }
+
+    /** A Companion HOME is ours to take back, unless the owner handed HOME back to it. */
+    private fun reclaimsRendererHome(pkg: String): Boolean = pkg in KNOWN_RENDERER_HOMES && !env.homeHandedBack()
 
     /** Bring the configured surface back in front of what covered it (a vendor launch, an abandoned install
      *  prompt), with its matching foreground proof. */
@@ -555,7 +558,7 @@ class SystemController(
         val expectedHome = if (builtin) env.ownPackage else target
         // Existing HOME policy preserves a deliberate foreign launcher, but reclaims our own
         // launcher or an old Companion renderer when the configured dashboard has changed.
-        if (home.pkg != expectedHome && (home.pkg == env.ownPackage || builtin && home.pkg in KNOWN_RENDERER_HOMES)) {
+        if (home.pkg != expectedHome && (home.pkg == env.ownPackage || builtin && reclaimsRendererHome(home.pkg))) {
             return HomeUiProof("blocked", "home_mismatch", "home_resolve")
         }
         val evidence = if (builtin) "builtin_lifecycle" else "dashboard_appstate"

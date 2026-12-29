@@ -8,6 +8,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.preservePreviousHome
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.confirmHomeTakeover
+import io.panelassistant.android.homeHandedBack
 import io.panelassistant.android.homeTakeoverPending
 import io.panelassistant.android.previousHomeComponent
 import io.panelassistant.android.completeHomeTakeover
@@ -54,6 +55,8 @@ interface SystemEnv {
     fun homeTakeoverAllowed(): Boolean = true
 
     fun homeTakeoverPending(): Boolean = false
+
+    fun homeHandedBack(): Boolean = false
 
     /** A successful actuator alone does not acknowledge pending ownership. */
     fun acknowledgeHomeTakeover(component: String) {}
@@ -121,6 +124,8 @@ class AndroidSystemEnv(
         pm.resolveActivity(homeIntent(), 0)?.activityInfo?.let { ActivityRef(it.packageName, it.name) }
 
     override fun homeTakeoverPending(): Boolean = Config(context).homeTakeoverPending
+
+    override fun homeHandedBack(): Boolean = Config(context).homeHandedBack
 
     override fun homeTakeoverAllowed(): Boolean = Config(context).setupEverCompleted
 

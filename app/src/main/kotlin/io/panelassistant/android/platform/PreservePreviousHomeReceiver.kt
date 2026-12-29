@@ -9,6 +9,7 @@ import io.panelassistant.android.confirmHomeTakeover
 import io.panelassistant.android.preservePreviousHome
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.migrateSetupQuestionsForExistingInstall
+import io.panelassistant.android.homeHandedBack
 import io.panelassistant.android.homeTakeoverPending
 import io.panelassistant.android.previousHomeComponent
 import io.panelassistant.android.completeHomeTakeover
@@ -91,8 +92,12 @@ internal fun previousHomeOperation(
         operation == "acknowledge_retained_home") return withHomeCustody {
         if (!config.setupEverCompleted || requirePending && !config.homeTakeoverPending)
             return@withHomeCustody PreviousHomeReply(0)
-        if (config.dashboardOwnsHome(env)) return@withHomeCustody if (operation == "dashboard_home_policy")
-            PreviousHomeReply(1, "panel-assistant-home-builtin") else PreviousHomeReply(0)
+        if (config.dashboardOwnsHome(env)) return@withHomeCustody when {
+            operation != "dashboard_home_policy" -> PreviousHomeReply(0)
+            config.homeHandedBack && retainedDashboardHome(env, previous = null) != null ->
+                PreviousHomeReply(2, "panel-assistant-home-retained")
+            else -> PreviousHomeReply(1, "panel-assistant-home-builtin")
+        }
         if (!AndroidInput.isPackage(config.dashboardPackage)) return@withHomeCustody PreviousHomeReply(0)
         val retained = retainedDashboardHome(env, config.previousHomeComponent)
             ?: return@withHomeCustody PreviousHomeReply(0)

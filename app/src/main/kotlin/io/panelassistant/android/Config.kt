@@ -369,7 +369,10 @@ class Config private constructor(
      *  is supplied beside it. Call after staging the accepted values so these safety clears win. */
     internal fun stageImportDependencies(editor: SharedPreferences.Editor, accepted: Map<String, String>) {
         accepted["dashboard_package"]?.let { next ->
-            if (next != dashboardPackage) editor.putBoolean("renderer_launch_pending", true)
+            if (next != dashboardPackage) {
+                editor.putBoolean("renderer_launch_pending", true)
+                editor.putBoolean(HOME_HANDED_BACK_PREF, false)
+            }
         }
         accepted["home_dashboard"]?.let { next ->
             val nextPath = dashboardEntityScopePath(next)
@@ -495,7 +498,10 @@ class Config private constructor(
         val changed = pkg != dashboardPackage
         edit {
             putString("dashboard_package", pkg)
-            if (changed) putBoolean("renderer_launch_pending", true)
+            if (changed) {
+                putBoolean("renderer_launch_pending", true)
+                putBoolean(HOME_HANDED_BACK_PREF, false)
+            }
         }
     }
 
@@ -522,7 +528,10 @@ class Config private constructor(
     /** Hand-back: drop the tame blocklist and the launcher choice in one durable write; false publishes neither. */
     internal fun clearHandBackDesiredState(): Boolean = withHomeCustody {
         applyBatch {
-            edit { putBoolean("device_local_home_takeover_pending", false) }
+            edit {
+                putBoolean("device_local_home_takeover_pending", false)
+                putBoolean(HOME_HANDED_BACK_PREF, true)
+            }
             setTameVendorPackages("")
             setLauncherPackage("")
         }

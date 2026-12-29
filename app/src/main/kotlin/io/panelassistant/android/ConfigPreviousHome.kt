@@ -18,6 +18,13 @@ internal val Config.previousHomeComponent: String?
 internal val Config.homeTakeoverPending: Boolean
     get() = prefs.getBoolean("device_local_home_takeover_pending", false)
 
+/** The owner handed HOME back: neither a restart nor an update may take it again. Set aside while Panel
+ *  launcher is chosen; cleared by a new installation request or a changed dashboard app. */
+internal val Config.homeHandedBack: Boolean
+    get() = prefs.getBoolean(HOME_HANDED_BACK_PREF, false) && !AppIdentity.isPanelApp(launcherPackage)
+
+internal const val HOME_HANDED_BACK_PREF = "device_local_home_handed_back"
+
 internal fun Config.completeHomeTakeover(): Boolean = synchronizedTransaction {
     if (!homeTakeoverPending) true
     else durableCommit { putBoolean("device_local_home_takeover_pending", false) }
@@ -48,6 +55,7 @@ internal fun Config.preservePreviousHome(
             if (original == null && realHome) putString("device_local_previous_home_component", home.component)
             if (armTakeover) {
                 putBoolean("device_local_home_takeover_pending", true)
+                putBoolean(HOME_HANDED_BACK_PREF, false)
                 // An explicit new setup may acquire brightness again after a completed handback.
                 // A failed restore keeps its original record and fence for the next removal attempt.
                 val brightness = prefs.getString("device_local_vendor_brightness_custody", null)
