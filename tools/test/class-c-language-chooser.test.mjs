@@ -129,7 +129,11 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     await page.waitForFunction((selector) => !window.beforeReload && document.activeElement?.matches(selector), chooser);
     // The next setting is a few stops on, as it was before the reload.
     await tabTo(page, page.locator('#cfg-boot_start [role=switch]'), 3);
-    await page.keyboard.press('Enter');
+    // The switch shows the change before the panel answers, so wait for the answer as well.
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST'),
+      page.keyboard.press('Enter'),
+    ]);
     await page.locator('#cfg-boot_start [role=switch][aria-checked=true]').waitFor();
     assert.equal(on, 'true');
   });
