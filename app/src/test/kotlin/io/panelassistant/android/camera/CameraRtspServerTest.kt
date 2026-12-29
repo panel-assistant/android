@@ -82,11 +82,13 @@ class CameraRtspServerTest {
         afterAdoption: () -> Unit = {},
         audio: CameraAudioSource? = null,
         openSocket: () -> ServerSocket = ::ServerSocket,
+        log: (String) -> Unit = {},
     ): CameraRtspServer {
         val s = CameraRtspServer(
             port = 0, source = { source }, maxClients = maxClients, queuePackets = queuePackets,
             readTimeoutMs = readTimeoutMs, maxConnections = maxConnections, maxBodyBytes = maxBodyBytes,
             afterAdoption = afterAdoption, audio = audio, openSocket = openSocket,
+            log = log,
         )
         servers += s
         s.setListening(true)
@@ -787,28 +789,45 @@ class CameraRtspServerTest {
         }
     }
 
+    /** Connections that take nothing more once [stuck], so what the sockets would hold plays no part. */
+    private fun stickingSocket(stuck: AtomicBoolean) = object : ServerSocket() {
+        override fun accept(): Socket = object : Socket() {
+            private val released = CountDownLatch(1)
+            override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
+                override fun write(bytes: ByteArray) {
+                    if (stuck.get()) released.await()
+                    out.write(bytes)
+                }
+            }
+            override fun close() {
+                released.countDown()
+                super.close()
+            }
+        }.also { implAccept(it) }
+    }
+
+    @Test fun aViewerDroppedOverASoundPacketIsLoggedOnce() {
+        val audio = FakeAudio()
+        val stuck = AtomicBoolean()
+        val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val queuePackets = 8
+        val server = server(FakeSource(kbps = 0), queuePackets = queuePackets, audio = audio, openSocket = { stickingSocket(stuck) }, log = { logged += it })
+        Client(server.boundPort!!).use { client ->
+            client.playBoth("rtsp://127.0.0.1:${server.boundPort}/live")
+            await("audio encode") { audio.starts.get() == 1 }
+            stuck.set(true)
+            // The writer may hold one packet and the first unit adds a sender report; one unit more finds the queue full.
+            repeat(queuePackets + 2) { audio.outputs.single()(byteArrayOf(1), it * 64_000L) }
+            assertEquals("the viewer is dropped", 0, server.facts().clients)
+            assertEquals(listOf("rtsp client dropped: it cannot keep up with the stream"), logged.toList())
+        }
+    }
+
     /** Measured on a 1080p stream at 8,000 kbps: it opened with two pictures of about 550 packets within 0.2 s. */
     @Test fun aClientKeepsTheTwoLargePicturesAStreamOpensWithAndIsDroppedWhenItStaysBehind() {
         val source = FakeSource(kbps = 8_000)
         val stuck = AtomicBoolean()
-        val released = CountDownLatch(1)
-        // A connection that takes nothing more once [stuck], so what the sockets would hold plays no part.
-        val server = server(source, openSocket = {
-            object : ServerSocket() {
-                override fun accept(): Socket = object : Socket() {
-                    override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
-                        override fun write(bytes: ByteArray) {
-                            if (stuck.get()) released.await()
-                            out.write(bytes)
-                        }
-                    }
-                    override fun close() {
-                        released.countDown()
-                        super.close()
-                    }
-                }.also { implAccept(it) }
-            }
-        })
+        val server = server(source, openSocket = { stickingSocket(stuck) })
         val picture = byteArrayOf(0x65) + ByteArray(770_000)
         fun picture(number: Int) = server.onAccessUnit(listOf(picture), keyFrame = true, ptsUs = number * 125_000L, attempt = 1L)
         Client(server.boundPort!!).use { client ->

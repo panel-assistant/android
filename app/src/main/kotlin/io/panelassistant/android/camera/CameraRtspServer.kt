@@ -407,8 +407,7 @@ class CameraRtspServer(
             for (packet in packetizer.packetize(wire, rtpTimestamp)) {
                 videoRtcp.sent(packet)
                 if (!offerOrDrop(RtspInterleaved.frame(channel, packet))) {
-                    log("rtsp client dropped: it cannot keep up with the stream")
-                    close()
+                    dropBehind()
                     return
                 }
             }
@@ -435,7 +434,7 @@ class CameraRtspServer(
                 fits
             }
             // A close enters capture lifetime management, so never call it under the client lock.
-            if (!accepted) close()
+            if (!accepted) dropBehind()
         }
 
         /** Never waits: a full queue means this client is behind, and the encoder's thread is not the one to pay for it. */
@@ -511,14 +510,19 @@ class CameraRtspServer(
         }
 
         private fun enqueue(bytes: ByteArray) {
-            if (!offerOrDrop(bytes)) close()
+            if (!offerOrDrop(bytes)) dropBehind()
         }
 
-        /** Idempotent; safe from any thread, including the encoder's. */
-        fun close() {
+        /** Picture, sound and response threads can each find the queue full; only the one that closes the client logs. */
+        private fun dropBehind() {
+            if (close()) log("rtsp client dropped: it cannot keep up with the stream")
+        }
+
+        /** Idempotent; safe from any thread, including the encoder's. True for the call that closed the client. */
+        fun close(): Boolean {
             val toRelease: AutoCloseable?
             synchronized(lock) {
-                if (closed) return
+                if (closed) return false
                 closed = true
                 playing = false
                 toRelease = lease
@@ -532,6 +536,7 @@ class CameraRtspServer(
             queue.offer(POISON)
             refreshAudio()
             toRelease?.let { runCatching { it.close() } }
+            return true
         }
 
         /**
