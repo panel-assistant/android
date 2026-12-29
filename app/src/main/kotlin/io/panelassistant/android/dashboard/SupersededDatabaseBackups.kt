@@ -8,16 +8,16 @@ import android.system.OsConstants
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.panelassistant.BackupReclaimAdmission
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.guardDbSessionPresent
+import io.panelassistant.android.util.replace
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
@@ -213,28 +213,18 @@ internal class SupersededDatabaseBackups(
             target: File,
             record: DatabaseRestoreRecord,
             fileState: (File) -> FileState?,
+            files: DurableFiles,
         ) {
-            val directory = target.parentFile ?: return
             val file = supersededFile(target, record.sourceSchema)
             val artifact = inspectExact(file, record.sourceSchema, fileState)?.artifact ?: return
             if (record.state != DatabaseRestoreState.RESTORED || artifact.sha256 != record.sourceSha256 ||
                 artifact.size != record.sourceBytes
             ) return
             runCatching {
-                val temporary = Files.createTempFile(directory.toPath(), ".${target.name}.reclaim-", ".tmp")
-                try {
-                    FileOutputStream(temporary.toFile()).use {
-                        it.write("${artifact.id} ${artifact.sha256} ${artifact.size}\n".toByteArray(Charsets.US_ASCII))
-                        it.fd.sync()
-                    }
-                    Files.move(
-                        temporary, proofFile(target).toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
-                    )
-                    forceDirectory(directory)
-                } finally {
-                    Files.deleteIfExists(temporary)
-                }
+                files.replace(
+                    proofFile(target),
+                    "${artifact.id} ${artifact.sha256} ${artifact.size}\n".toByteArray(Charsets.US_ASCII),
+                )
             }
         }
 

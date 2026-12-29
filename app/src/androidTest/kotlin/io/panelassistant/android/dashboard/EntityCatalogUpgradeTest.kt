@@ -188,16 +188,7 @@ class EntityCatalogUpgradeTest {
         assertWalHeader(premigration)
         assertStandalone(premigration)
 
-        SQLiteDatabase.openDatabase(
-            target.path,
-            null,
-            SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS or
-                SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
-        ).use { future ->
-            future.execSQL("CREATE TABLE db_compatibility_canary_v15(value TEXT NOT NULL)")
-            future.execSQL("INSERT INTO db_compatibility_canary_v15(value) VALUES('future')")
-            future.version = EntityCatalogSchema.CURRENT_VERSION + 1
-        }
+        leaveNewerDatabase(target, EntityCatalogSchema.CURRENT_VERSION + 1)
         assertWalHeader(target)
 
         EntityCatalogStore(context).use { store ->
@@ -222,6 +213,28 @@ class EntityCatalogUpgradeTest {
             "the newer primary must remain recoverable",
             supersededFile(target, EntityCatalogSchema.CURRENT_VERSION + 1).isFile,
         )
+    }
+
+    /** An owner who tries two newer releases and goes back each time still has an app that starts. */
+    @Test fun aSecondRollbackFromAnotherVersionStartsAndKeepsOnlyTheNewestCopy() {
+        val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
+        EntityCatalogStore(context).use { store ->
+            store.writableDatabase.execSQL("CREATE TABLE rollback_marker(value TEXT NOT NULL)")
+            store.writableDatabase.execSQL("INSERT INTO rollback_marker(value) VALUES('kept')")
+        }
+        target.copyTo(preMigrationBackupFile(target, EntityCatalogSchema.CURRENT_VERSION))
+
+        for (newer in listOf(EntityCatalogSchema.CURRENT_VERSION + 1, EntityCatalogSchema.CURRENT_VERSION + 2)) {
+            leaveNewerDatabase(target, newer)
+            EntityCatalogStore(context).use { store ->
+                assertEquals(EntityCatalogSchema.CURRENT_VERSION, store.writableDatabase.version)
+                assertEquals("kept", scalar(store.writableDatabase, "SELECT value FROM rollback_marker"))
+            }
+            assertEquals(
+                listOf(supersededFile(target, newer).name),
+                target.parentFile!!.list()!!.filter { ".superseded" in it && !it.startsWith(".") },
+            )
+        }
     }
 
     /**
@@ -315,6 +328,18 @@ class EntityCatalogUpgradeTest {
     private fun legacyDatabase(version: Int): SQLiteDatabase {
         context.deleteDatabase(EntityCatalogStore.DATABASE_NAME)
         return context.openOrCreateDatabase(EntityCatalogStore.DATABASE_NAME, Context.MODE_PRIVATE, null).also { it.version = version }
+    }
+
+    /** What a newer release leaves behind: the live database at its version, with a table this build does not know. */
+    private fun leaveNewerDatabase(target: java.io.File, version: Int) = SQLiteDatabase.openDatabase(
+        target.path,
+        null,
+        SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS or
+            SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+    ).use { future ->
+        future.execSQL("CREATE TABLE db_compatibility_canary_v15(value TEXT NOT NULL)")
+        future.execSQL("INSERT INTO db_compatibility_canary_v15(value) VALUES('future')")
+        future.version = version
     }
 
     private fun scalar(db: SQLiteDatabase, sql: String): String? =
