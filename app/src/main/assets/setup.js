@@ -443,7 +443,7 @@
   }
 
   function saveHaUrl() {
-    var url = (typed.ha_url !== undefined ? typed.ha_url : haUrlSuggestion()).trim();
+    var url = document.getElementById("wiz-ha_url").value.trim();
     if (!/^https?:\/\//i.test(url)) { stepErr(i18nText("setup.ha_url.error.scheme", "The URL needs to start with http:// or https://.")); focusField("ha_url"); return; }
     var startKey = renderedKey;
     lockStep(true);
@@ -456,7 +456,6 @@
   /* ---------- step 4: sign in ---------- */
 
   function signinCard(inFlight) {
-    var haUrl = step("ha_url").detail;
     // Browser sign-in is recommended: in practice it shows the Home Assistant login and lets you sign in
     // as whichever account you want (confirmed in Safari), so it is both the easiest to type on and gives
     // you control over the panel's account. The "connects as you" case is softened to "may", because it
@@ -473,11 +472,16 @@
       el("p", { class: "muted", text: i18nText("setup.sign_in.browser.account_note", "If this browser is already signed in to Home Assistant, the panel may connect as you. To keep the panel on its own account, sign in as that account when the login appears.") }),
       el("button", { class: "wiz-primary", type: "button", text: i18nText("setup.sign_in.browser.action", "Sign in from this browser"), onclick: function (e) {
         e.target.disabled = true;
-        postForm("ha.oauth.start", {
-          ha_url: haUrl,
-          ui_locale: requestedLocale(),
-          return_surface: "setup",
-          preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+        // The card does not show the address, and this page can have missed a change to it, so ask for it now.
+        // postForm for its retry and its wording: a panel that restarts briefly answers a moment later.
+        postForm("setup", { presence: "active" }).then(function (j) {
+          journey = j;
+          return postForm("ha.oauth.start", {
+            ha_url: step("ha_url").detail,
+            ui_locale: requestedLocale(),
+            return_surface: "setup",
+            preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+          });
         })
           .then(function (body) { location.assign(body.authorization_url); })
           .catch(function (err) { e.target.disabled = false; stepErr(err.message); });
@@ -585,6 +589,9 @@
   }
 
   function homeDashboardCard() {
+    // Painting the list records its preselection as the answer, so each visit starts from the panel's own.
+    delete typed.home_dashboard;
+    hdCustom = false;
     var body = [
       el("p", { class: "wiz-lead", text: i18nText("setup.dashboard.lead", "The dashboard this panel keeps returning to — after a reload, after idle, on boot.") }),
       el("div", { id: "hd-host" }, [statusLine(i18nText("setup.dashboard.state.fetching", "Fetching your dashboards from Home Assistant…"))]),
@@ -597,6 +604,7 @@
   }
 
   function loadHomeDashboardCatalog() {
+    stepHost.querySelector("button.wiz-primary").disabled = true;   // until the list shows what it would save
     // Read-only list endpoints — allowed. Neither is the redacted config endpoint, and nothing from them
     // is ever posted back except the values the user explicitly selects.
     transport.request("config.home_dashboards")
@@ -696,13 +704,13 @@
     }
     var current = typed.home_dashboard !== undefined ? typed.home_dashboard
       : (journey.home_dashboard && journey.home_dashboard.value || "");
-    // Preselection: an already-configured value wins; else the account default's CONCRETE row; else
-    // Overview; else a placeholder that keeps the primary button waiting for a real choice.
+    // Preselection: an already-configured value wins; else an answered "follow"; else the account default's
+    // CONCRETE row; else Overview; else a placeholder that keeps the primary button waiting for a real choice.
     var overview = items.filter(function (d) { return panelTitle(d) && d.path.slice(1) === "home"; })[0];
     // A blank value is "follow the account's default" once chosen here or answered; before that it is unset.
     var answeredFollow = typed.home_dashboard === "" ||
       (typed.home_dashboard === undefined && !current && !!(journey.home_dashboard && journey.home_dashboard.answered));
-    var preselect = current || (def.explicit ? def.path : answeredFollow ? "" : (overview ? overview.path : null));
+    var preselect = current || (answeredFollow ? "" : def.explicit ? def.path : (overview ? overview.path : null));
     // One change handler, attached below once the custom-path controls exist: selecting Custom must
     // never leave the sentinel sitting in the answer, even transiently.
     var sel = el("select", { id: "wiz-home_dashboard",
@@ -1195,7 +1203,11 @@
     }
   }
 
-  window.addEventListener("hashchange", function () { renderedKey = ""; render(); });
+  window.addEventListener("hashchange", function () {
+    renderedKey = "";
+    // A completed journey is no longer followed, so read it again before an earlier step opens on old values.
+    if (journeyFeed) render(); else refresh().then(render);
+  });
 
   /* ---------- the journey: one read on demand, then the setup family until the journey completes ---------- */
 
