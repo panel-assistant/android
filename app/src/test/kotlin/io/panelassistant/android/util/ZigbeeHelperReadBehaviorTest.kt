@@ -199,9 +199,10 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
     var onSupervision: ((String) -> ByteArray?)? = null
     /** Synchronized, so a test may change a reply while a runtime thread opens a session. */
     val replies: MutableMap<String, ByteArray?> = java.util.Collections.synchronizedMap(mutableMapOf())
-    val bytes = mutableListOf<Triple<Int, String, Long>>()
-    val bootstraps = mutableListOf<Pair<Int, String>>()
-    val rawCommands = mutableListOf<String>()
+    // Runtime threads add to these while a test reads them.
+    val bytes = java.util.concurrent.CopyOnWriteArrayList<Triple<Int, String, Long>>()
+    val bootstraps = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, String>>()
+    val rawCommands = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** Runs on the caller's thread as each daemon command is sent, so a test can hold that caller. */
     var onSend: (String) -> Unit = {}
     /** Runs on the caller's thread as each read is sent, after its session took its replies. */

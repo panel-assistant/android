@@ -457,9 +457,12 @@ class MicrophoneFanOutTest {
         val holdAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
         val heldAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
         val releaseFrameStart = CountDownLatch(1).also { gates.add(it) }
+        val framesBegun = AtomicInteger()
+        val framesDelivered = AtomicInteger()
         val fan = MicrophoneFanOut(
             deviceFactory = devices(device),
             nanoTime = {
+                framesBegun.incrementAndGet()
                 if (holdAtFrameStart.get()) {
                     heldAtFrameStart.set(true)
                     try { releaseFrameStart.await(5, TimeUnit.SECONDS) } finally { heldAtFrameStart.set(false) }
@@ -472,13 +475,19 @@ class MicrophoneFanOutTest {
         sources.add(fan)
         val events = LinkedBlockingQueue<Any>()
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
-            override fun onFrame(frame: PcmFrame) { events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
+            override fun onFrame(frame: PcmFrame) {
+                events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) })
+                framesDelivered.incrementAndGet()
+            }
             override fun onResumed() { events.put("resumed") }
         }, queueFrames = 64)
         fun loud(size: Int = readSize) = ShortArray(size) { 16_000 }
         repeat(2) { reads.put(loud()) }
         assertNotNull("a frame arrives before the turn", events.poll(5, TimeUnit.SECONDS))
         awaitTrue("capture waits for more audio before the turn") { taken.get() == 2 && reads.isEmpty() && waiting.get() }
+        // A frame already handed to the consumer finishes after a pause, so one still on its way here could be
+        // recorded after the events are cleared. Capture has begun one more frame than it has completed.
+        awaitTrue("the consumer has every frame from before the turn") { framesDelivered.get() == framesBegun.get() - 1 }
 
         lease.pause()
         holdAtFrameStart.set(true)
