@@ -28,16 +28,18 @@ internal sealed interface PanelMediaCommand {
 
         /**
          * The address beside every broadcast's stream. It is never played, and it is the one mark every Panel
-         * Assistant that broadcasts sends: a Home Assistant user without a name gives a broadcast no sender.
+         * Assistant that broadcasts sends: a Home Assistant user without a name gives a broadcast no sender. It is
+         * read as sent, because resolving puts the path Home Assistant may live under in front of it.
          */
         private const val BROADCAST_PATH = "/panel_assistant/broadcast"
 
-        /** The command [value] carries, or null when it is malformed. */
-        fun parse(value: Any?): PanelMediaCommand? {
+        /** The command [value] carries, its address made absolute by [resolve], or null when it is malformed. */
+        fun parse(value: Any?, resolve: (String) -> String = { it }): PanelMediaCommand? {
             val json = value as? JSONObject ?: return null
             return when (json.opt("action")) {
                 "play" -> {
-                    val url = (json.opt("url") as? String)?.takeIf(::absoluteHttp) ?: return null
+                    val sent = json.opt("url") as? String ?: return null
+                    val url = resolve(sent).takeIf(::absoluteHttp) ?: return null
                     val announce = when (val raw = json.opt("announce")) {
                         null -> false
                         is Boolean -> raw
@@ -46,7 +48,7 @@ internal sealed interface PanelMediaCommand {
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
                     val stream = if (announce) streamedId(json) else null
                     if (stream == null) Play(url, announce)
-                    else Play(url, announce, stream, senderOf(json.opt("sender")), broadcast = URI(url).path == BROADCAST_PATH)
+                    else Play(url, announce, stream, senderOf(json.opt("sender")), broadcast = URI(sent).path == BROADCAST_PATH)
                 }
                 "pause" -> Pause
                 "resume" -> Resume

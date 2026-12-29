@@ -13,6 +13,7 @@ import io.panelassistant.android.audio.SpeechGain
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.PanelMediaPlayer
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.sensors.HaApiSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -111,9 +112,10 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             override fun approvalState(approvalId: String) = ApprovalBroker.State.ABSENT
             override fun withdrawApproval(approvalId: String) = Unit
         }
-        val owner = with(scope) {
+        val harness = with(scope) {
             harness(connection, shadow = Shadow(listOf("media")).reporter, commands = commands, voiceStream = stream)
-        }.owner
+        }
+        val owner = harness.owner
         private var command = 0
 
         fun settle() {
@@ -159,9 +161,10 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
         }
     }
 
-    private fun onPanel(receipt: Boolean = true, assistant: Boolean = false, block: Panel.() -> Unit) = runTest {
+    private fun onPanel(receipt: Boolean = true, assistant: Boolean = false, homeAssistant: String? = null, block: Panel.() -> Unit) = runTest {
         shown.clear()
         val panel = Panel(this, receipt, assistant)
+        homeAssistant?.let { url -> panel.harness.session = { HaApiSession(url, "token", owner = OWNER) } }
         try {
             panel.owner.replaceDemand(DEMAND)
             panel.settle()
@@ -239,6 +242,15 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             assertEquals("voice assistant $assistant: announcement, named, nameless, announcement", listOf(quiet, 1f, 1f, quiet), player.gains)
         }
     }
+
+    @Test fun `a broadcast is recognised when Home Assistant lives under a path`() =
+        onPanel(homeAssistant = "https://ha.example/ha") {
+            SpeechGain.current = { 0f }
+            broadcast("s1")
+            end("s1")
+            announce("s2", "/api/tts_proxy/dinner.mp3")
+            assertEquals(listOf(1f, 0f), player.gains)
+        }
 
     @Test fun `each stream played to its end is answered once, after the speaker, with what became of it`() {
         val speakers = mapOf<String, Player.() -> Unit>("played" to {}, "silent" to { silent = true }, "failed" to { declined = true; silent = true })

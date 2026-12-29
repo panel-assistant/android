@@ -99,14 +99,10 @@ internal fun decode(descriptor: PanelAssistantChannelDescriptor, value: Any?, ba
         PanelAssistantValueKind.BUTTON -> if (value == null || value == JSONObject.NULL) CommandValue.Press else null
     }
 
-private fun decodeMedia(value: Any?, baseUrl: String?): CommandValue? {
-    val json = value as? JSONObject ?: return null
-    val path = (json.opt("url") as? String)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
-    val resolved = if (path != null && baseUrl != null) {
-        JSONObject(json.toString()).put("url", PanelAssistantVoice.resolveUrl(baseUrl, path))
-    } else json
-    return PanelMediaCommand.parse(resolved)?.let(CommandValue::Media)
-}
+private fun decodeMedia(value: Any?, baseUrl: String?): CommandValue? =
+    PanelMediaCommand.parse(value) { sent ->
+        if (baseUrl != null && sent.startsWith("/") && !sent.startsWith("//")) PanelAssistantVoice.resolveUrl(baseUrl, sent) else sent
+    }?.let(CommandValue::Media)
 
 private fun decodeNumber(descriptor: PanelAssistantChannelDescriptor, value: Any?): CommandValue? {
     val double = (value as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: return null

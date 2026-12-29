@@ -171,12 +171,11 @@ class RoomNoiseMonitorTest {
         second(100)
         monitor.onManualVolumeChange()
         assertEquals(1f, monitor.speechGain(), 0f)
-        second(10_000) // about 40 dB louder
-        second(10_000)
-        // The room moved well past the hold: the gain follows the reading again.
+        repeat(3) { second(500) } // about 14 dB louder
+        // The room moved well past the hold, but is not loud: the gain follows the reading again.
         val level = monitor.level!!
-        assertTrue(level >= 6)
-        assertEquals(0.4f + 0.6f * minOf(level, 20) / 20f, monitor.speechGain(), 1e-4f)
+        assertTrue("read $level dB", level in 6..19)
+        assertEquals(0.4f + 0.6f * level / 20f, monitor.speechGain(), 1e-4f)
     }
 
     @Test fun aHoldEndsOnTheReadingItselfNotOnTheNextReply() {
