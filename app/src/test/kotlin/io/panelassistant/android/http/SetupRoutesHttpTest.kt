@@ -31,6 +31,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.recordBuiltinSetupCompletion
 import io.panelassistant.android.setHaRefreshedTokenIfOwned
 import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setupEntityFilterAnswered
@@ -523,6 +524,48 @@ class SetupRoutesHttpTest {
                 val state = JSONObject(client.get("/api/v1/setup").bodyAsText())
                 assertEquals("ha_url", state.getString("next"))
                 assertFalse(state.has("webview"))
+            }
+        }
+
+    /**
+     * Invariant: `/health` `setup_complete` alone says that first setup is finished, and only a dashboard shown (or
+     * confirmed by a person) sets it. `/api/v1/setup` `complete` says only that the wizard has no question left. While
+     * the first waits on a web viewer below the floor, the setup document names that viewer.
+     */
+    @Test fun `a viewer below the floor leaves nothing to ask while setup is not finished, and is named`() =
+        withSetup(webView = PanelInfo.WebViewStatus("com.android.webview 107.0.5304.105", tooOld = true, engineMajor = 107)) { fixture ->
+            initializeHealth(fixture)
+            val config = fixture.config
+            config.setDashboardPackage(SystemController.BUILTIN_DASHBOARD)
+            config.setHaConnection("http://ha.example", "fixture-token")
+            config.setupIdentityConfirmed = true
+            config.setupHomeDashboardChosen = true
+            config.setupEntityFilterAnswered = true
+            BuiltinDashboard.resetRendererPerf()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    val state = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    val health = client.get("/health").bodyAsText()
+                    assertTrue(state.getBoolean("complete"))
+                    assertTrue(health, health.contains(" setup_complete=0 "))
+                    val steps = state.getJSONArray("steps")
+                    val proof = (0 until steps.length()).map(steps::getJSONObject).single { it.getString("stage") == "render_proof" }
+                    assertEquals("unknown", proof.getString("status"))
+                    assertEquals("webview_too_old", proof.getString("detail"))
+                    // The dashboard connecting is what finishes setup, whatever the engine's version.
+                    BuiltinDashboard.recordConnected(1_000, HaConnectionRoutes.current(config).epoch)
+                    config.recordBuiltinSetupCompletion()
+                    assertTrue(client.get("/health").bodyAsText().contains(" setup_complete=1 "))
+                    // A restart drops the proof, not the fact that setup finished.
+                    BuiltinDashboard.resetRendererPerf()
+                    val restarted = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    assertTrue(restarted.getBoolean("complete"))
+                    assertFalse(restarted.getBoolean("repair"))
+                    assertTrue(client.get("/health").bodyAsText().contains(" setup_complete=1 "))
+                }
+            } finally {
+                BuiltinDashboard.resetRendererPerf()
             }
         }
 

@@ -1081,7 +1081,9 @@
     // The entity filter is NOT offered here any more. It is its own step, asked before the first render,
     // because on a weak panel an unfiltered first load is slow and laggy and that is the first thing a new
     // owner sees — so by the time this screen appears the question has already been answered.
-    var cards = [card(i18nText("setup.done.title", "✓ This panel is set up"), null, top)];
+    // Without the proof this page cannot say that setup is finished, nor that it is not: a restart also drops the proof.
+    var title = unproven ? i18nText("setup.done.action.configure", "Configure the panel") : i18nText("setup.done.title", "✓ This panel is set up");
+    var cards = [card(title, null, top)];
     // A tip, not a step, and explicitly optional.
     cards.push(el("p", { class: "wiz-lead" }, [
       document.createTextNode(i18nText("setup.done.taming_intro", "Optional: panels often ship with vendor apps that pop up over the dashboard. Panel Assistant can quieten them.") + " "),
