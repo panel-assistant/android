@@ -252,6 +252,9 @@ internal class ProximityCalibrationRuntime(
     fun isReady(): Boolean = isPresenceReady()
     fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && (view.presenceReady || isScalarPreTouchAuthoritative())
     fun isPresenceNear(): Boolean = isPresenceReady() && (if (isScalarPreTouchAuthoritative()) lastScalarDiag.near else view.near == true)
+    /** Presence as last reported, null while not known: a clear reading still waiting out its hold is presence. */
+    @Synchronized
+    fun reportedPresence(): Boolean? = if (isPresenceReady()) reportGate.holdingClear || isPresenceNear() else null
     fun isWaveReady(): Boolean = !closed && sourceProven && !saving && !view.active &&
         lastScalarDiag.sensorHealth != ProximitySensorHealth.SATURATED &&
         (view.wakeReady || isScalarPreTouchAuthoritative())
