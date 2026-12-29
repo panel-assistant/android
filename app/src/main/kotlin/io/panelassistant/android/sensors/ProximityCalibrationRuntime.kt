@@ -912,12 +912,16 @@ internal class ProximityCalibrationRuntime(
             proc.setManualCalibration(null)
             return
         }
-        val waveDelta = calibration.wave?.let { w ->
-            val wClear = normalizeProximityStrength(w.clearRaw, proc.tier, range)
-            val wNear = normalizeProximityStrength(w.nearRaw, proc.tier, range)
-            (wNear - wClear).takeIf { it.isFinite() && it > 0f }
-        }
-        proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(clearS, nearDelta, waveDelta))
+        // The wave's boundaries exactly as setup verified them. The wave starts where the person stands and the
+        // processor measures from the empty room, so both are converted from raw and taken from there.
+        val wave = calibration.wave
+        fun boundary(of: ProximityCalibrationEngine.WaveCalibration, fraction: Float): Float =
+            normalizeProximityStrength(of.clearRaw + fraction * (of.nearRaw - of.clearRaw), proc.tier, range) - clearS
+        proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(
+            clearS, nearDelta,
+            waveTriggerDelta = wave?.let { boundary(it, it.nearEnter) }?.takeIf { it.isFinite() && it > 0f },
+            waveReleaseDelta = wave?.let { boundary(it, it.clearExit) },
+        ))
     }
 
     fun closeAsync(): CompletableFuture<Unit> = runCatching { close(); CompletableFuture.completedFuture(Unit) }

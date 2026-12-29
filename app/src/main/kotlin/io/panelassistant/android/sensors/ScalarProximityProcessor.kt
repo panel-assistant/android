@@ -240,6 +240,8 @@ internal class ScalarProximityProcessor(
         val baseline: Float,
         val nearTriggerDelta: Float,
         val waveTriggerDelta: Float? = null,
+        /** Where setup saw a wave end; one below the usual share of the trigger might never be reached. */
+        val waveReleaseDelta: Float? = null,
     ) {
         init {
             require(baseline.isFinite() && nearTriggerDelta.isFinite() && nearTriggerDelta > 0f)
@@ -645,8 +647,9 @@ internal class ScalarProximityProcessor(
                 }
             }
         } else {
-            val release = waveTrig * HYSTERESIS_RELEASE_RATIO
-            if (delta < release) {
+            // Setup counts a wave as over at its saved end, not only past it.
+            val atSavedEnd = manualCalibration?.waveReleaseDelta?.let { delta <= it } == true
+            if (atSavedEnd || delta < waveTrig * HYSTERESIS_RELEASE_RATIO) {
                 val duration = now - start
                 val contaminated = waveExcursionContaminated ||
                     (lastTouchMs != Long.MIN_VALUE && lastTouchMs >= start - WAVE_PRE_TOUCH_GUARD_MS && lastTouchMs <= now)
