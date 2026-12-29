@@ -443,7 +443,7 @@
   }
 
   function saveHaUrl() {
-    var url = (typed.ha_url !== undefined ? typed.ha_url : haUrlSuggestion()).trim();
+    var url = document.getElementById("wiz-ha_url").value.trim();
     if (!/^https?:\/\//i.test(url)) { stepErr(i18nText("setup.ha_url.error.scheme", "The URL needs to start with http:// or https://.")); focusField("ha_url"); return; }
     var startKey = renderedKey;
     lockStep(true);
