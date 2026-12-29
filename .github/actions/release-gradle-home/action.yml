@@ -25,19 +25,6 @@ outputs:
 runs:
   using: composite
   steps:
-    # Maven Central answers bursts from shared runner addresses with HTTP 429. Gradle tries such a request
-    # three times over 3 s, then disables the repository for the rest of the build; on 2026-12-16 the
-    # throttling had cleared when the same jobs were rerun two minutes later. Six tries from 4 s wait 124 s.
-    - name: Retry rate-limited dependency requests
-      if: inputs.mode != 'save'
-      shell: bash
-      run: |
-        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-        mkdir -p "$home"
-        printf '%s\n' \
-          systemProp.org.gradle.internal.repository.max.tentatives=6 \
-          systemProp.org.gradle.internal.repository.initial.backoff=4000 >> "$home/gradle.properties"
-
     # All of caches, not only modules-2: with modules-2 alone an offline release build failed dependency
     # verification of aapt2's pom although its signature file was cached; the whole directory passed.
     - name: Restore the release Gradle home
