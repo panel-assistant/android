@@ -301,7 +301,7 @@
       if (wv.play) lines.push(i18nText("setup.webview.play", "This panel updates its engine through Google Play: on the panel, open the Play Store and update Android System WebView."));
       // The note promises the page moves on to the Home Assistant address, true only up to that step.
       if (key === "identity" || key === "ha_url") {
-        lines.push(i18nText("setup.webview.after_update", "After the update the panel restarts its app. Keep this page open: it carries on to the Home Assistant address by itself."));
+        lines.push(i18nText("setup.webview.after_update", "After the update the panel restarts its app. Keep this page open and carry on here."));
       }
       var updateLink = wv.steps ? el("a", { href: wv.steps, target: "_blank", rel: "noopener",
         text: wv.model ? i18nText("setup.webview.update_steps", "Update steps for {model}", { model: wv.model }) : i18nText("setup.webview.update_steps_any", "WebView update steps") }) : null;
@@ -397,7 +397,7 @@
         [
           i18nText("setup.ha_url.handover.attempted", "Home Assistant said it is at {url}.", { url: failed.url }),
           handoverReasonText(failed.reason),
-          i18nText("setup.ha_url.handover.explanation", "Change the address below to the one you use to open Home Assistant on this network."),
+          i18nText("setup.ha_url.handover.explanation", "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant."),
         ]));
     } else if (!savedHaUrl()) {
       kids.push(discoveryNote("ha_url"));
@@ -1078,7 +1078,7 @@
     // A tip, not a step, and explicitly optional.
     cards.push(el("p", { class: "wiz-lead" }, [
       document.createTextNode(i18nText("setup.done.taming_intro", "Optional: panels often ship with vendor apps that pop up over the dashboard. Panel Assistant can quieten them.") + " "),
-      el("a", { href: internalHref("install"), text: i18nText("setup.done.taming_link", "Package taming is on the Install tab.") }),
+      el("a", { href: internalHref("install"), text: i18nText("setup.done.taming_link", "See Vendor packages on the Install tab.") }),
     ]));
     show(cards, "done");
     var escape = document.querySelector(".wiz-escape");

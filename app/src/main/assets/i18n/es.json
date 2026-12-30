@@ -1439,14 +1439,14 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.sign_in_help": {
-      "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
-      "state": "machine-cross-checked",
-      "text": "Inicia sesión desde este ordenador. Para iniciar sesión como otro usuario, copia el enlace en una ventana privada."
+      "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
+      "state": "english-fallback",
+      "text": "Sign in from this device. To sign in as another user, copy the link into a private window."
     },
     "configure.oauth.start_elsewhere": {
-      "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
-      "state": "machine-cross-checked",
-      "text": "No se puede iniciar sesión desde esta página mientras la REST API esté desactivada. Inicia sesión en el panel o desde la página Configurar de este panel en Panel Assistant."
+      "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
+      "state": "english-fallback",
+      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection."
     },
     "configure.oauth.start_failed": {
       "sourceHash": "a5b2f410074684131bbd663cc474a3ed84d01db8d1988f9848474fdb3507c028",
@@ -5859,9 +5859,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant rechazó el inicio de sesión de este panel, por lo que el análisis no terminó y el panel de control no se modificó. En Configurar, usa Inicio de sesión en el navegador y luego vuelve a seleccionar Analizar el panel de control ahora.",
-      "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
+      "state": "english-fallback"
     },
     "entities.scan.start_failed": {
       "text": "El panel no pudo iniciar el análisis. Espera un minuto y vuelve a seleccionar Analizar el panel de control ahora. Si sigue fallando, selecciona Preguntar al desarrollador en la pestaña Panel de control.",
@@ -6264,9 +6264,9 @@
       "text": "La subida pendiente cambió — comprobando qué conserva el panel…"
     },
     "install.apk.dynamic.refused": {
-      "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
-      "state": "machine-cross-checked",
-      "text": "El panel rechazó este APK, así que no se instaló nada. Para actualizar Panel Assistant, usa la fila correspondiente de esta página o la opción de actualización de Home Assistant."
+      "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
+      "state": "english-fallback",
+      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant."
     },
     "install.apk.dynamic.signer": {
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
@@ -9714,9 +9714,9 @@
       "text": "Opcional: los paneles suelen incluir aplicaciones del fabricante que aparecen sobre el panel de control. Panel Assistant puede reducir esas interrupciones."
     },
     "setup.done.taming_link": {
-      "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",
-      "state": "machine-cross-checked",
-      "text": "El control de paquetes está en la pestaña Instalar."
+      "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
+      "state": "english-fallback",
+      "text": "See Vendor packages on the Install tab."
     },
     "setup.done.title": {
       "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
@@ -9974,9 +9974,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Sustituye la dirección que aparece más abajo por la que usas para abrir Home Assistant en esta red.",
-      "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-      "state": "machine-cross-checked"
+      "text": "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant.",
+      "sourceHash": "e28b2ef50ffd373145750f076fd4945c74ee15d6b973d8a0ded3560f6d391ef8",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.unresolvable": {
       "text": "Este panel no pudo resolver esa dirección en su red.",
@@ -10244,9 +10244,9 @@
       "text": "Guardando…"
     },
     "setup.webview.after_update": {
-      "text": "Tras la actualización, el panel reinicia su aplicación. Mantén abierta esta página: continúa sola hasta la dirección de Home Assistant.",
-      "sourceHash": "9ea7a503304638a49a546bcfb1bed7aadfd5fa80c58ac23e4ec88e51240cda80",
-      "state": "machine-cross-checked"
+      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
+      "state": "english-fallback"
     },
     "setup.webview.found": {
       "text": "El motor del navegador de este panel (Android System WebView) tiene Chromium {found}. Un panel de control actual de Home Assistant necesita Chromium {needed} o posterior.",

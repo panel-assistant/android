@@ -13,7 +13,7 @@
     var error = reply.result && reply.result.error;
     if (error === "invalid-ha-url") return t("configure.oauth.valid_url_first", "Enter a valid Home Assistant URL first.");
     if (error === "rest_api_off" || error === "ha-binding-owner-required") {
-      return t("configure.oauth.start_elsewhere", "Sign-in cannot start from this page while the REST API is off. Start it on the panel, or from this panel's Configure page in Panel Assistant.");
+      return t("configure.oauth.start_elsewhere", "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.");
     }
     return t("configure.oauth.start_failed", "Sign-in could not start. Try again, or sign in on the panel.");
   }

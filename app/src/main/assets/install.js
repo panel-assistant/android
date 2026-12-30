@@ -699,7 +699,7 @@
     watchInstall(function (d) { apkMsg(presentation(d.presentation, t('install.apk.dynamic.installing', 'Installing…')).text); }, function (d) {
       var node = document.getElementById('apk-msg');
       if (!node) return;
-      if (!d.presentation && /^refused \(/.test(d.message || '')) renderFailure(node, 'install.apk.dynamic.refused', 'The panel refused this APK, so nothing was installed. To update Panel Assistant, use its row on this page or its update in Home Assistant.', d.message);
+      if (!d.presentation && /^refused \(/.test(d.message || '')) renderFailure(node, 'install.apk.dynamic.refused', 'The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.', d.message);
       else renderPresentedEvidence(node, d.presentation, d.message || 'done');
       scheduleInstallColumnAlignment();
     }, function () { apkMsg(t('install.apk.dynamic.lost_contact', 'This page lost contact with the panel, so it is not known whether the app was installed. Reload this page, then check for the app on the panel before you try again.')); }, 50000);

@@ -1439,14 +1439,14 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.sign_in_help": {
-      "text": "Connectez-vous depuis cet ordinateur. Pour utiliser un autre compte, copiez le lien dans une fenêtre privée.",
-      "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
-      "state": "machine-cross-checked"
+      "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+      "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
+      "state": "english-fallback"
     },
     "configure.oauth.start_elsewhere": {
-      "text": "La connexion ne peut pas être lancée depuis cette page tant que l’option REST API est désactivée. Lancez-la sur le panneau ou depuis la page Configurer de ce panneau dans Panel Assistant.",
-      "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
-      "state": "machine-cross-checked"
+      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+      "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
+      "state": "english-fallback"
     },
     "configure.oauth.start_failed": {
       "text": "Impossible de lancer la connexion. Réessayez ou connectez-vous sur le panneau.",
@@ -5859,9 +5859,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant a refusé la connexion de ce panneau. L’analyse n’a donc pas abouti et le tableau de bord est resté inchangé. Utilisez « Connexion via le navigateur » sous « Configurer », puis sélectionnez à nouveau « Analyser le tableau de bord maintenant ».",
-      "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
+      "state": "english-fallback"
     },
     "entities.scan.start_failed": {
       "text": "Le panneau n’a pas pu lancer l’analyse. Attendez une minute, puis sélectionnez à nouveau « Analyser le tableau de bord maintenant ». En cas de nouvel échec, sélectionnez « Contacter le développeur » dans l’onglet « Tableau de bord ».",
@@ -6264,9 +6264,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.refused": {
-      "text": "Le panneau a refusé cet APK. Rien n’a été installé. Pour mettre à jour Panel Assistant, utilisez la ligne correspondante sur cette page ou lancez la mise à jour depuis Home Assistant.",
-      "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
-      "state": "machine-cross-checked"
+      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+      "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.signer": {
       "text": "Signataire SHA-256",
@@ -9714,9 +9714,9 @@
       "state": "machine-cross-checked"
     },
     "setup.done.taming_link": {
-      "text": "La maîtrise de ces applications se trouve dans l’onglet Installer.",
-      "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",
-      "state": "machine-cross-checked"
+      "text": "See Vendor packages on the Install tab.",
+      "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
+      "state": "english-fallback"
     },
     "setup.done.title": {
       "text": "✓ Ce panneau est configuré",
@@ -9974,9 +9974,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Remplacez l’adresse ci-dessous par celle que vous utilisez pour ouvrir Home Assistant sur ce réseau.",
-      "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-      "state": "machine-cross-checked"
+      "text": "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant.",
+      "sourceHash": "e28b2ef50ffd373145750f076fd4945c74ee15d6b973d8a0ded3560f6d391ef8",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.unresolvable": {
       "text": "Ce panneau n’a pas pu résoudre cette adresse sur son réseau.",
@@ -10244,9 +10244,9 @@
       "state": "machine-cross-checked"
     },
     "setup.webview.after_update": {
-      "text": "Après la mise à jour, le panneau redémarre son application. Laissez cette page ouverte : elle passe d’elle-même à l’adresse de Home Assistant.",
-      "sourceHash": "9ea7a503304638a49a546bcfb1bed7aadfd5fa80c58ac23e4ec88e51240cda80",
-      "state": "machine-cross-checked"
+      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
+      "state": "english-fallback"
     },
     "setup.webview.found": {
       "text": "Le moteur de navigation de ce panneau (Android System WebView) utilise Chromium {found}. Un tableau de bord Home Assistant actuel nécessite Chromium {needed} ou une version plus récente.",

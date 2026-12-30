@@ -5184,8 +5184,8 @@
       "hardMaxChars": 40
     },
     "configure.oauth.sign_in_help": {
-      "text": "Sign in from this computer. To sign in as another user, copy the link into a private window.",
-      "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
+      "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+      "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
       "surface": "configure",
       "context": "oauth",
       "risk": "ordinary",
@@ -5196,15 +5196,15 @@
       "hardMaxChars": 166
     },
     "configure.oauth.start_elsewhere": {
-      "text": "Sign-in cannot start from this page while the REST API is off. Start it on the panel, or from this panel's Configure page in Panel Assistant.",
-      "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
+      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+      "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
       "surface": "configure",
-      "context": "Status line of the Browser sign-in row on Configure. The page was opened from another device on the network while the panel's REST API setting is off. 'REST API' is the setting's label.",
+      "context": "Status line of the Browser sign-in row on Configure. The page was opened from another device on the network while the panel's REST API setting is off. 'REST API' is the setting's label. 'Configure' and 'Home Assistant connection' are labels on the panel's pages.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant",
+        "Home Assistant",
         "REST API"
       ],
       "softMaxChars": 180,
@@ -19764,18 +19764,18 @@
       "hardMaxChars": 246
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Use Browser sign-in under Configure, then select Scan dashboard now again.",
-      "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
+      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
       "surface": "entities",
-      "context": "Entities page, result line after a scan. Browser sign-in, Configure and Scan dashboard now are labels on the panel's pages. A raw English reason may follow.",
+      "context": "Entities page, result line after a scan. Configure, Home Assistant connection and Scan dashboard now are labels on the panel's pages. A raw English reason may follow.",
       "risk": "setup",
       "siblings": [],
       "placeholders": [],
       "frozen": [
         "Home Assistant"
       ],
-      "softMaxChars": 239,
-      "hardMaxChars": 343
+      "softMaxChars": 263,
+      "hardMaxChars": 378
     },
     "entities.scan.start_failed": {
       "context": "entities.js.syncButton: visible Entities page copy.",
@@ -21405,8 +21405,8 @@
       "hardMaxChars": 116
     },
     "install.apk.dynamic.refused": {
-      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its row on this page or its update in Home Assistant.",
-      "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
+      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+      "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
       "surface": "install",
       "context": "Install page, Install an APK card; the panel's English reason follows as separate evidence.",
       "risk": "ordinary",
@@ -32318,10 +32318,10 @@
       "hardMaxChars": 210
     },
     "setup.done.taming_link": {
-      "text": "Package taming is on the Install tab.",
-      "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",
+      "text": "See Vendor packages on the Install tab.",
+      "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
       "surface": "setup",
-      "context": "Setup wizard completion summary; user-visible copy.",
+      "context": "Setup wizard completion summary; user-visible copy. 'Vendor packages' is the card's title on the Install tab.",
       "risk": "setup",
       "siblings": [
         "setup.done.configure_note",
@@ -33101,8 +33101,8 @@
       "hardMaxChars": 90
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Change the address below to the one you use to open Home Assistant on this network.",
-      "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
+      "text": "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant.",
+      "sourceHash": "e28b2ef50ffd373145750f076fd4945c74ee15d6b973d8a0ded3560f6d391ef8",
       "surface": "setup",
       "context": "Setup wizard Home Assistant URL step; explains why the handed-over address may not be reachable and what to enter instead.",
       "risk": "setup",
@@ -33119,8 +33119,8 @@
       "frozen": [
         "Home Assistant"
       ],
-      "softMaxChars": 106,
-      "hardMaxChars": 152
+      "softMaxChars": 186,
+      "hardMaxChars": 266
     },
     "setup.ha_url.handover.generic": {
       "text": "This panel could not reach Home Assistant at that address.",
@@ -34147,10 +34147,10 @@
       "hardMaxChars": 40
     },
     "setup.webview.after_update": {
-      "text": "After the update the panel restarts its app. Keep this page open: it carries on to the Home Assistant address by itself.",
-      "sourceHash": "9ea7a503304638a49a546bcfb1bed7aadfd5fa80c58ac23e4ec88e51240cda80",
+      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
       "surface": "setup",
-      "context": "Setup wizard WebView compatibility blocker; tells the owner to come back to this page after updating, because it moves on by itself.",
+      "context": "Setup wizard WebView compatibility blocker; tells the owner to come back to this page after updating and continue Setup there.",
       "risk": "setup",
       "siblings": [
         "setup.webview.found",
@@ -34160,9 +34160,7 @@
         "setup.webview.update_steps_any"
       ],
       "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
+      "frozen": [],
       "softMaxChars": 170,
       "hardMaxChars": 240
     },
