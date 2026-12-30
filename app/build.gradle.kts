@@ -743,6 +743,38 @@ val unitTestGeneratedAssetExcludes = listOf("cdprelay-arm*", "hapaneld-helper-ar
 val unitTestForks = providers.gradleProperty("hapaneld.testForks").map { it.toInt() }
     .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6))
 
+// Kotlin compiles only what changed, and misses one case (2.4.10): a class made with `Host by other` is left as it was
+// when Host gains a member, so a test runs without that member and can pass or fail wrongly. The text of every
+// interface used that way is therefore an input of its own, and changing one compiles everything.
+val delegatedInterfaces by lazy {
+    val declaration = Regex("""\s*(?:\w+ )*interface (\w+).*""")
+    val delegation = Regex("""[:,]\s*(?:\w+\.)*([A-Z]\w*)(?:<.*>)?\s+by\b""")
+    val indent = { line: String -> line.length - line.trimStart().length }
+    val declared = mutableMapOf<String, List<String>>()
+    val waiting = ArrayDeque<String>()
+    fileTree("src") { include("**/*.kt") }.files.sorted().forEach { file ->
+        val lines = file.readLines()
+        lines.forEachIndexed { at, line ->
+            declaration.matchEntire(line)?.let { found ->
+                val body = lines.drop(at + 1).takeWhile { it.isBlank() || indent(it) > indent(line) }
+                declared.merge(found.groupValues[1], listOf(line) + body) { one, other -> one + other }
+            }
+            if (" by " in line) delegation.findAll(line).forEach { waiting += it.groupValues[1] }
+        }
+    }
+    val used = sortedMapOf<String, List<String>>()
+    while (waiting.isNotEmpty()) {
+        val name = waiting.removeFirst()
+        val text = declared[name] ?: continue
+        // The declaration's first line also names the interfaces it extends.
+        if (used.put(name, text) == null) waiting += Regex("""[A-Z]\w*""").findAll(text.first()).map { it.value }
+    }
+    used.toString()
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    inputs.property("delegatedInterfaces", provider { delegatedInterfaces })
+}
+
 // A run of the bundled engine's own tests compiles those and what they use: -Phapaneld.skipTestSources=<file> names the
 // other test sources, one path under src/test/kotlin a line (tools/engine_tests.py writes it).
 providers.gradleProperty("hapaneld.skipTestSources").orNull?.let { list ->
