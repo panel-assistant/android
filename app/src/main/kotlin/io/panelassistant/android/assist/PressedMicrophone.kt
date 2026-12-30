@@ -40,9 +40,12 @@ internal class PressedMicrophone(
     /** Whether a press could open it now, a mute apart. */
     fun ready(): Boolean = usable()
 
+    /** Why a press now would be refused, as far as can be told without taking anything. */
+    fun refusal(): Refusal? = if (muted()) Refusal.MUTED else if (!usable()) Refusal.UNAVAILABLE else null
+
     fun open(consumer: PcmConsumer): Opening {
-        if (muted()) return Refused(Refusal.MUTED)
-        if (!usable() || !foreground(true)) return Refused(Refusal.UNAVAILABLE)
+        refusal()?.let { return Refused(it) }
+        if (!foreground(true)) return Refused(Refusal.UNAVAILABLE)
         // The lease comes before the wake word lets go, so the hardware never closes in between.
         val lease = runCatching { source().lease(MicPurpose.INTERCOM, consumer = GainStage(consumer, micGainDb())) }.getOrNull()
         if (lease == null || !pauseListening()) {

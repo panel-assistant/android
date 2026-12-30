@@ -365,28 +365,26 @@ internal class ServiceVoiceAudio(
         val usable = {
             io.panelassistant.android.assist.DashboardAssist.takesButton(true, voice.microphoneStatus()) && mayRecord()
         }
-        PanelBroadcast.current = PanelBroadcast(
-            scope = scope,
-            voice = panelAssistantVoice,
-            muted = ::microphoneMuted,
-            usable = usable,
-            source = { sharedMicrophone.get() },
-            foreground = { active -> microphoneClaims.set("broadcast", active) },
-            pauseListening = { voice.yieldToBroadcast().also { if (it) roomNoise.yieldToPage() } },
-            resumeListening = ownListening::resumeAfterPage,
-            micGainDb = { config().voiceMicGainDb },
-        )
-        SoundLink.current = SoundLink(
-            scope = scope,
-            microphone = PressedMicrophone(
+        // Opened by a press at this panel, for a broadcast or a conversation; each claims the microphone in its own name.
+        val pressed = { claim: String ->
+            PressedMicrophone(
                 muted = ::microphoneMuted,
                 usable = usable,
                 source = { sharedMicrophone.get() },
-                foreground = { active -> microphoneClaims.set("conversation", active) },
+                foreground = { active -> microphoneClaims.set(claim, active) },
                 pauseListening = { voice.yieldToBroadcast().also { if (it) roomNoise.yieldToPage() } },
                 resumeListening = ownListening::resumeAfterPage,
                 micGainDb = { config().voiceMicGainDb },
-            ),
+            )
+        }
+        PanelBroadcast.current = PanelBroadcast(
+            scope = scope,
+            voice = panelAssistantVoice,
+            microphone = pressed("broadcast"),
+        )
+        SoundLink.current = SoundLink(
+            scope = scope,
+            microphone = pressed("conversation"),
             openPage = { heard -> SoundLinkPage(service, heard) },
             connect = { io.panelassistant.android.assist.AssistPipelineClient(config()).socket() },
             speaker = talkBack,
