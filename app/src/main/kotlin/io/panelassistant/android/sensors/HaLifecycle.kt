@@ -340,7 +340,7 @@ internal object HaLifecycleMessage {
             HaLifecycleReason.CORE_UPDATE -> "Home Assistant Core update"
             HaLifecycleReason.UNKNOWN -> "Reason unknown"
         }
-        val forecast = if (expected == null || elapsed == null) "Time back has not been measured yet"
+        val forecast = if (expected == null || elapsed == null) "Your dashboard will come back by itself"
         else {
             val clock = haLifecycleClock(kotlin.math.abs(expected - elapsed))
             if (overdue) "$clock past the estimate" else "Expected back in $clock"

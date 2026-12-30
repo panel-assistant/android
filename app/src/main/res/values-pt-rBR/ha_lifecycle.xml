@@ -16,6 +16,5 @@
     <string name="ha_reason_host_reboot">Reinicialização do host</string>
     <string name="ha_reason_core_update">Atualização do Home Assistant Core</string>
     <string name="ha_reason_unknown">Motivo desconhecido</string>
-    <string name="ha_not_measured">Ainda não foi medido quanto tempo leva para voltar a ficar disponível</string>
     <string name="ha_taking_longer">Demorando além do normal</string>
 </resources>

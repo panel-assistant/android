@@ -11554,9 +11554,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "尚未量測恢復所需時間",
-      "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-      "state": "machine-cross-checked"
+      "text": "Your dashboard will come back by itself",
+      "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "此面板目前未連線至 Home Assistant，控制功能可能無法使用。面板會持續自動嘗試連線。若此狀況持續，請確認 Home Assistant 正在執行，且網路運作正常。",

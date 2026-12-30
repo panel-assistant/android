@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Repornire gazdă</string>
     <string name="ha_reason_core_update">Actualizare Home Assistant Core</string>
     <string name="ha_reason_unknown">Motiv necunoscut</string>
-    <string name="ha_not_measured">Timpul de revenire nu a fost încă măsurat</string>
     <string name="ha_taking_longer">Durează mai mult decât de obicei</string>
     <string name="ha_step_stopping">Se oprește</string>
     <string name="ha_step_starting">Se pornește</string>

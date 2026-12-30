@@ -10459,9 +10459,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Il tempo di ritorno non è ancora stato misurato",
-      "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-      "state": "machine-cross-checked"
+      "text": "Your dashboard will come back by itself",
+      "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Questo pannello non è connesso a Home Assistant, quindi i comandi potrebbero non funzionare. Il pannello continua a riprovare automaticamente. Se il problema persiste, verifica che Home Assistant sia in esecuzione e che la rete funzioni.",

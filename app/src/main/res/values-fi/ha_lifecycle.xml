@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Isäntälaitteen uudelleenkäynnistys</string>
     <string name="ha_reason_core_update">Home Assistant Coren päivitys</string>
     <string name="ha_reason_unknown">Syy tuntematon</string>
-    <string name="ha_not_measured">Palautumisaikaa ei ole vielä mitattu</string>
     <string name="ha_taking_longer">Kestää tavallista kauemmin</string>
     <string name="ha_step_stopping">Pysäytetään</string>
     <string name="ha_step_starting">Käynnistetään</string>

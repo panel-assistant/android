@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Redémarrage de l’hôte</string>
     <string name="ha_reason_core_update">Mise à jour de Home Assistant Core</string>
     <string name="ha_reason_unknown">Raison inconnue</string>
-    <string name="ha_not_measured">Le délai de retour n’a pas encore été mesuré</string>
     <string name="ha_taking_longer">Cela prend plus de temps que d’habitude</string>
     <string name="ha_step_stopping">Arrêt</string>
     <string name="ha_step_starting">Démarrage</string>

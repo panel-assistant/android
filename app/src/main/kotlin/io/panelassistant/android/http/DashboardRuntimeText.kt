@@ -51,7 +51,7 @@ private fun localizedHaLifecycle(value: String, strings: AppStrings): String {
         "Reason unknown" -> strings.get("shell.runtime.ha_lifecycle.reason_unknown")
         else -> return value
     }
-    val forecast = if (parts[2] == "Time back has not been measured yet") strings.get("shell.runtime.ha_lifecycle.not_measured")
+    val forecast = if (parts[2] == "Your dashboard will come back by itself") strings.get("shell.runtime.ha_lifecycle.not_measured")
     else {
         val clock = Regex("(?:Expected back in )?(\\d+:\\d{2})( past the estimate)?").matchEntire(parts[2]) ?: return value
         strings.get(if (clock.groupValues[2].isEmpty()) "shell.runtime.ha_lifecycle.expected_in" else "shell.runtime.ha_lifecycle.overdue")

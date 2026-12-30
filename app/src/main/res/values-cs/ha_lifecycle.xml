@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Restart hostitele</string>
     <string name="ha_reason_core_update">Aktualizace Home Assistant Core</string>
     <string name="ha_reason_unknown">Důvod není znám</string>
-    <string name="ha_not_measured">Doba návratu zatím nebyla změřena</string>
     <string name="ha_taking_longer">Trvá to déle než obvykle</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
     <string name="ha_exact_seconds">%1$d s</string>

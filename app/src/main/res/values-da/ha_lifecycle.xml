@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Genstart af værten</string>
     <string name="ha_reason_core_update">Opdatering af Home Assistant Core</string>
     <string name="ha_reason_unknown">Ukendt årsag</string>
-    <string name="ha_not_measured">Tiden, indtil Home Assistant er tilbage, er endnu ikke målt</string>
     <string name="ha_taking_longer">Tager længere tid end normalt</string>
     <string name="ha_step_stopping">Stopper</string>
     <string name="ha_step_starting">Starter</string>

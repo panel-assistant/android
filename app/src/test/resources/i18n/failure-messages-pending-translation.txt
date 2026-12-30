@@ -1,2 +1,3 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
+shell.runtime.ha_lifecycle.not_measured 7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49

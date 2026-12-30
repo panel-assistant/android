@@ -4,7 +4,7 @@
     <string name="ha_reason_host_reboot">Host reboot</string>
     <string name="ha_reason_core_update">Home Assistant Core update</string>
     <string name="ha_reason_unknown">Reason unknown</string>
-    <string name="ha_not_measured">Time back has not been measured yet</string>
+    <string name="ha_not_measured">Your dashboard will come back by itself</string>
     <string name="ha_taking_longer">Taking longer than usual</string>
     <string name="panel_assistant" translatable="false">Panel Assistant</string>
     <string name="ha_step_stopping">Stopping</string>

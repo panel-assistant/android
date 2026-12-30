@@ -536,7 +536,7 @@ test('offline story waits for grace and shows measured countdown with subdued qu
   await rig.poll('ha=connection_lost ha_reason=unknown ha_grace_ms=0');
   assert.match(rig.ids.halifecell.textContent, /Reason unknown/);
   assert.deepEqual([notice(rig.ids.halifebar).severity, notice(rig.ids.halifebar).pill], ['warning', 'Warning'], 'a lost connection does not say Home Assistant is stopping');
-  assert.match(rig.ids.halifecell.textContent, /Time back has not been measured yet/);
+  assert.match(rig.ids.halifecell.textContent, /Your dashboard will come back by itself/);
   await rig.poll('ha=shutting_down ha_reason=core_update ha_elapsed_ms=1000 ha_expected_ms=121000');
   assert.match(rig.ids.halifecell.textContent, /Home Assistant Core update/);
   assert.match(rig.ids.halifecell.textContent, /Expected back in 2:00/);

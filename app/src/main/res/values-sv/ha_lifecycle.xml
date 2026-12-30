@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Omstart av värdsystemet</string>
     <string name="ha_reason_core_update">Uppdatering av Home Assistant Core</string>
     <string name="ha_reason_unknown">Okänd orsak</string>
-    <string name="ha_not_measured">Tiden tills tjänsten är tillbaka har ännu inte mätts</string>
     <string name="ha_taking_longer">Tar längre tid än vanligt</string>
     <string name="ha_step_stopping">Stannar</string>
     <string name="ha_step_starting">Startar</string>

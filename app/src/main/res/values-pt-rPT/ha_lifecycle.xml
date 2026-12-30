@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Reinício do sistema anfitrião</string>
     <string name="ha_reason_core_update">Atualização do Home Assistant Core</string>
     <string name="ha_reason_unknown">Motivo desconhecido</string>
-    <string name="ha_not_measured">O tempo até voltar a ficar disponível ainda não foi medido</string>
     <string name="ha_taking_longer">A demorar mais do que o habitual</string>
     <string name="ha_step_stopping">A parar</string>
     <string name="ha_step_starting">A iniciar</string>

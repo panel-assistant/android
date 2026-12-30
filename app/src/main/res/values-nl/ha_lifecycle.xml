@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Herstart van de host</string>
     <string name="ha_reason_core_update">Home Assistant Core-update</string>
     <string name="ha_reason_unknown">Reden onbekend</string>
-    <string name="ha_not_measured">De tijd tot terugkeer is nog niet gemeten</string>
     <string name="ha_taking_longer">Duurt langer dan normaal</string>
     <string name="ha_step_stopping">Stoppen</string>
     <string name="ha_step_starting">Starten</string>
