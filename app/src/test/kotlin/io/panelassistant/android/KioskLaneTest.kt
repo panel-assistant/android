@@ -24,7 +24,7 @@ import org.junit.Test
 internal class KioskLaneTest : PanelRuntimeRig() {
     private val applied = CopyOnWriteArrayList<Boolean>()
 
-    private fun kioskRig(canEnable: Boolean = true, recover: (Boolean) -> Boolean = { true }) = rig(
+    private fun kioskRig(canEnable: Boolean = true, recover: () -> Boolean = { true }) = rig(
         kioskApply = { on -> applied += on; !on || canEnable },
         kioskRecover = recover,
     )
@@ -249,12 +249,12 @@ internal class KioskLaneTest : PanelRuntimeRig() {
     }
 
     @Test fun startUpRecoveryRunsOnTheWorkerForTheStoredSetting() {
-        val recovered = CopyOnWriteArrayList<Boolean>()
-        val rig = kioskRig(recover = { legacy -> recovered += legacy; true })
+        val recovered = java.util.concurrent.atomic.AtomicInteger()
+        val rig = kioskRig(recover = { recovered.incrementAndGet(); true })
         try {
             assertTrue(rig.config.commitKioskLock(true))
             assertEquals(true, rig.commands.recoverKiosk(enable = false))
-            assertEquals(listOf(true), recovered.toList())
+            assertEquals(1, recovered.get())
             assertEquals(true, rig.commands.recoverKiosk(enable = true))
             assertEquals(listOf(true), applied.toList())
         } finally {

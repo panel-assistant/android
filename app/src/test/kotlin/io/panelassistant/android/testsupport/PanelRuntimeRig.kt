@@ -280,7 +280,7 @@ internal abstract class PanelRuntimeRig {
         onExternalSettingApplied: (String) -> Boolean = { true },
         /** The kiosk controller's lock and its start-up recovery; a test records the calls. */
         kioskApply: (Boolean) -> Boolean = { true },
-        kioskRecover: (Boolean) -> Boolean = { true },
+        kioskRecover: () -> Boolean = { true },
         kioskEscapeOver: () -> Boolean = { true },
         /** The identify overlay; a test records the names it was asked to show. */
         identify: (String) -> Boolean = { false },

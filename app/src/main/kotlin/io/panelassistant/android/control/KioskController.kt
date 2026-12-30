@@ -47,7 +47,6 @@ class KioskController(
     context: Context,
     private val system: SystemController,
     private val config: Config,
-    private val persistentPolicyEligible: Boolean,
     private val root: RootShell = Su,
     private val overlayHeld: () -> Boolean = {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context.applicationContext)
@@ -68,10 +67,6 @@ class KioskController(
         root = root,
         statusBarMarker = DurableRecoveryMarker(ctx.noBackupFilesDir.resolve(STATUS_BAR_RECOVERY_FILE)),
         immersiveMarker = DurableRecoveryMarker(ctx.noBackupFilesDir.resolve(IMMERSIVE_RECOVERY_FILE)),
-        legacyMigrationComplete = DurableRecoveryMarker(
-            ctx.noBackupFilesDir.resolve(LEGACY_MIGRATION_COMPLETE_FILE),
-        ),
-        persistentPolicyEligible = persistentPolicyEligible,
     )
 
     /** Fired when the on-device unlock gesture completes. The service sends the same OFF as the `:8888`
@@ -84,10 +79,7 @@ class KioskController(
     fun apply(on: Boolean): Boolean = synchronized(applyLock) {
         if (on && admissionClosed.get()) return false
         if (on) {
-            // A sandbox-walled profile has no route for these persistent shell mutations. Refuse the
-            // setting before it can publish recovery ownership that this installation cannot clear.
-            if (!canEnablePersistentPolicy()) return false
-            if (!acquireKioskPolicy(policyRecovery::enable, policyRecovery::disable)) return false
+            if (!policyRecovery.enable()) return false
             // apply() is explicitly off-main; grant before posting view-only overlay work so a slow or
             // wedged root shell can never block the Android UI looper.
             ensureOverlayPerm()
@@ -113,19 +105,8 @@ class KioskController(
         }
     }
 
-    /**
-     * Retry platform cleanup left by a prior process before this runtime can reassert kiosk. The first
-     * marker-aware build also performs one conservative migration when persisted config says an older
-     * build may have owned kiosk state before durable ownership markers existed.
-     */
-    fun recoverPersistentState(legacyMayBeActive: Boolean): Boolean = synchronized(applyLock) {
-        policyRecovery.recover(legacyMayBeActive)
-    }
-
-    /** Profile eligibility avoids pointless probes on sandboxed hardware; availability proves live su. */
-    fun canEnablePersistentPolicy(): Boolean = persistentPolicyEligible && root.available()
-
-    fun isPersistentPolicyEligible(): Boolean = persistentPolicyEligible
+    /** Retry platform cleanup left by a prior process before this runtime can reassert kiosk. */
+    fun recoverPersistentState(): Boolean = synchronized(applyLock) { policyRecovery.disable() }
 
     /** Close future ON admission immediately; durable OFF cleanup remains available to teardown. */
     fun closeAdmission() {
@@ -254,7 +235,6 @@ class KioskController(
         internal const val RETURN_STOP_JOIN_MS = 6_000L
         private const val STATUS_BAR_RECOVERY_FILE = "kiosk-statusbar-recovery.pending"
         private const val IMMERSIVE_RECOVERY_FILE = "kiosk-immersive-recovery.pending"
-        private const val LEGACY_MIGRATION_COMPLETE_FILE = "kiosk-marker-migration.complete"
     }
 }
 
@@ -263,13 +243,21 @@ internal class KioskPolicyRecovery(
     private val root: RootShell,
     private val statusBarMarker: DurableRecoveryMarker,
     private val immersiveMarker: DurableRecoveryMarker,
-    private val legacyMigrationComplete: DurableRecoveryMarker,
-    private val persistentPolicyEligible: Boolean = true,
 ) {
+    /** Only live direct root admits a lock, whatever the profile predicts. A refusal leaves its reason in the log. */
     fun enable(): Boolean {
-        if (!persistentPolicyEligible || !root.available()) return false
-        val immersive = armThenApply(immersiveMarker, IMMERSIVE_ON)
-        return immersive
+        val refusal = when {
+            !root.available() -> "no direct root access"
+            !immersiveMarker.arm() -> "its recovery marker could not be saved"
+            root.run(IMMERSIVE_ON) -> return true
+            else -> {
+                // A failed command may still have changed Android. The marker stays until OFF is read back.
+                disable()
+                "Android did not accept the immersive command"
+            }
+        }
+        Log.w("ha-paneld/kiosk", "kiosk lock refused: $refusal")
+        return false
     }
 
     fun disable(): Boolean {
@@ -282,36 +270,6 @@ internal class KioskPolicyRecovery(
             root.run(IMMERSIVE_OFF) && immersiveIsDisabled(root.runOutput(IMMERSIVE_READBACK))
         }
         return statusBar && immersive
-    }
-
-    fun recover(legacyMayBeActive: Boolean): Boolean {
-        if (!legacyMigrationComplete.isArmed()) {
-            val hasRecoveryEvidence = hasRecoveryEvidence()
-            if (!hasRecoveryEvidence && legacyMayBeActive) {
-                // Profile declarations are not proof of current root. A raw persisted setting may be
-                // retried later, but it cannot publish platform ownership until a live preflight passes.
-                if (!persistentPolicyEligible) return legacyMigrationComplete.arm()
-                if (!root.available()) return true
-                // Older builds could leave these two mutations active without markers. Publish both
-                // recovery obligations before touching either platform setting so a crash remains safe.
-                val statusArmed = statusBarMarker.arm()
-                val immersiveArmed = immersiveMarker.arm()
-                if (!statusArmed || !immersiveArmed) return false
-            }
-            if (!disable()) return false
-            if (!legacyMigrationComplete.arm()) return false
-        }
-        return disable()
-    }
-
-    fun hasRecoveryEvidence(): Boolean = statusBarMarker.isArmed() || immersiveMarker.isArmed()
-
-    private fun armThenApply(marker: DurableRecoveryMarker, command: String): Boolean {
-        if (!marker.arm()) return false
-        if (root.run(command)) return true
-        // Command failure is not proof that the platform made no partial mutation. Retain the marker so
-        // OFF is retried before process exit and again at the next startup.
-        return false
     }
 
     companion object {
@@ -328,14 +286,3 @@ internal class KioskPolicyRecovery(
 
 internal fun AtomicLong.isCurrent(generation: Long, enabled: Boolean): Boolean =
     enabled && get() == generation
-
-/** A failed command may still have partially changed global policy. Attempt OFF immediately while
- * retaining any unverified recovery marker, but never acknowledge the acquisition to local enforcement. */
-internal fun acquireKioskPolicy(
-    enable: () -> Boolean,
-    cleanup: () -> Boolean,
-): Boolean {
-    if (enable()) return true
-    cleanup()
-    return false
-}

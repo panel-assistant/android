@@ -550,7 +550,7 @@ class ConfigBundleRoutesTest {
             val kiosk = mapOf("kiosk_lock" to "true")
             val invalid = kiosk + ("ha_url" to "invalid-url")
             testApplication {
-                application { mountConfigBundleRoutes(fixture) }
+                application { mountConfigBundleRoutes(fixture, available = Capabilities()) }
                 val responses = listOf("?dry_run=1", "").map { query ->
                     client.post("/api/v1/config/import$query") {
                         setBody(ConfigBundle.fromValues(invalid).serialize())

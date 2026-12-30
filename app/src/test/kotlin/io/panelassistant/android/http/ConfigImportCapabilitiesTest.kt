@@ -283,7 +283,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
             withRealConfigFixture { config, fixture ->
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
                 assertTrue(config.commitKioskLock(false))
-                val available = eligible && directSu
+                val available = directSu
                 var actuated = false
                 val coordinator = kioskSetting(
                     canEnable = { available }, actuate = { actuated = true; true }, persist = config::commitKioskLock,
