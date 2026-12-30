@@ -23,6 +23,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -946,7 +947,8 @@ class NavbarController(
 
     /** Single-tap nav button — weight 1.0, spread evenly across the bar (unchanged baseline). The press
      *  highlight is held from touch-down until [action] (a slow su / activity call, run off the UI
-     *  thread) completes, with a [PRESS_SHOWN_MIN_MS] floor, so the tap stays acknowledged during the lag. */
+     *  thread, once the finger lifts) completes, with a [PRESS_SHOWN_MIN_MS] floor, so the tap stays
+     *  acknowledged during the lag. */
     private fun navButton(icon: Int, description: Int, autoHide: Boolean, action: () -> Unit): View {
         val iv = iconCell(icon, description, 1f)
         val pressToken = AtomicLong()
@@ -968,14 +970,18 @@ class NavbarController(
                 },
             )
         }
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val tap = ReleaseTap(
+            highlight = { on ->
+                pressToken.incrementAndGet() // an earlier action finishing must not clear this press
+                iv.isPressed = on
+                if (autoHide) { if (on) main.removeCallbacks(hideRunnable) else scheduleHide() }
+            },
+            act = ::press,
+        )
         iv.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    press()
-                    true
-                }
-                else -> true // consume UP/MOVE/CANCEL — the action's completion clears the highlight
-            }
+            tap.touch(e.actionMasked, e.x >= -slop && e.y >= -slop && e.x < iv.width + slop && e.y < iv.height + slop)
+            true
         }
         exposeAsButton(iv, click = ::press)
         return iv
@@ -1379,6 +1385,24 @@ internal class NavbarOverscanRecovery(
             "mOverscanScreen=\\((-?\\d+),(-?\\d+)\\)\\s+(\\d+)x(\\d+)",
             RegexOption.IGNORE_CASE,
         )
+    }
+}
+
+/** A tap that acts when the finger lifts on the button, and is called off by sliding away from it. */
+internal class ReleaseTap(private val highlight: (Boolean) -> Unit, private val act: () -> Unit) {
+    private var held = false
+
+    fun touch(action: Int, inside: Boolean) {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> { held = true; highlight(true) }
+            MotionEvent.ACTION_MOVE -> if (!inside) release()
+            MotionEvent.ACTION_UP -> if (held && inside) { held = false; act() } else release()
+            MotionEvent.ACTION_CANCEL -> release()
+        }
+    }
+
+    private fun release() {
+        if (held) { held = false; highlight(false) }
     }
 }
 
