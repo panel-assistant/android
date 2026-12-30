@@ -219,6 +219,12 @@ internal class ServiceVoiceAudio(
         )
     }
 
+    /**
+     * What the other end of a conversation says, as this panel plays it. Whoever plays it opens a track here for
+     * the whole conversation, and the shared microphone takes that voice back out of what it sends.
+     */
+    val caller = io.panelassistant.android.audio.EchoReference()
+
     /** The one microphone source voice and the camera stream share. */
     fun buildSharedMicrophone() {
         sharedMicrophone = io.panelassistant.android.assist.ConfiguredMicrophoneSource(
@@ -226,7 +232,7 @@ internal class ServiceVoiceAudio(
                 io.panelassistant.android.assist.ConfiguredMicrophoneSource.routeFor(config(), profile().microphoneCapture)
             },
             buildRoute = { route ->
-                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route, held = { config().microphoneMute })
+                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route, held = { config().microphoneMute }, caller = caller)
                     .also(io.panelassistant.android.audio.MicrophoneAdmission::observe)
             },
             scope = scope,

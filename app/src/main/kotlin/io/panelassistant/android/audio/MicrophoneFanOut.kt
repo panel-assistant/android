@@ -51,6 +51,22 @@ interface PcmCaptureDevice {
 }
 
 /**
+ * Cleans the microphone for the leases somebody at the other end listens to ([MicPurpose.conversation]). The
+ * others, the wake word and Assist among them, always get the sound as captured.
+ *
+ * One stage lives for one capture generation: only the capture thread touches it. It is closed whenever no such
+ * lease is listening, so nothing it heard reaches the next conversation, and as the thread leaves.
+ * A stage that throws is closed and the generation carries on without it, so a fault never costs the audio.
+ */
+interface CaptureStage : AutoCloseable {
+    /** The cleaned copy of [samples], or null when there is nothing to clean; never changes [samples]. */
+    fun process(samples: ShortArray, timestampNs: Long): ShortArray?
+
+    /** Frees what it holds, if anything; a later [process] starts afresh. */
+    override fun close()
+}
+
+/**
  * Teardown proof for a [MicrophoneSource] that owns threads.
  *
  * Kept off [MicrophoneSource] deliberately: consumers lease and forget, and only whatever owns the
@@ -184,6 +200,8 @@ class MicrophoneFanOut(
      * and must never call back into this source. Call [holdChanged] whenever it changes.
      */
     private val held: () -> Boolean = { false },
+    /** Builds one generation's cleaning, or null for none; see [CaptureStage]. */
+    private val stageFactory: () -> CaptureStage? = { null },
 ) : MicrophoneSource, MicrophoneSourceLifecycle {
 
     private val scheduler: (Long, () -> Unit) -> AutoCloseable = rebuildScheduler ?: ::scheduleOnThread
@@ -418,6 +436,9 @@ class MicrophoneFanOut(
         var failedReads = 0
         var settledResume = resumeSeen
         var carried = 0
+        var stage = runCatching(stageFactory)
+            .onFailure { logger("a conversation's cleaning could not start; it goes on as captured", it) }
+            .getOrNull()
         try {
             while (capturing) {
                 // One allocation per 10 ms period: the array handed over to the fan-out. Delivery
@@ -467,11 +488,27 @@ class MicrophoneFanOut(
                     synchronized(lock) { consecutiveFailures = 0 }
                 }
                 val snapshot = targets
+                var cleaned: ShortArray? = null
+                if (stage != null) {
+                    try {
+                        if (snapshot.any { it.purpose.conversation && it.deliverable }) {
+                            cleaned = stage.process(samples, timestampNs)
+                        } else {
+                            stage.close()
+                        }
+                    } catch (t: Throwable) {
+                        logger("cleaning the microphone for a conversation failed; it goes on as captured", t)
+                        runCatching { stage?.close() }
+                        stage = null
+                    }
+                }
                 for (target in snapshot) {
-                    target.enqueue(PcmFrame(samples, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration, heardAfter)
+                    val heard = if (target.purpose.conversation) cleaned ?: samples else samples
+                    target.enqueue(PcmFrame(heard, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration, heardAfter)
                 }
             }
         } finally {
+            stage?.let { runCatching { it.close() } }
             device.close()
             finishCapture()
         }

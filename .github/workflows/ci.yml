@@ -307,6 +307,10 @@ jobs:
         if: matrix.apks == 'release' || matrix.apks == 'both'
         run: tools/wakeword/build-prebuilt.sh verify
 
+      - name: Verify the prebuilt voice processing libraries
+        if: matrix.apks == 'release' || matrix.apks == 'both'
+        run: tools/voiceprocessing/build-prebuilt.sh verify
+
       - name: Run ${{ matrix.name }}
         run: |
           # Hand the tree back on EVERY exit, not just success. A failing Gradle

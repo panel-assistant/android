@@ -230,7 +230,8 @@ class ProfileAuthoritySourceContractTest {
             }
         }.map(String::trim).filter { it.length >= 4 }.map(String::lowercase).toSet()
 
-        val productionTextFiles = mainSource.walkTopDown().filter { file ->
+        // Vendored sources are kept exactly as published, and one device's codename ("checkers") is a plain word there.
+        val productionTextFiles = mainSource.walkTopDown().onEnter { it.name != "third_party" }.filter { file ->
             file.isFile && file.extension.lowercase() in PRODUCTION_TEXT_EXTENSIONS
         }.toList()
         val sourceLeaks = productionTextFiles.flatMap { file ->

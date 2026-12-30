@@ -81,7 +81,11 @@ interface PcmConsumer {
 }
 
 /** Why a holder wants the microphone; drives default priority and status reporting. */
-enum class MicPurpose(val defaultPriority: Int) {
+enum class MicPurpose(
+    val defaultPriority: Int,
+    /** Somebody at the other end listens to this, so it is given a conversation's cleaned sound; see [CaptureStage]. */
+    val conversation: Boolean = false,
+) {
     /** Always-on wake-word detection; lowest priority, expects to be paused by everything else. */
     WAKE_WORD(10),
 
@@ -89,10 +93,10 @@ enum class MicPurpose(val defaultPriority: Int) {
     ASSIST(50),
 
     /** Live push-to-talk intercom. */
-    INTERCOM(70),
+    INTERCOM(70, conversation = true),
 
     /** Camera-plus-microphone streaming to Home Assistant. */
-    STREAM(30),
+    STREAM(30, conversation = true),
 
     /** Guided calibration prompts and level checks. */
     CALIBRATION(60),
