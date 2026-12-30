@@ -320,6 +320,31 @@ class PanelNotificationTest {
         }
     }
 
+    @Test fun `a call rings on a panel that shows no notifications`() = runTest {
+        val file = kotlin.io.path.createTempFile().toFile()
+        val writer = Executors.newSingleThreadExecutor()
+        val config = Config(SqliteStatePreferences(JdbcStatePersistence(file), writer))
+        val processor = PanelAssistantNotifications(
+            backgroundScope, PanelNotificationRuntime, session, owner, notificationConfig = config,
+        ) { testScheduler.currentTime }
+        val shown = mutableListOf<String>()
+        val attached = PanelNotificationRuntime.attach(owner) { notification, admit ->
+            if (!admit()) "hardware_unavailable" else { shown += notification.id; null }
+        }
+        try {
+            assertTrue(config.commitRaw(SettingsRegistry.spec(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)!!, "false"))
+            processor.onNotification(event("message"))
+            processor.onNotification(event("ring") { getJSONObject("notification").put("call", "token") })
+            runCurrent()
+            assertEquals(listOf("ring"), shown)
+        } finally {
+            processor.close()
+            PanelNotificationRuntime.detach(attached)
+            writer.shutdownNow()
+            file.delete()
+        }
+    }
+
     @Test fun `only an urgent message lights a dark screen, and any card shows if the screen lights in time`() = runTest {
         var wakes = 0
         PanelNotificationRuntime.wake = { wakes++ }

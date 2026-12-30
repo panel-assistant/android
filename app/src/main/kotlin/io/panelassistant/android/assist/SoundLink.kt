@@ -59,6 +59,8 @@ internal class SoundLink(
     private val carries: () -> Boolean,
     /** A tap of the app's own is under way, which no person made. */
     private val appTapping: () -> Boolean,
+    /** Cuts off a ringing timer or a speaking assistant, which lets go of the microphone a moment later. */
+    private val silence: () -> Unit = {},
     private val log: (String) -> Unit = {},
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -158,20 +160,46 @@ internal class SoundLink(
         val call = talk?.takeIf { it.dialled } ?: return
         call.dialled = false
         call.run?.cancel()
-        open(call, call)?.let { return close(it, call.id) }
-        call.run = scope.launch(dispatcher) { close(converse(call, entity), call.id) }
+        val refused = open(call, call)
+        if (refused != null && refused != End.BUSY) return close(refused, call.id)
+        call.run = scope.launch(dispatcher) {
+            close((if (refused == null) null else openSilenced(call, call)) ?: converse(call, entity), call.id)
+        }
     }
 
     /** Answer was pressed on the page: the caller hears this room until either hangs up. */
     @Synchronized
     fun answer(listener: Listener) {
         val opening = Talk(hear = false, CALL_LIMIT_MS, listener)
-        begin(opening, null) { open(opening, ownSound) } ?: return
+        var refused: End? = null
+        begin(opening, null) {
+            refused = open(opening, ownSound)
+            refused.takeIf { it != End.BUSY }
+        } ?: return
+        val busy = refused != null
         opening.run = scope.launch(dispatcher) {
+            if (busy) {
+                openSilenced(opening, ownSound)?.let { return@launch close(it, opening.id) }
+                listener.connected(opening.id)
+            }
             delay(CALL_LIMIT_MS)
             close(End.LIMIT, opening.id)
         }
-        listener.connected(opening.id)
+        if (!busy) listener.connected(opening.id)
+    }
+
+    /** Open it for [call], for which whatever the panel is saying makes way; returns why it could not. */
+    private suspend fun openSilenced(call: Talk, consumer: PcmConsumer): End? {
+        silence()
+        repeat(SILENCE_TRIES) {
+            delay(SILENCE_MS)
+            val refused = synchronized(this) {
+                if (talk !== call) throw CancellationException()
+                open(call, consumer)
+            }
+            if (refused != End.BUSY) return refused
+        }
+        return End.BUSY
     }
 
     /** Spend the touch and make [opening] the conversation, or tell its listener why not and return null. */
@@ -359,6 +387,9 @@ internal class SoundLink(
         const val RING_MS = 40_000L
 
         private const val OFFER_ID = 1
+        // A sound that was cut off lets go within a few of these; a microphone check does not.
+        private const val SILENCE_TRIES = 20
+        private const val SILENCE_MS = 50L
 
         /**
          * How often the otherwise quiet connection says something, as the app's other ones to Home Assistant do. One of

@@ -868,7 +868,7 @@ internal class DashboardFrontendBridge(
     ): String? = suspendCancellableCoroutine { continuation ->
         main.post {
             if (!continuation.isActive) return@post
-            fun available() = current(generation, session) && config.notificationsEnabled && host.frontendConnected()
+            fun available() = current(generation, session) && (config.notificationsEnabled || notification.call != null) && host.frontendConnected()
             if (!admit()) { continuation.resume("expired"); return@post }
             val view = host.currentWeb()
             if (view == null || !available()) { continuation.resume("hardware_unavailable"); return@post }

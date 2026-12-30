@@ -394,6 +394,7 @@ internal class ServiceVoiceAudio(
             address = { io.panelassistant.android.util.localIpv4() },
             carries = { SoundLinkPage.NEEDS.all { webViewFeatureSupported(it) } },
             appTapping = { io.panelassistant.android.control.InteractiveController.tapping },
+            silence = voice::stopAssist,
             log = { Log.i(TAG, it) },
         )
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
@@ -430,7 +431,7 @@ internal class ServiceVoiceAudio(
 
     /** The chime of a notification, for a call that rings on this panel's screen; a ring that waits behind another is one too late. */
     fun ring() {
-        submitNotificationAudio(this, null, critical = false, fresh = { true }) { config().notificationsEnabled }
+        submitNotificationAudio(this, null, critical = false, fresh = { true }) { true }
     }
 
     fun cancelNotificationAudio(owner: Any) {

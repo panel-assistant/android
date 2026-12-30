@@ -162,8 +162,9 @@ internal class PanelAssistantNotifications(
         val received = monotonicMillis()
         val arrival = generation
         val enabledAtReceipt = enabled()
-        fun allowed() = enabledAtReceipt && arrival === generation
-        val notification: PanelNotification?
+        val notification = PanelNotification.parse(event.notification, event.commandId)
+        // Like a Broadcast, a call reaches a panel whose Panel notifications is off, as it is from the start.
+        fun allowed() = notification?.call != null || enabledAtReceipt && arrival === generation
         val audio: AudioReceipt?
         val deadline = event.deadlineMs
         synchronized(lock) {
@@ -179,7 +180,6 @@ internal class PanelAssistantNotifications(
                 return
             }
             answers[event.commandId] = null
-            notification = PanelNotification.parse(event.notification, event.commandId)
             audio = if (notification != null && deadline != null && allowed() && !event.relayed && session.notificationAudio &&
                 audioSink != null && monotonicMillis() - received < deadline
             ) {

@@ -149,6 +149,29 @@ class SoundLinkTest {
         assertEquals(1, panel.toCaller.size)
     }
 
+    @Test fun `a call cuts off a ringing timer at either panel, but no microphone check`() = runTest {
+        for (atTheCaller in listOf(false, true)) {
+            val panel = Panel(this)
+            var stopped = false
+            panel.playback = { CompletableDeferred<Unit>().await() }
+            panel.coordinator.announce(VoiceAnnouncement("/bell.wav", null, listenAfter = false, done = { stopped = it }))
+            panel.settle()
+            if (atTheCaller) { panel.dial(); panel.reached() } else { panel.touch(); panel.page("""{"type":"callAnswer"}""") }
+            panel.pass(200)
+            assertTrue("at the caller $atTheCaller", stopped && panel.holdsMicrophone() && VoiceAttention.microphoneOn)
+            panel.link.close(SoundLink.End.HUNG_UP)
+            panel.settle()
+            panel.assertReleased("hung up")
+        }
+        val checking = Panel(this)
+        assertNull(checking.coordinator.diagnosticsAction(VoiceDiagnosticsControl.ACTION_LEVEL, "session"))
+        checking.touch()
+        checking.page("""{"type":"callAnswer"}""")
+        checking.pass(2_000)
+        assertEquals(ended("busy"), checking.heard.last())
+        assertFalse(checking.holdsMicrophone())
+    }
+
     @Test fun `a call that everybody forgot ends at either panel`() = runTest {
         val panel = Panel(this)
         panel.touch()
@@ -571,6 +594,7 @@ class SoundLinkTest {
             address = { "192.0.2.7" },
             carries = { carries },
             appTapping = { tapping },
+            silence = coordinator::stopAssist,
             dispatcher = StandardTestDispatcher(scope.testScheduler),
         )
         private val web = object : SystemDashboardSurface(ContextWrapper(null)) {

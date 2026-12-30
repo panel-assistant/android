@@ -138,7 +138,7 @@
     var off = presentation.dismissing || stale(presentation.hold);
     shadow.getElementById('notification-dismiss').disabled = off;
     shadow.getElementById('notification-dismiss').hidden = presentation.hold.local;
-    shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local;
+    shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local || !!presentation.hold.call; // Its title says it all
     shadow.getElementById('notification-close').hidden = !presentation.hold.local;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = off || presentation.hold.busy;
