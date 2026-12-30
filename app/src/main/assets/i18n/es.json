@@ -1440,13 +1440,13 @@
     },
     "configure.oauth.sign_in_help": {
       "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
-      "state": "english-fallback",
-      "text": "Sign in from this device. To sign in as another user, copy the link into a private window."
+      "state": "machine-cross-checked",
+      "text": "Inicia sesión desde este dispositivo. Para iniciar sesión con otro usuario, copia el enlace en una ventana privada."
     },
     "configure.oauth.start_elsewhere": {
       "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
-      "state": "english-fallback",
-      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection."
+      "state": "machine-cross-checked",
+      "text": "No puedes iniciar sesión desde esta página mientras la REST API esté desactivada. Inicia sesión en la propia pantalla del panel, en Configurar → Conexión con Home Assistant."
     },
     "configure.oauth.start_failed": {
       "sourceHash": "a5b2f410074684131bbd663cc474a3ed84d01db8d1988f9848474fdb3507c028",
@@ -4569,9 +4569,9 @@
       "text": "captura del panel"
     },
     "dashboard.screenshot.capture_failed": {
-      "text": "The panel could not take a picture of its screen.",
+      "text": "El panel no ha podido hacer una captura de pantalla.",
       "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.capture_title": {
       "sourceHash": "a2ac11d561b3a135e493d0fd108c0a6115d94c5d8e927b282bebd43b88420d21",
@@ -4604,14 +4604,14 @@
       "text": "Mueve la cruz con las flechas. Mantén pulsada Shift para dar pasos pequeños. Pulsa Enter para tocar el panel en ese punto."
     },
     "dashboard.screenshot.not_received": {
-      "text": "The panel's picture did not reach this browser.",
+      "text": "La captura de pantalla del panel no ha llegado a este navegador.",
       "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.not_supported": {
-      "text": "This panel cannot take pictures of its screen.",
+      "text": "Este panel no admite capturas de pantalla.",
       "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",
@@ -4649,9 +4649,9 @@
       "text": "Actualizando la captura…"
     },
     "dashboard.screenshot.screen_off": {
-      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "text": "La pantalla del panel está apagada, por lo que no puede enviar una nueva captura.",
       "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.sending_tap": {
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -4684,14 +4684,14 @@
       "text": "Captura actualizada."
     },
     "dashboard.screenshot.view_only": {
-      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "text": "Para ver la pantalla del panel, abre el panel desde Panel Assistant en Home Assistant.",
       "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.waiting": {
-      "text": "The panel has not sent a new picture yet.",
+      "text": "El panel aún no ha enviado una nueva captura.",
       "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.secrets.hide": {
       "sourceHash": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",
@@ -5859,9 +5859,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "text": "Home Assistant ha rechazado el inicio de sesión de este panel, por lo que el análisis no ha finalizado y el panel de control no ha cambiado. Vuelve a iniciar sesión en Configurar → Conexión con Home Assistant y luego vuelve a seleccionar Analizar el panel de control ahora.",
       "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "entities.scan.start_failed": {
       "text": "El panel no pudo iniciar el análisis. Espera un minuto y vuelve a seleccionar Analizar el panel de control ahora. Si sigue fallando, selecciona Preguntar al desarrollador en la pestaña Panel de control.",
@@ -6265,8 +6265,8 @@
     },
     "install.apk.dynamic.refused": {
       "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
-      "state": "english-fallback",
-      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant."
+      "state": "machine-cross-checked",
+      "text": "El panel ha rechazado este APK, por lo que no se ha instalado nada. Para actualizar Panel Assistant, usa su actualización en Home Assistant."
     },
     "install.apk.dynamic.signer": {
       "sourceHash": "6f7e8eaa608ae1f8bb4345f53479c3e7c4cd93a1f9e21ee9be94414af1ec3fb3",
@@ -7705,18 +7705,18 @@
     },
     "install.restore.result.component.companion": {
       "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
-      "state": "english-fallback",
-      "text": "Companion"
+      "state": "machine-cross-checked",
+      "text": "Home Assistant Companion"
     },
     "install.restore.result.component.config": {
       "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
-      "state": "english-fallback",
-      "text": "Config"
+      "state": "machine-cross-checked",
+      "text": "Configuración"
     },
     "install.restore.result.component.profiles": {
       "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
-      "state": "english-fallback",
-      "text": "Profiles"
+      "state": "machine-cross-checked",
+      "text": "Perfiles"
     },
     "install.restore.result.component.state": {
       "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",
@@ -9715,8 +9715,8 @@
     },
     "setup.done.taming_link": {
       "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
-      "state": "english-fallback",
-      "text": "See Vendor packages on the Install tab."
+      "state": "machine-cross-checked",
+      "text": "Consulta Paquetes del fabricante en la pestaña Instalar."
     },
     "setup.done.title": {
       "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
@@ -9974,9 +9974,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "text": "Cambia la dirección que aparece abajo por una de Home Assistant que funcione en la red de este panel. Si la dirección es correcta pero no ha respondido, comprueba que ningún cortafuegos bloquee este panel.",
       "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.unresolvable": {
       "text": "Este panel no pudo resolver esa dirección en su red.",
@@ -10025,8 +10025,8 @@
     },
     "setup.identity.friendly_name.help": {
       "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
-      "state": "english-fallback",
-      "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs."
+      "state": "machine-cross-checked",
+      "text": "El nombre que Home Assistant muestra y usa para crear los ID de entidad de este panel."
     },
     "setup.identity.friendly_name.label": {
       "text": "Nombre descriptivo",
@@ -10244,9 +10244,9 @@
       "text": "Guardando…"
     },
     "setup.webview.after_update": {
-      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "text": "Tras la actualización, el panel reiniciará su aplicación. Mantén esta página abierta y continúa aquí.",
       "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.webview.found": {
       "text": "El motor del navegador de este panel (Android System WebView) tiene Chromium {found}. Un panel de control actual de Home Assistant necesita Chromium {needed} o posterior.",
@@ -10464,9 +10464,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Your dashboard will come back by itself",
+      "text": "Tu panel de control volverá a aparecer automáticamente",
       "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Este panel no está conectado a Home Assistant, por lo que es posible que los controles no funcionen. El panel sigue intentando conectarse automáticamente. Si el problema persiste, comprueba que Home Assistant esté en funcionamiento y que la red esté operativa.",

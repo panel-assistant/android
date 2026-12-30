@@ -327,10 +327,10 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
     });
     return document.getElementById('bk-msg').textContent;
   });
-  assert.ok(restore.includes(`Config: ${projection.strings['install.restore_outcome.rollback_failed']}`), restore);
+  assert.ok(restore.includes(`${projection.strings['install.restore.result.component.config']}: ${projection.strings['install.restore_outcome.rollback_failed']}`), restore);
   assert.doesNotMatch(restore, /rollback_failed/);
   assert.equal(await page.getByText(
-    `Profiles: teilweise abgeschlossen · 0 · ${projection.strings['install.restore.profiles_incomplete']}`,
+    `${projection.strings['install.restore.result.component.profiles']}: teilweise abgeschlossen · 0 · ${projection.strings['install.restore.profiles_incomplete']}`,
     { exact: true },
   ).count(), 1);
 });

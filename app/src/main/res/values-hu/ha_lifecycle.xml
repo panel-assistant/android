@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">Újraindult ennyi idő alatt: %1$s</string>
     <string name="ha_exact_seconds">%1$d másodperc</string>
     <string name="ha_exact_minutes_seconds">%1$d perc %2$d mp</string>
+    <string name="ha_not_measured">Az irányítópultod magától újra megjelenik</string>
+    <string name="ha_step_ready">Kész</string>
+    <string name="ha_until_dashboard">az irányítópult elkészültéig</string>
+    <string name="ha_dashboard_ready">Az irányítópult kész</string>
+    <string name="ha_still_starting">Várakozás erre: %1$s</string>
+    <string name="ha_integrations_set_up">Beállított integrációk: %1$d / %2$d</string>
 </resources>

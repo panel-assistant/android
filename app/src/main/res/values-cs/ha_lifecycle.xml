@@ -17,4 +17,10 @@
     <string name="ha_step_starting">Spouštění</string>
     <string name="ha_step_stopping">Zastavování</string>
     <string name="ha_usually">%1$s · obvykle %2$s</string>
+    <string name="ha_not_measured">Ovládací panel se znovu zobrazí sám</string>
+    <string name="ha_step_ready">Připraveno</string>
+    <string name="ha_until_dashboard">než bude ovládací panel připraven</string>
+    <string name="ha_dashboard_ready">Ovládací panel je připraven</string>
+    <string name="ha_still_starting">Čeká se na: %1$s</string>
+    <string name="ha_integrations_set_up">Nastaveno %1$d z %2$d integrací</string>
 </resources>

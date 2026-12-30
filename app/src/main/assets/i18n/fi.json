@@ -1939,14 +1939,14 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.sign_in_help": {
-      "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+      "text": "Kirjaudu sisään tällä laitteella. Jos haluat kirjautua toisena käyttäjänä, kopioi linkki yksityiseen selainikkunaan.",
       "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.oauth.start_elsewhere": {
-      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+      "text": "Kirjautumista ei voi aloittaa tältä sivulta, kun REST API on pois käytöstä. Kirjaudu paneelin omalla näytöllä kohdassa Määritä → Home Assistant -yhteys.",
       "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.oauth.start_failed": {
       "text": "Kirjautumista ei voitu aloittaa. Yritä uudelleen tai kirjaudu sisään paneelissa.",
@@ -5274,9 +5274,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.capture_failed": {
-      "text": "The panel could not take a picture of its screen.",
+      "text": "Paneeli ei onnistunut ottamaan kuvakaappausta.",
       "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.capture_title": {
       "text": "Ota uusi kuvakaappaus",
@@ -5309,14 +5309,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.not_received": {
-      "text": "The panel's picture did not reach this browser.",
+      "text": "Paneelin lähettämä kuva ei saapunut tähän selaimeen.",
       "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.not_supported": {
-      "text": "This panel cannot take pictures of its screen.",
+      "text": "Tämä paneeli ei voi ottaa kuvakaappauksia.",
       "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Avaa täysikokoisena uuteen ikkunaan",
@@ -5354,9 +5354,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.screen_off": {
-      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "text": "Paneelin näyttö on pois päältä, joten paneeli ei voi lähettää uutta kuvaa.",
       "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.sending_tap": {
       "text": "Lähetetään napautus…",
@@ -5389,14 +5389,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.view_only": {
-      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "text": "Näet paneelin näytön avaamalla paneelin Home Assistant -käyttöliittymässä kohdasta Panel Assistant.",
       "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.waiting": {
-      "text": "The panel has not sent a new picture yet.",
+      "text": "Paneeli ei ole vielä lähettänyt uutta kuvaa.",
       "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.secrets.hide": {
       "text": "Piilota",
@@ -6689,9 +6689,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "text": "Home Assistant ei hyväksynyt tämän paneelin kirjautumista, joten tarkistus jäi kesken eikä kojelautaa muutettu. Kirjaudu uudelleen kohdassa Määritä → Home Assistant -yhteys ja valitse sitten uudelleen Tarkista kojelauta nyt.",
       "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "entities.scan.start_failed": {
       "text": "Paneeli ei voinut käynnistää tarkistusta. Odota minuutti ja valitse sitten uudelleen Tarkista kojelauta nyt. Jos tarkistus ei vieläkään onnistu, valitse Kojelauta-välilehdellä Kysy kehittäjältä.",
@@ -7094,9 +7094,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.refused": {
-      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+      "text": "Paneeli hylkäsi tämän asennuspaketin (APK), joten mitään ei asennettu. Päivitä Panel Assistant käyttämällä sille tarjottua päivitystä Home Assistant -käyttöliittymässä.",
       "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.dynamic.signer": {
       "text": "Allekirjoittajan SHA-256",
@@ -8534,19 +8534,19 @@
       "state": "machine-cross-checked"
     },
     "install.restore.result.component.companion": {
-      "text": "Companion",
+      "text": "Home Assistant Companion",
       "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.config": {
-      "text": "Config",
+      "text": "Asetukset",
       "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.profiles": {
-      "text": "Profiles",
+      "text": "Profiilit",
       "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.state": {
       "text": "Paneelin tilatiedot",
@@ -10789,9 +10789,9 @@
       "state": "machine-cross-checked"
     },
     "setup.done.taming_link": {
-      "text": "See Vendor packages on the Install tab.",
+      "text": "Katso Asenna-välilehden kohta Valmistajan paketit.",
       "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.done.title": {
       "text": "✓ Paneelin käyttöönotto on valmis",
@@ -11039,9 +11039,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "text": "Vaihda alla oleva osoite sellaiseen Home Assistant -osoitteeseen, joka toimii tämän paneelin verkossa. Jos osoite on oikea mutta siitä ei saatu vastausta, tarkista, ettei mikään palomuuri estä paneelin yhteyttä.",
       "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.generic": {
       "text": "Tämä paneeli ei saanut yhteyttä Home Assistant -palvelimeen tässä osoitteessa.",
@@ -11099,9 +11099,9 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.friendly_name.help": {
-      "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+      "text": "Nimi, jonka Home Assistant näyttää ja jota se käyttää luodessaan tämän paneelin entiteettitunnuksia.",
       "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.identity.friendly_name.label": {
       "text": "Näyttönimi",
@@ -11319,9 +11319,9 @@
       "state": "machine-cross-checked"
     },
     "setup.webview.after_update": {
-      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "text": "Päivityksen jälkeen paneeli käynnistää sovelluksensa uudelleen. Pidä tämä sivu auki ja jatka täällä.",
       "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.webview.found": {
       "text": "Paneelin selainmoottori (Android System WebView) käyttää versiota Chromium {found}. Ajantasainen Home Assistant -kojelauta tarvitsee version Chromium {needed} tai uudemman.",
@@ -11559,9 +11559,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Your dashboard will come back by itself",
+      "text": "Kojelauta palaa näkyviin itsestään",
       "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Paneeli ei ole yhteydessä Home Assistantiin, joten ohjaimet eivät välttämättä toimi. Paneeli yrittää muodostaa yhteyden uudelleen automaattisesti. Jos tilanne jatkuu, tarkista, että Home Assistant on käynnissä ja verkko toimii.",

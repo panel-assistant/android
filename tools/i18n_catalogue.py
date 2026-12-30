@@ -450,6 +450,7 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.backup.dynamic.preview_companion"): ("Companion",),
     ("uk", "install.backup.companion.include_login"): ("Companion",),
     ("uk", "dashboard.fact.ha_companion"): ("Companion",),
+    ("uk", "install.restore.result.component.companion"): ("Companion",),
     ("pt-BR", "install.presentation.status_no_renderer"): ("ℹ",),
     ('cs', 'install.presentation.status_no_renderer'): ('ℹ',),
     ("uk", "shell.runtime.ha_lifecycle.reason_core_update"): ("Core",),

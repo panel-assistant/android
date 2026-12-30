@@ -1939,14 +1939,14 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.sign_in_help": {
-      "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+      "text": "請在這部裝置上登入。如要以其他使用者身分登入，請將連結複製到無痕視窗中開啟。",
       "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.oauth.start_elsewhere": {
-      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+      "text": "REST API 關閉時，無法從此頁面開始登入。請直接在面板螢幕上前往「設定」→「Home Assistant 連線」登入。",
       "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.oauth.start_failed": {
       "text": "無法開始登入。請再試一次，或在面板上登入。",
@@ -5274,9 +5274,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.capture_failed": {
-      "text": "The panel could not take a picture of its screen.",
+      "text": "面板無法擷取螢幕畫面。",
       "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.capture_title": {
       "text": "擷取新的螢幕截圖",
@@ -5309,14 +5309,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.not_received": {
-      "text": "The panel's picture did not reach this browser.",
+      "text": "這個瀏覽器未收到面板的螢幕截圖。",
       "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.not_supported": {
-      "text": "This panel cannot take pictures of its screen.",
+      "text": "這台面板不支援螢幕截圖。",
       "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "在新視窗開啟原始大小的圖片",
@@ -5354,9 +5354,9 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.screen_off": {
-      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "text": "面板螢幕已關閉，無法傳送新的螢幕截圖。",
       "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.sending_tap": {
       "text": "正在傳送點按指令…",
@@ -5389,14 +5389,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.screenshot.view_only": {
-      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "text": "如要查看面板畫面，請從 Home Assistant 中的 Panel Assistant 開啟面板。",
       "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.screenshot.waiting": {
-      "text": "The panel has not sent a new picture yet.",
+      "text": "面板尚未傳送新的螢幕截圖。",
       "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.secrets.hide": {
       "text": "隱藏",
@@ -6689,9 +6689,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "text": "Home Assistant 拒絕了這台面板的登入要求，因此掃描未完成，儀表板也未變更。請前往「設定」→「Home Assistant 連線」重新登入，然後再次選取「立即掃描儀表板」。",
       "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "entities.scan.start_failed": {
       "text": "面板無法開始掃描。請稍候一分鐘，再次選取「立即掃描儀表板」。如果仍然失敗，請在「儀表板」分頁選取「詢問開發者」。",
@@ -7094,9 +7094,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.refused": {
-      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+      "text": "面板拒絕了這個 APK，因此未安裝任何內容。如要更新 Panel Assistant，請使用 Home Assistant 中提供的更新。",
       "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.dynamic.signer": {
       "text": "簽署者的 SHA-256",
@@ -8534,19 +8534,19 @@
       "state": "machine-cross-checked"
     },
     "install.restore.result.component.companion": {
-      "text": "Companion",
+      "text": "配套應用程式",
       "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.config": {
-      "text": "Config",
+      "text": "設定",
       "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.profiles": {
-      "text": "Profiles",
+      "text": "設定檔",
       "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.restore.result.component.state": {
       "text": "面板狀態",
@@ -10789,9 +10789,9 @@
       "state": "machine-cross-checked"
     },
     "setup.done.taming_link": {
-      "text": "See Vendor packages on the Install tab.",
+      "text": "請參閱「安裝」分頁中的「原廠套件」。",
       "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.done.title": {
       "text": "✓ 此面板已完成設定",
@@ -11039,9 +11039,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "text": "請在下方改用這台面板所在網路可連線的 Home Assistant 位址。如果位址正確卻沒有回應，請確認防火牆未封鎖這台面板。",
       "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.generic": {
       "text": "面板無法透過該位址連線至 Home Assistant。",
@@ -11099,9 +11099,9 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.friendly_name.help": {
-      "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+      "text": "Home Assistant 會顯示這個名稱，並用它來建立這台面板的實體識別碼。",
       "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.identity.friendly_name.label": {
       "text": "顯示名稱",
@@ -11319,9 +11319,9 @@
       "state": "machine-cross-checked"
     },
     "setup.webview.after_update": {
-      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "text": "更新後，面板會重新啟動應用程式。請保持此頁面開啟，並在這裡繼續操作。",
       "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "setup.webview.found": {
       "text": "此面板的瀏覽器引擎（Android System WebView）使用 Chromium {found}。目前的 Home Assistant 儀表板需要 Chromium {needed} 或更新版本。",
@@ -11559,9 +11559,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Your dashboard will come back by itself",
+      "text": "儀表板會自動重新顯示",
       "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "此面板目前未連線至 Home Assistant，控制功能可能無法使用。面板會持續自動嘗試連線。若此狀況持續，請確認 Home Assistant 正在執行，且網路運作正常。",

@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">Startade om på %1$s</string>
     <string name="ha_exact_seconds">%1$d s</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <string name="ha_not_measured">Din instrumentpanel kommer tillbaka automatiskt</string>
+    <string name="ha_step_ready">Klar</string>
+    <string name="ha_until_dashboard">tills din instrumentpanel är klar</string>
+    <string name="ha_dashboard_ready">Instrumentpanelen är klar</string>
+    <string name="ha_still_starting">Väntar på: %1$s</string>
+    <string name="ha_integrations_set_up">%1$d av %2$d integrationer konfigurerade</string>
 </resources>

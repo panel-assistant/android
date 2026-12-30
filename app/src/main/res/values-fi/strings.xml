@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Pois</string>
     <string name="offline_relay_unavailable">Ei käytettävissä</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Panel Assistant ei käynnistynyt, koska tämä versio ei voi käyttää versiota 1.0 edeltäviä asetuksia. Vanhat asetukset ovat edelleen paneelissa ennallaan. Jos haluat käyttää tätä versiota, avaa paneelin järjestelmäasetukset (Android) ja poista Panel Assistant. Tämä poistaa vanhat asetukset. Lisää sitten paneeli uudelleen Home Assistant -käyttöliittymässä.</string>
+    <string name="open_app_settings">Avaa tämän sovelluksen asetukset (Android)</string>
 </resources>

@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">重启用时 %1$s</string>
     <string name="ha_exact_seconds">%1$d 秒</string>
     <string name="ha_exact_minutes_seconds">%1$d 分 %2$d 秒</string>
+    <string name="ha_not_measured">仪表盘会自动恢复显示</string>
+    <string name="ha_step_ready">已就绪</string>
+    <string name="ha_until_dashboard">后仪表盘将就绪</string>
+    <string name="ha_dashboard_ready">仪表盘已就绪</string>
+    <string name="ha_still_starting">正在等待：%1$s</string>
+    <string name="ha_integrations_set_up">已设置 %1$d 个集成，共 %2$d 个</string>
 </resources>

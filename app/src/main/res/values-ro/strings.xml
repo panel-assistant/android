@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Oprit</string>
     <string name="offline_relay_unavailable">Indisponibil</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Această versiune de Panel Assistant nu poate folosi setări anterioare versiunii 1.0, așa că nu a pornit. Setările vechi sunt încă pe acest panou, neschimbate. Pentru a folosi această versiune, dezinstalează Panel Assistant din setările Android ale panoului, ceea ce va șterge setările vechi, apoi adaugă din nou panoul în Home Assistant.</string>
+    <string name="open_app_settings">Deschide setările Android pentru această aplicație</string>
 </resources>

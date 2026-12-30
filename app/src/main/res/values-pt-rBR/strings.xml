@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Desligado</string>
     <string name="offline_relay_unavailable">Indisponível</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Esta versão do Panel Assistant não pode usar configurações anteriores à versão 1.0, por isso não foi iniciada. As configurações antigas continuam neste painel, sem alterações. Para usar esta versão, desinstale o Panel Assistant nas configurações do Android do painel, o que apaga as configurações antigas. Depois, adicione o painel novamente no Home Assistant.</string>
+    <string name="open_app_settings">Abrir as configurações do Android para este aplicativo</string>
 </resources>

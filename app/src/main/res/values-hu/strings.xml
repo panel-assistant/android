@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Ki</string>
     <string name="offline_relay_unavailable">Nem érhető el</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">A Panel Assistant ezen verziója nem tudja használni az 1.0 előtti beállításokat, ezért nem indult el. A régi beállítások változatlanul megmaradtak a panelen. A verzió használatához távolítsd el a Panel Assistant alkalmazást a panel Android beállításaiban. Ezzel törlöd a régi beállításokat. Ezután add hozzá újra a panelt a Home Assistant felületén.</string>
+    <string name="open_app_settings">Az alkalmazás Android beállításainak megnyitása</string>
 </resources>

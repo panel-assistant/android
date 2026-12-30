@@ -188,4 +188,6 @@
     <string name="offline_relay_off">已關閉</string>
     <string name="offline_relay_unavailable">無法使用</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">此版本的 Panel Assistant 無法使用 1.0 版以前的設定，因此未能啟動。舊設定仍保留在這台面板上，未經變更。如要使用此版本，請先在面板的 Android 設定中解除安裝 Panel Assistant，這會刪除舊設定，然後在 Home Assistant 中重新新增面板。</string>
+    <string name="open_app_settings">開啟此應用程式的 Android 設定</string>
 </resources>

@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">Riavviato in %1$s</string>
     <string name="ha_exact_seconds">%1$d secondi</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <string name="ha_not_measured">La plancia tornerà automaticamente</string>
+    <string name="ha_step_ready">Pronto</string>
+    <string name="ha_until_dashboard">prima che la plancia sia pronta</string>
+    <string name="ha_dashboard_ready">Plancia pronta</string>
+    <string name="ha_still_starting">In attesa di: %1$s</string>
+    <string name="ha_integrations_set_up">%1$d di %2$d integrazioni configurate</string>
 </resources>

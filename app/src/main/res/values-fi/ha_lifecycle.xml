@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">Uudelleenkäynnistys kesti %1$s</string>
     <string name="ha_exact_seconds">%1$d sekuntia</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <string name="ha_not_measured">Kojelauta palaa näkyviin itsestään</string>
+    <string name="ha_step_ready">Valmis</string>
+    <string name="ha_until_dashboard">kojelaudan valmistumiseen</string>
+    <string name="ha_dashboard_ready">Kojelauta on valmis</string>
+    <string name="ha_still_starting">Odotetaan: %1$s</string>
+    <string name="ha_integrations_set_up">Integraatioita määritetty %1$d/%2$d</string>
 </resources>

@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Av</string>
     <string name="offline_relay_unavailable">Utilgjengelig</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Denne versjonen av Panel Assistant kan ikke bruke innstillinger fra før versjon 1.0 og har derfor ikke startet. De gamle innstillingene ligger fortsatt uendret på dette panelet. For å bruke denne versjonen må du avinstallere Panel Assistant i innstillingene for Android på panelet. Da slettes de gamle innstillingene. Legg deretter til panelet på nytt i Home Assistant.</string>
+    <string name="open_app_settings">Åpne innstillingene for denne appen i Android</string>
 </resources>

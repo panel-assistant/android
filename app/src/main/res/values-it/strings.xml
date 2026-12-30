@@ -198,4 +198,6 @@
     <string name="offline_relay_off">Spento</string>
     <string name="offline_relay_unavailable">Non disponibile</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Questa versione di Panel Assistant non può usare le impostazioni precedenti alla versione 1.0, quindi non si è avviata. Le vecchie impostazioni sono ancora su questo pannello, invariate. Per usare questa versione, disinstalla Panel Assistant dalle impostazioni Android del pannello. Questa operazione elimina le vecchie impostazioni. Poi aggiungi di nuovo il pannello in Home Assistant.</string>
+    <string name="open_app_settings">Apri le impostazioni Android per questa app</string>
 </resources>

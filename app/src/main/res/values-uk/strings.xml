@@ -188,4 +188,6 @@
     <string name="offline_relay_off">Вимкнено</string>
     <string name="offline_relay_unavailable">Недоступно</string>
     <string name="offline_relay_label_state">%1$s · %2$s</string>
+    <string name="settings_before_version_1">Ця версія Panel Assistant не підтримує налаштування з версій до 1.0, тому застосунок не запустився. Старі налаштування збереглися на цій панелі без змін. Щоб користуватися цією версією, видаліть Panel Assistant у налаштуваннях Android на панелі. Це призведе до видалення старих налаштувань. Потім знову додайте панель у Home Assistant.</string>
+    <string name="open_app_settings">Відкрити налаштування Android для цього застосунку</string>
 </resources>

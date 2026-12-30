@@ -1249,14 +1249,14 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.sign_in_help": {
-   "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+   "text": "Zaloguj się na tym urządzeniu. Aby zalogować się jako inny użytkownik, skopiuj link i wklej go w oknie prywatnym.",
    "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.oauth.start_elsewhere": {
-   "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+   "text": "Gdy REST API jest wyłączone, nie można rozpocząć logowania na tej stronie. Zaloguj się na ekranie panelu w sekcji Konfiguracja → Połączenie z Home Assistant.",
    "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.oauth.start_failed": {
    "text": "Nie udało się rozpocząć logowania. Spróbuj ponownie lub zaloguj się na panelu.",
@@ -4119,9 +4119,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.capture_failed": {
-   "text": "The panel could not take a picture of its screen.",
+   "text": "Panel nie mógł zrobić zrzutu ekranu.",
    "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.capture_title": {
    "text": "Zrób nowy zrzut ekranu",
@@ -4154,14 +4154,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.not_received": {
-   "text": "The panel's picture did not reach this browser.",
+   "text": "Zrzut ekranu z panelu nie dotarł do tej przeglądarki.",
    "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.not_supported": {
-   "text": "This panel cannot take pictures of its screen.",
+   "text": "Ten panel nie obsługuje zrzutów ekranu.",
    "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.open_full_size": {
    "text": "Otwórz w pełnym rozmiarze w nowym oknie",
@@ -4199,9 +4199,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.screen_off": {
-   "text": "The panel's screen is off, so it cannot send a new picture.",
+   "text": "Ekran panelu jest wyłączony, więc panel nie może wysłać nowego zrzutu ekranu.",
    "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.sending_tap": {
    "text": "Wysyłanie dotknięcia…",
@@ -4234,14 +4234,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.view_only": {
-   "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+   "text": "Aby zobaczyć ekran panelu, otwórz panel z poziomu Panel Assistant w Home Assistant.",
    "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.waiting": {
-   "text": "The panel has not sent a new picture yet.",
+   "text": "Panel nie wysłał jeszcze nowego zrzutu ekranu.",
    "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.secrets.hide": {
    "text": "Ukryj",
@@ -5404,9 +5404,9 @@
    "state": "machine-cross-checked"
   },
   "entities.scan.sign_in_rejected": {
-   "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+   "text": "Home Assistant odrzucił próbę logowania tego panelu, więc skanowanie nie zostało ukończone, a pulpit pozostał bez zmian. Zaloguj się ponownie w sekcji Konfiguracja → Połączenie z Home Assistant, a następnie ponownie wybierz „Przeskanuj pulpit teraz”.",
    "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "entities.scan.start_failed": {
    "text": "Panel nie mógł rozpocząć skanowania. Odczekaj minutę, a następnie ponownie wybierz „Przeskanuj pulpit teraz”. Jeśli problem się powtórzy, na karcie „Pulpit” wybierz „Zapytaj twórcę”.",
@@ -5794,9 +5794,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.refused": {
-   "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+   "text": "Panel odrzucił ten plik APK, więc nic nie zainstalowano. Aby zaktualizować Panel Assistant, skorzystaj z aktualizacji dostępnej w Home Assistant.",
    "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.dynamic.signer": {
    "text": "SHA-256 podpisującego",
@@ -8529,9 +8529,9 @@
    "state": "machine-cross-checked"
   },
   "setup.done.taming_link": {
-   "text": "See Vendor packages on the Install tab.",
+   "text": "Zobacz sekcję „Pakiety dostawców” na karcie „Instalacja”.",
    "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.done.title": {
    "text": "✓ Ten panel jest skonfigurowany",
@@ -8789,9 +8789,9 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.explanation": {
-   "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+   "text": "Poniżej zmień adres na taki, pod którym Home Assistant jest dostępny w sieci tego panelu. Jeśli adres jest poprawny, ale nie było odpowiedzi, sprawdź, czy zapora sieciowa nie blokuje tego panelu.",
    "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.unresolvable": {
    "text": "Ten panel nie mógł odnaleźć tego adresu w swojej sieci.",
@@ -8839,9 +8839,9 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.help": {
-   "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+   "text": "Nazwa, którą Home Assistant wyświetla i wykorzystuje do tworzenia identyfikatorów encji tego panelu.",
    "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.label": {
    "text": "Przyjazna nazwa",
@@ -9059,9 +9059,9 @@
    "state": "machine-cross-checked"
   },
   "setup.webview.after_update": {
-   "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+   "text": "Po aktualizacji panel ponownie uruchomi swoją aplikację. Pozostaw tę stronę otwartą i kontynuuj tutaj.",
    "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.webview.found": {
    "text": "Silnik przeglądarki tego panelu (Android System WebView) ma Chromium {found}. Aktualny pulpit Home Assistant wymaga Chromium {needed} lub nowszego.",
@@ -9249,9 +9249,9 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.not_measured": {
-   "text": "Your dashboard will come back by itself",
+   "text": "Pulpit pojawi się ponownie automatycznie",
    "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.offline": {
    "text": "Panel nie ma połączenia z Home Assistant, więc sterowanie może nie działać. Panel automatycznie ponawia próby połączenia. Jeśli problem się utrzymuje, sprawdź, czy Home Assistant działa i czy sieć jest dostępna.",
@@ -9994,19 +9994,19 @@
    "state": "machine-cross-checked"
   },
   "install.restore.result.component.companion": {
-   "text": "Companion",
+   "text": "Aplikacja Companion",
    "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.config": {
-   "text": "Config",
+   "text": "Konfiguracja",
    "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.profiles": {
-   "text": "Profiles",
+   "text": "Profile",
    "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.state": {
    "text": "Stan panelu",

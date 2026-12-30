@@ -17,4 +17,10 @@
     <string name="ha_restarted_in">Reiniciou em %1$s</string>
     <string name="ha_exact_seconds">%1$d s</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <string name="ha_not_measured">O seu painel de controlo voltará a aparecer automaticamente</string>
+    <string name="ha_step_ready">Pronto</string>
+    <string name="ha_until_dashboard">até o seu painel de controlo estar pronto</string>
+    <string name="ha_dashboard_ready">Painel de controlo pronto</string>
+    <string name="ha_still_starting">A aguardar: %1$s</string>
+    <string name="ha_integrations_set_up">%1$d de %2$d integrações configuradas</string>
 </resources>

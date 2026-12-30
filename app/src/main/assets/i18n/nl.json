@@ -1249,14 +1249,14 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.sign_in_help": {
-   "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+   "text": "Log in vanaf dit apparaat. Kopieer de link naar een privévenster om als een andere gebruiker in te loggen.",
    "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.oauth.start_elsewhere": {
-   "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+   "text": "Zolang de REST API uitstaat, kun je het inloggen niet vanaf deze pagina starten. Log in op het scherm van het paneel zelf via Configureren → Home Assistant-verbinding.",
    "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.oauth.start_failed": {
    "text": "De aanmelding kon niet starten. Probeer het opnieuw of meld je aan op het paneel.",
@@ -4119,9 +4119,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.capture_failed": {
-   "text": "The panel could not take a picture of its screen.",
+   "text": "Het paneel kon geen schermafbeelding maken.",
    "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.capture_title": {
    "text": "Maak een nieuwe screenshot",
@@ -4154,14 +4154,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.not_received": {
-   "text": "The panel's picture did not reach this browser.",
+   "text": "De schermafbeelding van het paneel heeft deze browser niet bereikt.",
    "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.not_supported": {
-   "text": "This panel cannot take pictures of its screen.",
+   "text": "Dit paneel kan geen schermafbeeldingen maken.",
    "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.open_full_size": {
    "text": "Open op volledige grootte in een nieuw venster",
@@ -4199,9 +4199,9 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.screen_off": {
-   "text": "The panel's screen is off, so it cannot send a new picture.",
+   "text": "Het scherm van het paneel staat uit. Het paneel kan daarom geen nieuwe schermafbeelding versturen.",
    "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.sending_tap": {
    "text": "Tik wordt verzonden…",
@@ -4234,14 +4234,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.view_only": {
-   "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+   "text": "Open het paneel via Panel Assistant in Home Assistant om het scherm van het paneel te bekijken.",
    "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.screenshot.waiting": {
-   "text": "The panel has not sent a new picture yet.",
+   "text": "Het paneel heeft nog geen nieuwe schermafbeelding verstuurd.",
    "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.secrets.hide": {
    "text": "Verbergen",
@@ -5404,9 +5404,9 @@
    "state": "machine-cross-checked"
   },
   "entities.scan.sign_in_rejected": {
-   "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+   "text": "Home Assistant heeft de aanmelding van dit paneel geweigerd. Daardoor is de scan niet voltooid en is het dashboard niet gewijzigd. Log opnieuw in via Configureren → Home Assistant-verbinding en kies daarna opnieuw Dashboard nu scannen.",
    "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "entities.scan.start_failed": {
    "text": "Het paneel kon de scan niet starten. Wacht een minuut en kies opnieuw Dashboard nu scannen. Lukt het nog steeds niet? Kies dan Vraag het de ontwikkelaar op het tabblad Dashboard.",
@@ -5794,9 +5794,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.refused": {
-   "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+   "text": "Het paneel heeft deze APK geweigerd. Er is dus niets geïnstalleerd. Gebruik de update in Home Assistant om Panel Assistant bij te werken.",
    "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.dynamic.signer": {
    "text": "SHA-256-vingerafdruk ondertekenaar",
@@ -8529,9 +8529,9 @@
    "state": "machine-cross-checked"
   },
   "setup.done.taming_link": {
-   "text": "See Vendor packages on the Install tab.",
+   "text": "Zie Pakketten van leveranciers op het tabblad Installeren.",
    "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.done.title": {
    "text": "✓ Dit paneel is ingesteld",
@@ -8789,9 +8789,9 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.explanation": {
-   "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+   "text": "Vul hieronder een adres van Home Assistant in dat werkt op het netwerk van dit paneel. Klopt het adres maar kwam er geen antwoord? Controleer dan of een firewall dit paneel blokkeert.",
    "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.unresolvable": {
    "text": "Dit paneel kon dat adres niet opzoeken op zijn netwerk.",
@@ -8839,9 +8839,9 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.help": {
-   "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+   "text": "De naam die Home Assistant toont en gebruikt om de entiteits-ID's van dit paneel aan te maken.",
    "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.label": {
    "text": "Vriendelijke naam",
@@ -9059,9 +9059,9 @@
    "state": "machine-cross-checked"
   },
   "setup.webview.after_update": {
-   "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+   "text": "Na de update start het paneel de app opnieuw. Laat deze pagina open en ga hier verder.",
    "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "setup.webview.found": {
    "text": "De browser-engine van dit paneel (Android System WebView) heeft Chromium {found}. Een actueel Home Assistant-dashboard heeft Chromium {needed} of nieuwer nodig.",
@@ -9249,9 +9249,9 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.not_measured": {
-   "text": "Your dashboard will come back by itself",
+   "text": "Je dashboard komt vanzelf terug",
    "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.offline": {
    "text": "Dit paneel is niet verbonden met Home Assistant. Daardoor werkt de bediening mogelijk niet. Het paneel blijft automatisch proberen verbinding te maken. Duurt dit lang, controleer dan of Home Assistant draait en het netwerk werkt.",
@@ -9994,19 +9994,19 @@
    "state": "machine-cross-checked"
   },
   "install.restore.result.component.companion": {
-   "text": "Companion",
+   "text": "Home Assistant Companion",
    "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.config": {
-   "text": "Config",
+   "text": "Configuratie",
    "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.profiles": {
-   "text": "Profiles",
+   "text": "Profielen",
    "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.restore.result.component.state": {
    "text": "Paneelgegevens",
