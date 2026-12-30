@@ -274,7 +274,6 @@ class DashboardActivity private constructor(
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun broadcast() = PanelBroadcast.current
-        override fun onNavigateCompleted(path: String, success: Boolean) = home.navigateAnswered(path, success)
         override fun onNavigateChosen(path: String) = home.linkFollowed(path)
     }, observerFactory = createObserverFactory())
 

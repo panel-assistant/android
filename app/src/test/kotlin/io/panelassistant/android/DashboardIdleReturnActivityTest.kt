@@ -8,8 +8,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Idle return through the activity: its tick, the bus navigate it sends and the frontend's answer. Home is a
- * dashboard root whose first view the frontend shows at another path (PA-528846), so only the answer and
+ * Idle return through the activity: its tick, and the bus navigate it sends. Home is a
+ * dashboard root whose first view the frontend shows at another path (PA-528846), so only
  * the route the page settled on can tell the panel it is home.
  */
 class DashboardIdleReturnActivityTest {
@@ -55,30 +55,26 @@ class DashboardIdleReturnActivityTest {
         }
     }
 
-    /** What the frontend does with the return: it lands on the root, answers, and opens the first view. */
+    /** What the frontend does with the return: it lands on the root and opens the first view. */
     private fun frontendLands() {
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel/0")
     }
 
-    @Test fun anAnsweredReturnToADashboardRootIsSentOnce() {
+    @Test fun aReturnToADashboardRootIsSentOnce() {
         assertEquals(1L, ticks(1))
         frontendLands()
         assertEquals("no further navigates while the page stays on the first view", 0L, ticks(6))
     }
 
-    @Test fun anUnansweredReturnIsSentAgain() {
-        // The rig has no bus session, so this navigate goes nowhere and no answer arrives.
+    @Test fun aReturnThatNeverLandedIsSentAgain() {
+        // The rig has no bus session, so this navigate goes nowhere and the page reports no move.
         assertEquals(3L, ticks(3))
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", false)
-        assertEquals(1L, ticks(1))
     }
 
     @Test fun aHomeAssistantNavigateToAnotherViewWithoutATouchIsReturnedFrom() {
         ticks(1)
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // Before the frontend opens the first view, Home Assistant sends the panel to another view of the
         // same dashboard: a direct child of home, which must not be taken for the first-view redirect.
         rig.homeChoice.navigate("dashboard-nspanel/lights", replace = false)
@@ -104,19 +100,9 @@ class DashboardIdleReturnActivityTest {
         assertEquals("a popup the return did not open is cleared", 1L, ticks(1))
     }
 
-    @Test fun aPopupReportedRightAfterTheRootLandingIsReturnedFrom() {
-        ticks(1)
-        rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
-        rig.homeChoice.pageHistory("$HA/dashboard-nspanel/0#popup")
-        rig.show(RecordingWebView("$HA/dashboard-nspanel/0#popup"))
-        assertEquals("each due tick returns home from the popup", 3L, ticks(3))
-    }
-
     @Test fun aNotificationLinkBeforeTheFirstViewOpensIsReturnedFrom() {
         ticks(1)
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // A notification card's link to another view of home, before the frontend opens the first view.
         rig.homeChoice.linkFollowed("/dashboard-nspanel/lights")
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel/lights")
@@ -164,7 +150,6 @@ class DashboardIdleReturnActivityTest {
     @Test fun aRemoteBackBeforeTheFirstViewOpensIsReturnedFrom() {
         ticks(1)
         rig.homeChoice.pageHistory("$HA/dashboard-nspanel")
-        rig.homeChoice.navigateAnswered("dashboard-nspanel", true)
         // Home Assistant's back command, before the frontend opens the first view, to a view of home.
         rig.web = HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel")
         rig.call("goBackInHistory")
@@ -190,37 +175,5 @@ class DashboardIdleReturnActivityTest {
             override fun getSize() = urls.size
             override fun clone() = this
         }
-    }
-
-    /** The bridge hands the frontend's answer to a bus navigate to its host, success or not. */
-    @Test fun theBridgeReportsANavigateAnswerToItsHost() {
-        val answers = mutableListOf<Pair<String, Boolean>>()
-        val host = java.lang.reflect.Proxy.newProxyInstance(
-            javaClass.classLoader, arrayOf(DashboardFrontendBridge.Host::class.java),
-        ) { _, method, args ->
-            when (method.name) {
-                "rendererCurrent", "routeCurrent" -> true
-                "onNavigateCompleted" -> { answers += (args[0] as String) to (args[1] as Boolean); Unit }
-                else -> null
-            }
-        } as DashboardFrontendBridge.Host
-        val bridge = DashboardFrontendBridge(
-            rig.get("main") as android.os.Handler, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()), host,
-        )
-        val bus = DashboardFrontendBridge::class.java.getDeclaredField("externalBus").apply { isAccessible = true }
-            .get(bridge) as ExternalBusController
-        val session = bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false)
-        DashboardFrontendBridge::class.java.getDeclaredField("session").apply { isAccessible = true }.set(bridge, session)
-        val deliver = DashboardFrontendBridge::class.java.getDeclaredMethod(
-            "handleExternalBus", ExternalBusProtocol.Incoming::class.java, Long::class.javaPrimitiveType,
-            ExternalBusController.Session::class.java,
-        ).apply { isAccessible = true }
-
-        bridge.navigate("dashboard-nspanel")
-        deliver.invoke(bridge, ExternalBusProtocol.Incoming.Result(1, true, null), 1L, session)
-        bridge.navigate("dashboard-nspanel")
-        deliver.invoke(bridge, ExternalBusProtocol.Incoming.Result(2, false, null), 1L, session)
-
-        assertEquals(listOf("dashboard-nspanel" to true, "dashboard-nspanel" to false), answers)
     }
 }
