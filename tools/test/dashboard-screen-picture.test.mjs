@@ -18,6 +18,8 @@ const png = (body) => ({ status: 200, type: 'image/png', body });
 const refused = (body) => ({ status: 503, type: 'text/plain; charset=UTF-8', body });
 const screenOff = () => refused('screenshot-screen-off\n');
 const captureFailed = () => refused('screenshot-unavailable\n');
+const viewOnly = () => ({ status: 403, type: 'application/json', body: '{"error":"rest_api_off"}' });
+const unanswered = () => null;
 
 const SAYS = {
   cannot: 'This panel cannot take pictures of its screen.',
@@ -25,12 +27,14 @@ const SAYS = {
   failed: 'The panel could not take a picture of its screen.',
   lost: "The panel's picture did not reach this browser.",
   waiting: 'The panel has not sent a new picture yet.',
+  viewOnly: "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
 };
 
 /** A panel serving the page [state]; [picture] answers a live capture, [last] says it has an earlier picture, and
- * [started] says it answers yet: an app or Home Assistant that has just started does not.
+ * [started] says it answers yet: an app or Home Assistant that has just started does not. [facts] holds back the
+ * hydration answer until it resolves.
  * With [sidebar], the page runs framed as in Panel Assistant, and [collect] answers the browser's fetch of the picture. */
-async function panel(t, { state, picture, last = false, sidebar = false, collect, started = () => true }) {
+async function panel(t, { state, picture, last = false, sidebar = false, collect, started = () => true, facts }) {
   const hydration = JSON.parse(await rendered(`${state.split('-')[0]}-warm-info.json`));
   if (last) hydration.shotCached = `api/v1/screenshot.png?cached=${lastId}`;
   const shot = (cached) => (cached ? png(initialScreenshot) : picture ? picture() : captureFailed());
@@ -55,12 +59,14 @@ async function panel(t, { state, picture, last = false, sidebar = false, collect
       if (message.op === 'info') return answer({ outcome: 'applied', result: hydration });
       if (message.op !== 'screenshot') return answer({ outcome: 'failed', code: 'failed' });
       const reply = await shot(message.args.cached);
+      if (!reply) return answer({ outcome: 'failed', code: 'failed' });
       return reply.status === 200
         ? answer({ outcome: 'applied', result: { blob: { url: message.args.cached ? 'blob/last' : 'blob/live', type: 'image/png' } } })
         : answer({ outcome: 'failed', code: 'hardware_unavailable', status: reply.status, result: reply.body });
     }
     if (pathname === '/blob/last') return send(initialScreenshot, 'image/png');
     if (pathname === '/blob/live') { const { status, type, body } = collect(); return send(body, type, status); }
+    if (pathname === '/api/v1/info') await facts?.();
     if (pathname === '/api/v1/info') return send(JSON.stringify(hydration), types.json);
     if (pathname === '/api/v1/screenshot.png') {
       const reply = await shot(searchParams.get('cached'));
@@ -142,6 +148,25 @@ for (const engine of engines) for (const viewport of viewports) {
   browserTest('in the sidebar, a picture that cannot be collected is said', async (t) => {
     await reads(await open(t, { state: 'able-cold', sidebar: true, picture: () => png(''), collect: () => ({ status: 404, type: 'text/plain', body: '' }) }),
       { card: true, says: SAYS.lost, picture: false, loading: false });
+  });
+
+  browserTest('in the sidebar, a request the panel never answered is not called a failed capture', async (t) => {
+    await reads(await open(t, { state: 'able-cold', sidebar: true, picture: unanswered }), { card: true, says: SAYS.lost, picture: false, loading: false });
+  });
+
+  browserTest('a page that may only view the panel says in one sentence where its screen can be seen', async (t) => {
+    await reads(await open(t, { state: 'able-warm', picture: viewOnly }), { card: true, says: SAYS.viewOnly, picture: false, loading: false });
+  });
+
+  for (const late of [4_000, 5_600]) browserTest(`the panel's facts arriving after ${late} ms do not start the wait for words again`, async (t) => {
+    const opened = Date.now();
+    const page = await open(t, { state: 'able-cold', picture: () => new Promise(() => {}),
+      facts: () => new Promise((resolve) => setTimeout(resolve, late)) });
+    await reads(page, { card: true, says: SAYS.waiting, picture: false, loading: false }, opened + 7_000 - Date.now());
+    while (Date.now() < opened + 8_000) {
+      assert.equal((await seen(page)).says, SAYS.waiting);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   });
 
   browserTest('in the sidebar, a panel whose screen is off says so with its last picture', async (t) => {

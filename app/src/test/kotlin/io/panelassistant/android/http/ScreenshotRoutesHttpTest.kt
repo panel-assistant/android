@@ -105,28 +105,33 @@ class ScreenshotRoutesHttpTest {
         }
     }
 
-    @Test fun `a sleeping display is not captured, so its blank picture never replaces the last one`() {
+    @Test fun `the blank picture of a display that sleeps when a capture starts or ends never replaces the last one`() {
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
-        var picture = png
         var asleep = false
+        var changesDuringCapture = false
         PaneldServerHttpFixture().use { fixture ->
-            fixture.useDisplaySleep { asleep }
             fixture.useInteractive(InteractiveController(
                 canSu = true,
                 root = object : RootShell by FakeRootShell(available = true, runResult = true) {
-                    override fun runBytesBounded(cmd: String, maxBytes: Long): ByteArray = picture
+                    // Android answers for a sleeping display too: with a picture that has nothing on it.
+                    override fun runBytesBounded(cmd: String, maxBytes: Long): ByteArray {
+                        val blank = asleep || changesDuringCapture
+                        if (changesDuringCapture) asleep = !asleep
+                        return if (blank) byteArrayOf(0) else png
+                    }
                 },
                 daemon = FakeDaemon(available = false),
+                displayAsleep = { asleep },
             ))
             testApplication {
                 application { fixture.mount(this) }
                 val id = client.get("/api/v1/screenshot.png").headers["X-ha-paneld-Screenshot-Id"]
-                picture = byteArrayOf(0) // What Android gives for a sleeping display: a picture with nothing on it.
-                asleep = true
-                val dark = client.get("/api/v1/screenshot.png")
-                assertEquals(HttpStatusCode.ServiceUnavailable, dark.status)
-                assertEquals("screenshot-screen-off\n", dark.bodyAsText())
-                assertArrayEquals(png, client.get("/api/v1/screenshot.png?cached=$id").bodyAsBytes())
+                changesDuringCapture = true
+                for (asleepAtStart in listOf(false, true)) {
+                    asleep = asleepAtStart
+                    assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/api/v1/screenshot.png").status)
+                    assertArrayEquals(png, client.get("/api/v1/screenshot.png?cached=$id").bodyAsBytes())
+                }
             }
         }
     }

@@ -15465,6 +15465,21 @@
       "softMaxChars": 27,
       "hardMaxChars": 38
     },
+    "dashboard.screenshot.view_only": {
+      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when this page was opened straight from the panel's address and the owner has switched off changes from there, so it gets no picture; the same panel page inside Panel Assistant shows it.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant",
+        "Panel Assistant"
+      ],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
+    },
     "dashboard.screenshot.waiting": {
       "text": "The panel has not sent a new picture yet.",
       "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",

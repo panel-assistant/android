@@ -4703,6 +4703,11 @@
       "state": "machine-cross-checked",
       "text": "Screenshot aggiornato."
     },
+    "dashboard.screenshot.view_only": {
+      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
+      "state": "english-fallback"
+    },
     "dashboard.screenshot.waiting": {
       "text": "The panel has not sent a new picture yet.",
       "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",

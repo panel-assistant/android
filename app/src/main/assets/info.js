@@ -620,12 +620,13 @@ function screenshotHint(newPicture){var status=document.getElementById('screensh
  if(status&&status.classList.contains('error')===!!newPicture)screenshotStatus(i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);}
 // The card's own words, and never a shimmer behind them; no words means the picture speaks.
 function screenshotSay(card,text){var note=card.querySelector('.shot-note'),sc=card.querySelector('.shot');
- clearTimeout(screenshotState(card).slow);if(note)note.textContent=text;if(sc)sc.classList.toggle('failed',!!text);scheduleDashboardColumnAlignment();}
+ var state=screenshotState(card);clearTimeout(state.slow);state.waiting=false;if(note)note.textContent=text;if(sc)sc.classList.toggle('failed',!!text);scheduleDashboardColumnAlignment();}
 // A panel may need up to its whole time limit for a picture: its reader gets words after five seconds.
-function awaitScreenshot(card){screenshotSay(card,'');
- screenshotState(card).slow=setTimeout(function(){screenshotSay(card,i18nText('dashboard.screenshot.waiting','The panel has not sent a new picture yet.'));},5000);}
+// One wait runs from the first request until its outcome is said, however many requests that takes.
+function awaitScreenshot(card){var state=screenshotState(card);if(state.waiting)return;screenshotSay(card,'');state.waiting=true;
+ state.slow=setTimeout(function(){screenshotSay(card,i18nText('dashboard.screenshot.waiting','The panel has not sent a new picture yet.'));state.waiting=true;},5000);}
 function screenshotReason(outcome){
- if(outcome==='view_only')return viewOnlyText();
+ if(outcome==='view_only')return i18nText('dashboard.screenshot.view_only',"To see the panel's screen, open the panel from Panel Assistant in Home Assistant.");
  if(outcome==='screen_off')return i18nText('dashboard.screenshot.screen_off',"The panel's screen is off, so it cannot send a new picture.");
  if(outcome==='lost')return i18nText('dashboard.screenshot.not_received',"The panel's picture did not reach this browser.");
  return i18nText('dashboard.screenshot.capture_failed','The panel could not take a picture of its screen.');}
@@ -657,12 +658,12 @@ function refreshScreenshot(card){
  if(im.dataset.refreshing==='1')return state.refresh;
  var generation=++state.generation;im.dataset.refreshing='1';awaitScreenshot(card);
  state.refresh=PT.request('screenshot',{t:Date.now()}).then(function(r){
-  if(r.outcome!=='applied')return restOff(r)?'view_only':r.result==='screenshot-screen-off\n'?'screen_off':'failed';
+  if(r.outcome!=='applied')return restOff(r)?'view_only':r.result==='screenshot-screen-off\n'?'screen_off':unanswered(r)?'lost':'failed';
   return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true).then(function(updated){return updated?'updated':'lost';});})
  .catch(function(){return 'lost';})
  .then(function(outcome){if(generation!==state.generation)return null;im.dataset.refreshing='0';
   if(outcome!=='updated')screenshotSay(card,screenshotReason(outcome));
-  if(outcome!=='updated')screenshotStatus(outcome==='view_only'?viewOnlyText():i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),true);
+  if(outcome!=='updated')screenshotStatus(outcome==='view_only'?screenshotReason(outcome):i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),true);
   return outcome;});
  return state.refresh;
 }

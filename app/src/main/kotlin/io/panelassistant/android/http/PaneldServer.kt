@@ -200,7 +200,6 @@ class PaneldServer internal constructor(
     private val storedOutsideCommand = network.storedOutsideCommand
     private val effectiveBrightness = display.effectiveBrightness
     private val screenOff = display.screenOff
-    private val displayAsleep = display.displayAsleep
     private val powerSafety = display.powerSafety
     private val freshPowerSafetyRepairCapability = display.freshPowerSafetyRepairCapability
     private val onRepairPowerSafety = display.onRepairPowerSafety
@@ -257,6 +256,7 @@ class PaneldServer internal constructor(
         canSu = profile.appCanSu,
         allowSuFallback = profile.suForm != SuForm.NONE,
         dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(::effectiveDashboardIsBuiltin),
+        displayAsleep = display.displayAsleep,
     )
     // On-panel config revision history (ring buffer) — written on every successful apply.
     private val revisions = RevisionStore(appContext.filesDir)
@@ -611,7 +611,7 @@ class PaneldServer internal constructor(
                         invalidateCompanionObservation = { managementObservations.companionServerCache.invalidate() },
                     )
                     remoteControlRoutes { remoteControlRoutes }
-                    screenshotRoutes(screenshots, { if (displayAsleep()) null else interactive.screenshot(SCREENSHOT_QUEUE_MS) }, screenOff, { admitActiveRead(it) })
+                    screenshotRoutes(screenshots, { interactive.screenshot(SCREENSHOT_QUEUE_MS) }, screenOff, { admitActiveRead(it) })
                     cameraRoutes(camera)
                     apiSpecificationRoute(asset)
                     tameRoutes {

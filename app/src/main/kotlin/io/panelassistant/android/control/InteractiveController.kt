@@ -34,6 +34,8 @@ internal class InteractiveController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot(),
     private val allowSuFallback: Boolean = true,
+    /** Android's own display sleeps. A capture then succeeds with a blank picture, so it counts as none. */
+    private val displayAsleep: () -> Boolean = { false },
     private val log: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private val screenshotLock = ReentrantLock(true)
@@ -70,6 +72,7 @@ internal class InteractiveController(
     /** Try [attempts] in order. When none gives a picture, log the routes and how long each took, once for
      * each set of routes until a picture succeeds, so a polling reader cannot fill the log. */
     private fun capture(vararg attempts: ValueAttempt<ByteArray>): RoutedValue<ByteArray>? {
+        if (displayAsleep()) return null
         val tried = mutableListOf<String>()
         val timed = attempts.map { attempt ->
             ValueAttempt(attempt.route) {
@@ -78,6 +81,7 @@ internal class InteractiveController(
             }
         }
         val picture = ShortOperationRouter.value(*timed.toTypedArray())
+        if (displayAsleep()) return null
         if (picture != null) loggedFailures.clear()
         else logFailure(cause = attempts.joinToString { it.route.name }, detail = tried.joinToString())
         return picture
