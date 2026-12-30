@@ -311,6 +311,9 @@ class ScreenController(
      * auto-brightness reconciliation away from this serialized screen transition. */
     @Volatile var onWakeCompleted: (() -> Unit)? = null
 
+    /** Let the sleep policy reconsider a deadline that passed while the panel had to stay visible. */
+    @Volatile var onVisibleHoldsReleased: (() -> Unit)? = null
+
     // True only between a genuine screen-off and the next wake. The never-blank watchdog uses this to
     // tell a USER-intended dark screen (leave it) from an unintended one (re-light it) — so a stray/
     // stale screen-off can never strand the panel dark, but a deliberate "screen off" still stays off.
@@ -352,7 +355,8 @@ class ScreenController(
     /** Release does not restore an earlier dark state; ordinary policy may sleep again afterwards. */
     @Synchronized
     fun releaseVisibleHold(owner: Any) {
-        synchronized(visibleHolds) { visibleHolds.remove(owner) }
+        val last = synchronized(visibleHolds) { visibleHolds.remove(owner) && visibleHolds.isEmpty() }
+        if (last) onVisibleHoldsReleased?.invoke()
     }
 
     fun isOn(): Boolean = power.isInteractive()
@@ -1998,6 +2002,7 @@ class ScreenController(
         }
         onWakeByTap = null
         onWakeCompleted = null
+        onVisibleHoldsReleased = null
     }
 
     /**
