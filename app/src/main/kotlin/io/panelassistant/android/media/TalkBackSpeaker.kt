@@ -13,7 +13,8 @@ import java.util.ArrayDeque
  * It starts [CUSHION_MS] behind so that uneven arrival is not heard, and rebuilds that cushion whenever it has
  * run dry. A panel's speaker stands still for its first 60 to 100 ms, and a hold-up on the network delivers what
  * it held back all at once; either would leave the conversation that much later for good. So while more than
- * [LATE_MS] waits, quiet moments are left out until it has caught up, and nothing past [LIMIT_MS] is kept.
+ * [LATE_MS] waits, quiet moments are left out until it has caught up, and nothing past the cushion and [LIMIT_MS]
+ * is kept.
  *
  * The speaker is held only while a voice arrives: [IDLE_MS] without any gives it back.
  */
@@ -23,19 +24,20 @@ internal class TalkBackSpeaker(
     /** The panel's other sounds and its wake word step aside while a caller is heard. */
     private val onSounding: (Boolean) -> Unit,
     private val openOutput: () -> VoiceOutput = {
-        AudioTrackOutput(MuLaw.RATE_HZ, channels = 1, bufferMs = LIMIT_MS, startMs = CUSHION_MS, gain = SpeechGain::now)
+        AudioTrackOutput(MuLaw.RATE_HZ, channels = 1, bufferMs = BUFFER_MS, startMs = CUSHION_MS, gain = SpeechGain::now)
     },
     private val log: (String) -> Unit = {},
     private val idleMs: Long = IDLE_MS,
 ) : TalkBack {
     private val lock = Object()
+    /** Voice that waits for the speaker to open and start: the last [LIMIT_MS] of it, however it was cut up. */
     private val arrived = ArrayDeque<ByteArray>()
     private var speaking = false
     private var stopped = false
 
     override fun play(voice: ByteArray) = synchronized(lock) {
-        if (arrived.size == MAX_ARRIVED) arrived.removeFirst()
         arrived.addLast(voice)
+        while (arrived.size > 1 && arrived.sumOf { it.size } > LIMIT) arrived.removeFirst()
         if (!speaking) {
             speaking = true
             Thread(::speak, "talk-back").apply { isDaemon = true }.start()
@@ -117,16 +119,17 @@ internal class TalkBackSpeaker(
         /** The cushion and one packet more. */
         const val LATE_MS = 80
         const val LIMIT_MS = 240
+
+        /** So that all that waited for the speaker fits behind the cushion. */
+        const val BUFFER_MS = CUSHION_MS + LIMIT_MS
         const val IDLE_MS = 2_000L
         private const val START_POLL_MS = 5L
 
         private const val CUSHION = MuLaw.RATE_HZ * CUSHION_MS / 1_000
         private const val LATE = MuLaw.RATE_HZ * LATE_MS / 1_000
+        private const val LIMIT = MuLaw.RATE_HZ * LIMIT_MS / 1_000
 
         /** Below a voice, above the hiss of an open line: about -40 dBFS. */
         private const val QUIET = 330
-
-        /** Voice waiting for the speaker to open. */
-        private const val MAX_ARRIVED = 12
     }
 }

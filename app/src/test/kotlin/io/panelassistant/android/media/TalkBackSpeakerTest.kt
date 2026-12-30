@@ -3,6 +3,7 @@ package io.panelassistant.android.media
 import io.panelassistant.android.audio.EchoReference
 import io.panelassistant.android.camera.MuLaw
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,7 +16,7 @@ class TalkBackSpeakerTest {
      * it takes the cushion and no more until it plays, which is the third time it is asked.
      */
     private class Speaker(
-        private val capacity: Int = 1_920,
+        private val capacity: Int = MuLaw.RATE_HZ * TalkBackSpeaker.BUFFER_MS / 1_000,
         private val broken: Boolean = false,
         private val startsSlowly: Boolean = false,
     ) : VoiceOutput {
@@ -91,6 +92,24 @@ class TalkBackSpeakerTest {
         talk.stop()
     }
 
+    /** 240 ms wait, whatever a client puts into one packet; of more than that, the oldest goes. */
+    @Test fun whatIsSaidWhileTheSpeakerOpensIsKeptBySoundAndNotByPackets() {
+        for (size in listOf(80, 160, 320)) {
+            opened.clear()
+            val opening = CountDownLatch(1)
+            val talk = TalkBackSpeaker(
+                caller, onSounding = {}, openOutput = { opening.await(); Speaker(startsSlowly = true).also { opened += it } },
+            )
+            val said = List(1_920 / size + 1) { ByteArray(size) { _ -> MuLaw.encode((1_000 * (it + 1)).toShort()) } }
+            said.forEach(talk::play)
+            opening.countDown()
+            await("all of it, in packets of $size") { opened.singleOrNull()?.written == 480 + 1_920 }
+            assertEquals(said.drop(1).flatMap { it.map { sound -> MuLaw.decode(sound).toInt() } }, opened.single().samples.drop(480))
+            assertEquals(0, opened.single().refused)
+            talk.stop()
+        }
+    }
+
     @Test fun afterAHoldUpItCatchesUpInTheQuietMomentsAndKeepsEveryLoudOne() {
         val talk = speaker()
         talk.sayAndWait(loud(), 640)
@@ -108,11 +127,11 @@ class TalkBackSpeakerTest {
     @Test fun nothingIsKeptPastTheLimit() {
         val talk = speaker()
         talk.sayAndWait(loud(), 640)
-        for (written in 800..1_920 step 160) talk.sayAndWait(loud(), written)
+        for (written in 800..2_400 step 160) talk.sayAndWait(loud(), written)
         talk.play(loud())
         await("a word too many") { opened.single().refused == 1 }
         opened.single().played = 160
-        talk.sayAndWait(loud(), 1_920 + 160)
+        talk.sayAndWait(loud(), 2_400 + 160)
         talk.stop()
     }
 
@@ -178,13 +197,13 @@ class TalkBackSpeakerTest {
         assertTrue("the word", toldAt(60) > 7_000)
 
         // A word the full speaker refuses is not told either: only what is heard can come back.
-        for (written in 800..1_920 step 160) talk.sayAndWait(loud(), written)
+        for (written in 800..2_400 step 160) talk.sayAndWait(loud(), written)
         talk.play(loud())
         await("a word too many") { opened.single().refused == 1 }
         opened.single().played = 160
-        talk.sayAndWait(ByteArray(160) { MuLaw.encode(-8_000) }, 1_920 + 160)
-        for (ms in 70 until 240 step 10) assertTrue("$ms ms in", toldAt(ms) > 7_000)
-        assertTrue("the word after the lost one", toldAt(240) < -7_000)
+        talk.sayAndWait(ByteArray(160) { MuLaw.encode(-8_000) }, 2_400 + 160)
+        for (ms in 70 until 300 step 10) assertTrue("$ms ms in", toldAt(ms) > 7_000)
+        assertTrue("the word after the lost one", toldAt(300) < -7_000)
 
         talk.stop()
         await("the conversation's end") { !caller.playing }
