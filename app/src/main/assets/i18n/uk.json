@@ -1024,7 +1024,7 @@
    "state": "machine-cross-checked"
   },
   "configure.display.sizing": {
-   "text": "Розмір екрана",
+   "text": "Масштабування екрана",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -3454,12 +3454,12 @@
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.note": {
-   "text": "Корисне навантаження — нестиснений JSON застосунку. Час головного потоку вимірює відправлення до моменту, коли браузер поступається виконанням; він не вважається часом CPU лише Home Assistant.",
+   "text": "Корисне навантаження — нестиснений JSON застосунку. Інтервал у головному потоці вимірюється від початку обробки події в браузері до повернення керування циклу подій. Цей показник не дає змоги визначити час роботи CPU саме для Home Assistant.",
    "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.open_diagnostics": {
-   "text": "Відкрити діагностику сутності",
+   "text": "Відкрити діагностику сутностей",
    "sourceHash": "a1472369deb306a985ccd17e86efbad6029805fcc72ec6515fc900b268d4f23b",
    "state": "machine-cross-checked"
   },
@@ -9829,7 +9829,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.return": {
-   "text": "Повернутися до розділу «Розмір екрана»",
+   "text": "Повернутися до розділу «Масштабування екрана»",
    "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
    "state": "machine-cross-checked"
   },
@@ -9844,7 +9844,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.title": {
-   "text": "Розмір екрана",
+   "text": "Масштабування екрана",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },

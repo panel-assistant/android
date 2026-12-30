@@ -3454,7 +3454,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.ha_stream.note": {
-   "text": "De payload is ongecomprimeerde applicatie-JSON. De hoofdthreadtijd meet de dispatch totdat de browser de controle teruggeeft; dit wordt niet voorgesteld als CPU-gebruik van alleen Home Assistant.",
+   "text": "De payload is ongecomprimeerde applicatie-JSON. De hoofdthreadtijd loopt vanaf het doorgeven van de gebeurtenis tot de browser de controle teruggeeft. Dit is geen maat voor alleen het CPU-gebruik van Home Assistant.",
    "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
    "state": "machine-cross-checked"
   },
@@ -10174,7 +10174,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.suggest.all_recommended": {
-   "text": "Alle aanbevolen temmen",
+   "text": "Alle aanbevolen apps temmen",
    "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
    "state": "machine-cross-checked"
   },

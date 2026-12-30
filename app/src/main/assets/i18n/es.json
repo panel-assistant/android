@@ -3871,12 +3871,12 @@
     "dashboard.ha_stream.note": {
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
       "state": "machine-cross-checked",
-      "text": "La carga útil es JSON de la aplicación sin comprimir. El tiempo del hilo principal se mide desde el despacho hasta que el navegador cede el control; no se atribuye únicamente a la CPU de Home Assistant."
+      "text": "La carga útil es JSON de la aplicación sin comprimir. El tiempo del hilo principal se mide desde que se despacha el evento en el navegador hasta que este cede el control. No representa solo el uso de CPU de Home Assistant."
     },
     "dashboard.ha_stream.open_diagnostics": {
       "sourceHash": "a1472369deb306a985ccd17e86efbad6029805fcc72ec6515fc900b268d4f23b",
       "state": "machine-cross-checked",
-      "text": "Abrir diagnósticos de la entidad"
+      "text": "Abrir diagnóstico de entidades"
     },
     "dashboard.inspect.direct_instrumentation": {
       "sourceHash": "2d5a9099e0dcb14a9a7ae946b7d49b9c5056f4f9700849e158180758c7afc976",
