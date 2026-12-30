@@ -377,7 +377,7 @@ internal class ServiceSystemControls(
         watchdog = WatchdogController(system, config()) {
             sensors().proximityCalibrationActive() || io.panelassistant.android.input.PanelAccessibilityService.portalRenameActive()
         }
-        kiosk = KioskController(service, system, config(), profile().appCanSu)
+        kiosk = KioskController(service, system, config())
         // On-device unlock gesture (7 corner taps): the same OFF the :8888 toggle sends, through the command
         // worker that orders every kiosk change. Off the main thread: the gesture fires on the overlay's touch
         // listener, and the request waits for the worker.
@@ -486,13 +486,7 @@ internal class ServiceSystemControls(
         if (!liveSettingAuthority().discard("kiosk_lock")) {
             Log.w(TAG, "could not discard stale kiosk live-setting journal")
         }
-        if (config().kioskLock && !kiosk.isPersistentPolicyEligible()) {
-            Log.w(TAG, "kiosk lock is unavailable on this profile; clearing stale desired state")
-            if (!config().commitKioskLock(false)) {
-                Log.w(TAG, "could not durably clear unsupported kiosk setting")
-            }
-        }
-        val kioskRecoveredAtStartup = kiosk.recoverPersistentState(config().kioskLock)
+        val kioskRecoveredAtStartup = kiosk.recoverPersistentState()
         if (!kioskRecoveredAtStartup) {
             Log.w(TAG, "pending kiosk platform state could not be recovered; continuing unlocked")
         }
@@ -659,7 +653,7 @@ internal class ServiceSystemControls(
     /** Finalizer proof: kiosk policy off and its platform state recovered (true when never built). */
     fun proveKioskSafe(): Boolean {
         return if (!::kiosk.isInitialized) true else runCatching {
-            kiosk.apply(false) && kiosk.recoverPersistentState(config().kioskLock)
+            kiosk.apply(false)
         }
             .onFailure { Log.e(TAG, "kiosk policy cleanup before process restart failed", it) }
             .getOrDefault(false)

@@ -6,6 +6,9 @@ import android.content.Intent
 import android.view.WindowManager
 import io.panelassistant.android.camera.CameraIndicator
 import io.panelassistant.android.Config
+import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.ServiceSystemControls
+import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
@@ -129,15 +132,40 @@ class OwnOverlayPermissionTest {
         overlayRoot = root,
     )
 
+    /** A panel whose built-in profile predicts no root, yet has it (ZX-SMT156), keeps the lock 1.0.11 saved. */
+    @Test fun aSavedLockSurvivesStartUpAndEngagesWhateverTheProfilePredicts() {
+        val config = Config(fakePreferences(mapOf("kiosk_lock" to true)).instance)
+        val root = FakeRoot(null)
+        val kiosk = kiosk(root, config)
+        val controls = controls(kiosk, config)
+        try {
+            assertTrue(controls.recoverKioskAtStartup())
+            assertTrue("start-up must not switch the saved lock off", config.kioskLock)
+            assertEquals("the unlocked window after a start stays", emptyList<String>(), root.commands)
+
+            assertTrue(kiosk.apply(true))
+            assertTrue(KioskPolicyRecovery.IMMERSIVE_ON in root.commands)
+        } finally {
+            assertTrue(controls.proveKioskSafe())
+        }
+        assertTrue("a restart releases Android and keeps the owner's choice", config.kioskLock)
+    }
+
+    private fun controls(kiosk: KioskController, config: Config): ServiceSystemControls {
+        val controls = allocate(ServiceSystemControls::class.java)
+        val authority = LiveSettingAuthority(setOf("kiosk_lock"), bootIdentity = { "boot" })
+        for ((name, value) in mapOf("kiosk" to kiosk, "config" to { config }, "liveSettingAuthority" to { authority })) {
+            ServiceSystemControls::class.java.getDeclaredField(name).apply { isAccessible = true }.set(controls, value)
+        }
+        return controls
+    }
+
+    private fun kiosk(root: RootShell, config: Config = Config(fakePreferences().instance)) = KioskController(
+        TestContext(), allocate(SystemController::class.java), config, root = root, overlayHeld = { false },
+    )
+
     private fun lockAndUnlock(root: FakeRoot) {
-        val kiosk = KioskController(
-            TestContext(),
-            allocate(SystemController::class.java),
-            allocate(Config::class.java),
-            persistentPolicyEligible = true,
-            root = root,
-            overlayHeld = { false },
-        )
+        val kiosk = kiosk(root)
         try {
             assertTrue(kiosk.apply(true))
         } finally {

@@ -52,7 +52,7 @@ internal class CommandControlInputs(
     // The service-owned kiosk controller. Every kiosk change and its start-up recovery runs on this
     // dispatcher's worker, whichever door it came through, so they apply in the order they were asked for.
     val kioskApply: (Boolean) -> Boolean,
-    val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
+    val kioskRecover: () -> Boolean,
     /** Whether the unlocked window after a start is over, before which All panels may not lock this panel. */
     val kioskEscapeOver: () -> Boolean,
     val onZigbeeExplicitRetry: () -> Unit = {},

@@ -1231,7 +1231,7 @@ internal class PanelCommandDispatcher(
 
     /**
      * Kiosk platform recovery after start-up, on the command worker so it orders with every kiosk change:
-     * [enable] false completes or clears a platform transition a prior process left for the stored setting;
+     * [enable] false clears what a prior process left on the platform;
      * true re-locks if the setting is still ON when it runs, so a queued OFF ahead of it wins. Waits for the
      * worker. Null when this dispatcher did not run it (draining or stopped): the caller asks the current one.
      */
@@ -1241,7 +1241,7 @@ internal class PanelCommandDispatcher(
         // A recovery that ended without completing its own outcome failed, or did not run.
         val notRun = { execution: CommandQueue.Execution -> if (execution == CommandQueue.Execution.FAILED) false else null }
         val result = queue.runLatestResult(key = "kiosk_lock:recover", onAdmission = ::recordCommandAdmission) {
-            outcome.complete(if (enable) config.kioskLock && kioskApply(true) else kioskRecover(config.kioskLock))
+            outcome.complete(if (enable) config.kioskLock && kioskApply(true) else kioskRecover())
         }
         if (!result.observeLateCompletion { terminal -> outcome.complete(notRun(terminal)) }) {
             outcome.complete(notRun(result.execution))
