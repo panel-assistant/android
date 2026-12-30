@@ -247,10 +247,19 @@ class RuntimeProfileRegistry internal constructor(
             selection.issues.firstOrNull()?.presentation?.code ?: "profile-selection-failed")
         selection as ProfileMutation.Success
         if (!selection.restartRequired) {
-            val healthy = readActivation().phase == ProfileActivationPhase.ACTIVE && readActiveRef() == ref
-            receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = readActivation().generation,
+            // Selection already refused a pending or applying switch, so only startup health is left to prove.
+            val activation = readActivation()
+            val healthy = readActiveRef() == ref
+            receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = activation.generation,
                 error = if (healthy) null else "profile-not-healthy")
-            if (!preferences.put(KEY_MANAGED to receipt.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+            // Choosing the proven revision a rollback restored ends that rollback, with its explanation.
+            val settled = if (healthy && activation.phase == ProfileActivationPhase.ROLLED_BACK) arrayOf<Pair<String, Any?>>(
+                KEY_PHASE to ProfileActivationPhase.ACTIVE.name,
+                KEY_MESSAGE to null,
+                *presentationState(null),
+                KEY_CATALOG_REVISION to catalogRevision() + 1,
+            ) else emptyArray()
+            if (!preferences.put(KEY_MANAGED to receipt.stored(), *settled)) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
             return settleManagedImport(receipt)
         }
         if (!admit() || !restartAllowed() || !runCatching(requestRestart).getOrDefault(false)) {

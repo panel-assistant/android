@@ -481,7 +481,8 @@ class VoiceAssistantCoordinator internal constructor(
                 }
                 false
             } else {
-                check != MicrophoneCheck.PASSED && runJob == null
+                // During a run, start() leaves the check for the run's end.
+                check != MicrophoneCheck.PASSED
             }
         }
         if (recheck) start()

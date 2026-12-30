@@ -245,6 +245,7 @@ class ZigbeeHealthPolicy(
 
     private var graceStartedAt = 0L
     private var highCpuSamples = 0
+    private var lastJoined: Boolean? = null
     private var lastRunningPid: Int? = null
     private val pidChanges = ArrayDeque<Long>()
 
@@ -274,6 +275,9 @@ class ZigbeeHealthPolicy(
         val joined = joinedEvidence(observation)
         val maxCpu = listOfNotNull(observation.gatewayCpu, observation.guardCpu).maxOrNull()
         val highCpu = maxCpu != null && maxCpu > highCpuThreshold
+        // Samples from a busy gateway that was joined are no evidence against an unjoined one.
+        if (joined == false && lastJoined == true) highCpuSamples = 0
+        if (joined != null) lastJoined = joined
         highCpuSamples = if (highCpu) highCpuSamples + 1 else 0
 
         if (inGrace) {
@@ -305,7 +309,8 @@ class ZigbeeHealthPolicy(
     private fun joinedEvidence(observation: ZigbeeGatewayObservation): Boolean? {
         observation.netInfo?.let {
             if (it.explicitlyInvalid) return false
-            if (it.explicitlyJoined) return true
+            // The saved network file outlives the gateway, and the guard that restarts it is on no network itself.
+            if (it.explicitlyJoined) return observation.gatewayPid != null
         }
         return when {
             observation.role.equals("Repeater", true) -> true

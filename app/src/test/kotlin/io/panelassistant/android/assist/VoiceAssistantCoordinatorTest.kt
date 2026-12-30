@@ -706,6 +706,24 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `a panel muted again before an announcement ends is not checked`() {
+        presence = MicrophonePresence.UNPROVEN
+        muted = true
+        sounding = CompletableDeferred()
+        val c = coordinator()
+        c.start()
+        c.announce(VoiceAnnouncement("message.mp3", null, listenAfter = false) {})
+        settleUntil { "message.mp3" in played }
+        muted = false
+        c.microphoneMuteChanged()
+        muted = true
+        c.microphoneMuteChanged()
+        sounding?.complete(Unit)
+        awaitRunFinished(c)
+        assertTrue(mic.leases.isEmpty())
+    }
+
+    @Test
     fun `muting withdraws a failed check, and unmuting checks again`() {
         presence = MicrophonePresence.UNPROVEN
         val c = coordinator()
