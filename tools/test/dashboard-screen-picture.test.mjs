@@ -27,9 +27,10 @@ const SAYS = {
   waiting: 'The panel has not sent a new picture yet.',
 };
 
-/** A panel serving the page [state]; [picture] answers a live capture, and [last] says it has an earlier picture.
+/** A panel serving the page [state]; [picture] answers a live capture, [last] says it has an earlier picture, and
+ * [started] says it answers yet: an app or Home Assistant that has just started does not.
  * With [sidebar], the page runs framed as in Panel Assistant, and [collect] answers the browser's fetch of the picture. */
-async function panel(t, { state, picture, last = false, sidebar = false, collect }) {
+async function panel(t, { state, picture, last = false, sidebar = false, collect, started = () => true }) {
   const hydration = JSON.parse(await rendered(`${state.split('-')[0]}-warm-info.json`));
   if (last) hydration.shotCached = `api/v1/screenshot.png?cached=${lastId}`;
   const shot = (cached) => (cached ? png(initialScreenshot) : picture ? picture() : captureFailed());
@@ -50,6 +51,7 @@ async function panel(t, { state, picture, last = false, sidebar = false, collect
     if (pathname === '/peer') {
       let body = ''; for await (const chunk of request) body += chunk;
       const message = JSON.parse(body), answer = (rest) => send(JSON.stringify({ command_id: message.command_id, ...rest }), types.json);
+      if (!started()) return answer({ outcome: 'failed', code: 'failed' });
       if (message.op === 'info') return answer({ outcome: 'applied', result: hydration });
       if (message.op !== 'screenshot') return answer({ outcome: 'failed', code: 'failed' });
       const reply = await shot(message.args.cached);
@@ -152,6 +154,15 @@ for (const engine of engines) for (const viewport of viewports) {
     await reads(page, { card: true, says: SAYS.waiting, picture: false, loading: false }, 7_000);
     arrive(png(await freshScreenshot));
     await reads(page, { card: true, says: '', picture: true, loading: false });
+  });
+
+  browserTest('in the sidebar, a panel that does not answer yet gets words, then its picture once it does', async (t) => {
+    let started = false;
+    const fresh = await freshScreenshot;
+    const page = await open(t, { state: 'able-cold', sidebar: true, started: () => started, picture: () => png(fresh), collect: () => png(fresh) });
+    await reads(page, { card: true, says: SAYS.waiting, picture: false, loading: false }, 7_000);
+    started = true;
+    await reads(page, { card: true, says: '', picture: true, loading: false }, 6_000);
   });
 
   browserTest('the picture is in view when the page opens, directly under Controls', async (t) => {
