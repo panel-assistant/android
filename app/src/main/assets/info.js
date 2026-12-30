@@ -622,8 +622,9 @@ function screenshotHint(newPicture){var status=document.getElementById('screensh
 function screenshotSay(card,text){var note=card.querySelector('.shot-note'),sc=card.querySelector('.shot');
  var state=screenshotState(card);clearTimeout(state.slow);state.waiting=false;if(note)note.textContent=text;if(sc)sc.classList.toggle('failed',!!text);scheduleDashboardColumnAlignment();}
 // A panel may need up to its whole time limit for a picture: its reader gets words after five seconds.
-// One wait runs from the first request until its outcome is said, however many requests that takes.
-function awaitScreenshot(card){var state=screenshotState(card);if(state.waiting)return;screenshotSay(card,'');state.waiting=true;
+// One wait runs from the first request until its outcome is said, however many requests that takes. Words already said
+// stay until a picture, a new reason, this timer or the reader's own Refresh replaces them.
+function awaitScreenshot(card){var state=screenshotState(card);if(state.waiting)return;state.waiting=true;
  state.slow=setTimeout(function(){screenshotSay(card,i18nText('dashboard.screenshot.waiting','The panel has not sent a new picture yet.'));state.waiting=true;},5000);}
 function screenshotReason(outcome){
  if(outcome==='view_only')return i18nText('dashboard.screenshot.view_only',"To see the panel's screen, open the panel from Panel Assistant in Home Assistant.");
@@ -652,13 +653,13 @@ function installScreenshotBlob(card,blob,generation,headers,seedCache){
  });
 }
 // Resolves to what the refresh came to: 'updated', a reason screenshotReason names, or null when a tap overtook it.
-function refreshScreenshot(card){
+function refreshScreenshot(card,automatic){
  var sc=card&&card.querySelector('.shot'),im=sc&&sc.querySelector('img');if(!im)return Promise.resolve(null);
  var state=screenshotState(card);if(state.tapping)return Promise.resolve(null);
  if(im.dataset.refreshing==='1')return state.refresh;
- var generation=++state.generation;im.dataset.refreshing='1';awaitScreenshot(card);
+ var generation=++state.generation;im.dataset.refreshing='1';if(!automatic)screenshotSay(card,'');awaitScreenshot(card);
  state.refresh=PT.request('screenshot',{t:Date.now()}).then(function(r){
-  if(r.outcome!=='applied')return restOff(r)?'view_only':r.result==='screenshot-screen-off\n'?'screen_off':unanswered(r)?'lost':'failed';
+  if(r.outcome!=='applied')return restOff(r)?'view_only':r.result==='screenshot-screen-off\n'?'screen_off':r.result==='screenshot-unavailable\n'?'failed':'lost';
   return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true).then(function(updated){return updated?'updated':'lost';});})
  .catch(function(){return 'lost';})
  .then(function(outcome){if(generation!==state.generation)return null;im.dataset.refreshing='0';
@@ -670,7 +671,8 @@ function refreshScreenshot(card){
 function showAndRefreshScreenshot(card,cachedUrl){
  var im=card&&card.querySelector('img');if(!im)return;
  if(!im.getAttribute('src')&&cachedUrl){if(document.body.hasAttribute('data-ui-relay'))showCachedScreenshot(card,cachedUrl);else im.src=cachedUrl;}
- refreshScreenshot(card);
+ // The page's own request comes once: facts that arrive after it was answered do not ask for the same picture again.
+ if(!screenshotState(card).generation)refreshScreenshot(card,true);
 }
 // In the sidebar only the transport reaches the panel, so the last capture comes through it, by its id, as the
 // placeholder the LAN page shows from its URL: a live capture that fails or is slow then leaves it in place.

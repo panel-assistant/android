@@ -20,6 +20,7 @@ const screenOff = () => refused('screenshot-screen-off\n');
 const captureFailed = () => refused('screenshot-unavailable\n');
 const viewOnly = () => ({ status: 403, type: 'application/json', body: '{"error":"rest_api_off"}' });
 const unanswered = () => null;
+const handOverFailed = () => ({ status: 500, type: 'text/plain', body: '' });
 
 const SAYS = {
   cannot: 'This panel cannot take pictures of its screen.',
@@ -49,7 +50,8 @@ async function panel(t, { state, picture, last = false, sidebar = false, collect
         if(reply)frame.contentWindow.postMessage({type:'panel-assistant-ui',frame:reply},'*');
       });</script></body>`, 'text/html');
     if (pathname === '/' || pathname === '/page') {
-      const html = await rendered(`${state}.html`);
+      // A stale page is the warm one that also asks for the panel's newer facts.
+      const html = (await rendered(`${state.replace('stale', 'warm')}.html`)).replace(/data-hydrate="0"/, (as) => (state.endsWith('stale') ? 'data-hydrate="1"' : as));
       return send(sidebar ? html.replace('<body', '<body data-embedded data-ui-relay').replace(/ data-ui-socket="[^"]*"/, '') : html, 'text/html');
     }
     if (pathname === '/peer') {
@@ -62,7 +64,7 @@ async function panel(t, { state, picture, last = false, sidebar = false, collect
       if (!reply) return answer({ outcome: 'failed', code: 'failed' });
       return reply.status === 200
         ? answer({ outcome: 'applied', result: { blob: { url: message.args.cached ? 'blob/last' : 'blob/live', type: 'image/png' } } })
-        : answer({ outcome: 'failed', code: 'hardware_unavailable', status: reply.status, result: reply.body });
+        : answer({ outcome: 'failed', code: reply.status === 503 ? 'hardware_unavailable' : 'failed', status: reply.status, result: reply.body || undefined });
     }
     if (pathname === '/blob/last') return send(initialScreenshot, 'image/png');
     if (pathname === '/blob/live') { const { status, type, body } = collect(); return send(body, type, status); }
@@ -152,6 +154,25 @@ for (const engine of engines) for (const viewport of viewports) {
 
   browserTest('in the sidebar, a request the panel never answered is not called a failed capture', async (t) => {
     await reads(await open(t, { state: 'able-cold', sidebar: true, picture: unanswered }), { card: true, says: SAYS.lost, picture: false, loading: false });
+  });
+
+  browserTest('in the sidebar, a picture the panel took but could not hand over is not called a failed capture', async (t) => {
+    await reads(await open(t, { state: 'able-cold', sidebar: true, picture: handOverFailed }), { card: true, says: SAYS.lost, picture: false, loading: false });
+  });
+
+  browserTest("a reason stays when the panel's facts arrive after it, and the picture is not asked for twice", async (t) => {
+    let asked = 0, facts;
+    const arrived = new Promise((resolve) => { facts = resolve; });
+    const page = await open(t, { state: 'able-stale', picture: () => { asked += 1; return captureFailed(); }, facts: () => arrived });
+    await reads(page, { card: true, says: SAYS.failed, picture: false, loading: false });
+    facts();
+    const end = Date.now() + 1_500;
+    while (Date.now() < end) {
+      const now = await seen(page);
+      assert.deepEqual([now.says, now.loading], [SAYS.failed, false]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(asked, 1);
   });
 
   browserTest('a page that may only view the panel says in one sentence where its screen can be seen', async (t) => {
