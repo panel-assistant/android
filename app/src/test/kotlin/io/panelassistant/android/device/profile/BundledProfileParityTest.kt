@@ -1454,7 +1454,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
             "shelly-wall-display-x1.yaml" to "d5e81ffe2c180bceca2eb354852a323e849ca9c5fe0f78c05357c12bd38b785b",
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
-            "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
+            "shelly-wall-display-x2.yaml" to "66445cfe143a0731b9fbbfa7b4585f40ea104e13ba713e82ccf9e79f87d55329",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
             "shelly-wall-display-x2i.yaml" to "67a8be95c836b7b9a532f67d7dcd36a140d1d3ae797ce2cc406a8d74b293fb92",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
