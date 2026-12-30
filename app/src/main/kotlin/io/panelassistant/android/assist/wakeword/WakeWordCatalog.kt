@@ -246,10 +246,11 @@ class WakeWordCatalog(
         sha256(File(File(importDir, entry.id), metadata.modelFile).readBytes()) == entry.modelSha256
     }.getOrDefault(false)
 
-    /** Whether the owner imported a model of their own under [entry]'s id, not an earlier copy of it. */
+    /** Whether the owner imported a model of their own under [entry]'s id, not this or an earlier pinned copy of it. */
     private fun ownImport(entry: DownloadableWakeWord): Boolean = runCatching {
         val held = synchronized(this) { recover(); importedMetadata(entry.id) }
-        held.wakeWord != entry.wakeWord || held.author != entry.author
+        held.wakeWord != entry.wakeWord || held.author != entry.author ||
+            importedSha256(entry.id)?.let { it != entry.modelSha256 && it !in entry.earlierModelSha256 } == true
     }.getOrDefault(false)
 
     private fun ownImportReason(id: String) = "a wake word you imported is already named \"$id\""
@@ -260,8 +261,9 @@ class WakeWordCatalog(
      * Download the model [id] names in [downloadable] and import it. The manifest and model are fetched
      * into this catalogue's own directory and must match the SHA-256 the list pins; a mismatch is refused
      * outright, never retried, and leaves any model already held under that id untouched. A model the
-     * owner imported under the same id is never replaced; one with the entry's own wake word and author
-     * is this download's earlier copy, which a newer pin may replace. The network is never awaited while the catalogue
+     * owner imported under the same id is never replaced, even one they retrained and left the entry's own wake
+     * word and author in; one whose bytes the list pins, now or earlier, is this download's own copy, which a
+     * newer pin may replace. The network is never awaited while the catalogue
      * is locked; downloads run one at a time, and each first clears what an interrupted one left.
      */
     fun download(id: String): ImportResult {
