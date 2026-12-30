@@ -36,8 +36,8 @@ internal class PanelGestureDispatcher(
         fun wake()
         fun screenOff()
         fun brightness(up: Boolean)
-        fun navbar()
-        fun launcher()
+        fun navbar(wakeFirst: Boolean)
+        fun launcher(wakeFirst: Boolean)
         fun lock()
         fun assist()
         /** End the voice turn, announcement or timer under way. */
@@ -55,7 +55,13 @@ internal class PanelGestureDispatcher(
         log("gesture $trigger -> $action")
         val camera = action.startsWith(PanelGestures.CAMERA_PREFIX)
         // A wave acts only on a dark screen, where something to look at would be shown to nobody.
-        if (trigger == PanelGestures.WAVE && (camera || action == PanelGestures.SEARCH || action == PanelGestures.GUIDE)) host.wake()
+        val wave = trigger == PanelGestures.WAVE
+        val page = when (action) {
+            "back", "default_dashboard", PanelGestures.RELOAD, "next_view", "previous_view",
+            "settings", PanelGestures.SEARCH, PanelGestures.GUIDE -> true
+            else -> camera || action.startsWith(PanelGestures.DASHBOARD_PREFIX)
+        }
+        if (wave && page) host.wake()
         when {
             action == "back" -> host.back()
             action == "default_dashboard" -> host.defaultDashboard()
@@ -66,9 +72,9 @@ internal class PanelGestureDispatcher(
             action == "screen_off" -> host.screenOff()
             action == "brightness_up" -> host.brightness(up = true)
             action == "brightness_down" -> host.brightness(up = false)
-            action == "navbar" -> host.navbar()
+            action == "navbar" -> host.navbar(wave)
             action == "settings" -> host.settings()
-            action == "launcher" -> host.launcher()
+            action == "launcher" -> host.launcher(wave)
             action == "lock" -> host.lock()
             action == "assist" -> host.assist()
             action == PanelGestures.ASSIST_STOP -> host.assistStop()
@@ -157,8 +163,8 @@ internal object PanelGestureRuntime {
         override fun wake() { service()?.wake() }
         override fun screenOff() { service()?.screenOff() }
         override fun brightness(up: Boolean) { service()?.brightness(up) }
-        override fun navbar() { service()?.navbar() }
-        override fun launcher() { service()?.launcher() }
+        override fun navbar(wakeFirst: Boolean) { service()?.navbar(wakeFirst) }
+        override fun launcher(wakeFirst: Boolean) { service()?.launcher(wakeFirst) }
         override fun lock() { service()?.lock() }
         override fun assist() { service()?.assist() }
         override fun assistStop() { service()?.assistStop() }

@@ -24,8 +24,8 @@ class PanelGestureDispatcherTest {
             override fun wake() { calls += "wake" }
             override fun screenOff() { calls += "screenOff" }
             override fun brightness(up: Boolean) { calls += "brightness($up)" }
-            override fun navbar() { calls += "navbar" }
-            override fun launcher() { calls += "launcher" }
+            override fun navbar(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "navbar" }
+            override fun launcher(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "launcher" }
             override fun lock() { calls += "lock" }
             override fun assist() { calls += "assist" }
             override fun assistStop() { calls += "assistStop" }
@@ -96,6 +96,16 @@ class PanelGestureDispatcherTest {
         assertEquals(listOf("wake", "camera(camera.front_door)"), wave("camera:camera.front_door"))
         assertEquals(listOf("wake", "search"), wave("search"))
         assertEquals(listOf("wake", "guide(true)"), wave("guide"))
+        for ((action, shown) in mapOf(
+            "back" to "back", "next_view" to "view(1)", "previous_view" to "view(-1)",
+            "default_dashboard" to "defaultDashboard", "dashboard:home" to "dashboard(home)",
+            "reload" to "reload", "settings" to "settings", "navbar" to "navbar", "launcher" to "launcher",
+        )) {
+            assertEquals(action, listOf("wake", shown), wave(action))
+        }
+        assertEquals(listOf("wake"), wave("wake"))
+        assertEquals(listOf("report(wave,event)"), wave("event"))
+        assertEquals(listOf("screenOff"), wave("screen_off"))
         assertEquals(listOf("playPause"), wave("play_pause"))
         assertEquals(listOf("assistStop"), wave("assist_stop"))
     }
