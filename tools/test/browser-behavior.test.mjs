@@ -1632,6 +1632,25 @@ browserTest('dashboard card wall sits at one computed coordinate at every width,
   }
 });
 
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`the open page menu closes when a keyboard user tabs past it, in ${engine}`, async (t) => {
+    const harness = await startHarness(() => null, dashboardFixture);
+    const browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome, args: ['--no-sandbox'] } : {});
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+    await page.goto(harness.url, { waitUntil: 'load' });
+    await page.evaluate(() => document.getElementById('bannerzone').insertAdjacentHTML('beforeend', '<button id="next">Next</button>'));
+    const menu = page.locator('.nav');
+    await tabTo(page, page.locator('#navburger'));
+    await page.keyboard.press('Enter');
+    await tabTo(page, menu.locator('a').last());
+    assert.equal(await menu.isVisible(), true, 'the menu stays open while it is used');
+    await tabTo(page, page.locator('#next'), 1);
+    assert.equal(await menu.isVisible(), false, 'nothing lies over the control now in use');
+    assert.equal(await page.locator('#navburger').getAttribute('aria-expanded'), 'false');
+  });
+}
+
 browserTest('dashboard topbar height is final at first paint, so the wall never snaps', async (t) => {
   const harness = await startHarness(() => null, dashboardFixture, 120);
   const browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });

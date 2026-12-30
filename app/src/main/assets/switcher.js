@@ -171,6 +171,9 @@
       setMenuOpen(!body.classList.contains('nav-open'));
     });
     document.addEventListener('click', function () { setMenuOpen(false); }); // outside tap closes
+    if (nav) nav.addEventListener('focusout', function (event) { // tabbed on: do not cover the control now in use
+      if (event.relatedTarget && event.relatedTarget !== burger && !nav.contains(event.relatedTarget)) setMenuOpen(false);
+    });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape' || !body.classList.contains('nav-open')) return;
       setMenuOpen(false);
