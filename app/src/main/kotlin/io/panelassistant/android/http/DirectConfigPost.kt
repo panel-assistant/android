@@ -299,6 +299,15 @@ internal class DirectConfigPost(
             )
             return
         }
+        // The Server step submits just the address. Leave handovers and established bindings alone.
+        val typedAddress = normalizedPost["ha_url"]
+        if (!certificateBaseline.hasCredentials && normalizedPost.names().size == 1 && !typedAddress.isNullOrBlank() &&
+            onboarding.isPageAddress(typedAddress)
+        ) {
+            val help = requireNotNull(SettingsRegistry.spec("ha_url")).help
+            call.respondText("ha_url: $help\n", status = HttpStatusCode.BadRequest)
+            return
+        }
         val configMutationTicket = InstallProgress.startConfigMutation()
         if (configMutationTicket == null) {
             respondConfigMutation(
