@@ -376,7 +376,7 @@ browserTest('Auto-brightness switched off can be switched on again while its cho
 
 async function openSourceList(t, engine, launcher, touch) {
   const posts = [], settings = { auto_brightness_ha_entity: '' };
-  const harness = await startHarness(async (path, request) => {
+  const harness = await startPanel(async (path, request) => {
     if (path === '/api/v1/config/schema') return json([{ key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' }]);
     if (path === '/api/v1/config' && request.method === 'POST') {
       const form = Object.fromEntries(new URLSearchParams(await requestBody(request)));
@@ -386,7 +386,7 @@ async function openSourceList(t, engine, launcher, touch) {
     if (path === '/api/v1/config' || path === '/api/v1/config/values') return json({ settings, ha_expose: {}, ha_auth: {} });
     if (path === '/api/v1/auto-brightness/sources') return json({ available: true, items: [{ entityId: 'sensor.window_lux', friendlyName: 'Window light', unit: 'lx', currentLux: 42, available: true }] });
     if (path === '/api/v1/apps') return json({ apps: [] });
-    if (path === '/api/v1/auto-brightness' || path === '/api/v1/auto-brightness/history') return json({ available: true });
+    if (path === '/api/v1/auto-brightness' || path === '/api/v1/auto-brightness/history') return json({ available: true, sourceRevision: 1 });   // without a revision the page asks again and redraws every second
     return json({});
   }, configureVisualFixture);
   const browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome, headless: true } : { headless: true });
@@ -394,6 +394,7 @@ async function openSourceList(t, engine, launcher, touch) {
   page.setDefaultTimeout(5_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded' });
+  await harness.loaded(page);   // a first answer still to come would redraw the list under the pointer
   const input = page.locator('.ha-entity-input'), option = page.locator('.ha-entity-option');
   await input.focus();
   await option.waitFor();
