@@ -879,6 +879,77 @@ class DashboardHomeAnswerTest {
         assertEquals(listOf("garden"), loads)
     }
 
+    /** Auto lets Home Assistant choose the home dashboard, so a default changed there is where the button goes next. */
+    @Test fun theDashboardButtonFollowsADefaultChangedInHomeAssistant() {
+        onAutoWithTheDefaultAt("/lovelace")
+
+        assertEquals("the page the button leads to", "/garden", dashboardButtonLeadsTo(defaultNow = "/garden"))
+    }
+
+    @Test fun theDashboardButtonFollowsAChangedDefaultFromALocalPage() {
+        onAutoWithTheDefaultAt("/lovelace")
+        pageMovesTo("/local/floorplan.html")
+        rig.phase = RendererPhase.LOCAL_PAGE
+        BuiltinDashboard.navPath = null
+        BuiltinDashboard.requestExplicitReload("", homeOverBus = true)
+        rig.relaunch(Intent())
+        if (rig.homeCheckingFor != null) asked().answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        assertEquals("the destination of the full load", "garden", loads.last())
+    }
+
+    @Test fun controlTheDashboardButtonGoesToADefaultThatDidNotChange() {
+        onAutoWithTheDefaultAt("/garden")
+
+        assertEquals("the page the button leads to", "/garden", dashboardButtonLeadsTo(defaultNow = "/garden"))
+    }
+
+    @Test fun controlTheDashboardButtonGoesToAChangedDefaultOnceAutoIsChosenAfresh() {
+        onAutoWithTheDefaultAt("/lovelace")
+        onAutoWithTheDefaultAt("/garden")
+
+        assertEquals("the page the button leads to", "/garden", dashboardButtonLeadsTo(defaultNow = "/garden"))
+    }
+
+    /** The owner goes from a dashboard of their own choosing to Auto, and the page settles on Home Assistant's default. */
+    private fun onAutoWithTheDefaultAt(path: String) {
+        homeChangesTo("/attic").answered("/attic")
+        pageMovesTo("/attic")
+        homeChangesTo("").answered(path, HomeDashboardSource.USER_DEFAULT)
+        pageMovesTo(path)
+        assertEquals("Auto is the default", path, rig.home)
+        assertFalse("as Home Assistant confirmed", rig.homeChoice.provisional)
+    }
+
+    /** Follow the page the dashboard button requests, including any correction sent over the bus. */
+    private fun dashboardButtonLeadsTo(defaultNow: String): String {
+        val sent = rig.liveBus()
+        pageMovesTo("/other/0")
+        BuiltinDashboard.navPath = null
+        BuiltinDashboard.requestExplicitReload("", homeOverBus = true)
+        rig.relaunch(Intent())
+        if (rig.homeCheckingFor != null) asked().answered(defaultNow, HomeDashboardSource.USER_DEFAULT)
+        for (call in sent) {
+            val script = call.replace("\\", "")
+            if ("\"navigate\"" in script) pageMovesTo(script.substringAfter("\"path\":\"").substringBefore('"'))
+        }
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals("the connected page stays up", emptyList<String>(), loads)
+        return address.removePrefix(HA)
+    }
+
+    @Test fun aLinkChosenWhileAutoIsCheckingWinsOverTheNewDefault() {
+        onAutoWithTheDefaultAt("/lovelace")
+        val sent = rig.liveBus()
+        BuiltinDashboard.navPath = null
+        BuiltinDashboard.requestExplicitReload("", homeOverBus = true)
+        rig.relaunch(Intent())
+        val check = asked()
+        pageMovesTo("/other/1")
+        check.answered("/garden", HomeDashboardSource.USER_DEFAULT)
+        assertTrue(sent.none { "garden" in it })
+        assertEquals("/garden", rig.home)
+    }
+
     /** The activity's main thread: what is launched on it runs when the test says so. A page build is left waiting,
      *  since the JVM has no WebView to build. */
     private inner class QueuedMain : CoroutineDispatcher() {
