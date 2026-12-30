@@ -110,11 +110,11 @@ internal class ProximityTierSupervisor(
     private var tierIndex = 0
     private var tierStartedAt: Long? = null
     private var lastValue: Float? = null
-    private var lastChangedAt: Long? = null
     private var lastReadyAt: Long? = null
     private var consecutiveErrors = 0
     private var verifiedLive = false
-    private var valueAtInteraction: Float? = null
+    /** The first touch the value has not moved since; null once it moves. */
+    private var interactionAt: Long? = null
     private var demotionCount = 0
     private var health = if (orderedTiers.isEmpty()) ProximitySensorHealth.UNAVAILABLE else ProximitySensorHealth.HEALTHY
 
@@ -125,9 +125,10 @@ internal class ProximityTierSupervisor(
 
     fun demotions(): Int = demotionCount
 
-    /** Record a deliberate wake or screen touch; a sysfs tier that stays frozen across it is suspect. */
-    fun onDeliberateInteraction() {
-        valueAtInteraction = lastValue
+    /** Record a deliberate wake or screen touch; a sysfs tier that stays frozen for the lease after it is suspect.
+     *  Further touches keep the first one's time, so tapping cannot postpone finding a frozen source. */
+    fun onDeliberateInteraction(now: Long) {
+        if (interactionAt == null && lastValue != null) interactionAt = now
     }
 
     /**
@@ -169,19 +170,13 @@ internal class ProximityTierSupervisor(
         val changed = lastValue != null && lastValue != raw
         if (lastValue == null) {
             lastValue = raw
-            lastChangedAt = now
             verifiedLive = true
         } else if (changed) {
             lastValue = raw
-            lastChangedAt = now
             verifiedLive = true
-            valueAtInteraction = null
+            interactionAt = null
         } else if (current == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
-            val interactionFrozen = valueAtInteraction != null && valueAtInteraction == raw
-            val leaseExpired = lastChangedAt?.let { now - it >= frozenLeaseMs } == true
-            if (interactionFrozen && leaseExpired) {
-                return handleUnhealthy(now)
-            }
+            if (interactionAt?.let { now - it >= frozenLeaseMs } == true) return handleUnhealthy(now)
         }
 
         health = if (demotionCount > 0) ProximitySensorHealth.DEGRADED else ProximitySensorHealth.HEALTHY
@@ -201,11 +196,10 @@ internal class ProximityTierSupervisor(
             demotionCount++
             tierStartedAt = now
             lastValue = null
-            lastChangedAt = null
             lastReadyAt = null
             consecutiveErrors = 0
             verifiedLive = false
-            valueAtInteraction = null
+            interactionAt = null
             health = ProximitySensorHealth.DEGRADED
             return PollOutcome(activeTier(), health, demoted = true, reVerifiedSensorManager = reVerified, admittedSample = null)
         }
@@ -240,6 +234,10 @@ internal class ScalarProximityProcessor(
         val baseline: Float,
         val nearTriggerDelta: Float,
         val waveTriggerDelta: Float? = null,
+        /** Where setup saw a wave end; one below the usual share of the trigger might never be reached. */
+        val waveReleaseDelta: Float? = null,
+        /** The anchors are raw counts, so readings are compared as raw counts too. */
+        val counts: Boolean = false,
     ) {
         init {
             require(baseline.isFinite() && nearTriggerDelta.isFinite() && nearTriggerDelta > 0f)
@@ -340,6 +338,8 @@ internal class ScalarProximityProcessor(
         return null
     }
 
+    fun manualReadsCounts(): Boolean = manualCalibration?.counts == true
+
     fun effectiveWaveTriggerDelta(): Float? {
         manualCalibration?.let { return it.waveTriggerDelta ?: (it.nearTriggerDelta * 0.65f) }
         val median = touchPeakMedian
@@ -366,7 +366,9 @@ internal class ScalarProximityProcessor(
     fun observe(raw: Float, now: Long): Diagnostics {
         if (!raw.isFinite() || now < 0L) return snapshot(now, wave = false, approachWave = false)
         val strength = normalizeProximityStrength(raw, tier, maxRange)
-        lastStrength = strength
+        // Learning below always keeps the source's own range.
+        val signal = if (manualReadsCounts()) normalizeProximityStrength(raw, tier, 0f) else strength
+        lastStrength = signal
 
         // Push into fixed-capacity 2.0 s ring buffer
         if (ring.size >= RING_CAPACITY) ring.removeFirst()
@@ -388,7 +390,7 @@ internal class ScalarProximityProcessor(
         var waveEmitted = false
         var approachWaveEmitted = false
         if (baseline != null && !saturated) {
-            val delta = strength - baseline
+            val delta = signal - baseline
 
             // Near (hysteretic, release = 0.75 * trigger)
             val nearTrig = effectiveNearTriggerDelta()
@@ -645,8 +647,9 @@ internal class ScalarProximityProcessor(
                 }
             }
         } else {
-            val release = waveTrig * HYSTERESIS_RELEASE_RATIO
-            if (delta < release) {
+            // Setup counts a wave as over at its saved end, not only past it.
+            val atSavedEnd = manualCalibration?.waveReleaseDelta?.let { delta <= it } == true
+            if (atSavedEnd || delta < waveTrig * HYSTERESIS_RELEASE_RATIO) {
                 val duration = now - start
                 val contaminated = waveExcursionContaminated ||
                     (lastTouchMs != Long.MIN_VALUE && lastTouchMs >= start - WAVE_PRE_TOUCH_GUARD_MS && lastTouchMs <= now)

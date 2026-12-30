@@ -102,9 +102,11 @@ class FleetScalarProximityTest {
             frozenLeaseMs = 2_000L,
         )
         assertEquals(100f, frozenSup.onPoll(100f, 0L).admittedSample)
-        frozenSup.onDeliberateInteraction()
-        assertFalse(frozenSup.onPoll(100f, 1_500L).demoted)
-        val frozenDemote = frozenSup.onPoll(100f, 2_100L)
+        // Readings stopped for longer than the lease before the touch: only the time since the touch counts.
+        frozenSup.onDeliberateInteraction(3_000L)
+        assertFalse(frozenSup.onPoll(100f, 3_100L).demoted)
+        frozenSup.onDeliberateInteraction(4_900L)
+        val frozenDemote = frozenSup.onPoll(100f, 5_000L)
         assertTrue(frozenDemote.demoted)
         assertEquals(ProximityAcquisitionTier.I2C_STK_RO, frozenDemote.tier)
         assertEquals(ProximitySensorHealth.DEGRADED, frozenDemote.health)

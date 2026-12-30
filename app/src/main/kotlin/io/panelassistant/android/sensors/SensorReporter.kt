@@ -271,6 +271,8 @@ class SensorReporter internal constructor(
             val now = SystemClock.elapsedRealtime()
             if (stkScalarPoller?.expire(now) == true) deliverUnavailable(run)
             proximityRuntime?.tick(now, reportingSparse(), heldEvidence = canRetainStableHalReading())?.let { deliverProximity(it, run) }
+            // The first tick after setup may take up a calibration or mode changed during it.
+            updateLearnedEligibility()
             scheduleCalibrationTick()
         }
     }
@@ -626,8 +628,9 @@ class SensorReporter internal constructor(
         if (hasProximity() && touchSubscription == null) {
             touchSubscription = runCatching {
                 subscribeToTouches {
-                    stkScalarPoller?.onDeliberateInteraction()
-                    proximityRuntime?.touch(SystemClock.elapsedRealtime(), woke = screenDark())
+                    val now = SystemClock.elapsedRealtime()
+                    stkScalarPoller?.onDeliberateInteraction(now)
+                    proximityRuntime?.touch(now, woke = screenDark())
                 }
             }.getOrNull()
         }
