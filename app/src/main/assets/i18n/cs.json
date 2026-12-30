@@ -1084,7 +1084,7 @@
       "state": "machine-cross-checked"
     },
     "configure.display.sizing": {
-      "text": "Velikost displeje",
+      "text": "Měřítko zobrazení",
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked"
     },
@@ -6899,7 +6899,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.return": {
-      "text": "Vrátit se k nastavení velikosti displeje",
+      "text": "Zpět na Měřítko zobrazení",
       "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
       "state": "machine-cross-checked"
     },
@@ -6914,7 +6914,7 @@
       "state": "machine-cross-checked"
     },
     "install.display.title": {
-      "text": "Velikost displeje",
+      "text": "Měřítko zobrazení",
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked"
     },

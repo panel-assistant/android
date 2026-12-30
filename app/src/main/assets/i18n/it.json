@@ -1069,7 +1069,7 @@
       "text": " per risultati migliori"
     },
     "configure.display.sizing": {
-      "text": "Dimensioni dello schermo",
+      "text": "Scala di visualizzazione",
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked"
     },
@@ -3871,7 +3871,7 @@
     "dashboard.ha_stream.note": {
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
       "state": "machine-cross-checked",
-      "text": "Il payload è JSON applicativo non compresso. Il tempo del thread principale misura dall'invio finché il browser cede il controllo; non viene attribuito alla sola CPU di Home Assistant."
+      "text": "Il payload è JSON applicativo non compresso. Il tempo del thread principale parte alla consegna dell’evento e termina quando il browser cede il controllo. Non misura il tempo di CPU di Home Assistant."
     },
     "dashboard.ha_stream.open_diagnostics": {
       "sourceHash": "a1472369deb306a985ccd17e86efbad6029805fcc72ec6515fc900b268d4f23b",
@@ -6931,7 +6931,7 @@
     "install.display.return": {
       "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
       "state": "machine-cross-checked",
-      "text": "Torna a Dimensioni dello schermo"
+      "text": "Torna a Scala di visualizzazione"
     },
     "install.display.root_required": {
       "text": "Se il pannello lo consente, Panel Assistant può adattare allo schermo la densità della plancia e le dimensioni del testo.",
@@ -6946,7 +6946,7 @@
     "install.display.title": {
       "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
       "state": "machine-cross-checked",
-      "text": "Dimensioni dello schermo"
+      "text": "Scala di visualizzazione"
     },
     "install.failure_reason.signature_mismatch": {
       "sourceHash": "b23e01bd75f529e0263fc04809c31728e3f17cef721bfd78fd76d11aecd069d9",
@@ -7811,7 +7811,7 @@
     "install.tame.action.tame": {
       "sourceHash": "c85a15907c0bd6abe4808730c7d422f32a57b8247f11402e47f72ef842b049ed",
       "state": "machine-cross-checked",
-      "text": "Controlla"
+      "text": "Limita"
     },
     "install.tame.badge.recommended": {
       "sourceHash": "dd6d876548037ec722252b45795206575e7040eba1ca076cf1732a4a903cadba",
@@ -7819,7 +7819,7 @@
       "text": "consigliato"
     },
     "install.tame.description": {
-      "text": "Il controllo arresta forzatamente un’app, ne impedisce il riavvio all’avvio e le vieta di sovrapporsi alla plancia; viene applicato subito e a ogni avvio. La riabilitazione annulla queste modifiche. Le app di sistema essenziali non vengono mai proposte e nulla cambia finché non premi un pulsante.",
+      "text": "L’azione «Limita» arresta forzatamente un’app, ne impedisce il riavvio all’avvio e le vieta di sovrapporsi alla plancia. Ha effetto subito e a ogni avvio. «Riabilita» annulla le modifiche. Le app di sistema essenziali non vengono mai proposte e nulla cambia finché non premi un pulsante.",
       "sourceHash": "c8e1bf9423f5c649f86cfd13f5ebc7febeb598ec77ded15e361f3ec478710626",
       "state": "machine-cross-checked"
     },
@@ -7951,7 +7951,7 @@
     "install.tame.suggest.all_recommended": {
       "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
       "state": "machine-cross-checked",
-      "text": "Controlla tutti i consigliati"
+      "text": "Limita tutte le app consigliate"
     },
     "install.tame.suggest.none": {
       "sourceHash": "13915b13d9ae64ddbe741da3fea94afbf3f422848a695f74accf6c6fabee2f9f",

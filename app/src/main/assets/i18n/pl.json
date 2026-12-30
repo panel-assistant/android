@@ -1024,7 +1024,7 @@
    "state": "machine-cross-checked"
   },
   "configure.display.sizing": {
-   "text": "Rozmiar wyświetlacza",
+   "text": "Skalowanie wyświetlania",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -9829,7 +9829,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.return": {
-   "text": "Powrót do sekcji „Rozmiar wyświetlacza”",
+   "text": "Wróć do sekcji „Skalowanie wyświetlania”",
    "sourceHash": "88aa2e92a88a0d5331f35eb6ce94045526e6806b2cd908dbb316c3807c8b631b",
    "state": "machine-cross-checked"
   },
@@ -9844,7 +9844,7 @@
    "state": "machine-cross-checked"
   },
   "install.display.title": {
-   "text": "Rozmiar wyświetlacza",
+   "text": "Skalowanie wyświetlania",
    "sourceHash": "75aebbbcd5f71341cc126ea916a97a7a1ece8578d4c559f53039d4228fec6d57",
    "state": "machine-cross-checked"
   },
@@ -10244,7 +10244,7 @@
    "state": "machine-cross-checked"
   },
   "install.warning.no_renderer.progress": {
-   "text": "Postęp jest widoczny w sekcji „Zarządzane komponenty” poniżej.",
+   "text": "Postęp jest widoczny w sekcji „Komponenty zarządzane” poniżej.",
    "sourceHash": "e44a9bcadf0eb8b464b5dcb387834d5eade7ed452fc4ce9b161eb4e41ca6ee6a",
    "state": "machine-cross-checked"
   },

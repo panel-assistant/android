@@ -3869,7 +3869,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.ha_stream.note": {
-      "text": "La charge utile est du JSON d’application non compressé. Le temps du thread principal est mesuré jusqu’à ce que le navigateur rende la main ; il n’est pas présenté comme du CPU exclusivement imputable à Home Assistant.",
+      "text": "La charge utile est du JSON d’application non compressé. Le temps du thread principal est mesuré du déclenchement du traitement jusqu’au moment où le navigateur rend la main. Cette mesure n’est pas présentée comme du temps CPU exclusivement imputable à Home Assistant.",
       "sourceHash": "9b65016afe1dd47652a9e591e65590d3ee03222949e36b90ca73328855c4ec81",
       "state": "machine-cross-checked"
     },
@@ -7951,7 +7951,7 @@
     "install.tame.suggest.all_recommended": {
       "sourceHash": "0790cffb17e5594b9161338a945622906deb76441ef1a6c46b0c71edd9f43df7",
       "state": "machine-cross-checked",
-      "text": "Tout neutraliser selon les recommandations"
+      "text": "Neutraliser toutes les applications recommandées"
     },
     "install.tame.suggest.none": {
       "sourceHash": "13915b13d9ae64ddbe741da3fea94afbf3f422848a695f74accf6c6fabee2f9f",
@@ -10319,7 +10319,7 @@
       "state": "machine-cross-checked"
     },
     "shell.menu.label": {
-      "text": "Ouvrir le menu",
+      "text": "Menu principal",
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
       "state": "machine-cross-checked"
     },
