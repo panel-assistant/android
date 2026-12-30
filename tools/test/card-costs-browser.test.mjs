@@ -86,6 +86,31 @@ test('each card is timed on its own, slowest first, and the dashboard is handed 
   assert.equal(await page.evaluate(() => 'haPaneldCardCosts' in window), false);
 });
 
+// Home Assistant 2027.1: hass.states is a getter over the live states, and built-in cards draw from their own
+// subscriptions, so a new data object no longer makes them, or what they hold, redraw.
+test('a card that takes no notice of new data is still timed, and cards get today\'s states back, not live ones', { skip: !existsSync(chrome) }, async (t) => {
+  const page = await open(t);
+  await page.evaluate(build);
+  await page.evaluate(() => {
+    const root = document.querySelector('home-assistant'), states = root.hass.states;
+    root.hass = Object.defineProperty({}, 'states', { enumerable: true, configurable: true, get: () => states });
+    customElements.define('invented-part', class extends HTMLElement {
+      requestUpdate() { queueMicrotask(() => { const from = performance.now(); while (performance.now() - from < this.cost); }); }
+    });
+    const holder = root.shadowRoot.firstChild.appendChild(document.createElement('hui-card'));
+    holder.style.display = 'block';
+    holder.config = { type: 'invented-tile', primary: 'Hall', entity: 'light.a' };
+    holder._element = holder.appendChild(document.createElement('invented-part'));
+    holder._element.cost = 4;
+    holder._element.attachShadow({ mode: 'open' }).appendChild(document.createElement('invented-part')).cost = 5;
+  });
+  const [{ payload }] = await answer(page);
+  const tile = payload.cards.find(({ type }) => type === 'invented-tile');
+  assert.ok(Math.abs(tile.ms - 9) < 1.5, `${tile.ms} ms of 9`);
+  assert.equal(tile.name, 'Hall');
+  assert.equal(await page.evaluate(() => 'value' in Object.getOwnPropertyDescriptor(window.elements[1].seen, 'states')), true);
+});
+
 test('a view that is left meanwhile gives no figures, and its cards are not worked any further', { skip: !existsSync(chrome) }, async (t) => {
   const page = await open(t);
   await page.evaluate(build);

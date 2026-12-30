@@ -546,9 +546,9 @@ object EntityLearningProtocol {
                     recordAccess(p,Reflect.has(t,p)$accessOwner);
         """.trimEnd()
         val witnessHas = if (mountedEntityCardWitness) ",'has',proxy" else ""
-        // Frontend cards that take entity state from the "states" context (the entity card, group rows and
-        // others in the frontend after 2026.12) never read root.hass.states, and that context is fed the raw
-        // states map, not the proxy above. Wrapping the context's deliveries gives those cards the proxy.
+        // Most built-in cards never read root.hass.states. They take entity states from the "states" context or,
+        // from Home Assistant 2027.1, one at a time from the hub in the "entityStatesHub" context, and both are
+        // fed raw states, not the proxy above. Wrapping the contexts' deliveries records those reads.
         val contextOwner = if (observerPortName != null) {
             "let owner;if(observerPort&&typeof observerPort.owned==='function'){" +
                 "const root=document.querySelector('home-assistant');owner=callObserverPort('owner',[root,root&&root.hass]);" +
@@ -558,31 +558,41 @@ object EntityLearningProtocol {
         } else ""
         val contextTarget = if (observerPortName != null) "observerTargets.set(proxy,value);" else ""
         val contextStopped = if (accessOnly) "||observerStopped" else ""
+        val liveTarget = if (observerPortName != null) "observerTargets.set(proxy,s);" else ""
+        val liveStopped = if (observerPortName != null) "||observerStopped" else ""
+        // The hub hands out single states, so a read through it never proves a card's render by itself.
+        val hubRead = if (mountedEntityCardWitness) ",'has'" else ""
         val contextSetup = """
           // Invariant, with an observer port: a context consumer reads through a recording proxy only once the
           // current load has captured its source, and that proxy stops recording when the next load arms. A
           // delivery before the capture hands over the raw map, so no context read can sit unowned beside the
           // load's own reads, and a proxy kept from an earlier load cannot join a later one.
           let contextProxies=new WeakMap(),contextGeneration=0;
-          const contextCallbacks=new WeakMap();
-          function contextStates(value){
+          const contextCallbacks=new WeakMap(),contextKinds=new Map([['states',statesProxy],['entityStatesHub',hubProxy]]);
+          function contextStates(value,make=statesProxy){
             try{
               if(!value||typeof value!=='object'||wrapped.has(value)$contextStopped)return value;
               let proxy=contextProxies.get(value);if(proxy)return proxy;
               $contextOwner
               const generation=contextGeneration;
-              proxy=statesProxy(value$accessOwner,()=>generation===contextGeneration);
+              proxy=make(value$accessOwner,()=>generation===contextGeneration);
               ${contextTarget}wrapped.add(proxy);contextProxies.set(value,proxy);
               return proxy;
             }catch(e){return value}
           }
+          // A provider that joins the page sends the subscriptions of the one above it round again, already wrapped.
+          // Wrapping those once more would hand the old provider new ones without end.
+          // That happens while its announcement is under way, which the announcement's eventPhase tells.
+          let joining=null;
+          if(typeof window.addEventListener==='function')window.addEventListener('context-provider',event=>{joining=event},true);
           if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
             try{
-              if(!event||event.context!=='states'||typeof event.callback!=='function')return;
+              const make=event&&contextKinds.get(event.context);
+              if(!make||(joining&&joining.eventPhase)||typeof event.callback!=='function')return;
               const callback=event.callback;
               let wrapper=contextCallbacks.get(callback);
               if(!wrapper){
-                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value),unsubscribe)};
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,make),unsubscribe)};
                 contextCallbacks.set(callback,wrapper);
               }
               event.callback=wrapper;
@@ -592,15 +602,19 @@ object EntityLearningProtocol {
         val wrapStart = if (observerPortName != null) """
           function wrapStates(root,h,force=false){
             if(force){contextProxies=new WeakMap();contextGeneration++}
-            let s=h&&h.states;
+            const source=statesGetter(h);
+            let s=source?source():h&&h.states;
             if(force&&observerTargets.has(s))s=observerTargets.get(s);
-            if(observerStopped||!root||!h||!s||(!force&&wrapped.has(s)))return;
+            if(observerStopped||!root||!h||!s||(!force&&(source?isWrappedGetter(h):wrapped.has(s))))return;
             const owner=callObserverPort('owner',[root,h]);
             if(observerStopped)return;
+            if(source){setLiveStates(root,h,source$accessOwner);return root.hass.states}
         """.trimIndent() else """
           setInterval(()=>{
             try{
-              const root=document.querySelector('home-assistant'),h=root&&root.hass,s=h&&h.states;
+              const root=document.querySelector('home-assistant'),h=root&&root.hass,source=statesGetter(h);
+              if(source){if(!isWrappedGetter(h)&&source())setLiveStates(root,h,source);return}
+              const s=h&&h.states;
               if(!root||!h||!s||wrapped.has(s))return;
         """.trimIndent()
         val wrapEnd = if (observerPortName != null) """
@@ -706,9 +720,58 @@ object EntityLearningProtocol {
                     recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
+                },
+                // hasOwnProperty, as Home Assistant's kit for custom cards asks for an entity.
+                getOwnPropertyDescriptor(t,p){
+                  const own=Reflect.getOwnPropertyDescriptor(t,p);
+                  if(!own&&validId(p)&&!enumerating&&(!live||live()))recordAccess(p,false$accessOwner$witnessHas);
+                  return own
                 }
               });
               return proxy;
+          }
+          // The states hub as its reader sees it. A read before the states have loaded says nothing about the
+          // entity, and a reader that goes through every entity, or hears of every change, uses none in particular.
+          function hubProxy(hub$accessOwner,live){
+            const all=(fn,self,args)=>{const before=enumerating;enumerating=true;try{return fn.apply(self,args)}finally{enumerating=before}};
+            const read=(states,id)=>{
+              if(validId(id)&&!enumerating&&hub.ready&&live())recordAccess(id,states.has(id)$accessOwner$hubRead);
+            };
+            const maps=new WeakMap();
+            const map=states=>{
+              let view=maps.get(states);if(view)return view;
+              const get=id=>{read(states,id);return states.get(id)},has=id=>{read(states,id);return states.has(id)};
+              view=new Proxy(states,{get(t,p){
+                if(p==='get')return get;if(p==='has')return has;
+                const v=Reflect.get(t,p,t);if(typeof v!=='function')return v;
+                return (...args)=>{if(p!=='forEach'){enumerating=true;queueMicrotask(()=>enumerating=false)}return all(v,t,args)};
+              }});
+              maps.set(states,view);return view;
+            };
+            const get=id=>{read(hub.states,id);return hub.get(id)};
+            const subscribe=listener=>hub.subscribe((...args)=>all(listener,undefined,args));
+            return new Proxy(hub,{get(t,p){
+              if(p==='get')return get;if(p==='states')return map(t.states);if(p==='subscribe')return subscribe;
+              const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
+            }});
+          }
+          // From Home Assistant 2027.1 hass.states is a getter, and hass stays the same object when a state
+          // changes. Replacing it with one proxy would freeze the page's states, so the getter is wrapped instead.
+          const stateSources=new WeakMap();
+          const statesGetterOf=h=>{const d=h&&Object.getOwnPropertyDescriptor(h,'states');return d&&d.get};
+          const isWrappedGetter=h=>stateSources.has(statesGetterOf(h));
+          function statesGetter(h){const get=statesGetterOf(h);return get&&(stateSources.get(get)||get.bind(h))}
+          function setLiveStates(root,h,source$accessOwner){
+            const proxies=new WeakMap();
+            function get(){
+              const s=source();if(!s||typeof s!=='object'$liveStopped)return s;
+              let proxy=proxies.get(s);
+              if(!proxy){proxy=statesProxy(s$accessOwner);${liveTarget}wrapped.add(proxy);proxies.set(s,proxy)}
+              return proxy;
+            }
+            stateSources.set(get,source);
+            root.hass=Object.defineProperties({},{...Object.getOwnPropertyDescriptors(h),
+              states:{get,enumerable:true,configurable:true}});
           }
           $contextSetup
           $wrapStart
