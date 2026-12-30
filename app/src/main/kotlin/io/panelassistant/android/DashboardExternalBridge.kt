@@ -366,6 +366,10 @@ internal object HaPaneldV2Protocol {
         data class EntityLearningMetrics(val payload: String) : Incoming
         /** The Broadcast card: can this panel send, a press on its Talk button, and that button let go. */
         enum class Broadcast : Incoming { QUERY, TALK, STOP }
+        /** A camera card: can this panel talk to a camera, a press on Talk for [camera], and Hang up. */
+        data object TalkQuery : Incoming
+        data class TalkStart(val camera: String) : Incoming
+        data object TalkStop : Incoming
         /** The answer to a request to time the cards on the shown view. */
         data class CardCosts(val answer: io.panelassistant.android.dashboard.CardCosts.Answer) : Incoming
         data class Unknown(val type: String?) : Incoming
@@ -424,6 +428,10 @@ internal object HaPaneldV2Protocol {
             "broadcastQuery" -> Incoming.Broadcast.QUERY
             "broadcastTalk" -> Incoming.Broadcast.TALK
             "broadcastStop" -> Incoming.Broadcast.STOP
+            "talkQuery" -> Incoming.TalkQuery
+            "talkStart" -> (envelope.optJSONObject("payload")?.opt("camera") as? String)
+                ?.takeIf(PanelNotification.CAMERA::matches)?.let(Incoming::TalkStart) ?: Incoming.Malformed("invalid-talk-camera")
+            "talkStop" -> Incoming.TalkStop
             else -> Incoming.Unknown(type.take(128))
         }
     }

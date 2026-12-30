@@ -89,7 +89,7 @@
   function collapse() { hide(); showHeld(); }
   function release(id, preserveStored) {
     var hold = held.get(id);
-    if (!hold) return;
+    if (!hold || talking(hold)) return;
     held.delete(id);
     if (!preserveStored) forget(id);
     if (hold.timer !== null) window.clearTimeout(hold.timer);
@@ -108,7 +108,7 @@
   function revise(hold, record) { hold.record = record; hold.image = hold.camera = undefined; }
   function render() {
     if (!attached() || !presentation) return;
-    var record = records[presentation.id];
+    var record = talking(presentation.hold) ? presentation.record : records[presentation.id];
     if (!record) { release(presentation.id); return; }
     // A replaced HA record is a new revision: its old buttons and image are not its own. A plain
     // card shows the new text.
@@ -132,6 +132,7 @@
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
     countdown();
+    paintTalk();
     card.hidden = false;
     arrange();
     reportActions();
@@ -299,6 +300,7 @@
     var next = null;
     held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || outranks(hold, next) > 0)) next = hold; });
     if (!next || (presentation && (presentation.hold === next || outranks(presentation.hold, next) > 0))) return;
+    if (presentation && talking(presentation.hold) && next.prominence !== 'critical') return;
     hide();
     if (!next.shown) {
       next.shown = true;
@@ -371,7 +373,7 @@
   function arrive(intent) { hold(intent); }
   // Close takes a plain card off the wall; Home Assistant keeps the notification in its list. A card
   // with actions has no Close: it waits for one of them or Dismiss.
-  function close() { if (presentation && !presentation.hold.actions.length) release(presentation.id); }
+  function close() { if (presentation && !presentation.hold.actions.length) { if (talking(presentation.hold)) hangUp(); release(presentation.id); } }
   var IMAGE_MAX_BYTES = 2 * 1024 * 1024, IMAGE_MAX_SIDE = 1024, IMAGE_DEADLINE_MS = 10000;
   function sameHaPath(path) {
     return typeof path === 'string' && path.length > 1 && path.length <= 2048 && path.charAt(0) === '/' &&
@@ -489,10 +491,95 @@
     dropImage(l.owner); // the sender's picture stood in for a camera that gave none
     shadow.getElementById('notification-live').hidden = false;
     tellLive(l, true);
-    l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);
+    endInTime(l);
     l.start = window.setTimeout(function () { if (!l.playing) settle(l); }, LIVE_START_MS);
     still(l);
     play(l);
+    if (takesSound[l.camera]) { l.takes = performance.now(); repaintTalk(); }
+    else ask('talkQuery');
+  }
+  function endInTime(l) {
+    l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);
+  }
+  // Talk, on a card whose camera takes sound. The app opens the microphone and carries the voices; this page asks, and
+  // shows what the app says. The card, its picture and the lit screen last as long as the conversation, and the
+  // conversation no longer than its card is on screen, because Hang up is on it.
+  var talk = null, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
+  var TALK_REFUSED = {muted: ['talk_muted', 'Microphone muted'], busy: ['talk_busy', 'Microphone in use'], hung_up: null, left: null, limit: null};
+  function talking(hold) { return !!talk && !talk.ending && talk.hold === hold; }
+  function ask(type, payload) {
+    if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') window.haPaneldV2.postMessage(JSON.stringify({type: type, payload: payload}));
+  }
+  function appSays(event) {
+    var said;
+    try { said = JSON.parse(event.data); } catch (e) { return; }
+    if (!said) return;
+    if (said.type === 'talkState' && said.offered === true && live) tryCamera(live);
+    else if (said.type === 'talkConnected' && talk) { talk.connected = true; repaintTalk(); }
+    else if (said.type === 'talkEnded' && talk) talkEnded(said.reason);
+  }
+  // Only go2rtc knows whether a camera takes sound, and it says so by refusing an offer that only sends. Nothing is
+  // connected or sent: its answer is all this asks for.
+  function tryCamera(l) {
+    if (l.trying || l.takes || typeof window.RTCPeerConnection !== 'function') return;
+    var peer = new RTCPeerConnection(), remove = null, over = false;
+    l.trying = function () { if (over) return; over = true; peer.close(); if (remove) Promise.resolve(remove()).catch(function () {}); };
+    peer.addTransceiver('audio', {direction: 'sendonly'});
+    peer.createOffer().then(function (offer) {
+      if (over) return;
+      return connection.subscribeMessage(function (event) {
+        if (over || !event || (event.type !== 'answer' && event.type !== 'error')) return;
+        l.trying();
+        if (event.type !== 'answer') return;
+        takesSound[l.camera] = true;
+        if (live === l) { l.takes = performance.now(); repaintTalk(); }
+      }, {type: 'camera/webrtc/offer', entity_id: l.camera, offer: offer.sdp});
+    }).then(function (undo) { if (over && undo) Promise.resolve(undo()).catch(function () {}); else remove = undo; }).catch(l.trying);
+  }
+  function repaintTalk() { if (attached() && presentation) { paintTalk(); arrange(); reportActions(); } }
+  function paintTalk() {
+    var button = shadow.getElementById('notification-talk'), mine = talk && talk.hold === presentation.hold;
+    button.hidden = !live || !live.takes;
+    button.disabled = presentation.dismissing || !!talk && (!mine || talk.ending) || !!(live && live.note);
+    button.classList.toggle('hang', !!mine && talk.connected);
+    button.firstChild.textContent = live && live.note ? live.note : !mine ? label('talk', 'Talk') : talk.connected ? label('hang_up', 'Hang up') : label('connecting', 'Connecting…');
+  }
+  function pressTalk() {
+    // A button that has just moved under a finger was not what it aimed for.
+    if (!live || !live.takes || performance.now() - live.takes < TALK_SETTLE_MS || presentation.dismissing) return;
+    if (talk) { if (talking(presentation.hold)) hangUp(); return; }
+    if (live.ended) { closeLive(); openLive(); if (!live) return; }
+    var owned = presentation.hold;
+    talk = {hold: owned, left: owned.deadline === null ? null : Math.max(0, owned.deadline - performance.now()), connected: false, ending: false};
+    if (owned.timer !== null) window.clearTimeout(owned.timer);
+    owned.timer = owned.deadline = null;
+    window.clearTimeout(live.end);
+    ask('talkStart', {camera: live.camera});
+    render();
+  }
+  // The app's word that it has ended ends it here, so an answer to this one can never be taken for the next.
+  function hangUp() {
+    if (!talk || talk.ending) return;
+    talk.ending = true;
+    ask('talkStop');
+    if (presentation) paintTalk();
+  }
+  function talkEnded(reason) {
+    var owned = talk.hold, left = talk.left, note = reason in TALK_REFUSED ? TALK_REFUSED[reason] : talk.connected ? ['talk_lost', 'Connection lost'] : ['talk_failed', 'Could not connect'];
+    talk = null;
+    if (held.get(owned.id) === owned && left !== null) {
+      owned.deadline = performance.now() + left;
+      owned.timer = window.setTimeout(function () { owned.timer = null; expire(owned); }, left);
+    }
+    if (live && live.owner.hold === owned) {
+      var l = live;
+      l.told = false; tellLive(l, true); endInTime(l);
+      if (note) {
+        l.note = label(note[0], note[1]);
+        window.setTimeout(function () { l.note = null; if (live === l) repaintTalk(); }, TALK_NOTE_MS);
+      }
+    }
+    render(); showHeld();
   }
   // A gesture shows a camera on the same card, with no notification behind it: it can only be closed, and it goes
   // when the camera's time is up. Home Assistant names it; until then, and for one it no longer has, its id does.
@@ -507,6 +594,8 @@
   function closeLive() {
     var l = live;
     if (!l) return;
+    if (talking(l.owner.hold)) hangUp();
+    if (l.trying) l.trying();
     live = null;
     [l.end, l.start, l.next, l.deadline].forEach(function (timer) { window.clearTimeout(timer); });
     dropPlayer(l);
@@ -666,7 +755,7 @@
         delete records[id];
         if (pending.has(id)) { pending.get(id).resolve(false); pending.delete(id); }
         release(id);
-        if (presentation && presentation.id === id) collapse();
+        if (presentation && presentation.id === id && !talking(presentation.hold)) collapse();
       } else {
         var record = event.notifications[id];
         if (record && typeof record === 'object') {
@@ -738,6 +827,7 @@
   function dismiss() {
     if (!presentation || presentation.dismissing || !attached()) return;
     var owned = presentation, ownedGeneration = generation;
+    if (talking(owned.hold)) hangUp();
     owned.dismissing = true; render();
     if (owned.hold.actions.length) {
       // As a swipe on a phone: Panel Assistant fires the cleared event and removes the record. If it
@@ -810,6 +900,7 @@
       'button{flex:none;font-family:inherit;font-weight:400;font-size:' + S(17) + ';line-height:1.2;min-height:max(48px,' + S(48) + ');min-width:48px;padding:0 ' + S(18) + ';border:1px solid var(--n-quiet);border-radius:' + S(14) + ';background:transparent;color:var(--n-text);touch-action:manipulation;cursor:pointer;overflow-wrap:anywhere}' +
       'button:active{background:var(--n-pressed)}button.primary{font-weight:500;padding:0 ' + S(22) + ';border-color:transparent;background:var(--n-accent);color:var(--n-surface)}' +
       'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}button.primary:focus-visible{box-shadow:0 0 0 2px var(--n-surface),0 0 0 4px var(--n-text)}' +
+      'button.hang,[data-layout="over"] button.hang{border-color:transparent;background:' + NOTICE_CRITICAL + ';color:#fff}' +
       'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
       '.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
       // The camera waits unseen behind the text card, laid out so that it may start, until there is a picture to show.
@@ -833,8 +924,10 @@
       '</style><section id="notification-arrival" hidden><div id="notification-live" hidden><div id="notification-view"><img id="notification-still" alt=""></div><span id="notification-badge"></span></div><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
       '<div class="words"><div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
       '<div class="actions" id="notification-actions"><span id="notification-buttons"></span>' +
+      '<button type="button" id="notification-talk" hidden><span class="lbl"></span></button>' +
       '<button type="button" id="notification-close"><span class="lbl"></span></button>' +
       '<button type="button" id="notification-dismiss" aria-describedby="notification-time-left"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></div><span id="notification-time-left" hidden></span></section>';
+    shadow.getElementById('notification-talk').addEventListener('click', pressTalk);
     shadow.getElementById('notification-close').addEventListener('click', close);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });
@@ -879,6 +972,7 @@
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
     document.removeEventListener('visibilitychange', visibility);
+    if (window.haPaneldV2 && window.haPaneldV2.removeEventListener) window.haPaneldV2.removeEventListener('message', appSays);
   }
   window.__panelNotifications = {show: show, camera: camera, clear: clear, screen: screen, teardown: teardown};
   function start() {
@@ -888,6 +982,7 @@
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);
     document.addEventListener('visibilitychange', visibility);
+    if (window.haPaneldV2 && window.haPaneldV2.addEventListener) window.haPaneldV2.addEventListener('message', appSays);
     waitForMount();
   }
   if (document.documentElement && document.body) start();

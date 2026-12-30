@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.dashboard.InjectionScript
+import io.panelassistant.android.panelassistant.PanelNotification
 import org.json.JSONObject
 import java.util.LinkedHashMap
 
@@ -29,6 +30,9 @@ internal object ExternalBusProtocol {
         data class MoreInfo(val entityId: String?) : Incoming
         /** The dashboard's Assist button, handed to the app because it answered `hasAssist`. */
         data class AssistShow(val pipelineId: String?, val startListening: Boolean) : Incoming
+        /** The camera dialog's microphone button on a page without a secure context, where only the app may record. */
+        data class StreamStart(val id: Int, val streamType: String?, val camera: String?) : Incoming
+        data class StreamStop(val sessionId: String?) : Incoming
         data class Result(
             val id: Int,
             val success: Boolean,
@@ -87,6 +91,12 @@ internal object ExternalBusProtocol {
                     startListening = payload?.opt("start_listening") as? Boolean ?: true,
                 )
             }
+            "webrtc/stream/start" -> {
+                val payload = message.optJSONObject("payload")
+                val camera = (payload?.opt("entity_id") as? String)?.takeIf(PanelNotification.CAMERA::matches)
+                strictId(message)?.let { Incoming.StreamStart(it, payload?.opt("stream_type") as? String, camera) } ?: Incoming.Malformed("invalid-id")
+            }
+            "webrtc/stream/stop" -> Incoming.StreamStop(message.optJSONObject("payload")?.opt("session_id") as? String)
             "result" -> {
                 val id = strictId(message) ?: return Incoming.Malformed("invalid-id")
                 val success = message.opt("success") as? Boolean
@@ -104,13 +114,15 @@ internal object ExternalBusProtocol {
     }
 
     /** [hasAssist]: the panel's voice assistant takes the dashboard's Assist button (`assist/show`).
-     *  [hasAssistSettings]: Home Assistant's voice page links to the panel's own voice settings (`assist/settings`). */
+     *  [hasAssistSettings]: Home Assistant's voice page links to the panel's own voice settings (`assist/settings`).
+     *  [hasCameraMicrophone]: the panel sends its microphone to a camera itself (`webrtc/stream/start`). */
     fun configResult(
         id: Int,
         appVersion: String,
         hasAssist: Boolean = false,
         hasSplashscreen: Boolean = false,
         hasAssistSettings: Boolean = false,
+        hasCameraMicrophone: Boolean = false,
     ): String {
         val result = JSONObject()
             .put("hasSettingsScreen", true)
@@ -126,6 +138,7 @@ internal object ExternalBusProtocol {
             .put("hasAssistSettings", hasAssistSettings)
             .put("appVersion", appVersion)
         if (hasSplashscreen) result.put("hasSplashscreen", true)
+        if (hasCameraMicrophone) result.put("webrtc", JSONObject().put("hasCameraMicrophoneStream", true))
         return script(
             JSONObject()
                 .put("id", id)
@@ -160,6 +173,24 @@ internal object ExternalBusProtocol {
     /** The frontend drops its WebSocket and opens another in the same page; it does nothing while it has none. */
     fun restart(id: Int): String = script(
         JSONObject().put("id", id).put("type", "command").put("command", "restart"),
+    )
+
+    /** The camera dialog's microphone is connected. */
+    fun streamStarted(id: Int, sessionId: String): String = script(
+        JSONObject().put("id", id).put("type", "result").put("success", true)
+            .put("result", JSONObject().put("session_id", sessionId)),
+    )
+
+    /** It never was; [code] is one of the frontend's `WebRtcStreamErrorCode`s. */
+    fun streamRefused(id: Int, code: String): String = script(
+        JSONObject().put("id", id).put("type", "result").put("success", false)
+            .put("error", JSONObject().put("code", code).put("message", code)),
+    )
+
+    /** The panel ended a connected one itself. */
+    fun streamStopped(id: Int, sessionId: String, code: String): String = script(
+        JSONObject().put("id", id).put("type", "command").put("command", "webrtc/stream/stopped")
+            .put("payload", JSONObject().put("session_id", sessionId).put("code", code).put("message", code)),
     )
 
     private fun script(message: JSONObject): String = InjectionScript.pageCall("externalBus", "$message")
@@ -220,6 +251,7 @@ internal class ExternalBusController(
         data class Navigate(val path: String, val replace: Boolean = true) : CommandKind
         data class KioskMode(val enabled: Boolean) : CommandKind
         data object Restart : CommandKind
+        data class StreamStopped(val sessionId: String, val code: String) : CommandKind
     }
 
     data class Outbound(
@@ -312,6 +344,10 @@ internal class ExternalBusController(
     fun restart(session: Session): Outbound? = if (owns(session) && connected) issue(session, CommandKind.Restart) else null
 
     @Synchronized
+    fun streamStopped(session: Session, sessionId: String, code: String): Outbound? =
+        if (owns(session)) issue(session, CommandKind.StreamStopped(sessionId, code)) else null
+
+    @Synchronized
     fun onResult(session: Session, result: ExternalBusProtocol.Incoming.Result): Completion {
         if (!owns(session)) return Completion(matched = false)
         val command = pending.remove(result.id)?.command ?: return Completion(matched = false)
@@ -385,6 +421,7 @@ internal class ExternalBusController(
             is CommandKind.Navigate -> ExternalBusProtocol.navigate(id, kind.path, kind.replace)
             is CommandKind.KioskMode -> ExternalBusProtocol.setKioskMode(id, kind.enabled)
             CommandKind.Restart -> ExternalBusProtocol.restart(id)
+            is CommandKind.StreamStopped -> ExternalBusProtocol.streamStopped(id, kind.sessionId, kind.code)
         }
         return Outbound(session, id, kind, script, evicted).also { pending[id] = Pending(it) }
     }

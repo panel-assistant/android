@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import io.panelassistant.android.assist.PanelBroadcast
+import io.panelassistant.android.assist.SoundLink
 import io.panelassistant.android.control.PanelTouchObserver
 import android.view.View
 import android.view.ViewGroup
@@ -274,6 +275,7 @@ class DashboardActivity private constructor(
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun broadcast() = PanelBroadcast.current
+        override fun soundLink() = SoundLink.current
         override fun onNavigateChosen(path: String) = home.linkFollowed(path)
     }, observerFactory = createObserverFactory())
 
@@ -352,7 +354,10 @@ class DashboardActivity private constructor(
     // must not wipe the new instance's registration (see BuiltinDashboard.clearScreenListener).
     private val screenListener: (Boolean) -> Unit = { awake ->
         runOnUiThread {
-            if (!awake) PanelBroadcast.current?.fingerGone()
+            if (!awake) {
+                PanelBroadcast.current?.fingerGone()
+                SoundLink.current?.close(SoundLink.End.LEFT)
+            }
             pacer.onScreenChanged(awake)
         }
     }
@@ -619,7 +624,10 @@ class DashboardActivity private constructor(
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
         home.touched()
         // Before the page hears it, so a finger lifted closes the microphone without waiting for the page.
-        if (ev != null) PanelBroadcast.current?.touched(ev.actionMasked, ev.eventTime)
+        if (ev != null) {
+            PanelBroadcast.current?.touched(ev.actionMasked, ev.eventTime)
+            SoundLink.current?.touched(ev.actionMasked)
+        }
         if (ev?.actionMasked == MotionEvent.ACTION_DOWN) {
             PanelTouchObserver.shared(this).noteActivityTouch()
             BuiltinDashboard.noteTouch()
@@ -1412,6 +1420,7 @@ class DashboardActivity private constructor(
     }
     override fun onPause() {
         PanelBroadcast.current?.fingerGone() // the touch may end in another window
+        SoundLink.current?.close(SoundLink.End.LEFT) // nor can its button be seen from there
         io.panelassistant.android.assist.VoiceOverlays.hide()
         dashboardIsTopResumed = false
         onAdmissionVisibilityChanged(false)            // the retry stays armed; only the repaint stops

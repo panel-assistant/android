@@ -44,7 +44,7 @@ internal data class PanelNotification(
     }
 
     companion object {
-        private val CAMERA = Regex("camera\\.[a-z0-9_]{1,248}")
+        val CAMERA = Regex("camera\\.[a-z0-9_]{1,248}")
 
         /** Same rule as Panel Assistant: one leading slash, no authority, backslash, space or control. */
         fun sameHaPath(path: String): Boolean =
