@@ -304,7 +304,6 @@ internal abstract class PanelRuntimeRig {
         beforeNavbarAcknowledged: () -> Unit = {},
         zigbee: ZigbeeController = ZigbeeController(fakeProfile(), FakeRootShell()),
         battery: io.panelassistant.android.sensors.AndroidBatteryTelemetry? = null,
-        scheduleDelayed: (Long, () -> Unit) -> java.util.concurrent.Future<*> = StateConverger::schedule,
         configure: (Config) -> Unit = {},
     ): Rig {
         val tmp = scratchDirectory("panel-runtime-rig").toFile()
@@ -440,7 +439,6 @@ internal abstract class PanelRuntimeRig {
         val volume = VolumeController(context)
         val core = io.panelassistant.android.PanelStateCore(
             processDiagnostics = processDiagnostics,
-            scheduleDelayed = scheduleDelayed,
             config = config,
             display = io.panelassistant.android.StateDisplayInputs(
                 brightness = brightness,
