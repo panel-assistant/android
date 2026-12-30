@@ -377,9 +377,6 @@ internal class DashboardHome(
     private fun sameTarget(path: String, other: String?) =
         other != null && normalizeDashboardTarget(path) == normalizeDashboardTarget(other)
 
-    /** The frontend's answer to a navigation sent to it. */
-    fun navigateAnswered(path: String, success: Boolean) = idleReturnLatch.completed(path, success)
-
     /** The page is being sent to [path] by choice, here or by the bridge itself for a notification card's link:
      *  that also ends an idle return's hold. */
     fun linkFollowed(path: String) {
