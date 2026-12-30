@@ -4,7 +4,10 @@ import android.content.ContextWrapper
 import android.os.Handler
 import android.os.SystemClock
 import android.view.MotionEvent
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import io.panelassistant.android.Config
+import io.panelassistant.android.DashboardActivity
 import io.panelassistant.android.DashboardFrontendBridge
 import io.panelassistant.android.DashboardRendererRig
 import io.panelassistant.android.SystemDashboardSurface
@@ -20,14 +23,17 @@ import java.io.EOFException
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -124,9 +130,10 @@ class SoundLinkTest {
     }
 
     @Test fun `it is refused, and leaves nothing held, while the microphone may not be used`() = runTest {
-        val refusals = mapOf<String, Panel.() -> Unit>(
+        val refusals = listOf<Pair<String, Panel.() -> Unit>>(
             "muted" to { muted = true },
             "unavailable" to { usable = false },
+            "unavailable" to { opens = false },
             "busy" to { coordinator.announce(VoiceAnnouncement("/bell.wav", null, listenAfter = false, done = {})); settle() },
         )
         for ((why, arrange) in refusals) {
@@ -169,6 +176,45 @@ class SoundLinkTest {
             end.second(panel)
             assertEquals(why, listOf(CONNECTED, ended(end.first)), panel.heard)
             panel.assertReleased(why)
+        }
+    }
+
+    @Test fun `leaving the dashboard ends it, and what was touched there opens nothing`() = runTest {
+        // Android 14's Recents can leave the dashboard resumed and focused: only the first of these tells it.
+        val leaves = mapOf<String, (DashboardActivity) -> Unit>(
+            "another screen is on top" to { it.onTopResumedActivityChanged(false) },
+            // The library's own share of it, last, wants a running Android.
+            "paused" to { runCatching { DashboardActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(it) } },
+        )
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        ArchTaskExecutor.getInstance().setDelegate(object : TaskExecutor() {
+            override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+            override fun postToMainThread(runnable: Runnable) = runnable.run()
+            override fun isMainThread() = true
+        })
+        try {
+            val dashboard = DashboardActivity()
+            for ((why, leave) in leaves) {
+                val panel = Panel(this)
+                SoundLink.current = panel.link
+                panel.press()
+                panel.connect()
+                dashboard.onTopResumedActivityChanged(true)
+                assertTrue("coming to the front ends nothing", panel.holdsMicrophone())
+                leave(dashboard)
+                panel.settle()
+                assertEquals(why, listOf(CONNECTED, ended("left")), panel.heard)
+                panel.assertReleased(why)
+                panel.touch()
+                leave(dashboard)
+                panel.talk()
+                assertEquals("$why: a click that arrives late", ended("no_touch"), panel.heard.last())
+                panel.assertReleased(why)
+            }
+        } finally {
+            SoundLink.current = null
+            ArchTaskExecutor.getInstance().setDelegate(null)
+            Dispatchers.resetMain()
         }
     }
 
@@ -343,6 +389,7 @@ class SoundLinkTest {
     private inner class Panel(private val scope: TestScope) {
         var muted = false
         var usable = true
+        var opens = true
         var carries = true
         var tapping = false
         var playback: suspend () -> Unit = {}
@@ -389,7 +436,7 @@ class SoundLinkTest {
             microphone = PressedMicrophone(
                 muted = { muted },
                 usable = { usable },
-                source = { mic },
+                source = { check(opens) { "the microphone does not open" }; mic },
                 foreground = { claim("conversation", it) },
                 pauseListening = coordinator::yieldToBroadcast,
                 resumeListening = coordinator::resumeAfterPage,

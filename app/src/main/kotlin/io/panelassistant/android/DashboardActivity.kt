@@ -356,7 +356,7 @@ class DashboardActivity private constructor(
         runOnUiThread {
             if (!awake) {
                 PanelBroadcast.current?.fingerGone()
-                SoundLink.current?.close(SoundLink.End.LEFT)
+                SoundLink.current?.left()
             }
             pacer.onScreenChanged(awake)
         }
@@ -1420,7 +1420,7 @@ class DashboardActivity private constructor(
     }
     override fun onPause() {
         PanelBroadcast.current?.fingerGone() // the touch may end in another window
-        SoundLink.current?.close(SoundLink.End.LEFT) // nor can its button be seen from there
+        SoundLink.current?.left() // nor can its button be seen from there
         io.panelassistant.android.assist.VoiceOverlays.hide()
         dashboardIsTopResumed = false
         onAdmissionVisibilityChanged(false)            // the retry stays armed; only the repaint stops
@@ -1429,6 +1429,7 @@ class DashboardActivity private constructor(
     }
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) SoundLink.current?.left()
         if (maintenanceFence.stop(this)) return
         dashboardIsTopResumed = isTopResumedActivity
         if (!resumeOwnsAdmissionVisibility(android.os.Build.VERSION.SDK_INT)) {

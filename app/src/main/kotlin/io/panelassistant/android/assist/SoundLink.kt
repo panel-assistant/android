@@ -149,6 +149,13 @@ internal class SoundLink(
         return opening.id
     }
 
+    /** The dashboard, or the page on it, is no longer what the person sees: nothing touched there opens anything later. */
+    @Synchronized
+    fun left() {
+        touchedMs = null
+        close(End.LEFT)
+    }
+
     /** End the conversation, or only the one called [id]. */
     @Synchronized
     fun close(end: End, id: String? = null) {

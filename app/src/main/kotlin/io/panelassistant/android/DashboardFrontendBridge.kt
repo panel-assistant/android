@@ -826,7 +826,7 @@ internal class DashboardFrontendBridge(
     private fun retirePage() {
         retireNotifications()
         host.broadcast()?.close(PanelBroadcast.Cause.OVER)
-        host.soundLink()?.close(SoundLink.End.LEFT)
+        host.soundLink()?.left()
     }
 
     private fun retireNotifications() {
