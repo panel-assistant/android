@@ -141,16 +141,20 @@ class TalkBackSpeakerTest {
             log = { logged += it }, idleMs = idleMs,
         )
         // Given back at once: this one would not try again for a minute.
-        failingFirst(idleMs = 60_000).play(loud())
+        val pausing = failingFirst(idleMs = 60_000)
+        pausing.play(loud())
         await("the panel's other sounds back") { sounding.toList() == listOf(true, false) }
         assertTrue("$logged", logged.single().endsWith("the speaker failed (-6)"))
         assertTrue(opened.single().released)
         assertFalse("nothing is left for the canceller to wait for", caller.playing)
+        pausing.play(loud())
+        Thread.sleep(50)
+        assertEquals("not tried again for every word", 1, opened.size)
 
         opened.clear()
         val talk = failingFirst(idleMs = 50)
         talk.play(loud())
-        await("the next voice, after a pause in which it is not tried") {
+        await("the next voice, after the pause") {
             if (opened.size == 1) talk.play(loud())
             opened.size == 2 && opened.last().written >= 640
         }
