@@ -185,7 +185,7 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "340226d3feb2f62b235389e444a4d98504090bf350022b5c710f01915bbac859",
+        "contract_digest": "c5cc66b6e7ed130853c09d534921bdc25ae38b40388d70220463ba79c81df62d",
         "managed_profiles": {"version": 1},
         "bluetooth_central": 1,
         "id": 1,
