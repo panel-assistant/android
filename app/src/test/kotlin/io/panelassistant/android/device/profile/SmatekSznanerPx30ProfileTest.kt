@@ -454,7 +454,12 @@ class SmatekSznanerPx30ProfileTest {
         assertEquals(4.0, panel86mPhysical.diagonalInches, 1e-6)
         assertNull("1280x800 is shared by 6.8\" FX and 7\" F7 and stays undeclared", profile.displayGeometry(1280, 800))
 
+        assertEquals(setOf("com.sznaner.bgmz9"), profile.vendorHomePackages)
         val tameByPkg = profile.tameVendorCandidates.associateBy { it.pkg }
+        assertTrue(
+            "com.sznaner.bgmz9 must stay optional so stock HOME is not default-disabled",
+            "com.sznaner.bgmz9" in tameByPkg && !tameByPkg.getValue("com.sznaner.bgmz9").defaultTame,
+        )
         assertTrue("com.sznaner.gateway" in tameByPkg && tameByPkg.getValue("com.sznaner.gateway").defaultTame)
         assertTrue("com.sznaner.pulldownmenu" in tameByPkg && tameByPkg.getValue("com.sznaner.pulldownmenu").defaultTame)
         assertTrue("com.sznaner.rotaryknob" in tameByPkg && tameByPkg.getValue("com.sznaner.rotaryknob").defaultTame)
