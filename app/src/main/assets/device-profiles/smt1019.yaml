@@ -1,6 +1,6 @@
 schema: 2
 id: smt1019
-version: 3.2.0
+version: 3.2.1
 display_name: ZHICAI SMT1019
 soc_class: rk3576
 soc:
@@ -22,8 +22,9 @@ metadata:
   tested_firmware:
     - ZX-SMT1019-R157-V1.0A stock firmware (GitHub #8)
     - ZX-SMT1019-R157-V2.0 supplier userdebug firmware (GitHub #106)
+    - ZX-SMT1019-R157-V2.0-10.1-GG-K2.15U-20260923 stock user firmware (owner report)
   limitations:
-    - Stock firmware has no su; RGB LED control needs a separately installed root helper.
+    - Stock V1.0A and V2.0 user firmware (observed on K2.15U-20260923) have no app-accessible su; RGB LED control needs a separately installed root helper.
     - Native daemon /vendor/bin/iot_mqtt_client auto-starts at boot on stock V1.0A, and V2.0 boot init writes /data/my_mqtt_config pointing to a hardcoded remote broker (47.251.178.4:1883); keep persist.start.mqtt=0 and stop or block iot_mqtt_client on V1.0A.
     - Never wipe the updatekey partition across flashes; it stores both VI530x calibration (/updatekey/range_data.txt) and the Rockchip audio3a microphone DSP license (/updatekey/key.lic, synced by service mic_lic).
 requires:
@@ -97,7 +98,14 @@ identity:
 input:
   evdev_buttons: []
 cpu: {}
-display: {}
+display:
+  geometry:
+    - width_px: 800
+      height_px: 1280
+      active_diagonal_in: 10.1
+      factory_base_dpi: 160
+      evidence: specification
+      evidence_note: ZHICAI SMT1019 / Electron WF2489T 10.1-inch 800x1280 MIPI-DSI specification (ro.sf.lcd_density=160), confirmed on owner unit (ZX-SMT1019-R157-V2.0-10.1-GG-K2.15U-20260923).
 provisioning:
   software:
     webview:

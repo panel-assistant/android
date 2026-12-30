@@ -1,6 +1,6 @@
 schema: 2
 id: sznaner-px30
-version: 1.0.0
+version: 1.0.1
 display_name: Sznaner 86M / FX / F7
 soc_class: PX30 / rk3326
 soc:
@@ -33,11 +33,7 @@ metadata:
       mute_manual, mute_mode, horn_mode) are not wired to app controllers until confirmed on live hardware.
     - >-
       Zigbee radio on /dev/ttyS3 (serial3 0xff168000) requires stopping/disabling vendor launcher
-      launch_86m / spc_launch_a8 and com.sznaner.gateway before claiming /dev/ttyS3.
-    - >-
-      Vendor launchers launch_86m and spc_launch_a8 are omitted from provisioning.packages until their
-      exact dotted Android package IDs are extracted from firmware manifest evidence; TameController acts
-      only on listed package IDs.
+      com.sznaner.bgmz9 (launch_86m / spc_launch_a8) and com.sznaner.gateway before claiming /dev/ttyS3.
     - >-
       Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
       Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
@@ -87,6 +83,10 @@ platform:
   su_form: android
   app_can_su: true
   has_recents: true
+  launcher:
+    # Verified from AndroidManifest.xml of both launch_86m (86M) and spc_launch_a8 (FX/F7).
+    vendor_home_packages:
+      - com.sznaner.bgmz9
 hardware:
   led:
     # Knob LED / mini-LCD (/proc/vendor/led_ctrl, /proc/vendor/lcd_ctrl; "on"/"off") and gpio-leds are not
@@ -143,11 +143,22 @@ provisioning:
         - com.android.webview
       max_major: 138
   display: {}
-  # Also disable vendor launcher APKs launch_86m / spc_launch_a8 (Tuya launcher + Zigbee/RS-485 owner)
-  # and unused bundled music apps (pandora, myTunerRadio, tomas_room) once their exact package names are
-  # confirmed on live hardware. Keep com.android.settings accessible (com.sznaner.settings is a vendor
-  # overlay settings app).
+  # Disable com.sznaner.bgmz9 (verified from AndroidManifest.xml for both launch_86m on 86M and
+  # spc_launch_a8 on FX/F7) and com.sznaner.gateway before claiming /dev/ttyS3 Zigbee. Unused bundled
+  # music apps (pandora, myTunerRadio, tomas_room) stay omitted until their exact package IDs are
+  # confirmed. Keep com.android.settings accessible (com.sznaner.settings is a vendor overlay settings app).
   packages:
+    - package: com.sznaner.bgmz9
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - launcher
+        - zigbee
+      note: >-
+        Sznaner/Tuya stock HOME launcher (launch_86m on 86M; spc_launch_a8 on FX/F7) and Zigbee/RS-485
+        owner. Disable only while another HOME launcher (ha-paneld) is active and before claiming
+        /dev/ttyS3; kept restore-listed.
     - package: com.sznaner.gateway
       desired_state: disabled
       importance: recommended
