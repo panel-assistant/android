@@ -10459,9 +10459,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Die Zeit bis zur Rückkehr wurde noch nicht gemessen",
-      "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-      "state": "machine-cross-checked"
+      "text": "Your dashboard will come back by itself",
+      "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Dieses Panel ist nicht mit Home Assistant verbunden. Die Bedienelemente funktionieren daher möglicherweise nicht. Das Panel versucht weiterhin automatisch, die Verbindung herzustellen. Falls das länger dauert, prüfe, ob Home Assistant läuft und das Netzwerk verfügbar ist.",

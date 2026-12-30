@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Genstart af værten</string>
     <string name="ha_reason_core_update">Opdatering af Home Assistant Core</string>
     <string name="ha_reason_unknown">Ukendt årsag</string>
-    <string name="ha_not_measured">Tiden, indtil Home Assistant er tilbage, er endnu ikke målt</string>
     <string name="ha_taking_longer">Tager længere tid end normalt</string>
     <string name="ha_step_stopping">Stopper</string>
     <string name="ha_step_starting">Starter</string>
@@ -18,10 +17,4 @@
     <string name="ha_restarted_in">Genstartet på %1$s</string>
     <string name="ha_exact_seconds">%1$d sekunder</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>

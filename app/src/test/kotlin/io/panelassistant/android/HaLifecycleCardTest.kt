@@ -58,7 +58,7 @@ class HaLifecycleCardTest {
             first.observe(snap, connected)
             return haLifecycleCard(snap.state, snap, connected, restart = first)
         }
-        assertNull(observe(1, true).usualMs)
+        assertEquals("Home Assistant's own total stands in", 355_000L, observe(1, true).usualMs)
         assertEquals(HaRestartStep.STOPPING, observe(2, true).step)
         observe(1000, false)
         assertEquals(HaRestartStep.RELOADING, observe(20_000, true).step)
@@ -82,6 +82,102 @@ class HaLifecycleCardTest {
         assertEquals("20000,0,7000", saved.single())
         val next = DashboardRestart(2, saved.single())
         assertEquals(27_000L, haLifecycleCard(HaLifecycleState.SHUTTING_DOWN, tracker.snapshot(1), restart = next).usualMs)
+    }
+
+    @Test fun aPanelWithoutItsOwnTimesBorrowsAndNeverKeepsTheLoan() {
+        val total = HaLifecycleNotice(HaLifecyclePhase.SHUTTING_DOWN, HaLifecycleReason.CORE_UPDATE, 0L, 90_001L)
+        val panels = total.copy(usualPhasesMs = listOf(20_000L, 40_000L, 10_000L))
+        fun show(notice: HaLifecycleNotice, history: String, at: Long) = HaLifecycle().apply { onNativeNotice(notice, 0L) }.snapshot(at)
+            .let { haLifecycleCard(it.state, it, restart = DashboardRestart(it.episode, history)) }
+        assertEquals("its own first", 6_000L, show(panels, "1000,2000,3000", 0L).usualMs)
+        val borrowed = show(panels, "", 10_000L)
+        assertEquals(70_000L, borrowed.usualMs)
+        assertEquals(60_000L, borrowed.remainingMs)
+        assertEquals(listOf(max / 2, 0, 0), borrowed.fills)
+        assertEquals("the track is drawn to the times the card counts with", listOf(20_000L, 40_000L, 10_000L), borrowed.durations)
+        val last = show(total, "", 15_000L)
+        assertEquals(90_001L, last.usualMs)
+        assertEquals("three equal steps", listOf(30_000L, 30_000L, 30_001L), last.durations)
+        assertEquals(listOf(max / 2, 0, 0), last.fills)
+
+        val tracker = HaLifecycle().apply { onNativeNotice(panels, 0L) }
+        val first = DashboardRestart(1, "", saved::add)
+        first.observe(tracker.snapshot(1_000L), false)
+        tracker.onNativeNotice(HaLifecycleNotice(HaLifecyclePhase.STARTING, HaLifecycleReason.CORE_UPDATE, 5_000L, null), 5_000L)
+        assertEquals("a notice from before the other panels are back takes nothing away", panels.usualPhasesMs, tracker.snapshot(5_000L).usualPhasesMs)
+        first.observe(tracker.snapshot(30_000L), true)
+        first.check(tracker.snapshot(34_000L), { it(true) }, { 0L })
+        assertEquals("only what this panel measured", "5000,25000,4000", saved.single())
+        assertEquals("and that wins from then on", 34_000L, show(panels, saved.single(), 0L).usualMs)
+    }
+
+    @Test fun aDashboardIsReadyWithoutAnEntityThatHadNoValueBeforeTheRestart() {
+        Node.assumeAvailable()
+        val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
+        cardAt(tracker, 1, true)
+        val captures = mutableListOf<String>()
+        restart.observe(tracker.snapshot(100), false, captures::add)
+        cardAt(tracker, 200, true)
+        val probe = restart.probe()
+        restart.observe(tracker.snapshot(300), false, captures::add)
+        cardAt(tracker, 400, true)
+        val second = restart.probe()
+        // This one never saw the server that stopped, so it cannot tell a disabled entity from a late one.
+        val joined = DashboardRestart(1, "").apply { observe(HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L) }.snapshot(0), true) }
+        joined.observe(tracker.snapshot(100), false, captures::add)
+        joined.observe(tracker.snapshot(200), true)
+        // This one first heard of the restart after its connection dropped, from a server that was still loading.
+        val starting = HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L) }
+        val partial = DashboardRestart(1, "")
+        partial.observe(starting.snapshot(100), false, captures::add)
+        partial.observe(starting.snapshot(200), true)
+        val (code, output) = Node.run(stdin = """
+            const assert = require('node:assert/strict');
+            let root;
+            const document = {querySelector: key => key === 'hui-root' ? root : {shadowRoot:document}};
+            const open = (...entities) => { root = {hass:{connected:true, states:{'light.room':{state:'on', last_updated:'A'},
+                'light.late':{state:'on', last_updated:'A'}}}, _curView:0, lovelace:{config:{views:[{cards:[{entities}]}]}}}; };
+            const drop = arm => { root.hass.connected = false; arm(); root.hass = {connected:true, states:{}}; };
+            const set = (id, last_updated) => { root.hass.states[id] = {state:'on', last_updated}; };
+            const first = () => ${captures[0]}, again = () => ${captures[1]}, late = () => ${captures[2]},
+                partial = () => ${captures[3]};
+            open('light.room', 'light.late', 'sensor.disabled');
+            drop(first);
+            set('light.room', 'B');
+            console.log($probe); // The late light had a value, so the dashboard waits for it.
+            set('light.late', 'B');
+            console.log($probe);
+            // A second drop shows only what had loaded by then. The late light is still waited for.
+            open('light.room', 'light.late', 'sensor.disabled');
+            drop(first); set('light.room', 'B'); drop(again); set('light.room', 'C');
+            assert.equal($second, false);
+            set('light.room', 'D');
+            assert.equal($second, false);
+            set('light.late', 'D');
+            assert.equal($second, false);
+            set('light.late', 'E');
+            assert.equal($second, true);
+            // Nothing on this view can show that the dashboard is back.
+            open('sensor.disabled');
+            drop(first);
+            assert.equal($probe, false);
+            open('light.room', 'sensor.disabled');
+            drop(late); set('light.room', 'B');
+            assert.equal(${joined.probe()}, false);
+            set('light.room', 'C');
+            assert.equal(${joined.probe()}, false);
+            open('light.room', 'light.late');
+            delete root.hass.states['light.late'];
+            drop(partial); set('light.room', 'B');
+            assert.equal(${partial.probe()}, false);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+        val (waiting, ready) = output.trim().lines().map { it.toBooleanStrict() }
+        restart.check(tracker.snapshot(400), { it(waiting) }, { 400L })
+        assertEquals(false, cardAt(tracker, 400, true)!!.usable)
+        restart.check(tracker.snapshot(500), { it(ready) }, { 500L })
+        assertTrue(cardAt(tracker, 500, true)!!.usable)
+        assertEquals("the panel learns its own time", "20000,60000,20000;200,0,300", saved.single())
     }
 
     @Test fun aLastUpdateDuringShutdownIsStillCachedOnReconnect() {
@@ -139,7 +235,8 @@ class HaLifecycleCardTest {
         val (code, output) = Node.run(stdin = """
             const room = {state:'on', last_updated:'old'};
             const study = {state:'off', last_updated:'old'};
-            const states = {'light.room':room, 'light.study':study};
+            const desk = {state:'on', last_updated:'old'};
+            const states = {'light.room':room, 'light.study':study, 'light.desk':desk};
             let root = {hass:{connected:true, states}, _curView:0,
                 lovelace:{config:{views:[{entity:'light.room'}, {entities:['light.study']}]}}};
             const document = {querySelector: key => key === 'hui-root' ? root : {shadowRoot:document}};
@@ -152,8 +249,7 @@ class HaLifecycleCardTest {
             console.log(probe());
             study.last_updated = 'new';
             root.lovelace.config.views[1].entities.push('light.desk');
-            states['light.desk'] = {state:'on', last_updated:'old'};
-            console.log(probe()); // The desk first appeared after arming.
+            console.log(probe()); // The desk joined the view after arming.
             root = {hass:root.hass, lovelace:root.lovelace, _curView:1};
             console.log(probe()); // A reload lost all earlier observations.
             study.last_updated = 'newer';
@@ -490,6 +586,8 @@ class HaLifecycleCardTest {
         assertNull(card.overdueMs)
         assertNull(card.usualMs)
         assertEquals(R.string.ha_not_measured, haLifecycleDetail(card))
+        val powerCut = HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L, elapsedMs = null) }
+        assertEquals("no known start, so no countdown", R.string.ha_not_measured, haLifecycleDetail(cardAt(powerCut, 20_000L)!!))
         val reloading = haLifecycleCard(HaLifecycleState.STARTING, tracker.snapshot(20_000L), true)
         assertEquals(listOf(max, max, 0), reloading.fills)
         assertNull(reloading.remainingMs)

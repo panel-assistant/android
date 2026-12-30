@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Restart hostitele</string>
     <string name="ha_reason_core_update">Aktualizace Home Assistant Core</string>
     <string name="ha_reason_unknown">Důvod není znám</string>
-    <string name="ha_not_measured">Doba návratu zatím nebyla změřena</string>
     <string name="ha_taking_longer">Trvá to déle než obvykle</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
     <string name="ha_exact_seconds">%1$d s</string>
@@ -18,10 +17,4 @@
     <string name="ha_step_starting">Spouštění</string>
     <string name="ha_step_stopping">Zastavování</string>
     <string name="ha_usually">%1$s · obvykle %2$s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>

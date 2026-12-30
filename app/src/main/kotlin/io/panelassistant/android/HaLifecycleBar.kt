@@ -65,10 +65,11 @@ internal enum class HaRestartStep { STOPPING, STARTING, RELOADING }
  * @property remainingMs time left to the measured usual time while stopping or starting; null when not
  *   measured, overdue, reloading or ready
  * @property overdueMs how far past the usual time; null unless overdue
- * @property usualMs the measured usual time
+ * @property usualMs the usual time this card counts with
  * @property restartedInMs once Home Assistant is ready and the dashboard is still catching up, how long
  *   this restart took
  * @property setUp how much of Home Assistant is set up, while the page hears it; words only, never the track
+ * @property durations the usual time of each step, which the track is drawn to
  * @property offlineMs for an outage nothing explained, how long the dashboard has been disconnected, when known
  */
 internal data class HaLifecycleCard(
@@ -82,14 +83,16 @@ internal data class HaLifecycleCard(
     val usable: Boolean = false,
     val startingIntegrations: List<String> = emptyList(),
     val setUp: IntegrationsSetUp? = null,
+    val durations: List<Long>? = null,
 )
 
 internal const val HA_LIFECYCLE_PROGRESS_MAX = 10_000
 
 /**
- * A step advances on evidence. Its fill uses this dashboard's own measured time for that step.
- * Never predict the next step or count down after the dashboard reconnects. Core's whole-start
- * estimate can include minutes of unrelated work, so it cannot stand in for a dashboard sample.
+ * A step advances on evidence. Its fill uses this dashboard's own measured time for that step, else the
+ * connected panels' median, else its own for another kind of restart. Home Assistant's own total comes
+ * last, in equal steps: it runs until every integration is up, often minutes after the dashboard is back.
+ * Never predict the next step or count down after the dashboard reconnects.
  */
 internal fun haLifecycleCard(
     state: HaLifecycleState,
@@ -107,7 +110,8 @@ internal fun haLifecycleCard(
     }
     val ready = state == HaLifecycleState.BACK_ONLINE
     val usable = restart?.usableAtMs != null && dashboardConnected && !ready
-    val durations = restart?.durations
+    val durations = restart?.durations ?: snap?.usualPhasesMs ?: restart?.otherKind
+        ?: snap?.expectedMs?.let { total -> listOf(total / 3, total / 3, total - total / 3 * 2) }
     val expected = durations?.sum()?.takeIf { it > 0L && snap?.elapsedMs != null }
     val elapsed = snap?.elapsedMs?.coerceAtLeast(0L)
     val measured = expected != null && elapsed != null
@@ -146,6 +150,7 @@ internal fun haLifecycleCard(
         // The page hears first, often a minute before Panel Assistant. One source at a time, never both.
         startingIntegrations = starting?.names ?: snap?.startingIntegrations.orEmpty(),
         setUp = starting?.setUp,
+        durations = durations,
     )
 }
 
@@ -227,9 +232,9 @@ internal class HaLifecycleBar private constructor(
         restart?.takeIf { it.episode == snap.episode }?.let { return it }
         val history = runCatching(openHistory).getOrNull()
         val reason = snap.reason.wireValue
-        return DashboardRestart(snap.episode, history?.load(reason).orEmpty()) { sample ->
-            history?.save(reason, sample)
-        }.also { restart = it }
+        return DashboardRestart(
+            snap.episode, history?.load(reason).orEmpty(), { sample -> history?.save(reason, sample) }, history?.any(),
+        ).also { restart = it }
     }
 
     /**
@@ -335,7 +340,7 @@ internal class HaLifecycleBar private constructor(
         // INVISIBLE, never GONE: the card wraps its content, so a track or footer leaving would shrink it.
         footer.visibility = if (footer.text.isEmpty()) View.INVISIBLE else View.VISIBLE
         track.view.visibility = if (card.step == null) View.INVISIBLE else View.VISIBLE
-        track.setDurations(restart?.durations)
+        track.setDurations(card.durations)
         track.show(card.step?.ordinal)
         fill(card, state, snap)
     }

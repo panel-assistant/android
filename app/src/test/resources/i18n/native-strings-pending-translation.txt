@@ -1,4 +1,10 @@
 # Panel screen texts (string resources) that still show English in every other language.
 # The translation pass that adds a text to every values-* folder removes its line.
+ha_dashboard_ready
+ha_integrations_set_up
+ha_not_measured
+ha_step_ready
+ha_still_starting
+ha_until_dashboard
 open_app_settings
 settings_before_version_1

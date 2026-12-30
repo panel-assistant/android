@@ -66,6 +66,12 @@ class PanelAssistantTransportProtocolTest {
             assertEquals(session(notice()).lifecycle, session(notice().put("starting_integrations", invalidNames)).lifecycle)
         }
         assertEquals(session(notice("ready")).lifecycle, session(notice("ready").put("starting_integrations", names)).lifecycle)
+        val phases = notice().put("usual_phases_ms", JSONArray(listOf(20_000, 0, 5_000)))
+        assertEquals(listOf(20_000L, 0L, 5_000L), session(phases).lifecycle?.usualPhasesMs)
+        for (unusable in listOf(JSONObject.NULL, 5, "20000", JSONObject(), JSONArray(), JSONArray(listOf(1, 2)), JSONArray(listOf(1, 2, 3, 4)),
+            JSONArray(listOf(1, -2, 3)), JSONArray(listOf(1, 2.5, 3)), JSONArray(listOf(1, true, 3)), JSONArray(listOf(0, 0, 0)), JSONArray(listOf(1, 3_600_000, 3)))) {
+            assertEquals("$unusable", session(notice()).lifecycle, session(notice().put("usual_phases_ms", unusable)).lifecycle)
+        }
         val nulls = notice().put("elapsed_ms", JSONObject.NULL).put("expected_ms", JSONObject.NULL)
         assertNull(session(nulls).lifecycle?.elapsedMs)
         assertTrue(session(nulls).lifecycle != null)

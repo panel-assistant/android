@@ -629,7 +629,7 @@ class StatusSurfaceInstrumentedTest {
     fun currentLifecycleCardKeepsItsStepsClockAndDetailsReadable() {
         val config = Config(InstrumentationRegistry.getInstrumentation().targetContext)
         val originalTheme = config.dashboardThemeDark
-        data class Case(val name: String, val state: HaLifecycleState, val elapsed: Long?, val expected: Long?, val text: Int, val clock: String? = null, val connected: Boolean = false, val expectedTrack: List<Int>? = null)
+        data class Case(val name: String, val state: HaLifecycleState, val elapsed: Long?, val expected: Long?, val text: Int, val clock: String? = null, val connected: Boolean = false, val expectedTrack: List<Int>? = null, val waiting: List<String> = emptyList())
         val cases = listOf(
             Case("stopping measured", HaLifecycleState.SHUTTING_DOWN, 30_000L, 113_000L, R.string.ha_until_dashboard, "1:23"),
             Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_dashboard, "0:23"),
@@ -639,6 +639,9 @@ class StatusSurfaceInstrumentedTest {
             Case("stopping unmeasured", HaLifecycleState.SHUTTING_DOWN, null, null, R.string.ha_not_measured),
             Case("starting unmeasured", HaLifecycleState.STARTING, null, null, R.string.ha_not_measured),
             Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 0)),
+            Case("waiting for one integration", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_until_dashboard, "0:20", waiting = listOf("Eufy RoboVac")),
+            Case("waiting for three integrations", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true,
+                waiting = listOf("Eufy RoboVac", "Home Connect Alternative", "Passive BLE Monitor")),
         )
         val failures = mutableListOf<String>()
         try {
@@ -658,7 +661,7 @@ class StatusSurfaceInstrumentedTest {
                         try {
                             val snapshot = HaLifecycle.Snapshot(case.state,
                                 1L, if (case.state == HaLifecycleState.BACK_ONLINE) HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS else 0L,
-                                reason = HaLifecycleReason.CORE_UPDATE, elapsedMs = case.elapsed, expectedMs = case.expected)
+                                reason = HaLifecycleReason.CORE_UPDATE, elapsedMs = case.elapsed, expectedMs = case.expected, startingIntegrations = case.waiting)
                             bar.update(snapshot)
                             case.expectedTrack?.let { expected ->
                                 val progress = viewGroups(root).flatMap { parent ->
@@ -687,6 +690,7 @@ class StatusSurfaceInstrumentedTest {
                             }
                             val expectedFooter = when {
                                 case.state == HaLifecycleState.CONNECTION_LOST -> null
+                                case.waiting.isNotEmpty() -> activity.getString(R.string.ha_still_starting, case.waiting.joinToString())
                                 case.state == HaLifecycleState.BACK_ONLINE -> activity.getString(R.string.ha_restarted_in, duration(118_000L))
                                 case.expected != null -> activity.getString(R.string.ha_usually, activity.getString(R.string.ha_reason_core_update), duration(case.expected))
                                 else -> activity.getString(R.string.ha_reason_core_update)

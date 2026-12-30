@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Herstart van de host</string>
     <string name="ha_reason_core_update">Home Assistant Core-update</string>
     <string name="ha_reason_unknown">Reden onbekend</string>
-    <string name="ha_not_measured">De tijd tot terugkeer is nog niet gemeten</string>
     <string name="ha_taking_longer">Duurt langer dan normaal</string>
     <string name="ha_step_stopping">Stoppen</string>
     <string name="ha_step_starting">Starten</string>
@@ -18,10 +17,4 @@
     <string name="ha_restarted_in">Herstart duurde %1$s</string>
     <string name="ha_exact_seconds">%1$d seconden</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>

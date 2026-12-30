@@ -14,7 +14,13 @@ internal data class HaLifecycleNotice(
     val elapsedMs: Long?,
     val expectedMs: Long?,
     val startingIntegrations: List<String> = emptyList(),
+    /** The connected panels' usual time for each step of this restart, from Panel Assistant; null when it sent none. */
+    val usualPhasesMs: List<Long>? = null,
 )
+
+/** One restart's stopping, starting and reloading time, or null unless all three are there and add up to a plausible one. */
+internal fun restartPhases(times: List<Long?>): List<Long>? =
+    times.filterNotNull().takeIf { times.size == 3 && it.size == 3 && it.all { t -> t in 0..3_600_000 } && it.sum() in 1..3_600_000 }
 
 /** The integrations a sender says are still starting: at most three, each fit to show. Null when it sent no list. */
 internal fun startingIntegrationNames(names: JSONArray?): List<String>? = names?.let {
@@ -114,6 +120,7 @@ internal class HaLifecycle(
         val episode: Long = 0L,
         val stoppingMs: Long? = null,
         val startingIntegrations: List<String> = emptyList(),
+        val usualPhasesMs: List<Long>? = null,
     )
 
     fun snapshot(nowMs: Long): Snapshot = synchronized(lock) {
@@ -128,7 +135,8 @@ internal class HaLifecycle(
             readyAtMs?.let { (nowMs - it).coerceAtLeast(0L) },
             episode,
             if (notice != null) stoppingMs else null,
-            if (current == HaLifecycleState.STARTING) notice?.startingIntegrations.orEmpty() else emptyList())
+            if (current == HaLifecycleState.STARTING) notice?.startingIntegrations.orEmpty() else emptyList(),
+            notice?.usualPhasesMs)
     }
 
     private fun remainingLocked(nowMs: Long): Long {
@@ -218,7 +226,9 @@ internal class HaLifecycle(
                 stoppingMs == null && starting && reported != null -> maxOf(elapsed, reported)
                 else -> elapsed
             }
-            notice = next.copy(elapsedMs = baseline)
+            // The first estimate stays: later notices know only the panels that are already back.
+            val estimate = notice?.takeIf { it.expectedMs != null || it.usualPhasesMs != null } ?: next
+            notice = next.copy(elapsedMs = baseline, expectedMs = estimate.expectedMs, usualPhasesMs = estimate.usualPhasesMs)
         } else {
             if (observed != HaLifecycleState.CONNECTION_LOST) bumpEpisodeLocked()
             notice = next
@@ -330,7 +340,7 @@ internal object HaLifecycleMessage {
             HaLifecycleReason.CORE_UPDATE -> "Home Assistant Core update"
             HaLifecycleReason.UNKNOWN -> "Reason unknown"
         }
-        val forecast = if (expected == null || elapsed == null) "Time back has not been measured yet"
+        val forecast = if (expected == null || elapsed == null) "Your dashboard will come back by itself"
         else {
             val clock = haLifecycleClock(kotlin.math.abs(expected - elapsed))
             if (overdue) "$clock past the estimate" else "Expected back in $clock"

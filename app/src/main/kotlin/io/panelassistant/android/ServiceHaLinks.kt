@@ -435,6 +435,7 @@ internal class ServiceHaLinks(
                 io.panelassistant.android.util.localPanelAddresses(primary)
             },
             screenAccess = { builtin -> server().screenAccess(builtin) },
+            restartTimes = { RestartHistory(context).usual() },
             reporter = panelAssistantReporter,
             observeForHello = {
                 val observed = runtime().observe() ?: return@PanelAssistantTransportOwner false

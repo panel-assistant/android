@@ -4,7 +4,7 @@
     <string name="ha_reason_host_reboot">Host reboot</string>
     <string name="ha_reason_core_update">Home Assistant Core update</string>
     <string name="ha_reason_unknown">Reason unknown</string>
-    <string name="ha_not_measured">Time back has not been measured yet</string>
+    <string name="ha_not_measured">Your dashboard will come back by itself</string>
     <string name="ha_taking_longer">Taking longer than usual</string>
     <string name="panel_assistant" translatable="false">Panel Assistant</string>
     <string name="ha_step_stopping">Stopping</string>
@@ -16,7 +16,7 @@
     <string name="ha_unreachable_retrying">Cannot reach Home Assistant</string>
     <string name="ha_until_dashboard">until your dashboard is ready</string>
     <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
+    <string name="ha_still_starting">Waiting for: %1$s</string>
     <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
     <string name="ha_past_usual">Past the usual time</string>
     <string name="ha_reloading_detail">Your dashboard is reloading</string>

@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.sensors.HaLifecycle
+import io.panelassistant.android.sensors.HaLifecycleReason
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.sensors.restartPhases
 import io.panelassistant.android.sensors.startingIntegrationNames
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Integrations set up so far, out of those Home Assistant is setting up. */
@@ -19,10 +22,11 @@ internal class DashboardRestart(
     val episode: Long,
     history: String,
     private val save: (String) -> Unit = {},
+    /** This panel's times for another kind of restart, to show when nobody has timed this kind. Never saved. */
+    val otherKind: List<Long>? = null,
 ) {
     private val samples = history.split(';').mapNotNull { row ->
-        val times = row.split(',').map { it.toLongOrNull() }
-        times.filterNotNull().takeIf { times.size == 3 && it.size == 3 && it.all { t -> t in 0..3_600_000 } && it.sum() in 1..3_600_000 }
+        restartPhases(row.split(',').map { it.toLongOrNull() })
     }.takeLast(8)
 
     val durations = if (samples.isEmpty()) null else List(3) { phase ->
@@ -70,7 +74,7 @@ internal class DashboardRestart(
         evaluate(START_PROGRESS_JS) { if (generation == connection) starting = startProgress(it) }
     }
 
-    fun probe(arm: Boolean = false) = dashboardRestartJs(arm, episode, generation)
+    fun probe(arm: Boolean = false) = dashboardRestartJs(arm, beforeRestart = arm && sawShutdown && !reconnected, episode, generation)
 
     fun check(
         snap: HaLifecycle.Snapshot,
@@ -104,6 +108,14 @@ internal class RestartHistory(config: Config, private val prefs: SharedPreferenc
         EntityLearningProtocol.hash("${dashboardEntityInstanceKey.ifBlank { haEffectiveUrl }}|$homeDashboard")
     }
     fun load(reason: String) = if (prefs.getString("scope", null) == scope) prefs.getString(reason, "").orEmpty() else ""
+    /** This panel's usual time for each step in the first kind of restart it has timed. */
+    fun any(): List<Long>? = HaLifecycleReason.entries.firstNotNullOfOrNull { DashboardRestart(0, load(it.wireValue)).durations }
+    /** This panel's usual time for each step, by restart reason, for Panel Assistant to average; null before it has any. */
+    fun usual(): JSONObject? = JSONObject().apply {
+        HaLifecycleReason.entries.forEach { reason ->
+            DashboardRestart(0, load(reason.wireValue)).durations?.let { put(reason.wireValue, JSONArray(it)) }
+        }
+    }.takeIf { it.length() > 0 }
     fun save(reason: String, samples: String) {
         val change = prefs.edit()
         if (prefs.getString("scope", null) != scope) change.clear()
@@ -116,8 +128,11 @@ internal class RestartHistory(config: Config, private val prefs: SharedPreferenc
  * Remember the previous update stamps on that page and wait for replacement states. Neither names
  * nor values leave the page. On a new view or page, the first sighting only establishes a baseline.
  * Without a later update the card waits for Core, as it does on unsupported dashboards.
+ *
+ * A disabled or removed entity never gets a state. The server that stops shows which those are, so they
+ * are not waited for; what a starting server has not loaded yet still is.
  */
-private fun dashboardRestartJs(arm: Boolean, episode: Long, generation: Long) = """
+private fun dashboardRestartJs(arm: Boolean, beforeRestart: Boolean, episode: Long, generation: Long) = """
     (() => {
       const root = document.querySelector('home-assistant')?.shadowRoot?.querySelector('home-assistant-main')
         ?.shadowRoot?.querySelector('ha-panel-lovelace')?.shadowRoot?.querySelector('hui-root');
@@ -133,12 +148,15 @@ private fun dashboardRestartJs(arm: Boolean, episode: Long, generation: Long) = 
       }
       collect(view);
       const cycle = '$episode:$generation';
-      if ($arm || hass.connected !== true || root.__panelRestart?.cycle !== cycle) {
-        root.__panelRestart = {cycle, stamps: new Map()};
+      const kept = root.__panelRestart;
+      if ($arm || hass.connected !== true || kept?.cycle !== cycle) {
+        root.__panelRestart = {cycle, episode: $episode, stamps: new Map(), had: kept?.episode === $episode ? kept.had : null};
       }
+      if ($beforeRestart) root.__panelRestart.had = new Set(Object.keys(hass.states));
       // Native page loss can precede the last update on a still-connected document.
       if ($arm && hass.connected !== false) return false;
-      const before = root.__panelRestart.stamps;
+      const {stamps: before, had} = root.__panelRestart;
+      if (had) ids.forEach(id => { if (!had.has(id)) ids.delete(id); });
       let ready = !$arm && hass.connected === true && ids.size > 0;
       for (const id of ids) {
         const state = hass.states[id];

@@ -10534,9 +10534,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "O tempo de retorno ainda não foi medido",
-      "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-      "state": "machine-cross-checked"
+      "text": "Your dashboard will come back by itself",
+      "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Este painel não está conectado ao Home Assistant, então os controles podem não funcionar. O painel continua tentando se conectar automaticamente. Se o problema persistir, verifique se o Home Assistant está em execução e se a rede está funcionando.",

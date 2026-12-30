@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Redémarrage de l’hôte</string>
     <string name="ha_reason_core_update">Mise à jour de Home Assistant Core</string>
     <string name="ha_reason_unknown">Raison inconnue</string>
-    <string name="ha_not_measured">Le délai de retour n’a pas encore été mesuré</string>
     <string name="ha_taking_longer">Cela prend plus de temps que d’habitude</string>
     <string name="ha_step_stopping">Arrêt</string>
     <string name="ha_step_starting">Démarrage</string>
@@ -18,10 +17,4 @@
     <string name="ha_restarted_in">Redémarré en %1$s</string>
     <string name="ha_exact_seconds">%1$d secondes</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>

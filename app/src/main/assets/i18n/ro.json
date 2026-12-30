@@ -11554,9 +11554,9 @@
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_lifecycle.not_measured": {
-      "text": "Timpul de revenire nu a fost încă măsurat",
-      "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-      "state": "machine-cross-checked"
+      "text": "Your dashboard will come back by itself",
+      "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+      "state": "english-fallback"
     },
     "shell.runtime.ha_lifecycle.offline": {
       "text": "Acest panou nu este conectat la Home Assistant, așa că este posibil să nu funcționeze comenzile. Panoul reîncearcă automat să se conecteze. Dacă problema persistă, verifică dacă Home Assistant rulează și dacă rețeaua funcționează.",

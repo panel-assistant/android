@@ -9254,9 +9254,9 @@
    "state": "machine-cross-checked"
   },
   "shell.runtime.ha_lifecycle.not_measured": {
-   "text": "De tijd tot terugkeer is nog niet gemeten",
-   "sourceHash": "1f976c7946f8069ee2b65c48c51fd5e966a05282e29d6e9c42838ea5279ffbcc",
-   "state": "machine-cross-checked"
+   "text": "Your dashboard will come back by itself",
+   "sourceHash": "7f7128a540f2930a80adf65dbb0916b7844090e4984a7d1d49f2f98b48d3fd49",
+   "state": "english-fallback"
   },
   "shell.runtime.ha_lifecycle.offline": {
    "text": "Dit paneel is niet verbonden met Home Assistant. Daardoor werkt de bediening mogelijk niet. Het paneel blijft automatisch proberen verbinding te maken. Duurt dit lang, controleer dan of Home Assistant draait en het netwerk werkt.",

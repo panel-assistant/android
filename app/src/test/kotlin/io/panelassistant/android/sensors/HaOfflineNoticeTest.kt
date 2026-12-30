@@ -48,10 +48,10 @@ class HaOfflineNoticeTest {
         assertTrue(HaLifecycleMessage.text(tracker.snapshot(600_000L))!!.contains("60:55 past the estimate"))
     }
 
-    @Test fun firstRestartReportsNoMeasuredEstimateAndRetiredNativeOwnerCannotStrandIt() {
+    @Test fun aRestartWithoutAnEstimateSaysTheDashboardReturnsAndRetiredNativeOwnerCannotStrandIt() {
         val tracker = HaLifecycle()
         tracker.onNativeNotice(notice(HaLifecyclePhase.SHUTTING_DOWN), 100L)
-        assertTrue(HaLifecycleMessage.text(tracker.snapshot(10_000L))!!.endsWith("Time back has not been measured yet"))
+        assertTrue(HaLifecycleMessage.text(tracker.snapshot(10_000L))!!.endsWith("Your dashboard will come back by itself"))
         tracker.onNativeRetired(11_000L)
         assertEquals(HaLifecycleState.NORMAL, tracker.snapshot(11_000L).state)
         tracker.onDisconnected(12_000L)

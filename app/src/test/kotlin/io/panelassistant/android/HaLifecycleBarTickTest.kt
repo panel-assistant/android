@@ -61,13 +61,23 @@ class HaLifecycleBarTickTest {
 
         config.setHomeDashboard("/dashboard-a")
         val a = history()
+        assertEquals(null, a.usual())
         learn(1, 20_000)
+        assertEquals("""{"restart":[20000,0,0]}""", a.usual()?.toString())
         assertEquals("20000,0,0", a.load(reason.wireValue))
         assertEquals(listOf(20_000L, 0L, 0L), bar.restartFor(start(2), ::history).durations)
+
+        val update = start(20).copy(reason = HaLifecycleReason.CORE_UPDATE)
+        fun usual(snap: HaLifecycle.Snapshot) = haLifecycleCard(snap.state, snap, restart = bar.restartFor(snap, ::history)).usualMs
+        assertEquals("its restart time stands in on a first Core update", 20_000L, usual(update))
+        assertEquals("ahead of the total, which runs past the dashboard", 20_000L, usual(update.copy(expectedMs = 90_000L)))
+        assertEquals("behind the panels' median", 6_000L, usual(update.copy(usualPhasesMs = listOf(1_000L, 2_000L, 3_000L))))
+        assertEquals("and is never kept as a Core update's", "", a.load(HaLifecycleReason.CORE_UPDATE.wireValue))
 
         learn(2, 30_000) { config.setHomeDashboard("/dashboard-b") }
         assertEquals("20000,0,0;30000,0,0", a.load(reason.wireValue))
         assertEquals(null, bar.restartFor(start(3), ::history).durations)
+        assertEquals("another home's times are not this dashboard's", null, history().usual())
         learn(3, 50_000)
         assertEquals("50000,0,0", history().load(reason.wireValue))
         assertEquals("", a.load(reason.wireValue))

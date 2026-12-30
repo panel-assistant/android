@@ -82,7 +82,7 @@
       var reasons = {restart:"Home Assistant restart",host_reboot:"Host reboot",core_update:"Home Assistant Core update",unknown:"Reason unknown"};
       var reason = ownValue(reasons, notice.reason) ? notice.reason : "unknown";
       supporting = i18nText("shell.runtime.ha_lifecycle.reason_" + reason, reasons[reason]);
-      forecast = i18nText("shell.runtime.ha_lifecycle.not_measured", "Time back has not been measured yet");
+      forecast = i18nText("shell.runtime.ha_lifecycle.not_measured", "Your dashboard will come back by itself");
       if (notice.expected !== null && notice.elapsed !== null) {
         var seconds = Math.ceil(Math.abs(notice.expected - notice.elapsed) / 1000);
         var clock = Math.floor(seconds / 60) + ":" + ("0" + (seconds % 60)).slice(-2);
