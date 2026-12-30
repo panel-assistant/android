@@ -106,6 +106,15 @@
   }
   // New text under an old id, on screen or behind another card: the picture and camera sent before are not its own.
   function revise(hold, record) { hold.record = record; hold.image = hold.camera = undefined; }
+  // Home Assistant has replaced the notification, or taken it back. A conversation keeps its card until it ends, but
+  // nothing on that card may act for what nobody has seen.
+  function stale(hold) { return records[hold.id] !== hold.record; }
+  // A replacement is a new revision, shown or hidden: old buttons must never act for it.
+  function reconcile(hold) {
+    if (!stale(hold)) return;
+    if (!records[hold.id] || hold.actions.length) release(hold.id);
+    else if (!presentation || presentation.hold !== hold) revise(hold, records[hold.id]);
+  }
   function render() {
     if (!attached() || !presentation) return;
     var record = talking(presentation.hold) ? presentation.record : records[presentation.id];
@@ -123,12 +132,13 @@
     card.setAttribute('role', presentation.prominence === 'critical' ? 'alert' : 'status');
     shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
     shadow.getElementById('notification-message').textContent = typeof record.message === 'string' ? record.message.slice(0, 16384) : '';
-    shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
+    var off = presentation.dismissing || stale(presentation.hold);
+    shadow.getElementById('notification-dismiss').disabled = off;
     shadow.getElementById('notification-dismiss').hidden = presentation.hold.local;
     shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local;
     shadow.getElementById('notification-close').hidden = !presentation.hold.local;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
-      button.disabled = presentation.dismissing || presentation.hold.busy;
+      button.disabled = off || presentation.hold.busy;
     });
     countdown();
     paintTalk();
@@ -297,7 +307,7 @@
   function showHeld() {
     if (!attached() || !ready) return;
     var next = null;
-    held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || outranks(hold, next) > 0)) next = hold; });
+    held.forEach(function (hold) { if (!stale(hold) && (!next || outranks(hold, next) > 0)) next = hold; });
     if (!next || (presentation && (presentation.hold === next || outranks(presentation.hold, next) > 0))) return;
     if (presentation && talking(presentation.hold) && next.prominence !== 'critical') return;
     hide();
@@ -362,7 +372,7 @@
   // that removal, not this tap, retires the card. A sticky or refused tap re-arms the buttons.
   function tap(owned, action) {
     // A disabled button takes no second press while this one is in flight.
-    if (!attached() || held.get(owned.id) !== owned || !post(owned, action)) return;
+    if (!attached() || held.get(owned.id) !== owned || stale(owned) || !post(owned, action)) return;
     owned.busy = true; render();
     owned.settle = window.setTimeout(function () {
       owned.settle = null; owned.busy = false;
@@ -371,7 +381,8 @@
   }
   function arrive(intent) { hold(intent); }
   // Only for a camera a gesture opened: a notification leaves with Dismiss, its buttons or its timeout.
-  function close() { if (presentation && presentation.hold.local) { if (talking(presentation.hold)) hangUp(); release(presentation.id); } }
+  function close() { if (presentation && presentation.hold.local) closeLocal(); }
+  function closeLocal() { if (talk && talk.hold === held.get(LOCAL)) hangUp(); release(LOCAL); }
   var IMAGE_MAX_BYTES = 2 * 1024 * 1024, IMAGE_MAX_SIDE = 1024, IMAGE_DEADLINE_MS = 10000;
   function sameHaPath(path) {
     return typeof path === 'string' && path.length > 1 && path.length <= 2048 && path.charAt(0) === '/' &&
@@ -572,6 +583,7 @@
       owned.deadline = performance.now() + left;
       owned.timer = window.setTimeout(function () { owned.timer = null; expire(owned); }, left);
     }
+    if (held.get(owned.id) === owned) reconcile(owned);
     if (live && live.owner.hold === owned) {
       var l = live;
       l.told = false; tellLive(l, true); endInTime(l);
@@ -587,7 +599,7 @@
   var LOCAL = 'panel-assistant-gesture-camera';
   function camera(id) {
     if (!attached() || !ready || !validCamera(id)) return false;
-    release(LOCAL);
+    closeLocal();
     records[LOCAL] = {title: id.slice(7).replace(/_/g, ' '), message: ''};
     hold({id: LOCAL, prominence: 'active', camera: id, receivedAt: performance.now(), timeout: LIVE_MS / 1000, local: true});
     return true;
@@ -770,12 +782,7 @@
         var record = event.notifications[id];
         if (record && typeof record === 'object') {
           records[id] = record;
-          // A replacement is a new revision, shown or hidden: its old buttons must never act for it.
-          var owned = held.get(id);
-          if (event.type !== 'current' && owned && owned.record !== record) {
-            if (owned.actions.length) release(id);
-            else if (!presentation || presentation.hold !== owned) revise(owned, record);
-          }
+          if (event.type !== 'current' && held.has(id)) reconcile(held.get(id));
         }
       }
     });
@@ -835,7 +842,7 @@
     return out;
   }
   function dismiss() {
-    if (!presentation || presentation.dismissing || !attached()) return;
+    if (!presentation || presentation.dismissing || stale(presentation.hold) || !attached()) return;
     var owned = presentation, ownedGeneration = generation;
     if (talking(owned.hold)) hangUp();
     owned.dismissing = true; render();

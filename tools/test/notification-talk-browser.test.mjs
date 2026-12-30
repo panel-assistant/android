@@ -14,7 +14,7 @@ const ACTIONS = [{ action: 'UNLOCK', title: 'Unlock' }, { action: 'COMING', titl
 function prepare() {
   const host = document.querySelector('home-assistant');
   host.attachShadow({ mode: 'open' }).innerHTML = '<home-assistant-main style="position:fixed;inset:0;display:block"></home-assistant-main>';
-  Object.assign(window, { asked: [], offers: [], sessions: 0, takes: true, offered: true, listeners: new Set() });
+  Object.assign(window, { asked: [], offers: [], sessions: 0, takes: true, offered: true, removed: 0, listeners: new Set() });
   window.say = (message) => window.listeners.forEach((heard) => heard({ data: JSON.stringify(message) }));
   window.haPaneldV2 = {
     addEventListener: (_, heard) => window.listeners.add(heard), removeEventListener: (_, heard) => window.listeners.delete(heard),
@@ -22,6 +22,7 @@ function prepare() {
       m = JSON.parse(m);
       if (m.type === 'talkQuery') queueMicrotask(() => window.say({ type: 'talkState', offered: window.offered }));
       if (m.type === 'talkStop') queueMicrotask(() => window.say({ type: 'talkEnded', reason: 'hung_up' }));
+      if (m.type === 'notificationCallback') window.asked.push(`tap ${m.payload.action || 'dismiss'}`);
       if (/^talk(Start|Stop)$|^notificationLive$/.test(m.type)) window.asked.push(m.type === 'talkStart' ? `${m.type} ${m.payload.camera}` : m.type === 'talkStop' ? m.type : `live ${m.payload.live}`);
     },
   };
@@ -44,7 +45,7 @@ function prepare() {
         return Promise.resolve(() => { window.sessions--; return Promise.resolve(); });
       },
     },
-    callService(_, __, data) { window.q({ type: 'removed', notifications: { [data.notification_id]: null } }); return Promise.resolve(); },
+    callService(_, __, data) { window.removed++; window.q({ type: 'removed', notifications: { [data.notification_id]: null } }); return Promise.resolve(); },
   };
   customElements.define('ha-camera-stream', class extends HTMLElement {
     connectedCallback() {
@@ -76,6 +77,7 @@ const look = (p) => p.evaluate(() => {
   return {
     card: !card.hidden, title: s.getElementById('notification-title').textContent, message: s.getElementById('notification-message').textContent,
     live: !card.hidden && s.getElementById('notification-badge').textContent === 'Live',
+    off: Array.from(s.querySelectorAll('button')).filter((b) => b.offsetParent !== null && b.disabled).map((b) => b.textContent.trim()),
     talk: talk.offsetParent === null ? null : talk.textContent + (talk.disabled ? ' (off)' : ''), count: s.getElementById('notification-count').textContent,
     buttons: Array.from(s.querySelectorAll('button')).filter((b) => b.offsetParent !== null).map((b) => { const r = b.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, cut: b.scrollWidth > b.clientWidth + 1 }; }),
     asked: window.asked, offers: window.offers, sessions: window.sessions,
@@ -88,6 +90,8 @@ const until = async (p, done, what) => {
   assert.fail(`${what}: ${JSON.stringify(await look(p))}`);
 };
 const press = (p, id) => p.evaluate((id) => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById(id).click(), id);
+/** Every button but Talk, pressed as if the card had not yet turned it off. */
+const pressAll = (p) => p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelectorAll('button').forEach((b) => { if (b.offsetParent !== null && b.id !== 'notification-talk') { b.disabled = false; b.click(); } }));
 /** A live card with Talk on it, settled. */
 const ready = async (p, value) => { await ring(p, 'door', value); await until(p, (s) => s.live && s.talk === 'Talk', 'Talk'); await pass(p, 700); };
 const talking = async (p, value) => { await ready(p, value); await press(p, 'notification-talk'); await say(p, 'talkConnected'); };
@@ -164,18 +168,48 @@ for (const engine of Object.keys(engines)) {
     await talking(p);
     await p.evaluate(() => window.q({ type: 'removed', notifications: { door: null } }));
     let now = await look(p);
-    assert.deepEqual([now.card, now.live, now.talk], [true, true, 'Hang up']);
+    assert.deepEqual([now.card, now.live, now.talk, now.off], [true, true, 'Hang up', ['Unlock', 'On my way', 'Dismiss']]);
     await press(p, 'notification-talk');
     now = await look(p);
     assert.deepEqual([now.card, now.asked.filter((a) => a === 'talkStop').length], [false, 1]);
   });
 
-  check('new text waits for the end of the conversation', {}, async (p) => {
+  for (const [kind, actions, off, after] of [
+    ['a card of text alone', undefined, ['Dismiss'], [true, 'New text', []]],
+    ['a card with buttons', ACTIONS, ['Unlock', 'On my way', 'Dismiss'], [false]], // its buttons were not sent for the new text
+  ]) check(`nothing but Hang up works on ${kind} whose notification was replaced meanwhile`, {}, async (p) => {
+    await talking(p, { actions });
+    assert.deepEqual((await look(p)).off, []);
+    await notify(p, 'door', 'New text');
+    let now = await look(p);
+    assert.deepEqual([now.message, now.talk, now.off], ['The doorbell rang.', 'Hang up', off]);
+    await pressAll(p);
+    now = await look(p);
+    assert.deepEqual([now.card, now.talk, now.asked.filter((a) => a.startsWith('tap'))], [true, 'Hang up', []]);
+    assert.equal(await p.evaluate(() => window.removed), 0, 'nobody has seen the new text yet');
+    await press(p, 'notification-talk');
+    now = await look(p);
+    assert.deepEqual([now.card, now.message, now.off].slice(0, after.length), after);
+  });
+
+  check('new text is not lost when a critical card ends the conversation', {}, async (p) => {
     await talking(p, { actions: undefined });
     await notify(p, 'door', 'New text');
-    assert.equal((await look(p)).message, 'The doorbell rang.');
-    await press(p, 'notification-talk');
-    assert.equal((await look(p)).message, 'New text');
+    await notify(p, 'fire', 'Kitchen'); await p.evaluate(() => window.__panelNotifications.show({ id: 'fire', prominence: 'critical' }));
+    assert.equal((await look(p)).message, 'Kitchen');
+    await press(p, 'notification-dismiss');
+    await until(p, (s) => s.card && s.message === 'New text', 'the new text');
+  });
+
+  check('a second camera opened by a gesture ends the conversation with the first and takes its place', {}, async (p) => {
+    const open = (id) => p.evaluate((camera) => window.__panelNotifications.camera(camera), id);
+    await open('camera.door'); await until(p, (s) => s.live && s.talk === 'Talk', 'Talk'); await pass(p, 700);
+    await press(p, 'notification-talk'); await say(p, 'talkConnected');
+    assert.equal(await open('camera.back'), true);
+    const now = await until(p, (s) => s.live && s.talk === 'Talk' && s.title === 'back', 'the second camera');
+    assert.equal(now.asked.filter((a) => a === 'talkStop').length, 1);
+    await pass(p, 700); await press(p, 'notification-talk');
+    assert.equal((await look(p)).asked.at(-1), 'talkStart camera.back');
   });
 
   check('another card waits behind a conversation, but a critical one ends it', {}, async (p) => {
