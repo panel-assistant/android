@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Proves configuration capture during a real upgrade and vault restore into a fresh database.
+ * Proves that a saved copy of the configuration is restored into a fresh database.
  * An incompatible existing database must instead be preserved and refused.
  */
 @CoreInstrumentation
@@ -188,7 +188,6 @@ class ConfigVaultRecoveryTest {
     @Test fun aTooNewDatabaseWithoutASnapshotIsRefusedWithoutLosingConfiguration() {
         seedConfiguredPanel()
         val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
-        assertTrue(preMigrationBackupFile(target, 11).delete())
         tooNewDatabase()
         val before = target.readBytes()
         val refusal = try {
@@ -205,7 +204,7 @@ class ConfigVaultRecoveryTest {
         }
     }
 
-    /** Builds a panel with real configuration and an imported profile, then vaults it via a migration. */
+    /** Builds a panel with real configuration and an imported profile, then saves a copy of both. */
     private fun seedConfiguredPanel() {
         importedDir.mkdirs()
         File(importedDir, "custom.yaml").writeText("id: custom")
@@ -218,9 +217,7 @@ class ConfigVaultRecoveryTest {
                     "VALUES('config','ha_url','string','https://ha.example.test',1,1)",
             )
         }
-        // Opening the real v11 structure captures configuration before migrating it.
-        EntityCatalogStore(context).use { it.writableDatabase.version }
-        assertTrue("precondition: a generation exists", ConfigVault.generations(vaultDir).isNotEmpty())
+        EntityCatalogStore(context).use { assertTrue("precondition: a generation exists", it.writeVerifiedConfigurationBackup()) }
     }
 
     private fun tooNewDatabase() = stampVersion(EntityCatalogSchema.CURRENT_VERSION + 5)

@@ -6,7 +6,6 @@ import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.util.Log
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.DashboardIgnoredIssue
@@ -192,30 +191,8 @@ class EntityCatalogStore internal constructor(
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
         observedSchemaWrite("database-upgrade") {
         for (step in EntityCatalogSchema.plan(oldVersion, newVersion)) {
-            for (sql in step.sql) execMigration(db, sql)
+            step.sql.forEach(db::execSQL)
             step.transform?.invoke(db)
-        }
-    }
-
-    /**
-     * Runs one migration statement, tolerating "already exists" / "duplicate column" so a re-upgrade
-     * over a physically-newer database — e.g. after a downgrade left user_version stamped below objects
-     * that are already physically present — cannot throw and take config down. Any other error still
-     * propagates. Inert on a normal first-time upgrade, where no object yet exists.
-     */
-    private fun execMigration(db: SQLiteDatabase, sql: String) {
-        try {
-            db.execSQL(sql)
-        } catch (e: SQLException) {
-            val message = e.message?.lowercase()
-            val normalized = sql.trimStart().uppercase()
-            val duplicateTolerated = normalized.startsWith("CREATE TABLE") ||
-                normalized.startsWith("CREATE INDEX") || normalized.startsWith("ALTER TABLE")
-            if (!duplicateTolerated || message == null ||
-                !(message.contains("already exists") || message.contains("duplicate column"))) {
-                throw e
-            }
-            Log.w("EntityCatalogStore", "migration skipped, object already exists: ${sql.trim().take(80)}")
         }
     }
 

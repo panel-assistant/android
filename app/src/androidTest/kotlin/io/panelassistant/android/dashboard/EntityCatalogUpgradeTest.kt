@@ -2,7 +2,6 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.panelassistant.android.CoreInstrumentation
@@ -14,7 +13,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Exercises Android SQLite's actual upgrade path; schema-plan string tests cannot prove this. */
+/** Opens databases that other versions left, on Android's own SQLite. */
 @CoreInstrumentation
 @RunWith(AndroidJUnit4::class)
 class EntityCatalogUpgradeTest {
@@ -26,15 +25,14 @@ class EntityCatalogUpgradeTest {
     @After fun cleanAfter() = clean()
 
     /**
-     * Structures older than public v0.9.5 are out of contract: their migration steps were deleted, so
-     * onUpgrade cannot carry them forward. The compatibility boundary must refuse the owned open and
-     * leave the exact database untouched; silently replacing it with a fresh store would discard state.
+     * No step carries a structure from before 1.0 forward. The compatibility boundary must refuse the owned
+     * open and leave the exact database untouched; silently replacing it with a fresh store would discard state.
      */
     @Test fun aDatabaseBelowTheSupportedFloorIsRefusedWithoutReplacement() {
-        legacyDatabase(8).use { db ->
+        legacyDatabase(13).use { db ->
             db.execSQL("CREATE TABLE entity(instance TEXT NOT NULL, entity_id TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(instance,entity_id))")
             db.execSQL("INSERT INTO entity(instance,entity_id,state) VALUES('home','sensor.room','21.5')")
-            db.version = 8
+            db.version = 13
         }
 
         val refusal = try {
@@ -51,10 +49,10 @@ class EntityCatalogUpgradeTest {
             null,
             SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
         ).use { preserved ->
-            assertEquals(8, preserved.version)
+            assertEquals(13, preserved.version)
             assertEquals("21.5", scalar(preserved, "SELECT state FROM entity WHERE entity_id='sensor.room'"))
         }
-        assertFalse(java.io.File(target.parentFile, "${target.name}.v8.superseded").exists())
+        assertFalse(java.io.File(target.parentFile, "${target.name}.v13.superseded").exists())
     }
 
     /**
@@ -96,31 +94,18 @@ class EntityCatalogUpgradeTest {
         }
     }
 
-    @Test fun publicV095DatabaseUpgradePreservesConfigInOneStep() {
+    @Test fun aDatabaseOfVersion1OpensWithEverythingInItAndNeedsNoCopy() {
         HistoricalCatalogFixture.create(context).use { db ->
-            assertFalse("the fixture must exercise the API-27 non-WAL pre-open path", db.isWriteAheadLoggingEnabled)
-            db.execSQL("INSERT INTO dashboard(instance,path,status) VALUES('fixture','home','synced')")
-            db.execSQL("UPDATE dashboard SET last_sync=101")
-            db.execSQL("INSERT INTO dashboard_issue_ignore VALUES('fixture','home','ignored-warning',102)")
-            db.execSQL("INSERT INTO entity(instance,entity_id,first_seen,last_seen) VALUES('fixture','sensor.room',103,104)")
-            db.execSQL(
-                "INSERT INTO membership(instance,path,entity_id,static_ref,runtime_ref,pinned,excluded," +
-                    "first_access,last_access,rate_window_start) VALUES('fixture','home','sensor.room',1,1,1,1,105,106,107)",
-            )
-            db.execSQL("INSERT INTO minute_rollup(instance,path,entity_id,minute,span_start) VALUES('fixture','home','sensor.room',108,109)")
-            db.execSQL("INSERT INTO proximity_model(fingerprint,algorithm_version,snapshot_json,updated_at) VALUES('probe',1,'{}',110)")
-            db.execSQL("INSERT INTO proximity_rollup VALUES('probe',111,2,3.0,4.0,7.0,25.0,1,1)")
+            db.execSQL("INSERT INTO dashboard(instance,path,status,last_sync_at) VALUES('fixture','home','synced',101)")
+            db.execSQL("INSERT INTO dashboard_ignored_issue VALUES('fixture','home','ignored-warning',102)")
+            db.execSQL("INSERT INTO entity(instance,entity_id,first_seen_at,last_seen_at) VALUES('fixture','sensor.room',103,104)")
+            db.execSQL("INSERT INTO dashboard_entity(instance,path,entity_id,pinned) VALUES('fixture','home','sensor.room',1)")
             db.execSQL("INSERT INTO app_state_revision(committed_at,namespace,source) VALUES(1700000000000,'config','fixture')")
-            db.execSQL("INSERT INTO app_state_namespace(namespace,imported_at,legacy_name) VALUES('config',1700000000000,'')")
             db.execSQL(
-                "INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) " +
-                    "VALUES('config','ha_url','string','https://ha.example.test',1700000000000,1)",
+                "INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) VALUES" +
+                    "('config','ha_url','string','https://ha.example.test',1700000000000,1)," +
+                    "('config','config_schema','int','17',1700000000000,1)",
             )
-            db.execSQL(
-                "INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) " +
-                    "VALUES('config','config_schema','int','17',1700000000000,1)",
-            )
-            db.version = 11
         }
 
         EntityCatalogStore(context).use { store ->
@@ -128,50 +113,12 @@ class EntityCatalogUpgradeTest {
             assertEquals(EntityCatalogSchema.CURRENT_VERSION, db.version)
             assertEquals("https://ha.example.test", scalar(db, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"))
             assertEquals("17", scalar(db, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='config_schema'"))
-            assertEquals("0", scalar(db, "SELECT analyzer_policy_version FROM dashboard"))
             assertEquals("101", scalar(db, "SELECT last_sync_at FROM dashboard WHERE instance='fixture' AND path='home'"))
             assertEquals("102", scalar(db, "SELECT ignored_at FROM dashboard_ignored_issue WHERE fingerprint='ignored-warning'"))
             assertEquals("103,104", scalar(db, "SELECT first_seen_at||','||last_seen_at FROM entity WHERE entity_id='sensor.room'"))
-            assertEquals(
-                "1,1,1,1,105,106,107",
-                scalar(db, "SELECT referenced_by_config||','||referenced_at_runtime||','||pinned||','||excluded||','||" +
-                    "first_access_at||','||last_access_at||','||rate_window_started_at FROM dashboard_entity WHERE entity_id='sensor.room'"),
-            )
-            assertEquals("109", scalar(db, "SELECT span_started_at FROM dashboard_entity_traffic_minute WHERE minute=108"))
-            db.rawQuery("SELECT raw_sum_squares FROM proximity_sample WHERE fingerprint='probe'", emptyArray()).use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals(25.0, cursor.getDouble(0), 0.0)
-            }
-            db.rawQuery("PRAGMA foreign_key_check", emptyArray()).use { cursor ->
-                assertFalse("the upgraded database must not contain foreign-key violations", cursor.moveToFirst())
-            }
+            assertEquals("1", scalar(db, "SELECT pinned FROM dashboard_entity WHERE entity_id='sensor.room'"))
         }
-
-        val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
-        val premigration = preMigrationBackupFile(target, 11)
-        assertTrue("upgrade must retain the exact pre-migration database", premigration.isFile)
-        assertWalHeader(premigration)
-        assertStandalone(premigration)
-        SQLiteDatabase.openDatabase(
-            premigration.path,
-            null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-        ).use { snapshot ->
-            assertEquals(11, snapshot.version)
-            assertEquals("ok", scalar(snapshot, "PRAGMA quick_check(1)"))
-            assertEquals(
-                "https://ha.example.test",
-                scalar(snapshot, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"),
-            )
-        }
-        assertEquals(
-            EntityCatalogSchema.CURRENT_VERSION,
-            SQLiteDatabase.openDatabase(
-                target.path,
-                null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-            ).use { it.version },
-        )
+        assertFalse(preMigrationBackupFile(context.getDatabasePath(EntityCatalogStore.DATABASE_NAME), 14).exists())
     }
 
     @Test fun newerDatabaseRestoresStandaloneCurrentSnapshotWithoutCanonicalSidecars() {
@@ -237,94 +184,6 @@ class EntityCatalogUpgradeTest {
         }
     }
 
-    /**
-     * History survives both the additive payload migration and the declared v14 naming break.
-     */
-    @Test fun performanceHistorySurvivesTheNamingMigrationAndRetiresTheOldTable() {
-        HistoricalCatalogFixture.create(context).use { db ->
-            EntityCatalogSchema.plan(11, 12).single().sql.forEach(db::execSQL)
-            db.execSQL(
-                "INSERT INTO dashboard_performance(instance,path,minute,filter_active,entity_count," +
-                    "frames,loaf_max_micros,interaction_max_micros,input_delay_micros) " +
-                    "VALUES('home','lovelace',1000,1,42,7,900,500,60)",
-            )
-            db.version = 12
-            // Prove the intermediate additive contract before running the final naming migration.
-            val payloadStep = EntityCatalogSchema.plan(12, 13).single()
-            assertFalse(payloadStep.breaksCompatibility)
-            payloadStep.sql.forEach(db::execSQL)
-            payloadStep.transform?.invoke(db)
-            assertTrue("schema 13 retains the old table", tableExists(db, "dashboard_performance"))
-            assertEquals("0", scalar(db, "SELECT count(*) FROM dashboard_performance"))
-            assertEquals("1", scalar(db, "SELECT count(*) FROM dashboard_metric_minute"))
-            db.version = 13
-        }
-
-        EntityCatalogStore(context).use { store ->
-            val db = store.writableDatabase
-            assertEquals(EntityCatalogSchema.CURRENT_VERSION, db.version)
-            val payload = db.rawQuery("SELECT payload FROM dashboard_metric_minute WHERE instance='home' AND path='lovelace' AND minute=1000", null).use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                requireNotNull(io.panelassistant.android.metrics.MetricPayload.decode(cursor.getBlob(0)))
-            }
-            val metrics = io.panelassistant.android.metrics.DashboardMetrics
-            assertEquals(1L, payload[metrics.FILTER_ACTIVE])
-            assertEquals(42L, payload[metrics.ENTITY_COUNT])
-            assertEquals(7L, payload[metrics.FRAMES])
-            assertEquals(900L, payload[metrics.LOAF_MAX_MICROS])
-            assertEquals("the slowest interaction keeps its breakdown", 60L, payload[metrics.INPUT_DELAY_MICROS])
-            assertFalse("v14 retires the migrated table", tableExists(db, "dashboard_performance"))
-        }
-    }
-
-    /**
-     * Current builds refuse a downgrade, so no release should leave user_version below additive steps the file
-     * already carries. If one ever is, the upgrade steps over those objects and finishes, and keeps the owner's data.
-     */
-    @Test fun anUpgradeResumesOverAdditiveStepsAlreadyInTheDatabase() {
-        HistoricalCatalogFixture.create(context).use { db ->
-            EntityCatalogSchema.plan(11, 13).flatMap { it.sql }.forEach(db::execSQL)
-            db.execSQL("INSERT INTO dashboard(instance,path,analyzer_policy_version) VALUES('home','lovelace',7)")
-            assertEquals(11, db.version)
-        }
-
-        EntityCatalogStore(context).use { store ->
-            val db = store.writableDatabase
-            assertEquals(EntityCatalogSchema.CURRENT_VERSION, db.version)
-            assertEquals("7", scalar(db, "SELECT analyzer_policy_version FROM dashboard WHERE instance='home' AND path='lovelace'"))
-            assertTrue(indexExists(db, "ix_dashboard_metric_minute_age"))
-        }
-    }
-
-    /**
-     * Only an object that already exists may be stepped over. Here the metric table has another shape, so its index
-     * cannot be built: the open must fail and take back the column the step before it added.
-     */
-    @Test fun anUpgradeStatementThatReallyFailsLeavesTheDatabaseAsItWas() {
-        val schemaSql = "SELECT group_concat(sql, ';') FROM sqlite_master"
-        val before = HistoricalCatalogFixture.create(context).use { db ->
-            db.execSQL("CREATE TABLE dashboard_metric_minute(note TEXT NOT NULL)")
-            scalar(db, schemaSql)
-        }
-
-        val failure = try {
-            EntityCatalogStore(context).use { it.writableDatabase }
-            throw AssertionError("an upgrade with a failed statement was accepted")
-        } catch (expected: SQLiteException) {
-            expected
-        }
-        assertTrue("unexpected failure: $failure", failure.message.orEmpty().contains("no such column: minute"))
-
-        SQLiteDatabase.openDatabase(
-            context.getDatabasePath(EntityCatalogStore.DATABASE_NAME).path,
-            null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-        ).use { kept ->
-            assertEquals(11, kept.version)
-            assertEquals(before, scalar(kept, schemaSql))
-        }
-    }
-
     private fun legacyDatabase(version: Int): SQLiteDatabase {
         context.deleteDatabase(EntityCatalogStore.DATABASE_NAME)
         return context.openOrCreateDatabase(EntityCatalogStore.DATABASE_NAME, Context.MODE_PRIVATE, null).also { it.version = version }
@@ -359,9 +218,6 @@ class EntityCatalogUpgradeTest {
             assertFalse("database must be standalone: $suffix", java.io.File(database.path + suffix).exists())
         }
     }
-
-    private fun indexExists(db: SQLiteDatabase, index: String): Boolean =
-        scalar(db, "SELECT name FROM sqlite_master WHERE type='index' AND name='$index'") == index
 
     private fun clean() = HistoricalCatalogFixture.clean(context)
 }

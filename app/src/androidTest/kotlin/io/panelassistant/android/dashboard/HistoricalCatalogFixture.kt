@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.persistence.ConfigVault
 import java.io.File
 
-/** Literal schema shipped by v0.9.5; never derive this baseline from current production DDL. */
+/** Literal schema shipped by v1.0.0; never derive this baseline from current production DDL. */
 internal object HistoricalCatalogFixture {
     /** Boot receivers can start the real service during instrumentation; fixtures must own their files. */
     fun isolatedContext(base: Context, suite: String): Context = object : ContextWrapper(base) {
@@ -39,8 +39,8 @@ internal object HistoricalCatalogFixture {
     fun create(context: Context): SQLiteDatabase {
         context.deleteDatabase(EntityCatalogStore.DATABASE_NAME)
         return context.openOrCreateDatabase(EntityCatalogStore.DATABASE_NAME, Context.MODE_PRIVATE, null).also { db ->
-            V095_SCHEMA.forEach(db::execSQL)
-            db.version = 11
+            V100_SCHEMA.forEach(db::execSQL)
+            db.version = 14
         }
     }
 
@@ -61,56 +61,46 @@ internal object HistoricalCatalogFixture {
         File(context.filesDir, "device-profiles/imported").deleteRecursively()
     }
 
-    val V095_SCHEMA = listOf(
+    private val V100_SCHEMA = listOf(
         """CREATE TABLE entity(
             instance TEXT NOT NULL, entity_id TEXT NOT NULL, state TEXT NOT NULL DEFAULT '',
             attributes_json TEXT NOT NULL DEFAULT '{}', metadata_json TEXT NOT NULL DEFAULT '{}',
-            first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, missing_streak INTEGER NOT NULL DEFAULT 0,
+            first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, missing_streak INTEGER NOT NULL DEFAULT 0,
             tombstone_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(instance,entity_id))""",
         """CREATE TABLE dashboard(
             instance TEXT NOT NULL, path TEXT NOT NULL, config_hash TEXT NOT NULL DEFAULT '',
             config_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'disabled',
-            last_sync INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+            last_sync_at INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
             unresolved_json TEXT NOT NULL DEFAULT '[]', sync_generation INTEGER NOT NULL DEFAULT 0,
-            issues_json TEXT NOT NULL DEFAULT '[]',
+            issues_json TEXT NOT NULL DEFAULT '[]', analyzer_policy_version INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(instance,path))""",
-        """CREATE TABLE membership(
+        """CREATE TABLE dashboard_entity(
             instance TEXT NOT NULL, path TEXT NOT NULL, entity_id TEXT NOT NULL,
-            static_ref INTEGER NOT NULL DEFAULT 0, runtime_ref INTEGER NOT NULL DEFAULT 0,
+            referenced_by_config INTEGER NOT NULL DEFAULT 0, referenced_at_runtime INTEGER NOT NULL DEFAULT 0,
             pinned INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0,
-            reasons TEXT NOT NULL DEFAULT '', first_access INTEGER NOT NULL DEFAULT 0,
-            last_access INTEGER NOT NULL DEFAULT 0, access_count INTEGER NOT NULL DEFAULT 0,
+            reasons TEXT NOT NULL DEFAULT '', first_access_at INTEGER NOT NULL DEFAULT 0,
+            last_access_at INTEGER NOT NULL DEFAULT 0, access_count INTEGER NOT NULL DEFAULT 0,
             update_count INTEGER NOT NULL DEFAULT 0, update_bytes INTEGER NOT NULL DEFAULT 0,
-            rate_window_start INTEGER NOT NULL DEFAULT 0, rate_update_bytes INTEGER NOT NULL DEFAULT 0,
+            rate_window_started_at INTEGER NOT NULL DEFAULT 0, rate_update_bytes INTEGER NOT NULL DEFAULT 0,
             last_update_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(instance,path,entity_id))""",
-        """CREATE TABLE minute_rollup(
+        """CREATE TABLE dashboard_entity_traffic_minute(
             instance TEXT NOT NULL, path TEXT NOT NULL, entity_id TEXT NOT NULL, minute INTEGER NOT NULL,
             access_count INTEGER NOT NULL DEFAULT 0, update_count INTEGER NOT NULL DEFAULT 0,
-            update_bytes INTEGER NOT NULL DEFAULT 0, span_start INTEGER NOT NULL DEFAULT 0,
+            update_bytes INTEGER NOT NULL DEFAULT 0, span_started_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(instance,path,entity_id,minute))""",
-        "CREATE INDEX entity_missing ON entity(instance,missing_streak)",
-        "CREATE INDEX membership_load ON membership(instance,path,update_bytes DESC)",
-        "CREATE INDEX minute_rollup_age ON minute_rollup(instance,path,minute)",
-        """CREATE TABLE dashboard_issue_ignore(
+        "CREATE INDEX ix_entity_missing ON entity(instance,missing_streak)",
+        "CREATE INDEX ix_dashboard_entity_load ON dashboard_entity(instance,path,update_bytes DESC)",
+        "CREATE INDEX ix_dashboard_entity_traffic_minute_age ON dashboard_entity_traffic_minute(instance,path,minute)",
+        """CREATE TABLE dashboard_ignored_issue(
             instance TEXT NOT NULL, path TEXT NOT NULL, fingerprint TEXT NOT NULL, ignored_at INTEGER NOT NULL,
             PRIMARY KEY(instance,path,fingerprint),
             FOREIGN KEY(instance,path) REFERENCES dashboard(instance,path) ON DELETE CASCADE)""",
-        """CREATE TABLE dashboard_performance(
-            instance TEXT NOT NULL,path TEXT NOT NULL,minute INTEGER NOT NULL,
-            filter_active INTEGER NOT NULL DEFAULT 0,entity_count INTEGER NOT NULL DEFAULT 0,
-            sample_ms INTEGER NOT NULL DEFAULT 0,frames INTEGER NOT NULL DEFAULT 0,
-            payload_bytes INTEGER NOT NULL DEFAULT 0,updates INTEGER NOT NULL DEFAULT 0,
-            hydration_updates INTEGER NOT NULL DEFAULT 0,observer_micros INTEGER NOT NULL DEFAULT 0,
-            dropped_frames INTEGER NOT NULL DEFAULT 0,state_task_micros INTEGER NOT NULL DEFAULT 0,
-            state_task_max_micros INTEGER NOT NULL DEFAULT 0,interaction_count INTEGER NOT NULL DEFAULT 0,
-            interaction_max_micros INTEGER NOT NULL DEFAULT 0,input_delay_micros INTEGER NOT NULL DEFAULT 0,
-            interaction_processing_micros INTEGER NOT NULL DEFAULT 0,presentation_micros INTEGER NOT NULL DEFAULT 0,
-            loaf_count INTEGER NOT NULL DEFAULT 0,blocking_micros INTEGER NOT NULL DEFAULT 0,
-            loaf_max_micros INTEGER NOT NULL DEFAULT 0,script_micros INTEGER NOT NULL DEFAULT 0,
-            render_micros INTEGER NOT NULL DEFAULT 0,long_task_count INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY(instance,path,minute))""",
-        "CREATE INDEX dashboard_performance_age ON dashboard_performance(minute)",
+        """CREATE TABLE dashboard_metric_minute(
+            instance TEXT NOT NULL, path TEXT NOT NULL, minute INTEGER NOT NULL,
+            payload BLOB NOT NULL,
+            PRIMARY KEY(instance,path,minute)) WITHOUT ROWID""",
+        "CREATE INDEX ix_dashboard_metric_minute_age ON dashboard_metric_minute(minute)",
         """CREATE TABLE app_state_revision(
             revision INTEGER PRIMARY KEY AUTOINCREMENT,
             committed_at INTEGER NOT NULL,
@@ -129,7 +119,7 @@ internal object HistoricalCatalogFixture {
             revision INTEGER NOT NULL,
             PRIMARY KEY(namespace,state_key),
             FOREIGN KEY(revision) REFERENCES app_state_revision(revision))""",
-        "CREATE INDEX app_state_updated ON app_state(namespace,updated_at)",
+        "CREATE INDEX ix_app_state_updated ON app_state(namespace,updated_at)",
         """CREATE TABLE proximity_model(
             fingerprint TEXT PRIMARY KEY,
             algorithm_version INTEGER NOT NULL,
@@ -137,19 +127,19 @@ internal object HistoricalCatalogFixture {
             snapshot_json TEXT NOT NULL,
             ready INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL)""",
-        """CREATE TABLE proximity_rollup(
+        """CREATE TABLE proximity_sample(
             fingerprint TEXT NOT NULL,
             bucket INTEGER NOT NULL,
             sample_count INTEGER NOT NULL,
             raw_min REAL NOT NULL,
             raw_max REAL NOT NULL,
             raw_sum REAL NOT NULL,
-            raw_square_sum REAL NOT NULL,
+            raw_sum_squares REAL NOT NULL,
             excursion_count INTEGER NOT NULL DEFAULT 0,
             gesture_count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(fingerprint,bucket),
             FOREIGN KEY(fingerprint) REFERENCES proximity_model(fingerprint) ON DELETE CASCADE)""",
-        "CREATE INDEX proximity_rollup_age ON proximity_rollup(bucket)",
+        "CREATE INDEX ix_proximity_sample_age ON proximity_sample(bucket)",
         """CREATE TABLE proximity_episode(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             fingerprint TEXT NOT NULL,
@@ -159,7 +149,7 @@ internal object HistoricalCatalogFixture {
             completed INTEGER NOT NULL,
             guided INTEGER NOT NULL,
             FOREIGN KEY(fingerprint) REFERENCES proximity_model(fingerprint) ON DELETE CASCADE)""",
-        "CREATE INDEX proximity_episode_age ON proximity_episode(started_at)",
+        "CREATE INDEX ix_proximity_episode_age ON proximity_episode(started_at)",
         """CREATE TABLE ambient_lux_minute(
             context_id TEXT NOT NULL,source_id TEXT NOT NULL,minute INTEGER NOT NULL,
             lux_integral REAL NOT NULL DEFAULT 0,coverage_ms INTEGER NOT NULL DEFAULT 0,
@@ -167,6 +157,6 @@ internal object HistoricalCatalogFixture {
             sample_count INTEGER NOT NULL DEFAULT 0,baseline_log_integral REAL NOT NULL DEFAULT 0,
             baseline_coverage_ms INTEGER NOT NULL DEFAULT 0,
              PRIMARY KEY(context_id,source_id,minute))""",
-        "CREATE INDEX ambient_lux_minute_age ON ambient_lux_minute(minute)",
+        "CREATE INDEX ix_ambient_lux_minute_age ON ambient_lux_minute(minute)",
     )
 }
