@@ -5,6 +5,9 @@ import android.content.Context
 import android.media.AudioManager
 import android.util.Log
 import io.panelassistant.android.assist.PanelBroadcast
+import io.panelassistant.android.assist.PressedMicrophone
+import io.panelassistant.android.assist.SoundLink
+import io.panelassistant.android.assist.SoundLinkPage
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.http.ServerAudioInputs
 import io.panelassistant.android.media.AudioPlaybackCoordinator
@@ -125,7 +128,7 @@ internal class ServiceVoiceAudio(
     val microphoneMute = io.panelassistant.android.audio.MicrophoneMuteWatch(
         service, { microphonePresence().offered },
         { muted, initial ->
-            if (muted) PanelBroadcast.current?.close(PanelBroadcast.Cause.MUTED)
+            if (muted) closeToOthers()
             io.panelassistant.android.assist.publishMicrophoneMute { voice }(muted, initial)
             if (::roomNoise.isInitialized) scope.launch { roomNoise.refresh() }
         }, portalPrivacy = { profile().id == "meta-portal-10-gen2" },
@@ -359,18 +362,36 @@ internal class ServiceVoiceAudio(
         io.panelassistant.android.audio.MicrophoneAdmission.allowWebViewCaptureWhen {
             config().dashboardMicrophone && microphonePresence().offered
         }
+        val usable = {
+            io.panelassistant.android.assist.DashboardAssist.takesButton(true, voice.microphoneStatus()) && mayRecord()
+        }
+        // Opened by a press at this panel, for a broadcast or a conversation; each claims the microphone in its own name.
+        val pressed = { claim: String ->
+            PressedMicrophone(
+                muted = ::microphoneMuted,
+                usable = usable,
+                source = { sharedMicrophone.get() },
+                foreground = { active -> microphoneClaims.set(claim, active) },
+                pauseListening = { voice.yieldToBroadcast().also { if (it) roomNoise.yieldToPage() } },
+                resumeListening = ownListening::resumeAfterPage,
+                micGainDb = { config().voiceMicGainDb },
+            )
+        }
         PanelBroadcast.current = PanelBroadcast(
             scope = scope,
             voice = panelAssistantVoice,
-            muted = ::microphoneMuted,
-            usable = {
-                io.panelassistant.android.assist.DashboardAssist.takesButton(true, voice.microphoneStatus()) && mayRecord()
-            },
-            source = { sharedMicrophone.get() },
-            foreground = { active -> microphoneClaims.set("broadcast", active) },
-            pauseListening = { voice.yieldToBroadcast().also { if (it) roomNoise.yieldToPage() } },
-            resumeListening = ownListening::resumeAfterPage,
-            micGainDb = { config().voiceMicGainDb },
+            microphone = pressed("broadcast"),
+        )
+        SoundLink.current = SoundLink(
+            scope = scope,
+            microphone = pressed("conversation"),
+            openPage = { heard -> SoundLinkPage(service, heard) },
+            connect = { io.panelassistant.android.assist.AssistPipelineClient(config()).socket() },
+            speaker = talkBack,
+            address = { io.panelassistant.android.util.localIpv4() },
+            carries = { SoundLinkPage.NEEDS.all { webViewFeatureSupported(it) } },
+            appTapping = { io.panelassistant.android.control.InteractiveController.tapping },
+            log = { Log.i(TAG, it) },
         )
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
         io.panelassistant.android.assist.DashboardAssist.serveWith(
@@ -434,9 +455,15 @@ internal class ServiceVoiceAudio(
     private fun microphoneMuteChanged() {
         if (teardownBoundary.isStopping) return
         if (::sharedMicrophone.isInitialized) sharedMicrophone.holdChanged()
-        if (config().microphoneMute) PanelBroadcast.current?.close(PanelBroadcast.Cause.MUTED)
+        if (config().microphoneMute) closeToOthers()
         microphoneMute.refresh()
         if (::voice.isInitialized) voice.microphoneMuteChanged()
+    }
+
+    /** Muted: whoever hears this room from a press here stops hearing it. */
+    private fun closeToOthers() {
+        PanelBroadcast.current?.close(PanelBroadcast.Cause.MUTED)
+        SoundLink.current?.close(SoundLink.End.MUTED)
     }
 
     /** No voice turn is running and none of the panel's own sounds played in the last minute. */
@@ -474,6 +501,8 @@ internal class ServiceVoiceAudio(
             io.panelassistant.android.assist.DashboardAssist.reset()
             PanelBroadcast.current?.close(PanelBroadcast.Cause.OVER)
             PanelBroadcast.current = null
+            SoundLink.current?.close(SoundLink.End.LEFT)
+            SoundLink.current = null
             config().unregisterChangeListener(voicePrefsListener)
             runCatching { service.unregisterReceiver(volumeChangeReceiver) }
             io.panelassistant.android.audio.SpeechGain.current = { 1f }

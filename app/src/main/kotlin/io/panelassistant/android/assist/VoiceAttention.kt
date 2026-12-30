@@ -86,7 +86,7 @@ internal object VoiceAttention {
             broadcastShown?.invoke()
         }
 
-    /** This panel's microphone is open for a broadcast spoken here. */
+    /** This panel's microphone is open for somebody else to hear: a broadcast spoken here, or a conversation. */
     @Volatile
     var microphoneOn = false
         set(value) {

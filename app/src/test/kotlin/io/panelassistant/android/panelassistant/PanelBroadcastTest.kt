@@ -9,6 +9,7 @@ import io.panelassistant.android.DashboardFrontendBridge
 import io.panelassistant.android.DashboardRendererRig
 import io.panelassistant.android.SystemDashboardSurface
 import io.panelassistant.android.assist.PanelBroadcast
+import io.panelassistant.android.assist.PressedMicrophone
 import io.panelassistant.android.assist.VoiceAnnouncement
 import io.panelassistant.android.assist.VoiceAssistantCoordinator
 import io.panelassistant.android.assist.VoiceAttention
@@ -440,12 +441,14 @@ class PanelBroadcastTest {
         val broadcast = PanelBroadcast(
             scope = scope.backgroundScope,
             voice = voice,
-            muted = { muted },
-            usable = { usable },
-            source = { mic },
-            foreground = { claims.set("broadcast", it) },
-            pauseListening = coordinator::yieldToBroadcast,
-            resumeListening = coordinator::resumeAfterPage,
+            microphone = PressedMicrophone(
+                muted = { muted },
+                usable = { usable },
+                source = { mic },
+                foreground = { claims.set("broadcast", it) },
+                pauseListening = coordinator::yieldToBroadcast,
+                resumeListening = coordinator::resumeAfterPage,
+            ),
         )
         val web = object : SystemDashboardSurface(ContextWrapper(null)) {
             override fun getUrl() = PAGE

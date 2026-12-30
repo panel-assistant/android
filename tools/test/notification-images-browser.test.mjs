@@ -210,11 +210,11 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await p.evaluate(() => window.objectUrls.created), 0, 'late completion creates nothing');
     await p.evaluate(() => window.release[1]());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
-    // Closing b brings back a, whose new fetch closing it aborts: nothing is left held.
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
+    // Dismissing b brings back a, whose new fetch dismissing it aborts: nothing is left held.
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
     await p.waitForFunction(() => window.objectUrls.live.size === 0);
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
-    assert.equal(await lastAborted(), true, 'closing the returned card aborts its fetch');
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
+    assert.equal(await lastAborted(), true, 'dismissing the returned card aborts its fetch');
     // A fetch owner that ignores the abort (a token refresh, say) still cannot attach late.
     await p.evaluate(() => { window.ignoring = null; window.savedOverride = window.fetchOverride; window.fetchOverride = (path) => new Promise((resolve) => { window.ignoring = () => resolve(new Response(window.pngBytes)); }).then((r) => Object.defineProperty(r, 'url', { value: window.haOrigin + path })); });
     await add(p, 'g'); await show(p, 'g', '/g', 'critical');
@@ -226,13 +226,13 @@ for (const engine of Object.keys(engines)) {
     await add(p, 'b2'); await show(p, 'b2', '/b2', 'critical');
     await p.evaluate(() => window.release.at(-1)());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
-    // Dismissal.
+    // Dismissal, with the picture shown.
     await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
     await p.waitForFunction(() => window.objectUrls.live.size === 0);
-    // Close while the fetch is in flight.
+    // Dismissal while the fetch is in flight.
     await add(p, 'c'); await show(p, 'c', '/c');
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
-    assert.equal(await lastAborted(), true, 'close aborts');
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
+    assert.equal(await lastAborted(), true, 'dismissal aborts');
     // Expiry of the presentation.
     await p.clock.install();
     await add(p, 'd'); await p.evaluate((v) => window.__panelNotifications.show(v), { id: 'd', prominence: 'active', image: '/d', timeout: 5 });

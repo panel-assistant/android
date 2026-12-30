@@ -234,6 +234,9 @@ internal class AssistPipelineClient(
         return offered.substringBefore('-') == requested.substringBefore('-')
     }
 
+    /** A signed-in connection for whoever asks, or null when there is none to be had. The caller closes it. */
+    suspend fun socket(): AssistSocket? = (connect() as? Connection.Open)?.socket
+
     private suspend fun connect(): Connection {
         var session = auth.resolve(false)
         if (session.rejected) {
