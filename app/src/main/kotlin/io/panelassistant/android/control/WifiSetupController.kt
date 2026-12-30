@@ -238,7 +238,12 @@ internal class WifiSetupController(
                 platform.startAuthErrorMonitor {
                     synchronized(stateLock) {
                         val current = sessionRef[0]
-                        if (current != null) current.authFailed = true else authFailedEarly = true
+                        if (current == null) {
+                            authFailedEarly = true
+                        } else if (nowMs() - current.startedAtMs < AUTH_MONITOR_TTL_MS) {
+                            // Later errors belong to another network; the next status read closes the monitor.
+                            current.authFailed = true
+                        }
                     }
                 }
             }.getOrNull()

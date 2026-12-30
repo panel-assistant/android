@@ -328,6 +328,21 @@ class WifiSetupControllerTest {
         assertEquals(0, platform.activeMonitors)
     }
 
+    @Test fun anAuthErrorAfterTheTimeoutIsNotBlamedOnTheJoinedNetwork() {
+        for ((errorAfterMs, blamed) in listOf(59_999L to true, 60_000L to false)) {
+            var clock = 10_000L
+            val platform = FakeWifiSetupPlatform(sdkInt = 27)
+            val controller = WifiSetupController(platform, nowMs = { clock }, sleepMs = { clock += it })
+            val joined = controller.join(WifiJoinRequest("Home", WifiSecurity.WPA2, "passphrase1")) as WifiJoinOutcome.Initiated
+
+            // Nobody read the status meanwhile, so the monitor is still open.
+            clock += errorAfterMs
+            platform.lastAuthCallback?.invoke()
+            clock = 80_000L
+            assertEquals("error after $errorAfterMs ms", blamed, controller.status(joined.netId).wrongPassword)
+        }
+    }
+
     @Test fun quoteWpaStringWrapsEnclosingQuotesWithoutAlteringLiteralQuotesOrBackslashes() {
         assertEquals("\"Home_IoT\"", WifiSetupController.quoteWpaString("Home_IoT"))
         assertEquals("\" Guest \"", WifiSetupController.quoteWpaString(" Guest "))
