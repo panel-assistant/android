@@ -107,7 +107,8 @@ internal class NativeNoReadingTest : PanelRuntimeRig() {
         val rig = rig()
         try {
             val native = session(rig)
-            rig.core.publishLight(42)
+            rig.core.rememberLight(42)
+            rig.core.publishLight()
             assertEquals(42, observation(fullSync(native, unknownGranted = true), "illuminance").getInt("value"))
 
             rig.config.setHaExposed("illuminance", false)

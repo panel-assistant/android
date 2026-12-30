@@ -356,7 +356,8 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
         try {
             assertTrue(owner.start {}.get(5, TimeUnit.SECONDS))
             rig.core.reconcile("diag_wifi_outages_24h")
-            rig.core.publishLight(42)
+            rig.core.rememberLight(42)
+            rig.core.publishLight()
             rig.core.publishTemperature(21.5f)
             rig.core.publishHumidity(40f)
             for (channel in channels) {

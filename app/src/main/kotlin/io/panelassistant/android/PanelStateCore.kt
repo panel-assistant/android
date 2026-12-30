@@ -680,11 +680,11 @@ internal class PanelStateCore(
         }
     }
 
-    fun publishLight(lux: Int) {
-        lifecycle.runIfOpen(Unit) {
-            lastIlluminance = lux
-            reconcile("illuminance")
-        }
+    /** Keep the reading for a later share change, even while the publication worker is idle. */
+    fun rememberLight(lux: Int) { lastIlluminance = lux }
+
+    fun publishLight() {
+        lifecycle.runIfOpen(Unit) { reconcile("illuminance") }
     }
 
     /** Report fleet-normalized proximity. Null means the learner cannot currently make a trustworthy

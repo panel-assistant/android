@@ -1,5 +1,7 @@
 package io.panelassistant.android.sensors
 
+import android.os.Handler
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -19,21 +21,42 @@ internal class SensorRunCallbacks(
     @Volatile private var open = true
     private var lastLux = -1f
     private var lastLuxAt = 0L
+    private var pendingLux: Float? = null
+    private val flushLight = Runnable {
+        val lux = pendingLux ?: return@Runnable
+        pendingLux = null
+        if (open) reportLight(lux, SystemClock.elapsedRealtime())
+    }
     private var lastTemp = Float.NaN
     private var lastTempAt = 0L
     private var lastHumidity = Float.NaN
     private var lastHumidityAt = 0L
 
-    fun light(lux: Float, now: Long) {
+    fun light(lux: Float, now: Long, handler: Handler? = null, shared: Boolean = true) {
         if (!open) return
         onLuxRaw(lux)
         if (!open) return
         val changed = lastLux < 0 || abs(lux - lastLux) >= max(1f, lastLux * 0.2f)
-        if (changed && due(now, lastLuxAt, LIGHT_INTERVAL_MS)) {
-            lastLux = lux
-            lastLuxAt = now
-            onLux(lux.toInt())
+        // An on-change sensor may go silent after a fade. Keep just its last change on this run's handler.
+        if (shared && changed && !due(now, lastLuxAt, LIGHT_INTERVAL_MS)) {
+            if (pendingLux != null || handler?.postDelayed(flushLight, LIGHT_INTERVAL_MS - (now - lastLuxAt)) == true) {
+                pendingLux = lux
+            }
+            return
         }
+        if (pendingLux != null) {
+            handler?.removeCallbacks(flushLight)
+            pendingLux = null
+        }
+        // While hidden, update the local cache and comparison baseline together for the next share.
+        // The service leaves the publication worker idle until the owner shares this sensor.
+        if (!shared || changed) reportLight(lux, now)
+    }
+
+    private fun reportLight(lux: Float, now: Long) {
+        lastLux = lux
+        lastLuxAt = now
+        onLux(lux.toInt())
     }
 
     fun proximity(

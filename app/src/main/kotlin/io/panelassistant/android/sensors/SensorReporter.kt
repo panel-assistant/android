@@ -685,7 +685,7 @@ class SensorReporter internal constructor(
                         liveLux = lux
                         liveLuxAt = now
                         lightAvailability.reading()
-                        run.light(lux, now)
+                        run.light(lux, now, sensorHandler, shared = config.haExposed("illuminance"))
                     }
                     Sensor.TYPE_PROXIMITY -> if (activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR ||
                         activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY) {
