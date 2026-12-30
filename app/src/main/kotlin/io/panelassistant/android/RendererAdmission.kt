@@ -114,6 +114,8 @@ internal object RendererAdmissionRuntime {
         val frontendLostAtMs: Long? = null,
         /** The owning activity's phase, so terminal sign-in refusal cannot be shown as a retrying outage. */
         val phase: RendererPhase? = null,
+        /** A watchdog load is in flight behind the reconnecting screen and its relay buttons. */
+        val retryBehindCover: Boolean = false,
     )
 
     private val lock = Any()
@@ -144,7 +146,7 @@ internal object RendererAdmissionRuntime {
         val next = Record(state, outcome, admittedOnCachedVersion, evidence, nowElapsedMs)
         synchronized(lock) {
             val previous = live?.takeIf { it.owner == owner }
-            live = Live(owner, next, previous?.frontendConnected ?: false, previous?.effectiveDark, previous?.frontendLostAtMs, previous?.phase)
+            live = previous?.copy(record = next) ?: Live(owner, next, false)
         }
         return true
     }
@@ -164,6 +166,7 @@ internal object RendererAdmissionRuntime {
         cause: RendererEvent,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
         phase: RendererPhase? = null,
+        retryBehindCover: Boolean = false,
     ): Boolean {
         if (!BuiltinDashboard.ownsActivity(owner)) return false
         synchronized(lock) {
@@ -176,7 +179,7 @@ internal object RendererAdmissionRuntime {
             }
             // A disconnected page renders nothing current, so its last observed scheme goes with it
             // rather than being reported as though it were still on screen.
-            live = Live(owner, previous?.record, connected, if (connected) previous?.effectiveDark else null, lostAt, phase)
+            live = Live(owner, previous?.record, connected, if (connected) previous?.effectiveDark else null, lostAt, phase, retryBehindCover)
         }
         return true
     }
@@ -190,7 +193,7 @@ internal object RendererAdmissionRuntime {
         if (!BuiltinDashboard.ownsActivity(owner)) return false
         synchronized(lock) {
             val previous = live?.takeIf { it.owner == owner }
-            live = Live(owner, previous?.record, previous?.frontendConnected ?: false, effectiveDark, previous?.frontendLostAtMs, previous?.phase)
+            live = previous?.copy(effectiveDark = effectiveDark) ?: Live(owner, null, false, effectiveDark)
         }
         return true
     }

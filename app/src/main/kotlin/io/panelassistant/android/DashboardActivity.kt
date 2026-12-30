@@ -380,7 +380,11 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         covers.phaseMoved(event)
-        if (RendererAdmissionRuntime.setFrontendConnected(page.owner, value == RendererPhase.CONNECTED, event, phase = value) && !page.destroyed) {
+        val published = RendererAdmissionRuntime.setFrontendConnected(
+            page.owner, value == RendererPhase.CONNECTED, event, phase = value,
+            retryBehindCover = value == RendererPhase.LOADING && covers.reconnectingCoverUp,
+        )
+        if (published && !page.destroyed) {
             redrawLifecycleBar()
         }
         if ((was == RendererPhase.AUTH_LATCHED) != (value == RendererPhase.AUTH_LATCHED)) {
@@ -422,7 +426,7 @@ class DashboardActivity private constructor(
             }
         }
         override fun redrawCoverPage() = covers.redraw()
-    }, screenAwake = { pacer.screenAwake }, postWaiting = post, outageCardUp = { lifecycleBar?.visible == true })
+    }, screenAwake = { pacer.screenAwake }, postWaiting = post, outageCardUp = { lifecycleBar?.visible == true || covers.reconnectingCoverUp })
     private val shownSettings = createShownSettings()
     private fun createShownSettings() = DashboardShownSettings(page) { activityConfig }
     private val covers: DashboardCovers = createCovers { tick, delay -> main.postDelayed(tick, delay) }
