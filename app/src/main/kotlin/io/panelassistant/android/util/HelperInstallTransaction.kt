@@ -1,26 +1,23 @@
 package io.panelassistant.android.util
 
 import io.panelassistant.android.platform.Daemon
-import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import java.io.File
 
 /**
- * Owns one helper-backed APK install through terminal daemon reply. A current helper receives bytes
- * over the authenticated socket, so its SELinux domain never opens app-private storage. Closing that
+ * Owns one helper-backed APK install through terminal daemon reply. The helper receives bytes over
+ * the authenticated socket, so its SELinux domain never opens app-private storage. Closing that
  * socket ends source consumption even when the install outcome is unknown.
  *
- * An older helper rejects the stream verb before payload and falls back to the path-based transaction:
- * the source is then claimed into unique persistent staging and retained after an indeterminate call.
+ * A helper that rejects all streamed install verbs fails closed with a retryable error; the
+ * retired path-based `INSTALL` verb is never sent.
  */
 internal class HelperInstallTransaction(
     private val daemon: Daemon,
     private val timeoutMs: Long = INSTALL_TIMEOUT_MS,
-    private val staging: HelperInstallStaging = HelperInstallStaging.shared,
 ) {
     fun install(
         apk: File,
-        stagingDir: File,
         strictUpgrade: Boolean = false,
         component: String = if (strictUpgrade) "webview" else "apk",
         retainSource: Boolean = false,
@@ -79,32 +76,12 @@ internal class HelperInstallTransaction(
         }
 
         // Without a caller admission an upgrade-only install never reaches a verb that permits downgrades,
-        // and the path-based verb is never used for one.
-        if (upgradeOnly) {
-            deleteInput()
-            return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
-        }
-
-        val owned = staging.claim(apk, stagingDir)
-            ?: return InstallOutcome.Retryable("install failed: could not claim helper staging")
-        // Unsupported accepted no payload. Claiming a legacy input is still preparation: this is a
-        // fresh installer submission, so authority may have changed during negotiation or staging.
-        val installCommand = "INSTALL ${owned.absolutePath}"
-        val result = if (submissionAllowed == null) daemon.sendLong(installCommand, timeoutMs)
-            else daemon.sendLong(installCommand, timeoutMs, submissionAllowed)
-        return when (result) {
-            is DaemonLongResult.Reply -> {
-                staging.release(owned, delete = true)
-                daemonInstallReply(result.value, component, readReason = false)
-            }
-            DaemonLongResult.NotSubmitted -> {
-                staging.release(owned, delete = true)
-                refusal ?: helperUnreachable(component)
-            }
-            DaemonLongResult.Indeterminate -> {
-                staging.release(owned, delete = false)
-                indeterminate(component, "helper staging retained for safety")
-            }
+        // and the path-based INSTALL verb is retired.
+        deleteInput()
+        return if (upgradeOnly) {
+            InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
+        } else {
+            InstallOutcome.Retryable("install refused: helper does not support streamed installation")
         }
     }
 

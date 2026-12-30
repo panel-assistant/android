@@ -81,7 +81,6 @@ class HelperStreamInstallContractTest {
                     val payload = if (stageFirstFailureAfter != null) ByteArray(2 * 1024 * 1024)
                     else byteArrayOf(0x50, 0x4b, 0, 4, 0x7f)
                     val source = root.resolve("input.apk").toFile()
-                    val staging = root.resolve("caller-staging").toFile().apply { mkdir() }
                     val daemon = StreamDaemon(socket, expectFirstUploadDrain = stageFirstFailureAfter != null)
                     val install = HelperInstallTransaction(daemon)
                     val expectedCommands = mutableListOf<String>()
@@ -89,7 +88,7 @@ class HelperStreamInstallContractTest {
                         source.writeBytes(payload)
                         expectedCommands += "$verb ${source.length()}"
                         val outcome = install.install(
-                            source, staging, strictUpgrade = strictUpgrade, retainSource = strictUpgrade,
+                            source, strictUpgrade = strictUpgrade, retainSource = strictUpgrade,
                         )
                         assertEquals(expectedCommands, daemon.streamCommands)
                         assertEquals(emptyList(), daemon.legacyCommands, "stream submission must not use pathname fallback")
@@ -98,7 +97,6 @@ class HelperStreamInstallContractTest {
                         } else {
                             assertFalse(source.exists(), "terminal stream reply releases installer-owned input")
                         }
-                        assertEquals(emptyList(), staging.listFiles()?.toList())
                         assertFalse(Files.exists(nativeStage), "terminal stream reply releases native staging")
                         assertEquals(expected, outcome)
                     }

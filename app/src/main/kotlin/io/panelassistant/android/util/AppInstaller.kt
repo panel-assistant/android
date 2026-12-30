@@ -564,7 +564,6 @@ object AppInstaller {
             } else if (route == InstallRoute.DAEMON) {
                 HelperInstallTransaction(HelperClient).install(
                     apk,
-                    File(context.filesDir, HelperInstallTransaction.STAGING_DIR),
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
                     replacingSelf = replacingSelf,

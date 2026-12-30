@@ -1096,7 +1096,7 @@ class WebViewUpdateTest {
             override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
                 beforeInstall()
                 return HelperInstallTransaction(helper).install(
-                    file, directory, strictUpgrade = true, retainSource = retainSource, beforeSubmit = beforeSubmit,
+                    file, strictUpgrade = true, retainSource = retainSource, beforeSubmit = beforeSubmit,
                 )
             }
         }
