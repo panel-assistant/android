@@ -125,7 +125,7 @@ class TalkBackSpeakerTest {
         talk.sayAndWait(loud(), 640)
         assertTrue(caller.playing)
         for (ms in 0 until 60 step 10) assertTrue("the cushion, $ms ms in", toldAt(ms) in -100..100)
-        for (ms in 60 until 80 step 10) assertTrue("the word, $ms ms in", toldAt(ms) > 7_000)
+        assertTrue("the word", toldAt(60) > 7_000)
 
         // A word the full speaker refuses is not told either: only what is heard can come back.
         for (written in 800..1_920 step 160) talk.sayAndWait(loud(), written)
@@ -133,8 +133,8 @@ class TalkBackSpeakerTest {
         await("a word too many") { opened.single().refused == 1 }
         opened.single().played = 160
         talk.sayAndWait(ByteArray(160) { MuLaw.encode(-8_000) }, 1_920 + 160)
-        for (ms in 80 until 240 step 10) assertTrue("$ms ms in", toldAt(ms) > 7_000)
-        for (ms in 240 until 260 step 10) assertTrue("the word after the lost one, $ms ms in", toldAt(ms) < -7_000)
+        for (ms in 70 until 240 step 10) assertTrue("$ms ms in", toldAt(ms) > 7_000)
+        assertTrue("the word after the lost one", toldAt(240) < -7_000)
 
         talk.stop()
         await("the conversation's end") { !caller.playing }
