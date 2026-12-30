@@ -108,7 +108,7 @@ class CameraChurnTest {
                 leftover("connections") { server.connections() + impatient.connections() },
                 leftover("camera leases") { source.acquired.get() - source.released.get() },
                 leftover("microphone leases") { microphone.open.get() },
-                leftover("viewers being admitted") { server.hidden("attaching") },
+                leftover("viewers being admitted") { server.hidden<Any>("camera").hidden("attaching") },
             ) { index ->
                 when (val kind = index % 16) {
                     in 0..6 -> drop(kind, abrupt = index / 16 % 2 == 0)

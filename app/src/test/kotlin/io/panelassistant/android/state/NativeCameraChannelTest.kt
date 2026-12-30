@@ -71,20 +71,19 @@ internal class NativeCameraChannelTest : PanelRuntimeRig() {
         }
     }
 
-    /** Described only once it is settled, so a panel with a camera never gets a second one and then loses it. */
-    @Test fun soundWithoutAPictureIsDescribedOnlyOnceThePanelIsKnownToHaveNoCamera() {
-        var offered: Boolean? = null
-        val rig = rig(offersSound = { offered })
+    /** A call names this channel, so a panel with a camera has it beside the camera's own, also while that is off. */
+    @Test fun everyPanelThatCanPlayACallerIsDescribedAsOne() {
+        var offered = false
+        val rig = rig(cameraAvailability = { true }, offersSound = { offered })
         try {
             val native = PanelAssistantStateReporter(log = {})
             rig.core.addStateSink(native.bindShape(rig.core::nativeChannelShape))
             fun described() = native.offer().descriptors.singleOrNull { it.channel == "intercom" }?.platform
-            assertEquals("while Android has not answered", null, described())
-            offered = false
-            assertEquals("with a camera, or without a speaker", null, described())
+            assertEquals("without a speaker", null, described())
             assertTrue("intercom" in native.offer().unsupported)
             offered = true
             assertEquals("camera", described())
+            assertCameraOffered(native, true)
             assertTrue(kotlinx.coroutines.runBlocking { rig.core.observeForNativeHello { true } })
             native.open(native.offer().descriptors, unknownGranted = true)
             val reports = generateSequence { native.next(1, "session", 0) }.take(1).single()

@@ -49,15 +49,13 @@ internal class ServiceCamera(
 ) {
     lateinit var session: io.panelassistant.android.camera.CameraSessionOwner
         private set
-    // The RTSP transport for the camera trial. It listens only while the camera switch is on, holds no
-    // thread until then, and is drained before the camera owner so no client can reattach mid-stop.
+    // The RTSP transport. It serves the camera only while the camera switch is on, and sound without a picture
+    // from [serveSound] on; it holds no thread until either, and is drained before the camera owner so no client
+    // can reattach mid-stop.
     private lateinit var stream: io.panelassistant.android.camera.CameraRtspServer
-    // The same server on a panel without a camera, where only sound goes out. The two share a port and never
-    // both listen: the camera's needs a camera, this one the settled answer that there is none.
-    private lateinit var soundStream: io.panelassistant.android.camera.CameraRtspServer
 
     /**
-     * What a panel without a camera sends. A conversation that a press at this panel opened leases the
+     * What this panel sends without a picture. A conversation that a press at this panel opened leases the
      * microphone itself and hands its frames here; until one does, listeners hear silence.
      */
     val sound = io.panelassistant.android.camera.PanelSound(::elapsedUs)
@@ -91,14 +89,11 @@ internal class ServiceCamera(
     /** The settled answer; null while Android has not enumerated its cameras yet. */
     fun settledPresence(): Boolean? = reason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable
 
-    /**
-     * Whether this panel can serve sound without a picture: it can play a caller, and Android has answered that
-     * it has no camera. Null while Android has not.
-     */
-    fun offersSound(): Boolean? = settledPresence()?.let { camera -> !camera && profile().hasSpeaker }
+    /** Whether this panel can be called with sound alone: it can play a caller. Its camera has no say. */
+    fun offersSound(): Boolean = profile().hasSpeaker
 
-    /** Opens the port of a panel that [offersSound], for the Panel Assistant that accepted it and was told so. */
-    fun serveSound() = soundStream.setListening(true)
+    /** Lets a panel that [offersSound] be called, through the Panel Assistant that accepted it and was told so. */
+    fun serveSound() = stream.serveSound()
 
     private fun elapsedUs() = android.os.SystemClock.elapsedRealtimeNanos() / 1_000L
 
@@ -110,19 +105,12 @@ internal class ServiceCamera(
      * exists because the session is what turns listening on.
      */
     fun build() {
-        val talkBack = voiceAudio().talkBack.takeIf { profile().hasSpeaker }
-        soundStream = io.panelassistant.android.camera.CameraRtspServer(
-            source = { io.panelassistant.android.camera.NoPicture },
-            log = { Log.w(TAG, "panel sound: $it") },
-            clockUs = ::elapsedUs,
-            audio = sound,
-            talkBack = talkBack,
-        )
         stream = io.panelassistant.android.camera.CameraRtspServer(
             source = { session },
             log = { Log.w(TAG, "camera stream: $it") },
             clockUs = ::elapsedUs,
-            talkBack = talkBack,
+            talkBack = voiceAudio().talkBack.takeIf { profile().hasSpeaker },
+            sound = sound,
             audio = io.panelassistant.android.camera.AndroidCameraAudioSource(
                 source = { voiceAudio().sharedMicrophone.get() },
                 admitted = {
@@ -195,7 +183,6 @@ internal class ServiceCamera(
      */
     fun closeStream(closeOwner: (String, () -> Unit) -> Unit) {
         if (::stream.isInitialized) closeOwner("camera stream") { stream.stop() }
-        if (::soundStream.isInitialized) closeOwner("panel sound") { soundStream.stop() }
     }
 
     fun closeSession(closeOwnerResult: (String, () -> Boolean) -> Unit) {

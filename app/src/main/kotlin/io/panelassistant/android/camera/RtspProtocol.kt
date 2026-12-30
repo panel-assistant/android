@@ -88,7 +88,8 @@ interface StreamDescriber {
 class RtspSession(
     val id: String,
     private val describer: StreamDescriber,
-    private val mountPath: String = MOUNT_PATH,
+    /** The addresses being served now; any other is not found. */
+    private val served: () -> List<String> = { listOf(MOUNT_PATH) },
 ) {
     enum class State { INIT, READY, PLAYING }
 
@@ -102,6 +103,10 @@ class RtspSession(
     )
 
     var state: State = State.INIT
+        private set
+
+    /** The address this client named first, and keeps to; null before it has named one. */
+    @Volatile var mountPath: String? = null
         private set
     private data class Track(val url: String, val rtp: Int, val rtcp: Int)
     private val tracks = LinkedHashMap<String, Track>()
@@ -225,7 +230,9 @@ class RtspSession(
 
     private fun onMount(path: String): Boolean {
         val trimmed = path.trimEnd('/')
-        return trimmed == mountPath || trimmed.startsWith("$mountPath/")
+        fun on(mount: String) = trimmed == mount || trimmed.startsWith("$mount/")
+        if (mountPath == null) mountPath = served().firstOrNull(::on)
+        return mountPath?.let(::on) == true
     }
 
     private fun contentBase(request: RtspRequest): String {
@@ -248,7 +255,10 @@ class RtspSession(
     }
 
     companion object {
+        /** The camera, with its room sound. */
         const val MOUNT_PATH = "/live"
+        /** Sound without a picture. */
+        const val SOUND_PATH = "/intercom"
         const val TRACK_CONTROL = "trackID=0"
         const val AUDIO_TRACK_CONTROL = "trackID=1"
         const val TALK_TRACK_CONTROL = "trackID=2"

@@ -18,6 +18,9 @@ import java.util.concurrent.atomic.AtomicReference
  * once they PLAY, a per-client RTP packetiser fed from the one encode session. Pure JVM so it runs
  * under the unit tests; Android supplies nothing it needs.
  *
+ * It answers at two addresses, each with its own places and its own room sound: the camera's, while the camera
+ * switch is on, and sound without a picture from [serveSound] on.
+ *
  * Ownership is the camera's, never the client's: a client's first describing request takes a stream lease from the
  * camera and its disconnect gives it back, so the camera and encoder open on the first client and
  * close on the last. Threads — one acceptor, and one reader plus one writer per client — are all owned
@@ -31,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class CameraRtspServer(
     private val port: Int = DEFAULT_PORT,
-    private val source: () -> CameraStreamSource,
+    source: () -> CameraStreamSource,
     private val maxClients: Int = MAX_CLIENTS,
     private val log: (String) -> Unit = {},
     private val queuePackets: Int = QUEUE_PACKETS,
@@ -44,7 +47,9 @@ class CameraRtspServer(
      * DESCRIBE returns; a seam for tests that place a stream end exactly there. Production passes nothing.
      */
     private val afterAdoption: () -> Unit = {},
-    private val audio: CameraAudioSource? = null,
+    audio: CameraAudioSource? = null,
+    /** What [serveSound] serves, with no picture and no say for the camera. */
+    sound: CameraAudioSource? = null,
     /** Where a talking client is heard, or null on a panel that cannot play it: then no client is offered the track. */
     private val talkBack: TalkBack? = null,
     /** Same monotonic origin as encoder PTS; Android supplies elapsed realtime. */
@@ -59,70 +64,83 @@ class CameraRtspServer(
     /** The listener's own state: the socket it bound, or null while it is binding or waiting to try again. */
     private var listener: Listener? = null
     private val clients = LinkedHashSet<Client>()
-    /** Clients between their capacity check and their lease, so two simultaneous DESCRIBEs cannot both pass. */
-    private var attaching = 0
     private var nextClientId = 1
     private var stopped = false
+    /** Whether each address is served; the port is open while either is. */
+    private var cameraServed = false
+    @Volatile private var soundServed = false
     private val callers = Callers(clockUs)
-    private val audioLock = Any()
-    private val audioEpoch = java.util.concurrent.atomic.AtomicLong()
-    private var audioLease: AutoCloseable? = null
-    /** Set by the current lease's source when it stopped by itself; such a lease serves no viewer. */
-    private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
-    /** Set when a demand change kept the current lease: had its source's stop been told first, it was replaced. */
-    private var audioKeptByDemand: java.util.concurrent.atomic.AtomicBoolean? = null
 
-    /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
-    private fun refreshAudio(): Unit = refreshAudio(retiredEpoch = null)
+    /**
+     * What one address serves. The two are independent: each has its own places, and one lease on its own room
+     * sound that all its viewers share, so neither starts, ends or crowds out the other.
+     */
+    private inner class Address(val source: () -> CameraStreamSource, val audio: CameraAudioSource?) {
+        /** Clients between their capacity check and their lease, so two simultaneous DESCRIBEs cannot both pass. */
+        var attaching = 0
+        private val audioLock = Any()
+        val audioEpoch = java.util.concurrent.atomic.AtomicLong()
+        private var audioLease: AutoCloseable? = null
+        /** Set by the current lease's source when it stopped by itself; such a lease serves no viewer. */
+        private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
+        /** Set when a demand change kept the current lease: had its source's stop been told first, it was replaced. */
+        private var audioKeptByDemand: java.util.concurrent.atomic.AtomicBoolean? = null
 
-    /** [retiredEpoch] is set only by a source's own automatic replacement request: it acts only while that source is
-     *  current, which [audioEpoch] proves, since every new lease and every drop advances it. */
-    private fun refreshAudio(retiredEpoch: Long?): Unit = synchronized(audioLock) {
-        if (retiredEpoch != null && (audioLease == null || audioEpoch.get() != retiredEpoch)) return@synchronized
-        val wanted = synchronized(lock) { !stopped && clients.any { it.playing && it.session.audioRtpChannel != null && (it.pictureless || advertised.get() != null) } }
-        if (!wanted) {
-            synchronized(lock) { audioEpoch.incrementAndGet() }
-            val retiring = audioLease
-            audioLease = null
-            audioRetired = null
-            audioKeptByDemand = null
-            runCatching { retiring?.close() }
-        } else if (demandFindsNoLiveSource()) {
-            // A source that stopped by itself is replaced here. One that had delivered audio, or that a demand
-            // change found still standing before its stop was told (its source releases capture first), is
-            // replaced at once, off its capture thread; one that stopped before any audio with no demand change
-            // since waits for the next one, so an encoder that cannot start never loops.
-            val silent = audioLease
-            audioLease = null
-            runCatching { silent?.close() }
-            val epoch = synchronized(lock) { audioEpoch.incrementAndGet() }
-            val retired = java.util.concurrent.atomic.AtomicBoolean(false)
-            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
-            val keptByDemand = java.util.concurrent.atomic.AtomicBoolean(false)
-            val started = runCatching { audio?.start({ unit, ptsUs ->
-                delivered.set(true)
-                val targets = synchronized(lock) {
-                    if (audioEpoch.get() == epoch) clients.filter { it.playing && it.session.audioRtpChannel != null } else emptyList()
-                }
-                targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
-            }, {
-                retired.set(true)
-                if (delivered.get() || keptByDemand.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
-            }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
-            if (audioEpoch.get() == epoch) {
-                audioLease = started
-                audioRetired = retired
-                audioKeptByDemand = keptByDemand
-            } else runCatching { started?.close() }
+        /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
+        fun refreshAudio(): Unit = refreshAudio(retiredEpoch = null)
+
+        /** [retiredEpoch] is set only by a source's own automatic replacement request: it acts only while that source is
+         *  current, which [audioEpoch] proves, since every new lease and every drop advances it. */
+        private fun refreshAudio(retiredEpoch: Long?): Unit = synchronized(audioLock) {
+            if (retiredEpoch != null && (audioLease == null || audioEpoch.get() != retiredEpoch)) return@synchronized
+            val wanted = synchronized(lock) { !stopped && clients.any { it.address === this && it.playing && it.session.audioRtpChannel != null && (it.pictureless || advertised.get() != null) } }
+            if (!wanted) {
+                synchronized(lock) { audioEpoch.incrementAndGet() }
+                val retiring = audioLease
+                audioLease = null
+                audioRetired = null
+                audioKeptByDemand = null
+                runCatching { retiring?.close() }
+            } else if (demandFindsNoLiveSource()) {
+                // A source that stopped by itself is replaced here. One that had delivered audio, or that a demand
+                // change found still standing before its stop was told (its source releases capture first), is
+                // replaced at once, off its capture thread; one that stopped before any audio with no demand change
+                // since waits for the next one, so an encoder that cannot start never loops.
+                val silent = audioLease
+                audioLease = null
+                runCatching { silent?.close() }
+                val epoch = synchronized(lock) { audioEpoch.incrementAndGet() }
+                val retired = java.util.concurrent.atomic.AtomicBoolean(false)
+                val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+                val keptByDemand = java.util.concurrent.atomic.AtomicBoolean(false)
+                val started = runCatching { audio?.start({ unit, ptsUs ->
+                    delivered.set(true)
+                    val targets = synchronized(lock) {
+                        if (audioEpoch.get() == epoch) clients.filter { it.address === this && it.playing && it.session.audioRtpChannel != null } else emptyList()
+                    }
+                    targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
+                }, {
+                    retired.set(true)
+                    if (delivered.get() || keptByDemand.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
+                }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
+                if (audioEpoch.get() == epoch) {
+                    audioLease = started
+                    audioRetired = retired
+                    audioKeptByDemand = keptByDemand
+                } else runCatching { started?.close() }
+            }
+        }
+
+        /** Under [audioLock]. Marks the standing lease as seen by this demand change BEFORE reading its stop, so of a
+         *  stop told meanwhile and this change, at least one sees the other and the source is replaced. */
+        private fun demandFindsNoLiveSource(): Boolean {
+            audioKeptByDemand?.set(true)
+            return audioLease == null || audioRetired?.get() == true
         }
     }
 
-    /** Under [audioLock]. Marks the standing lease as seen by this demand change BEFORE reading its stop, so of a
-     *  stop told meanwhile and this change, at least one sees the other and the source is replaced. */
-    private fun demandFindsNoLiveSource(): Boolean {
-        audioKeptByDemand?.set(true)
-        return audioLease == null || audioRetired?.get() == true
-    }
+    private val camera = Address(source, audio)
+    private val soundOnly = Address({ NoPicture }, sound)
 
     /**
      * The parameter sets a DESCRIBE is answered with and the encoder attempt that published them, as
@@ -143,27 +161,29 @@ class CameraRtspServer(
         }
 
     override fun setListening(on: Boolean) {
-        if (on) startListening() else stopListening()
+        if (on) synchronized(lock) { cameraServed = true; listen() } else stopServing()
     }
+
+    /** Serves [RtspSession.SOUND_PATH] until [stop], whatever the camera does meanwhile. */
+    fun serveSound() = synchronized(lock) { soundServed = true; listen() }
 
     /**
-     * Binding happens on the acceptor thread, never on the caller's: the owner flips the switch from
-     * whichever thread delivered the configuration change, which may be Android's main thread.
+     * Under [lock]. Binding happens on the acceptor thread, never on the caller's: the owner flips the switch
+     * from whichever thread delivered the configuration change, which may be Android's main thread.
      */
-    private fun startListening() {
-        synchronized(lock) {
-            if (stopped || listener != null) return
-            listener = Listener().also { it.thread.start() }
-        }
+    private fun listen() {
+        if (stopped || listener != null) return
+        listener = Listener().also { it.thread.start() }
     }
 
-    private fun stopListening(joinMs: Long = 0L) {
+    /** Ends the camera's address, and the port with it unless sound is still served there. */
+    private fun stopServing(joinMs: Long = 0L) {
         val current: Listener?
         val open: List<Client>
         synchronized(lock) {
-            current = listener
-            listener = null
-            open = clients.toList()
+            cameraServed = false
+            current = if (soundServed) null else listener.also { listener = null }
+            open = clients.filter { !soundServed || it.address === camera }
         }
         current?.close()
         open.forEach { it.close() }
@@ -171,13 +191,14 @@ class CameraRtspServer(
     }
 
     override fun stop() {
-        synchronized(lock) { stopped = true }
-        stopListening(joinMs = JOIN_MS)
-        refreshAudio()
+        synchronized(lock) { stopped = true; soundServed = false }
+        stopServing(joinMs = JOIN_MS)
+        camera.refreshAudio()
+        soundOnly.refreshAudio()
     }
 
     override fun facts(): StreamTransportFacts = synchronized(lock) {
-        StreamTransportFacts(port = listener?.current, clients = clients.count { it.attached })
+        StreamTransportFacts(port = listener?.current.takeIf { cameraServed }, clients = clients.count { it.address === camera && it.attached })
     }
 
     private inner class Listener {
@@ -229,7 +250,7 @@ class CameraRtspServer(
 
     override fun onParameterSets(sets: ParameterSets, attempt: Long) {
         advertised.set(Advertised(sets, attempt))
-        refreshAudio()
+        camera.refreshAudio()
     }
 
     override fun onAccessUnit(nals: List<ByteArray>, keyFrame: Boolean, ptsUs: Long, attempt: Long) {
@@ -252,14 +273,14 @@ class CameraRtspServer(
         advertised.updateAndGet { current -> current?.takeUnless { it.attempt == attempt } }
         // The owner may remove its indication during a bounded camera reopen. No microphone
         // capture crosses that gap; fresh video sets restart audio only after indication returns.
-        refreshAudio()
+        camera.refreshAudio()
     }
 
     override fun onStreamEnded(through: Long) {
         // Chosen under the lock that adopts a client's lease, so the choice is exact: a client granted
         // by a newer session is not this ending's to drop, and one still inside its DESCRIBE is decided
         // by the answer it gets. Everything else goes, as it always has.
-        val ended = synchronized(lock) { clients.filter { it.endsWith(through) } }
+        val ended = synchronized(lock) { clients.filter { it.address === camera && it.endsWith(through) } }
         ended.forEach { it.close() }
     }
 
@@ -295,12 +316,17 @@ class CameraRtspServer(
 
     /** One connection: its RTSP session, its lease on the camera, and its two threads. */
     private inner class Client(private val socket: Socket, id: Int) : StreamDescriber {
-        val session = RtspSession(sessionId(), this)
+        val session = RtspSession(sessionId(), this) {
+            listOfNotNull(RtspSession.MOUNT_PATH, RtspSession.SOUND_PATH.takeIf { soundServed })
+        }
+        /** The camera's until this client names the other one. */
+        val address: Address get() = if (session.mountPath == RtspSession.SOUND_PATH) soundOnly else camera
         private val packetizer = RtpH264Packetizer(ssrc = random.nextInt(), firstSequence = random.nextInt(0x10000))
-        private val audioFormat = audio?.format ?: RtpAudio.AAC
-        private val audioPacketizer = audioFormat.packetizer(random.nextInt(), random.nextInt(0x10000))
+        // Read once this client has been described its sound, so never before it has named its address.
+        private val audioFormat by lazy { address.audio?.format ?: RtpAudio.AAC }
+        private val audioPacketizer by lazy { audioFormat.packetizer(random.nextInt(), random.nextInt(0x10000)) }
         private val videoRtcp = RtcpSender(packetizer.ssrc)
-        private val audioRtcp = RtcpSender(audioPacketizer.ssrc)
+        private val audioRtcp by lazy { RtcpSender(audioPacketizer.ssrc) }
         private val queue = LinkedBlockingQueue<ByteArray>()
         /** Set from the stream's bitrate when the camera grants it. */
         @Volatile private var queueLimit = queuePackets
@@ -342,7 +368,7 @@ class CameraRtspServer(
          */
         private fun answeredLocked(): Long? {
             describing = false
-            attaching--
+            address.attaching--
             return endedWhileDescribing.also { endedWhileDescribing = null }
         }
 
@@ -351,7 +377,7 @@ class CameraRtspServer(
 
         val attached: Boolean get() = synchronized(lock) { lease != null }
 
-        /** Under [lock]: attached to a panel without a camera, whose sound waits for no picture. */
+        /** Under [lock]: attached to sound without a picture, which waits for none. */
         val pictureless: Boolean get() = lease != null && params == null
 
         fun start() {
@@ -371,11 +397,12 @@ class CameraRtspServer(
             val (attached, bound) = synchronized(lock) { (lease != null) to params }
             if (attached) return sdpOrRefusal(bound, offered)
             val full = synchronized(lock) {
-                if (clients.count { it.attached } + attaching >= maxClients) true else { attaching++; describing = true; false }
+                if (clients.count { it.address === address && it.attached } + address.attaching >= maxClients) true
+                else { address.attaching++; describing = true; false }
             }
             if (full) return Described.Refused(CameraRefusal.BUSY)
             try {
-                return when (val admission = source().acquireStream(request)) {
+                return when (val admission = address.source().acquireStream(request)) {
                     is StreamAdmission.Refused -> {
                         if (synchronized(lock) { answeredLocked() } != null) close()
                         Described.Refused(admission.reason)
@@ -415,7 +442,7 @@ class CameraRtspServer(
          * DESCRIBE that finds none is one that arrived while no encoder runs and is refused instead.
          */
         private fun sdpOrRefusal(params: StreamParams?, talkBack: Boolean): Described {
-            val sound = audio?.takeIf { it.available() }?.format
+            val sound = address.audio?.takeIf { it.available() }?.format
             if (params == null) return Described.Ready(Sdp.sound(session.id, sound, talkBack))
             val current = advertised.get()?.sets ?: return Described.Refused(CameraRefusal.STARVED)
             return Described.Ready(Sdp.video(session.id, current, params.fps, params.width, params.height, sound, talkBack))
@@ -438,7 +465,7 @@ class CameraRtspServer(
 
         fun sendAudio(unit: ByteArray, ptsUs: Long, epoch: Long) {
             val accepted = synchronized(lock) {
-                if (closed || !playing || audioEpoch.get() != epoch) return
+                if (closed || !playing || address.audioEpoch.get() != epoch) return
                 val channel = session.audioRtpChannel ?: return
                 val timestamp = audioFormat.rtpTimestamp(ptsUs)
                 var fits = true
@@ -486,7 +513,7 @@ class CameraRtspServer(
                     if (outcome.stopPlaying) {
                         playing = false
                         stopTalking()
-                        refreshAudio()
+                        address.refreshAudio()
                     }
                     // The 200 PLAY is queued BEFORE media delivery is enabled, so on the one ordered
                     // byte stream the response always precedes the first interleaved frame; the sync
@@ -494,8 +521,8 @@ class CameraRtspServer(
                     enqueue(outcome.response.encode())
                     if (outcome.startPlaying) {
                         playing = true
-                        if (session.rtpChannel != null) source().requestKeyFrame()
-                        refreshAudio()
+                        if (session.rtpChannel != null) address.source().requestKeyFrame()
+                        address.refreshAudio()
                     }
                     if (outcome.close) {
                         graceful = true
@@ -556,7 +583,7 @@ class CameraRtspServer(
             runCatching { socket.close() }
             queue.clear()
             queue.offer(POISON)
-            refreshAudio()
+            address.refreshAudio()
             toRelease?.let { runCatching { it.close() } }
             return true
         }
@@ -623,9 +650,10 @@ class CameraRtspServer(
 
     companion object {
         const val DEFAULT_PORT = 8554
+        /** At each address. */
         const val MAX_CLIENTS = 4
         /** Attached streams plus a little room for a client that is still describing or tearing down. */
-        const val MAX_CONNECTIONS = 8
+        const val MAX_CONNECTIONS = 12
         /** RTSP request bodies here are keepalive or parameter probes; anything larger is not a client we serve. */
         const val MAX_BODY_BYTES = 16 * 1024
         /** The least a client may have queued, whatever the bitrate. */

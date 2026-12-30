@@ -14,14 +14,14 @@ interface TalkBack {
     fun stop()
 }
 
-/** A panel without a camera, as the server sees it: always ready, and never with a picture. */
+/** Sound without a picture, as the server sees it: always ready, and with no camera to open. */
 internal object NoPicture : CameraStreamSource {
     override fun acquireStream(request: StreamRequest): StreamAdmission = StreamAdmission.Granted(AutoCloseable {}, params = null, session = 0L)
     override fun requestKeyFrame() = Unit
 }
 
 /**
- * The sound a panel without a camera serves: a conversation's microphone as it comes, and silence at the same
+ * The sound a panel serves without a picture: a conversation's microphone as it comes, and silence at the same
  * pace the rest of the time.
  *
  * **Invariant.** It holds no microphone and cannot open one, so no connection can. A conversation that somebody

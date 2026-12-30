@@ -188,7 +188,7 @@ internal abstract class PanelRuntimeRig {
         roomClimate: () -> io.panelassistant.android.metrics.RoomClimate? = { io.panelassistant.android.metrics.PanelMetrics.shared.roomClimate() },
         hasCamera: Boolean = false,
         cameraAvailability: () -> Boolean? = { hasCamera },
-        offersSound: () -> Boolean? = { false },
+        offersSound: () -> Boolean = { false },
         learnedProximityEligibility: () -> Boolean = { true },
         learnedProximityState: () -> Boolean? = { null },
         lightChannel: () -> Boolean? = { true },

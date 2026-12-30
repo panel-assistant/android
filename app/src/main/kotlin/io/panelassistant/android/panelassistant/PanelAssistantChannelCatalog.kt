@@ -209,7 +209,7 @@ internal object PanelAssistantChannelCatalog {
             channel = "camera_enabled", platform = "camera", translationKey = "camera",
             uniqueSuffix = "camera", kind = PanelAssistantValueKind.BOOLEAN,
         ),
-        // Sound without a picture, on a panel without a camera; Panel Assistant adds it hidden.
+        // Sound without a picture, whatever the camera does; Panel Assistant adds it hidden.
         PanelAssistantChannelDescriptor(
             channel = "intercom", platform = "camera", translationKey = "intercom",
             uniqueSuffix = "intercom", kind = PanelAssistantValueKind.BOOLEAN,

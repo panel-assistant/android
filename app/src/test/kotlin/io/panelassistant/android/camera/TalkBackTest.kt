@@ -17,13 +17,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Talking through a panel's own stream, and the sound of a panel without a camera, over real sockets. */
+/** Talking through a panel's own stream, and calling it with sound alone, over real sockets. */
 class TalkBackTest {
     private val sets = ParameterSets(byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0xDA.toByte(), 0x01, 0x40), byteArrayOf(0x68, 0xCE.toByte(), 0x06, 0xE2.toByte()))
     private val leases = AtomicInteger()
+    @Volatile private var cameraOn = true
 
     private val camera = object : CameraStreamSource {
         override fun acquireStream(request: StreamRequest): StreamAdmission {
+            if (!cameraOn) return StreamAdmission.Refused(CameraRefusal.DISABLED)
             leases.incrementAndGet()
             return StreamAdmission.Granted(AutoCloseable { leases.decrementAndGet() }, StreamParams(640, 480, 15, 1_000, "fake", sets), session = 1L)
         }
@@ -45,8 +47,16 @@ class TalkBackTest {
     private fun cameraPanel(audio: CameraAudioSource? = null, talkBack: TalkBack? = heard): Int =
         listen(CameraRtspServer(port = 0, source = { camera }, clockUs = now::get, audio = audio, talkBack = talkBack)).also { servers.last().onParameterSets(sets, attempt = 1L) }
 
-    private fun panelWithoutCamera(sound: PanelSound): Int =
-        listen(CameraRtspServer(port = 0, source = { NoPicture }, audio = sound, talkBack = heard))
+    /** A panel that can be called, with its camera switched on or off. */
+    private fun calledPanel(sound: PanelSound = PanelSound { System.nanoTime() / 1_000L }, cameraOn: Boolean = false): Int {
+        this.cameraOn = cameraOn
+        val server = CameraRtspServer(port = 0, source = { camera }, maxClients = 1, clockUs = now::get, sound = sound, talkBack = heard)
+        servers += server
+        server.serveSound()
+        server.setListening(cameraOn)
+        if (cameraOn) server.onParameterSets(sets, attempt = 1L)
+        return requireNotNull(server.boundPort)
+    }
 
     private fun listen(server: CameraRtspServer): Int {
         servers += server
@@ -65,8 +75,8 @@ class TalkBackTest {
     }
 
     /** As go2rtc does: every request names the back channel; [tracks] are set up on channels 2n and 2n+1. */
-    private fun Client.open(port: Int, vararg tracks: Int): String {
-        val url = "rtsp://127.0.0.1:$port/live"
+    private fun Client.open(port: Int, vararg tracks: Int, address: String = "live"): String {
+        val url = "rtsp://127.0.0.1:$port/$address"
         assertEquals(200, request("DESCRIBE", url, ASKS_TO_TALK).status)
         var session: String? = null
         for (track in tracks) {
@@ -184,24 +194,26 @@ class TalkBackTest {
     }
 
     /**
-     * Invariant: nobody who connects to a panel without a camera hears its room until a conversation opened at
-     * that panel hands over its microphone, nor after it ends.
+     * Invariant: nobody who calls a panel hears its room until a conversation opened at that panel hands over its
+     * microphone, nor after it ends; and no call opens its camera.
      */
-    @Test fun aPanelWithoutACameraSendsSilenceExceptDuringAConversationOpenedThere() {
+    @Test fun aPanelWithItsCameraOffIsCalledAndSendsSilenceExceptDuringAConversationOpenedThere() {
         val microphone = FakeMicrophoneSource()
         val sound = PanelSound { System.nanoTime() / 1_000L }
-        val port = panelWithoutCamera(sound)
+        val port = calledPanel(sound)
         microphone.pushFrame(tone())
+        Client(port).use { viewer ->
+            assertEquals("the camera is still off", 503, viewer.request("DESCRIBE", "rtsp://127.0.0.1:$port/live").status)
+        }
         Client(port).use { listener ->
-            val url = "rtsp://127.0.0.1:$port/live"
-            assertFalse(listener.request("DESCRIBE", url, ASKS_TO_TALK).body.contains("m=video"))
-            listener.open(port, 1, 2)
+            assertFalse(listener.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).body.contains("m=video"))
+            listener.open(port, 1, 2, address = "intercom")
             listener.say(5)
             await("talking to it needs no microphone") { heard.voices.size == 1 }
             assertEquals(MicState.Closed, microphone.state.value)
             val before = List(10) { listener.unit() }
             assertTrue("silence", before.all { unit -> unit.voice.all { it == MuLaw.SILENCE } })
-            assertEquals("no gap in the sound", List(9) { 160L }, before.zipWithNext { a, b -> (b.timestamp - a.timestamp) and 0xFFFF_FFFFL })
+            assertEquals("no gap in the sound", List(9) { 160L }, before.steps())
 
             val conversation = microphone.lease(MicPurpose.INTERCOM, consumer = sound)
             repeat(20) { microphone.pushFrame(tone()) }
@@ -213,7 +225,67 @@ class TalkBackTest {
             repeat(50) { if (listener.unit().peak == 0) quiet++ else quiet = 0 }
             assertTrue("silent again ($quiet units)", quiet >= 40)
         }
+        assertEquals("no camera was opened", 0, leases.get())
+        assertNull("nor is its stream said to be served", servers.single().facts().port)
     }
+
+    /** The two addresses share a port and a speaker, and nothing else. */
+    @Test fun aCallGoesOnWhileTheCameraIsSwitchedOffAndOnAgain() {
+        val port = calledPanel(cameraOn = true)
+        val server = servers.single()
+        val viewer = Client(port).apply { open(port, 0) }
+        Client(port).use { caller ->
+            caller.open(port, 1, 2, address = "intercom")
+            assertEquals("only the viewer holds the camera, and takes no place from the call", 1, leases.get())
+            val units = MutableList(5) { caller.unit() }
+
+            cameraOn = false
+            server.setListening(false)
+            server.onEncoderStopped(attempt = 1L)
+            server.onStreamEnded(through = 1L)
+            assertTrue("the picture ends", viewer.ended())
+            Client(port).use { assertEquals(503, it.request("DESCRIBE", "rtsp://127.0.0.1:$port/live").status) }
+            units += List(5) { caller.unit() }
+
+            cameraOn = true
+            server.setListening(true)
+            server.onParameterSets(sets, attempt = 2L)
+            Client(port).use { it.open(port, 0) }
+            units += List(5) { caller.unit() }
+            assertEquals("no gap in the call", List(14) { 160L }, units.steps())
+            caller.say(5)
+            await("and it is still heard") { heard.voices.size == 1 }
+        }
+    }
+
+    @Test fun oneVoiceIsPlayedAtATimeWhicheverAddressItComesThrough() {
+        val port = calledPanel(cameraOn = true)
+        Client(port).use { throughCamera ->
+            throughCamera.open(port, 2)
+            throughCamera.say(1)
+            await("the first caller") { heard.voices.size == 1 }
+            Client(port).use { called ->
+                called.open(port, 2, address = "intercom")
+                called.sendInterleaved(4, MuLaw.packet(byteArrayOf(2), 1, 0L, 8))
+                await("the last to start") { heard.voices.size == 2 }
+                throughCamera.say(3)
+                assertEquals("the first caller's word has been read", 200, throughCamera.request("OPTIONS", "*").status)
+                assertEquals(listOf<Byte>(1, 2), heard.voices.flatten())
+            }
+        }
+    }
+
+    /** A camera's port is open without Panel Assistant; a call is not. */
+    @Test fun aPanelIsNotCalledBeforePanelAssistantHasAcceptedIt() {
+        val port = cameraPanel()
+        Client(port).use { early ->
+            assertEquals(404, early.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).status)
+            servers.single().serveSound()
+            assertEquals(200, early.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).status)
+        }
+    }
+
+    private fun List<SoundUnit>.steps() = zipWithNext { a, b -> (b.timestamp - a.timestamp) and 0xFFFF_FFFFL }
 
     private class SoundUnit(val timestamp: Long, val voice: ByteArray) {
         val peak get() = voice.maxOf { abs(MuLaw.decode(it).toInt()) }
