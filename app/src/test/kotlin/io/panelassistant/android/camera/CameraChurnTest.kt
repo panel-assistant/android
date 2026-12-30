@@ -186,7 +186,9 @@ class CameraChurnTest {
             Churn.assertFlat(100, Churn.threads(), Churn.openFiles(allowance = 2)) {
                 server.setListening(true)
                 assertNull(server.boundPort)
+                server.setListening(false)
             }
+            server.stop()
         }
     }
 

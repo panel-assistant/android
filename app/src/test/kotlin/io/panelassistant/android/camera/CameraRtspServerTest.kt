@@ -238,6 +238,35 @@ class CameraRtspServerTest {
 
     internal data class Response(val status: Int, val headers: Map<String, String>, val body: String)
 
+    /** Not [server]: these start while the port is taken. */
+    private fun serverOn(port: Int) = CameraRtspServer(port = port, source = { FakeSource() }).also { servers += it }
+
+    @Test fun `the stream comes up once another app frees its port`() {
+        val taken = ServerSocket(0)
+        val port = taken.localPort
+        val s = serverOn(port)
+        s.setListening(true)
+        assertNull("another app holds the port", s.boundPort)
+        s.onParameterSets(sets, attempt = 1L)
+
+        taken.close()
+
+        await("the stream to listen on the freed port", timeoutMs = 10_000) { s.facts().port == port }
+        Client(port).use { it.play("rtsp://127.0.0.1:$port/live") }
+    }
+
+    @Test fun `a camera switched off while its port is taken stops trying`() {
+        ServerSocket(0).use { taken ->
+            val s = serverOn(taken.localPort)
+            s.setListening(true)
+            assertNull(s.boundPort)
+            s.setListening(false)
+            await("the retry to end", timeoutMs = 900) {
+                Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "camera-rtsp-accept" }
+            }
+        }
+    }
+
     private fun await(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
