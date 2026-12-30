@@ -48,9 +48,13 @@ class TalkBackTest {
         listen(CameraRtspServer(port = 0, source = { camera }, clockUs = now::get, audio = audio, talkBack = talkBack)).also { servers.last().onParameterSets(sets, attempt = 1L) }
 
     /** A panel that can be called, with its camera switched on or off. */
-    private fun calledPanel(sound: PanelSound = PanelSound { System.nanoTime() / 1_000L }, cameraOn: Boolean = false): Int {
+    private fun calledPanel(
+        sound: PanelSound = PanelSound { System.nanoTime() / 1_000L },
+        cameraOn: Boolean = false,
+        room: CameraAudioSource? = null,
+    ): Int {
         this.cameraOn = cameraOn
-        val server = CameraRtspServer(port = 0, source = { camera }, maxClients = 1, clockUs = now::get, sound = sound, talkBack = heard)
+        val server = CameraRtspServer(port = 0, source = { camera }, maxClients = 1, clockUs = now::get, audio = room, sound = sound, talkBack = heard)
         servers += server
         server.serveSound()
         server.setListening(cameraOn)
@@ -90,6 +94,10 @@ class TalkBackTest {
         assertEquals(200, request("PLAY", url, "Session: $session").status)
         return requireNotNull(session)
     }
+
+    /** The one place at [address] is free a moment after whoever held it has gone. */
+    private fun Client.awaitPlace(port: Int, address: String) =
+        await("a place at $address") { request("DESCRIBE", "rtsp://127.0.0.1:$port/$address", ASKS_TO_TALK).status == 200 }
 
     private fun Client.say(vararg voice: Byte) = sendInterleaved(4, MuLaw.packet(voice, 1, 0L, 7))
 
@@ -255,6 +263,38 @@ class TalkBackTest {
             assertEquals("no gap in the call", List(14) { 160L }, units.steps())
             caller.say(5)
             await("and it is still heard") { heard.voices.size == 1 }
+        }
+    }
+
+    /** Invariant: the room sound that goes out beside the picture never reaches somebody who called. */
+    @Test fun aCallerDoesNotHearTheRoomBecauseSomebodyWatchesTheCamera() {
+        val room = object : CameraAudioSource {
+            @Volatile var output: ((ByteArray, Long) -> Unit)? = null
+            override val format = RtpAudio.PCMU
+            override fun available() = true
+            override fun start(output: (ByteArray, Long) -> Unit, retired: () -> Unit): AutoCloseable {
+                this.output = output
+                return AutoCloseable { this.output = null }
+            }
+        }
+        val port = calledPanel(cameraOn = true, room = room)
+        // Earlier calls and viewers, so that the two addresses have started their sound equally often at some point below.
+        repeat(3) { Client(port).use { it.awaitPlace(port, "intercom"); it.open(port, 1, address = "intercom") } }
+        Client(port).use { caller ->
+            caller.awaitPlace(port, "intercom")
+            caller.open(port, 1, 2, address = "intercom")
+            repeat(12) { round ->
+                Client(port).use { viewer ->
+                    viewer.awaitPlace(port, "live")
+                    viewer.open(port, 0, 1)
+                    await("room sound") { room.output != null }
+                    room.output?.invoke(ByteArray(160), round * 20_000L)
+                    assertTrue("the viewer hears the room", viewer.unit().peak > 8_000)
+                    repeat(4) { assertEquals("the caller does not", 0, caller.unit().peak) }
+                }
+                if (round % 2 == 0) Client(port).close()
+                await("the room's sound to end") { room.output == null }
+            }
         }
     }
 
