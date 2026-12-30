@@ -126,8 +126,7 @@
     shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
     shadow.getElementById('notification-dismiss').hidden = presentation.hold.local;
     shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local;
-    // A card with actions is dealt with through them or Dismiss; a plain one can also be closed.
-    shadow.getElementById('notification-close').hidden = presentation.hold.actions.length > 0;
+    shadow.getElementById('notification-close').hidden = !presentation.hold.local;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
@@ -371,9 +370,8 @@
     }, 1500);
   }
   function arrive(intent) { hold(intent); }
-  // Close takes a plain card off the wall; Home Assistant keeps the notification in its list. A card
-  // with actions has no Close: it waits for one of them or Dismiss.
-  function close() { if (presentation && !presentation.hold.actions.length) { if (talking(presentation.hold)) hangUp(); release(presentation.id); } }
+  // Only for a camera a gesture opened: a notification leaves with Dismiss, its buttons or its timeout.
+  function close() { if (presentation && presentation.hold.local) { if (talking(presentation.hold)) hangUp(); release(presentation.id); } }
   var IMAGE_MAX_BYTES = 2 * 1024 * 1024, IMAGE_MAX_SIDE = 1024, IMAGE_DEADLINE_MS = 10000;
   function sameHaPath(path) {
     return typeof path === 'string' && path.length > 1 && path.length <= 2048 && path.charAt(0) === '/' &&
