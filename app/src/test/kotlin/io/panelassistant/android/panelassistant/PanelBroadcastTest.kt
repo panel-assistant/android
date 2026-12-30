@@ -206,6 +206,25 @@ class PanelBroadcastTest {
         assertEquals(321, panel.socket.binary[0].size)
     }
 
+    @Test fun `the panel's own touch sound is left out of a broadcast, and the first word is not`() = runTest {
+        val panel = Panel(this)
+        // Twice, so the second press is counted from its own finger and not from the first one's.
+        for (landedMs in listOf(5_000L, 9_000L)) {
+            panel.socket.binary.clear()
+            panel.touch(MotionEvent.ACTION_DOWN, landedMs)
+            panel.page("broadcastTalk")
+            panel.answer()
+            // Every 10 ms from the moment the microphone is taken, each frame saying how long after the finger it is.
+            for (ms in 60..600 step 10) panel.say(ms / 10, landedMs + ms)
+            val sent = panel.socket.binary.map { it[1] * 10 }
+            // Measured on a panel: the touch sound has left the microphone 195 ms after the finger and is delivered up to
+            // 120 ms later; the soonest first word starts at 400 ms. Panel Assistant cuts another 120 ms.
+            assertTrue("sent from ${sent.first()} ms", sent.first() + 120 in 195 + 120..400)
+            assertEquals("nothing after it is lost", (sent.first()..600 step 10).toList(), sent)
+            panel.touch(MotionEvent.ACTION_UP, landedMs + 700)
+        }
+    }
+
     @Test fun `every way a broadcast ends releases everything once and ends the sound once`() = runTest {
         val ends = mapOf<String, Panel.() -> Unit>(
             "finger lifted" to { touch(MotionEvent.ACTION_UP) },
@@ -333,7 +352,7 @@ class PanelBroadcastTest {
         panel.press()
         panel.say(1)
         // Panel Assistant's answer has arrived and the sound has started, but the page has not been told yet.
-        panel.socket.onFirstSound = { panel.broadcast.touched(MotionEvent.ACTION_UP) }
+        panel.socket.onFirstSound = { panel.broadcast.touched(MotionEvent.ACTION_UP, 0) }
         panel.answer(handler = 4)
         assertEquals("one answer, matching the sound that went", listOf(ACCEPTED, ENDED), panel.heard)
         assertFalse(panel.holdsMicrophone())
@@ -486,8 +505,8 @@ class PanelBroadcastTest {
             settle()
         }
 
-        fun touch(action: Int) {
-            broadcast.touched(action)
+        fun touch(action: Int, atMs: Long = 0) {
+            broadcast.touched(action, atMs)
             settle()
         }
 
@@ -521,8 +540,8 @@ class PanelBroadcastTest {
             )
         }
 
-        fun say(sample: Int) {
-            mic.pushFrame(ShortArray(160) { sample.toShort() })
+        fun say(sample: Int, atMs: Long = 1_000) {
+            mic.pushFrame(ShortArray(160) { sample.toShort() }, atMs * 1_000_000)
             settle()
         }
 

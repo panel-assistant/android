@@ -1,6 +1,7 @@
 package io.panelassistant.android.assist
 
 import android.view.MotionEvent
+import io.panelassistant.android.audio.AfterTouchSound
 import io.panelassistant.android.audio.GainStage
 import io.panelassistant.android.audio.MicLease
 import io.panelassistant.android.audio.MicPurpose
@@ -61,15 +62,19 @@ internal class PanelBroadcast(
 
     private var talk: Talk? = null
     private var finger = false
+    private var landedMs = 0L
 
     /** This panel's entry id while it can send a broadcast, else null. */
     fun room(): String? = if (muted() || !usable()) null else voice.broadcastRoom()
 
-    /** Every touch of the dashboard's window, before the page hears it. */
+    /** Every touch of the dashboard's window, before the page hears it; [atMs] is the event's own time. */
     @Synchronized
-    fun touched(action: Int) {
+    fun touched(action: Int, atMs: Long) {
         when (action) {
-            MotionEvent.ACTION_DOWN -> finger = !appTapping()
+            MotionEvent.ACTION_DOWN -> {
+                finger = !appTapping()
+                landedMs = atMs
+            }
             // Any finger lifting ends it: a second one resting on the screen must not hold the microphone open.
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> fingerGone()
         }
@@ -101,7 +106,8 @@ internal class PanelBroadcast(
         }
         val opening = Talk(turn, page)
         // The lease comes before the wake word lets go, so the hardware never closes in between.
-        opening.lease = runCatching { source().lease(MicPurpose.INTERCOM, consumer = GainStage(turn, micGainDb())) }.getOrNull()
+        val sound = AfterTouchSound(GainStage(turn, micGainDb()), landedMs)
+        opening.lease = runCatching { source().lease(MicPurpose.INTERCOM, consumer = sound) }.getOrNull()
         opening.listeningPaused = opening.lease != null && pauseListening()
         if (!opening.listeningPaused || !voice.sendBroadcast(turn)) {
             turn.close()
