@@ -147,7 +147,8 @@
           "notification_camera_v1",
           "voice_timers_v1",
           "wake_claim_v1",
-          "talk_back_v1"
+          "talk_back_v1",
+          "calls_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {

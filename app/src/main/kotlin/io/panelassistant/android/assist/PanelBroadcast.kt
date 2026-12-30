@@ -146,7 +146,7 @@ internal class PanelBroadcast(
         const val LIMIT_MS = 60_000L
 
         // What the page is told. Every value is an entry id or a word above, so none needs escaping.
-        fun state(room: String?) = """{"type":"broadcastState","room":${room?.let { "\"$it\"" }}}"""
+        fun state(room: String?, calls: Boolean) = """{"type":"broadcastState","room":${room?.let { "\"$it\"" }},"calls":$calls}"""
         fun refused(reason: String) = """{"type":"broadcastTalk","ok":false,"reason":"$reason"}"""
         const val ACCEPTED = """{"type":"broadcastTalk","ok":true}"""
         const val ENDED = """{"type":"broadcastEnded"}"""

@@ -395,6 +395,9 @@ internal object PanelAssistantTransportProtocol {
     /** This app plays a voice sent to the camera's stream; Panel Assistant offers to talk to no other. */
     const val FEATURE_TALK_BACK = "talk_back_v1"
 
+    /** This app's card for a notification with a `call` rings and can answer it; Panel Assistant rings no other. */
+    const val FEATURE_CALLS = "calls_v1"
+
     /**
      * Every hello feature this build states: one list, so a new feature joins it rather than a second `features`.
      * Not in [CAPABILITIES]: every released Panel Assistant refuses a hello listing more than [MAX_CAPABILITIES],
@@ -404,7 +407,7 @@ internal object PanelAssistantTransportProtocol {
     val FEATURES: List<String> =
         listOf(
             FEATURE_HA_FACTS_PANELS, FEATURE_HA_TRUSTED_CERTIFICATES, FEATURE_NOTIFICATION_CAMERA, FEATURE_VOICE_TIMERS,
-            FEATURE_WAKE_CLAIM, FEATURE_TALK_BACK,
+            FEATURE_WAKE_CLAIM, FEATURE_TALK_BACK, FEATURE_CALLS,
         )
 
     /**

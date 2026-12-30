@@ -14,7 +14,7 @@ const ACTIONS = [{ action: 'UNLOCK', title: 'Unlock' }, { action: 'COMING', titl
 function prepare() {
   const host = document.querySelector('home-assistant');
   host.attachShadow({ mode: 'open' }).innerHTML = '<home-assistant-main style="position:fixed;inset:0;display:block"></home-assistant-main>';
-  Object.assign(window, { asked: [], offers: [], sessions: 0, takes: true, offered: true, removed: 0, listeners: new Set() });
+  Object.assign(window, { asked: [], offers: [], sessions: 0, takes: true, offered: true, removed: 0, answers: [], refuse: false, left: 0, listeners: new Set() });
   window.say = (message) => window.listeners.forEach((heard) => heard({ data: JSON.stringify(message) }));
   window.haPaneldV2 = {
     addEventListener: (_, heard) => window.listeners.add(heard), removeEventListener: (_, heard) => window.listeners.delete(heard),
@@ -23,6 +23,7 @@ function prepare() {
       if (m.type === 'talkQuery') queueMicrotask(() => window.say({ type: 'talkState', offered: window.offered }));
       if (m.type === 'talkStop') queueMicrotask(() => window.say({ type: 'talkEnded', reason: 'hung_up' }));
       if (m.type === 'notificationCallback') window.asked.push(`tap ${m.payload.action || 'dismiss'}`);
+      if (/^call(Ring|Answer)$/.test(m.type)) window.asked.push(m.type);
       if (/^talk(Start|Stop)$|^notificationLive$/.test(m.type)) window.asked.push(m.type === 'talkStart' ? `${m.type} ${m.payload.camera}` : m.type === 'talkStop' ? m.type : `live ${m.payload.live}`);
     },
   };
@@ -38,7 +39,11 @@ function prepare() {
     fetchWithAuth: async (path) => Object.defineProperty(await picture(), 'url', { value: 'http://ha.test' + path }),
     connection: {
       addEventListener() {}, removeEventListener() {},
-      subscribeMessage(cb, message) {
+      subscribeMessage(cb, message, options) {
+        if (message.type === 'panel_assistant/call/answer') {
+          window.answers.push([message.call, options]); window.call = cb;
+          return window.refuse ? Promise.reject(new Error('not_found')) : Promise.resolve(() => { window.left++; return Promise.resolve(); });
+        }
         if (message.type !== 'camera/webrtc/offer') { window.q = cb; queueMicrotask(() => cb({ type: 'current', notifications: {} })); return Promise.resolve(() => {}); }
         window.offers.push(message); window.sessions++;
         queueMicrotask(() => { cb({ type: 'session', session_id: 's' }); cb(window.takes ? { type: 'answer', answer: 'v=0' } : { type: 'error', code: 'webrtc_offer_failed', message: 'codecs not matched' }); });
@@ -123,6 +128,80 @@ for (const engine of Object.keys(engines)) {
     await ring(p, 'again');
     const now = await until(p, (s) => s.live && s.talk === 'Talk', 'Talk');
     assert.equal(now.offers.length, 1);
+  });
+
+  const RING = { camera: undefined, actions: undefined, timeout: 30, prominence: 'time-sensitive', call: 'kitchen-1' };
+  const words = async (p) => { const { talk, title, message, card, asked } = await look(p); return { talk, title, message, card, asked: asked.filter((said) => !said.startsWith('live')) }; };
+  const called = async (p, value = {}) => { await ring(p, 'call', { ...RING, ...value }); await pass(p, 700); };
+  const takeBack = (p) => p.evaluate(() => window.q({ type: 'removed', notifications: { call: null } }));
+
+  check('a call rings until Answer, talks hands-free, and Hang up ends it at the other end', {}, async (p) => {
+    await called(p);
+    assert.equal((await look(p)).talk, 'Answer');
+    await pass(p, 6000);
+    assert.deepEqual((await words(p)).asked, ['callRing', 'callRing', 'callRing'], 'every 3 s');
+    await press(p, 'notification-talk');
+    assert.deepEqual((await words(p)).asked.at(-1), 'callAnswer');
+    assert.equal(await p.evaluate(() => window.answers.length), 0, 'the panel opens its microphone first');
+    await say(p, 'talkConnected');
+    assert.deepEqual(await p.evaluate(() => window.answers), [['kitchen-1', { resubscribe: false }]]);
+    // Home Assistant takes the ring back from every panel once one has answered.
+    await takeBack(p);
+    await p.evaluate(() => window.call({ kind: 'talking', caller: 'Kitchen' }));
+    await pass(p, 40000);
+    const talking = await words(p);
+    assert.deepEqual([talking.talk, talking.title, talking.message, talking.asked.length], ['Hang up', 'Kitchen', 'In a call', 4], 'it no longer rings, and has no end of its own');
+    assert.equal((await look(p)).buttons.length, 1, 'Hang up alone');
+    await press(p, 'notification-talk');
+    assert.deepEqual([(await words(p)).card, (await words(p)).asked.at(-1), await p.evaluate(() => window.left)], [false, 'talkStop', 1]);
+  });
+
+  check('the other end hanging up, or the panel closing its microphone, ends it', {}, async (p) => {
+    await called(p);
+    await press(p, 'notification-talk'); await say(p, 'talkConnected'); await takeBack(p);
+    await p.evaluate(() => window.call({ kind: 'end' }));
+    assert.deepEqual([(await words(p)).card, (await words(p)).asked.at(-1)], [false, 'talkStop']);
+    await notify(p, 'again'); await p.evaluate((v) => window.__panelNotifications.show(v), { ...RING, camera: undefined, id: 'again', call: 'kitchen-2' }); await pass(p, 700);
+    await press(p, 'notification-talk'); await say(p, 'talkConnected');
+    const left = await p.evaluate(() => window.left);
+    await say(p, 'talkEnded', { reason: 'muted' });
+    assert.deepEqual([(await words(p)).card, await p.evaluate(() => window.left)], [false, left + 1], 'Panel Assistant is told');
+  });
+
+  check('Decline takes the ring back, and nobody opens a microphone', {}, async (p) => {
+    await called(p);
+    const buttons = await p.evaluate(() => Array.from(document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelectorAll('button')).filter((b) => b.offsetParent !== null).map((b) => b.querySelector('.lbl').textContent));
+    assert.deepEqual(buttons, ['Answer', 'Decline']);
+    await press(p, 'notification-dismiss');
+    await pass(p, 5000);
+    const after = await words(p);
+    assert.deepEqual([after.card, after.asked, await p.evaluate(() => window.removed)], [false, ['callRing'], 1]);
+  });
+
+  check('a call taken elsewhere, or a microphone that is muted, opens nothing', {}, async (p) => {
+    await called(p);
+    await press(p, 'notification-talk');
+    await say(p, 'talkEnded', { reason: 'muted' });
+    assert.equal((await look(p)).talk, 'Microphone muted (off)');
+    await pass(p, 3100);
+    assert.equal((await look(p)).talk, 'Answer', 'it still rings');
+    await p.evaluate(() => { window.refuse = true; });
+    await press(p, 'notification-talk'); await say(p, 'talkConnected');
+    await takeBack(p);
+    assert.deepEqual([(await words(p)).card, (await words(p)).asked.at(-1)], [false, 'talkStop']);
+    await pass(p, 5000);
+    assert.equal((await words(p)).asked.at(-1), 'talkStop', 'and stays quiet');
+  });
+
+  check('a call shows its caller, goes on without the picture, and ends with the lit screen', {}, async (p) => {
+    await called(p, { camera: 'camera.kitchen' });
+    await until(p, (s) => s.live && s.talk === 'Answer', 'the caller');
+    assert.equal((await look(p)).offers.length, 0, 'the camera is not asked whether it takes sound');
+    await press(p, 'notification-talk'); await say(p, 'talkConnected'); await takeBack(p);
+    await pass(p, 130000);
+    assert.deepEqual([(await look(p)).live, (await look(p)).talk], [true, 'Hang up'], 'for as long as the call lasts');
+    await p.evaluate(() => window.__panelNotifications.screen(false));
+    assert.equal((await words(p)).asked.at(-1), 'talkStop');
   });
 
   check('no Talk for a camera that takes no sound', { setup: () => { window.takes = false; } }, async (p) => {

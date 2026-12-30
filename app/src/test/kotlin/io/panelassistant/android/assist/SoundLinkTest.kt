@@ -15,6 +15,7 @@ import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicPurpose
 import io.panelassistant.android.audio.MicrophoneForegroundClaims
 import io.panelassistant.android.audio.MicrophonePresence
+import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.camera.MuLaw
 import io.panelassistant.android.camera.TalkBack
@@ -58,6 +59,103 @@ class SoundLinkTest {
     @After fun closeDashboard() {
         VoiceAttention.microphoneOn = false
         SystemClock.endSensorTest()
+    }
+
+    // ---- a call between panels -------------------------------------------------------------------------
+
+    @Test fun `a call keeps its press, and opens the microphone only when somebody answers`() = runTest {
+        val panel = Panel(this)
+        panel.dial()
+        assertEquals(listOf(CALL_READY), panel.heard)
+        assertTrue("it rings with the wake word still listening", !panel.holdsMicrophone() && panel.wakeWordHears() && !VoiceAttention.microphoneOn)
+        assertTrue("on a lit screen", panel.watched)
+        panel.pass(29_000)
+        panel.reached()
+        assertTrue(panel.holdsMicrophone() && VoiceAttention.microphoneOn)
+        panel.pageSays("offer") { put("sdp", "OFFER") }
+        assertEquals("camera.hall_intercom", panel.sent.single()["entity_id"])
+        panel.say(7)
+        panel.connect()
+        panel.say(8)
+        panel.voice(1_000)
+        assertEquals(listOf<Short>(8), panel.spoken.map { it[0] })
+        assertEquals(1, panel.played.size)
+        panel.hangUp()
+        assertEquals(listOf(CALL_READY, CALL_CONNECTED, callEnded("hung_up")), panel.heard)
+        panel.assertReleased("hung up")
+        panel.reached()
+        assertFalse("one press, one opening", panel.holdsMicrophone())
+    }
+
+    @Test fun `a press on Call that nobody answers is given up, whatever ends it`() = runTest {
+        val ends = listOf<Pair<String, Panel.() -> Unit>>(
+            "hung_up" to { hangUp() },
+            "left" to { link.left() },
+            "muted" to { link.close(SoundLink.End.MUTED) },
+            "timeout" to { pass(SoundLink.RING_MS + 1) },
+        )
+        for ((why, end) in ends) {
+            val panel = Panel(this)
+            panel.dial()
+            panel.end()
+            panel.reached()
+            assertEquals(listOf(CALL_READY, callEnded(why)), panel.heard)
+            panel.assertReleased(why)
+        }
+    }
+
+    @Test fun `a panel that could not talk rings nobody`() = runTest {
+        val refusals = listOf<Pair<String, Panel.() -> Unit>>(
+            "muted" to { muted = true; dial() },
+            "unavailable" to { usable = false; dial() },
+            "unavailable" to { carries = false; dial() },
+            "no_touch" to { page("""{"type":"callStart"}""") },
+        )
+        for ((why, call) in refusals) {
+            val panel = Panel(this)
+            panel.call()
+            assertEquals(listOf(callEnded(why)), panel.heard)
+            panel.reached()
+            panel.assertReleased(why)
+        }
+    }
+
+    @Test fun `a microphone muted while it rang ends the call that is answered`() = runTest {
+        val panel = Panel(this)
+        panel.dial()
+        panel.muted = true
+        panel.reached()
+        assertEquals(listOf(CALL_READY, callEnded("muted")), panel.heard)
+        panel.assertReleased("muted")
+    }
+
+    @Test fun `Answer lets the caller hear this room until it is over, and opens no link`() = runTest {
+        val panel = Panel(this)
+        panel.page("""{"type":"callAnswer"}""")
+        assertEquals("nobody pressed it", listOf(ended("no_touch")), panel.heard)
+        panel.touch()
+        panel.page("""{"type":"callAnswer"}""")
+        assertEquals(CONNECTED, panel.heard.last())
+        panel.say(8)
+        assertEquals(listOf<Short>(8), panel.toCaller)
+        assertTrue(panel.watched && VoiceAttention.microphoneOn)
+        assertEquals(0, panel.pages)
+        panel.pass(SoundLink.LIMIT_MS * 2)
+        assertTrue("a call is no doorbell: it lasts until somebody hangs up", panel.holdsMicrophone() && panel.watched)
+        panel.page("""{"type":"talkStop"}""")
+        assertEquals(ended("hung_up"), panel.heard.last())
+        panel.assertReleased("hung up")
+        panel.say(9)
+        assertEquals(1, panel.toCaller.size)
+    }
+
+    @Test fun `a call that everybody forgot ends at either panel`() = runTest {
+        val panel = Panel(this)
+        panel.touch()
+        panel.page("""{"type":"callAnswer"}""")
+        panel.pass(SoundLink.CALL_LIMIT_MS + 1)
+        assertEquals(ended("limit"), panel.heard.last())
+        panel.assertReleased("answered here")
     }
 
     // ---- from a card -----------------------------------------------------------------------------------
@@ -420,6 +518,8 @@ class SoundLinkTest {
         val heard = mutableListOf<String>()
         val answers = mutableListOf<JSONObject>()
         val played = mutableListOf<ByteArray>()
+        /** What the panel's own camera entity sends of a call answered here. */
+        val toCaller = mutableListOf<Short>()
         private var speaking = false
         val mic = FakeMicrophoneSource()
         private val claimed = mutableSetOf<String>()
@@ -464,6 +564,9 @@ class SoundLinkTest {
             speaker = object : TalkBack {
                 override fun play(voice: ByteArray) { played += voice; speaking = true }
                 override fun stop() { speaking = false }
+            },
+            ownSound = object : PcmConsumer {
+                override fun onFrame(frame: PcmFrame) { toCaller += frame.samples[0] }
             },
             address = { "192.0.2.7" },
             carries = { carries },
@@ -531,6 +634,9 @@ class SoundLinkTest {
 
         fun talk() = page("""{"type":"talkStart","payload":{"camera":"$CAMERA"}}""")
         fun press() { touch(); talk() }
+        fun dial() { touch(); page("""{"type":"callStart"}""") }
+        fun reached() = page("""{"type":"callTalk","payload":{"camera":"camera.hall_intercom"}}""")
+        fun hangUp() = page("""{"type":"callStop"}""")
         fun stream(type: String = "microphone", camera: String = CAMERA) =
             bus("""{"id":9,"type":"webrtc/stream/start","payload":{"stream_type":"$type","entity_id":"$camera"}}""")
 
@@ -560,7 +666,7 @@ class SoundLinkTest {
         fun assertReleased(why: String) {
             assertFalse(why, holdsMicrophone() || foregroundFor("conversation") || VoiceAttention.microphoneOn || watched || speaking)
             assertTrue("$why: the wake word listens again", wakeWordHears())
-            assertTrue("$why: the sound page is gone", hidden.closed)
+            if (::hidden.isInitialized) assertTrue("$why: the sound page is gone", hidden.closed)
             if (::socket.isInitialized) assertTrue("$why: so is its connection", socket.closed)
         }
     }
@@ -570,5 +676,8 @@ class SoundLinkTest {
         const val CAMERA = "camera.door"
         const val CONNECTED = """{"type":"talkConnected"}"""
         fun ended(reason: String) = """{"type":"talkEnded","reason":"$reason"}"""
+        const val CALL_READY = """{"type":"callStart","ok":true}"""
+        const val CALL_CONNECTED = """{"type":"callConnected"}"""
+        fun callEnded(reason: String) = """{"type":"callEnded","reason":"$reason"}"""
     }
 }

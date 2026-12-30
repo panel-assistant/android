@@ -317,7 +317,7 @@ class PaneldService internal constructor(
     private val voiceAudio: ServiceVoiceAudio = ServiceVoiceAudio(
         this, scope, teardownBoundary, notifications, { config }, { profile }, { standingDown },
         { if (::config.isInitialized) config.silenceBootChime else true },
-        { runtime }, { controls.volume }, { mainHandler }, { network.reconfigure(it) },
+        { runtime }, { controls.volume }, { mainHandler }, { network.reconfigure(it) }, { camera.sound },
     )
     // The screen-on and WebView-provider receivers, registered at startup and released in onDestroy.
     private val receivers = ServiceReceivers(
@@ -807,6 +807,7 @@ class PaneldService internal constructor(
             diagnostics.sensors.prepare()
             PanelNotificationRuntime.wake = gestures::wake
             PanelNotificationRuntime.watched = displayPower::noteWatched
+            PanelNotificationRuntime.ring = voiceAudio::ring
             approvalPrompt = ApprovalPrompt(
                 LocalApprovalBroker.instance,
                 wake = { displayPower.screen.ensureOn() },
@@ -1093,6 +1094,7 @@ class PaneldService internal constructor(
         teardownBoundary.markStopping()
         PanelNotificationRuntime.wake = {}
         PanelNotificationRuntime.watched = {}
+        PanelNotificationRuntime.ring = {}
         if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         deviceName.cancel()
         controls.closeUsbDebuggingFeedback()

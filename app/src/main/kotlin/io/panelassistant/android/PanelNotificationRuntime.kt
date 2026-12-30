@@ -23,6 +23,9 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     /** Starts Auto sleep's delay again, said repeatedly while a card plays a camera; the service sets it while it runs. */
     @Volatile var watched: () -> Unit = {}
 
+    /** Sounds the panel's chime once, said repeatedly while a call rings on a card; the service sets it while it runs. */
+    @Volatile var ring: () -> Unit = {}
+
     override fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit {
         val owned = Route(credential, send)
         synchronized(this) { route = owned }

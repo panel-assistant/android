@@ -370,6 +370,12 @@ internal object HaPaneldV2Protocol {
         data object TalkQuery : Incoming
         data class TalkStart(val camera: String) : Incoming
         data object TalkStop : Incoming
+        /** The Broadcast card's Call button, and the [camera] of the panel that answered. */
+        data object CallStart : Incoming
+        data class CallTalk(val camera: String) : Incoming
+        /** A ringing call's card: it is on the screen and unanswered, and a press on Answer. */
+        data object CallRing : Incoming
+        data object CallAnswer : Incoming
         /** The answer to a request to time the cards on the shown view. */
         data class CardCosts(val answer: io.panelassistant.android.dashboard.CardCosts.Answer) : Incoming
         data class Unknown(val type: String?) : Incoming
@@ -429,12 +435,18 @@ internal object HaPaneldV2Protocol {
             "broadcastTalk" -> Incoming.Broadcast.TALK
             "broadcastStop" -> Incoming.Broadcast.STOP
             "talkQuery" -> Incoming.TalkQuery
-            "talkStart" -> (envelope.optJSONObject("payload")?.opt("camera") as? String)
-                ?.takeIf(PanelNotification.CAMERA::matches)?.let(Incoming::TalkStart) ?: Incoming.Malformed("invalid-talk-camera")
-            "talkStop" -> Incoming.TalkStop
+            "talkStart" -> camera(envelope)?.let(Incoming::TalkStart) ?: Incoming.Malformed("invalid-talk-camera")
+            "talkStop", "callStop" -> Incoming.TalkStop
+            "callStart" -> Incoming.CallStart
+            "callTalk" -> camera(envelope)?.let(Incoming::CallTalk) ?: Incoming.Malformed("invalid-call-camera")
+            "callRing" -> Incoming.CallRing
+            "callAnswer" -> Incoming.CallAnswer
             else -> Incoming.Unknown(type.take(128))
         }
     }
+
+    private fun camera(envelope: JSONObject): String? =
+        (envelope.optJSONObject("payload")?.opt("camera") as? String)?.takeIf(PanelNotification.CAMERA::matches)
 
     private val TAP = Regex("^[A-Za-z0-9_-]{1,64}$")
 

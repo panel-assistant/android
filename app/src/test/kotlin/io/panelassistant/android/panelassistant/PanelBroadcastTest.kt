@@ -627,7 +627,7 @@ class PanelBroadcastTest {
         const val ACCEPTED = """{"type":"broadcastTalk","ok":true}"""
         const val ENDED = """{"type":"broadcastEnded"}"""
         fun refused(reason: String) = """{"type":"broadcastTalk","ok":false,"reason":"$reason"}"""
-        fun state(room: String?) = if (room == null) """{"type":"broadcastState","room":null}""" else """{"type":"broadcastState","room":"$room"}"""
+        fun state(room: String?) = if (room == null) """{"type":"broadcastState","room":null,"calls":false}""" else """{"type":"broadcastState","room":"$room","calls":false}"""
 
         /** One frame as it goes out: the handler, then 10 ms of 16-bit little-endian samples. */
         fun pcm(handler: Int, sample: Int) = ByteArray(321) { index ->

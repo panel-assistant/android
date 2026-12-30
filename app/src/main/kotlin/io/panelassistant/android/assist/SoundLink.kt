@@ -28,15 +28,19 @@ import org.json.JSONObject
 
 /**
  * A hands-free conversation with one camera entity in Home Assistant: this panel's microphone goes to it and, where
- * the caller of [start] asks to hear, its sound comes out of this panel's speaker. It knows nothing of doorbells,
- * cards or calls.
+ * the caller of [start] asks to hear, its sound comes out of this panel's speaker. It knows nothing of doorbells
+ * or cards.
+ *
+ * A call between panels is the same conversation, with the camera entity the other panel serves its sound as. The
+ * panel that calls keeps its press ([dial]) until somebody answers ([reach]). The one that answers ([answer]) opens no
+ * link at all: its microphone goes to [ownSound], which the caller listens to, and the caller's voice arrives there.
  *
  * A hidden [Page] of the app's own carries the sound over WebRTC, straight to and from go2rtc; the app exchanges the
  * few messages that set it up over a Home Assistant connection of its own.
  *
  * **Invariant.** The microphone opens only from a person's touch of the dashboard a moment ago, one touch one
  * opening, and nothing it hears leaves the app before the camera has answered. [close] releases everything [start]
- * took, once: hung up, the page or the screen gone, muted, the other end gone, or [LIMIT_MS].
+ * took, once: hung up, the page or the screen gone, muted, the other end gone, or its limit.
  *
  * Called from the dashboard's main thread, the settings and its own work alike, so every entry is synchronized.
  */
@@ -47,6 +51,8 @@ internal class SoundLink(
     /** A signed-in Home Assistant connection for this conversation alone, or null when there is none to be had. */
     private val connect: suspend () -> AssistSocket?,
     private val speaker: TalkBack,
+    /** What this panel's own camera entity without a picture sends: where the microphone goes for a call answered here. */
+    private val ownSound: PcmConsumer,
     /** This panel's own address, which the page hides because it never asks for a microphone. */
     private val address: () -> String?,
     /** This panel's WebView can carry the sound. */
@@ -87,8 +93,10 @@ internal class SoundLink(
         fun ended(id: String, end: End)
     }
 
-    private inner class Talk(val entity: String, val hear: Boolean, val listener: Listener) : PcmConsumer {
+    private inner class Talk(val hear: Boolean, val limitMs: Long, val listener: Listener) : PcmConsumer {
         val id: String = UUID.randomUUID().toString()
+        /** It has the press of a call that nobody has answered yet. */
+        var dialled = false
         var held: PressedMicrophone.Held? = null
         var run: Job? = null
         /** The page, once the camera has answered and the sound may go. */
@@ -122,31 +130,75 @@ internal class SoundLink(
     /** Talk was pressed on the page. Another conversation makes way. */
     @Synchronized
     fun start(entity: String, hear: Boolean, listener: Listener): String {
-        val opening = Talk(entity, hear, listener)
+        val opening = Talk(hear, LIMIT_MS, listener)
+        begin(opening, if (carries()) null else End.UNAVAILABLE) { open(opening, opening) } ?: return opening.id
+        opening.run = scope.launch(dispatcher) { close(converse(opening, entity), opening.id) }
+        return opening.id
+    }
+
+    /**
+     * Call was pressed on the page. The press is kept for the one time the microphone opens, when somebody answers;
+     * until then it stays closed. False when this panel could not call now.
+     */
+    @Synchronized
+    fun dial(listener: Listener): Boolean {
+        val opening = Talk(hear = true, CALL_LIMIT_MS, listener)
+        begin(opening, if (carries()) microphone.refusal()?.let(::end) else End.UNAVAILABLE) { null } ?: return false
+        opening.dialled = true
+        opening.run = scope.launch(dispatcher) {
+            delay(RING_MS)
+            close(End.TIMEOUT, opening.id)
+        }
+        return true
+    }
+
+    /** The call that was dialled here is answered, at [entity]. */
+    @Synchronized
+    fun reach(entity: String) {
+        val call = talk?.takeIf { it.dialled } ?: return
+        call.dialled = false
+        call.run?.cancel()
+        open(call, call)?.let { return close(it, call.id) }
+        call.run = scope.launch(dispatcher) { close(converse(call, entity), call.id) }
+    }
+
+    /** Answer was pressed on the page: the caller hears this room until either hangs up. */
+    @Synchronized
+    fun answer(listener: Listener) {
+        val opening = Talk(hear = false, CALL_LIMIT_MS, listener)
+        begin(opening, null) { open(opening, ownSound) } ?: return
+        opening.run = scope.launch(dispatcher) {
+            delay(CALL_LIMIT_MS)
+            close(End.LIMIT, opening.id)
+        }
+        listener.connected(opening.id)
+    }
+
+    /** Spend the touch and make [opening] the conversation, or tell its listener why not and return null. */
+    private fun begin(opening: Talk, refusal: End?, take: () -> End?): Talk? {
         val touched = touchedMs
         touchedMs = null
-        val refusal = when {
-            touched == null || SystemClock.uptimeMillis() - touched > TOUCH_MS || appTapping() -> End.NO_TOUCH
-            !carries() -> End.UNAVAILABLE
-            else -> {
-                close(End.LEFT)
-                when (val opened = microphone.open(opening)) {
-                    is PressedMicrophone.Held -> null.also { opening.held = opened }
-                    is PressedMicrophone.Refused -> when (opened.why) {
-                        PressedMicrophone.Refusal.MUTED -> End.MUTED
-                        PressedMicrophone.Refusal.BUSY -> End.BUSY
-                        PressedMicrophone.Refusal.UNAVAILABLE -> End.UNAVAILABLE
-                    }
-                }
-            }
+        val refused = if (touched == null || SystemClock.uptimeMillis() - touched > TOUCH_MS || appTapping()) End.NO_TOUCH
+        else refusal ?: run {
+            close(End.LEFT)
+            take()
         }
-        if (refusal != null) {
-            listener.ended(opening.id, refusal)
-            return opening.id
+        if (refused != null) {
+            opening.listener.ended(opening.id, refused)
+            return null
         }
-        talk = opening
-        opening.run = scope.launch(dispatcher) { close(converse(opening), opening.id) }
-        return opening.id
+        return opening.also { talk = it }
+    }
+
+    private fun open(talk: Talk, consumer: PcmConsumer): End? = when (val opened = microphone.open(consumer)) {
+        is PressedMicrophone.Held -> null.also { talk.held = opened }
+        is PressedMicrophone.Refused -> end(opened.why)
+    }
+
+    private fun end(why: PressedMicrophone.Refusal) = when (why) {
+        PressedMicrophone.Refusal.MUTED -> End.MUTED
+        PressedMicrophone.Refusal.BUSY -> End.BUSY
+        PressedMicrophone.Refusal.UNAVAILABLE -> End.UNAVAILABLE
     }
 
     /** The dashboard, or the page on it, is no longer what the person sees: nothing touched there opens anything later. */
@@ -177,7 +229,7 @@ internal class SoundLink(
         opened.listener.connected(opened.id)
     }
 
-    private suspend fun converse(talk: Talk): End {
+    private suspend fun converse(talk: Talk, entity: String): End {
         var page: Page? = null
         var socket: AssistSocket? = null
         return try {
@@ -187,7 +239,7 @@ internal class SoundLink(
                 socket = connect()
                 true
             } ?: return End.TIMEOUT
-            exchange(talk, opened, socket ?: return End.NO_SERVER)
+            exchange(talk, entity, opened, socket ?: return End.NO_SERVER)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -200,7 +252,7 @@ internal class SoundLink(
     }
 
     /** Set it up and see it through; returns why it is over. */
-    private suspend fun exchange(talk: Talk, page: Page, socket: AssistSocket): End = coroutineScope {
+    private suspend fun exchange(talk: Talk, entity: String, page: Page, socket: AssistSocket): End = coroutineScope {
         val over = CompletableDeferred<End>()
         val connected = CompletableDeferred<Unit>()
         val session = CompletableDeferred<String>()
@@ -239,12 +291,12 @@ internal class SoundLink(
             var dropped: Job? = null
             for (message in page.messages) when (message.optString("type")) {
                 "ready" -> page.tell(JSONObject().put("type", "open").put("hear", talk.hear))
-                "offer" -> send("camera/webrtc/offer") { put("entity_id", talk.entity).put("offer", message.getString("sdp")) }
+                "offer" -> send("camera/webrtc/offer") { put("entity_id", entity).put("offer", message.getString("sdp")) }
                 "candidate" -> {
                     val candidate = message.getJSONObject("candidate")
                     address()?.let { candidate.put("candidate", candidate.getString("candidate").replace(HIDDEN, it)) }
                     val id = session.await()
-                    send("camera/webrtc/candidate") { put("entity_id", talk.entity).put("session_id", id).put("candidate", candidate) }
+                    send("camera/webrtc/candidate") { put("entity_id", entity).put("session_id", id).put("candidate", candidate) }
                 }
                 "state" -> {
                     dropped?.cancel()
@@ -267,7 +319,7 @@ internal class SoundLink(
         val why = when (end) {
             null -> End.TIMEOUT
             is End -> end
-            else -> withTimeoutOrNull(LIMIT_MS) { over.await() } ?: End.LIMIT
+            else -> withTimeoutOrNull(talk.limitMs) { over.await() } ?: End.LIMIT
         }
         coroutineContext.cancelChildren()
         why
@@ -278,6 +330,11 @@ internal class SoundLink(
         fun state(offered: Boolean) = """{"type":"talkState","offered":$offered}"""
         const val CONNECTED = """{"type":"talkConnected"}"""
         fun ended(end: End) = """{"type":"talkEnded","reason":"${end.name.lowercase()}"}"""
+
+        // The same for the Broadcast card's Call button.
+        const val CALL_READY = """{"type":"callStart","ok":true}"""
+        const val CALL_CONNECTED = """{"type":"callConnected"}"""
+        fun callEnded(end: End) = """{"type":"callEnded","reason":"${end.name.lowercase()}"}"""
 
         /** The running service's, for the dashboard; null while there is none. */
         @Volatile
@@ -292,8 +349,14 @@ internal class SoundLink(
         /** A drop on the network that mends itself is not the end. */
         const val DROPPED_MS = 5_000L
 
-        /** The longest one press can keep the microphone open. */
+        /** The longest one press can keep the microphone open, in a conversation with a camera. */
         const val LIMIT_MS = 10 * 60_000L
+
+        /** In a call, which lasts until somebody hangs up. Panel Assistant ends one that everybody forgot after an hour. */
+        const val CALL_LIMIT_MS = 61 * 60_000L
+
+        /** Panel Assistant rings for 30 s; a press on Call is not kept much longer. */
+        const val RING_MS = 40_000L
 
         private const val OFFER_ID = 1
 
