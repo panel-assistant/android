@@ -128,15 +128,11 @@ class StateConverger {
         /** Protocol §7 channel identity: a lowercase letter, then up to 47 lowercase letters, digits or underscores. */
         val CHANNEL_ID = Regex("^[a-z][a-z0-9_]{0,47}$")
         private val ALWAYS_ADMIT: () -> Boolean = { true }
-        private val PUMP = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        private val PUMP = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "state-convergence").apply { isDaemon = true }
         }
 
         /** Serialize local UI/hardware notifications on one convergence thread. */
         internal fun dispatch(task: () -> Unit) = PUMP.execute(task)
-
-        /** Run [task] on the convergence thread after [delayMs]; returns a cancellable handle. */
-        internal fun schedule(delayMs: Long, task: () -> Unit): java.util.concurrent.ScheduledFuture<*> =
-            PUMP.schedule(task, delayMs.coerceAtLeast(0L), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 }

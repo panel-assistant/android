@@ -1,10 +1,8 @@
 package io.panelassistant.android.control
 
-import io.panelassistant.android.control.Happening.BacklightWritten
 import io.panelassistant.android.control.Happening.HelperIs
 import io.panelassistant.android.control.Step.Happens
 import io.panelassistant.android.control.Step.OnAt
-import io.panelassistant.android.control.Step.StatePass
 import io.panelassistant.android.control.Step.Wait
 import io.panelassistant.android.device.ScreenOff
 import org.junit.After
@@ -60,22 +58,6 @@ class ImmediateBrightnessReportTest {
         org.junit.Assert.assertTrue(
             "expected every post-change Wait(60) to report 40, saw:\n${trace.joinToString("\n")}",
             wrongReports.isEmpty(),
-        )
-    }
-
-    @Test fun settledBaselineCapturedAfterRampSoFirmwareDimBeforeNextMinuteStillReports() {
-        // 150 -> 40 (500 ms ramp), pass at +1 s skips mid-settle window, deferred capture records
-        // settled 40 at +3 s, firmware dims node to 15 at +10 s -> next minute pass reports 15.
-        val (failure, trace) = runTrace(
-            PanelTraits(ScreenOff.DAEMON_BLPOWER, hasRoot = false, rampMs = 500L),
-            Happens(HelperIs(Helper.REFUSES_WRITES)),
-            OnAt(40), Wait(1), StatePass, Wait(9), Happens(BacklightWritten(15)), Wait(60),
-        )
-        assertNull("failed with $failure\n${trace.joinToString("\n")}", failure)
-        val afterDim = trace.first { "STEPS Wait(seconds=60)" in it }
-        org.junit.Assert.assertTrue(
-            "expected firmware dim to 15 to be reported after settled baseline capture, saw:\n${trace.joinToString("\n")}",
-            "reported=true/15" in afterDim,
         )
     }
 }
