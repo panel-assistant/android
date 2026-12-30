@@ -13,6 +13,12 @@ import org.junit.Test
 /**
  * An owner's settings survive an upgrade, an import, a full restore and a rollback. The fixtures are real
  * panels' stores and exports with their private values replaced. Every value they held that changes is listed here.
+ *
+ * Two pairs do not come from a panel running the release they stand for:
+ * - `schema-17-1.0.0-line` is a stand-in for 1.0.0, of which no store was kept. A panel wrote it with version code 2366,
+ *   a build shortly before the release whose settings and database code is byte for byte that of tag v1.0.0.
+ * - `v1.0.11` was written by the settings code of tag v1.0.11 in a plain test, not by a panel: an empty store took one
+ *   set of an owner's choices through that release's own upgrade, settings commit and export.
  */
 class StoredSettingsTest {
     private fun fixture(name: String): String =
@@ -27,13 +33,15 @@ class StoredSettingsTest {
     private fun lost(before: Map<String, String>, after: Map<String, String>): Map<String, String> =
         before.filter { (key, value) -> after[key] != value }.toSortedMap().mapValues { (key, value) -> "$value -> ${after[key]}" }
 
-    private fun upgraded(version: String): Pair<Map<String, String>, Map<String, String>> =
-        StoredSettingsPanel(store(version)).use { panel ->
+    private fun upgraded(version: String) = upgraded(store(version))
+
+    private fun upgraded(rows: List<String>): Pair<Map<String, String>, Map<String, String>> =
+        StoredSettingsPanel(rows).use { panel ->
             panel.upgrade()
             val once = panel.rows()
             panel.upgrade()
             assertEquals("a second start changes nothing", once, panel.rows())
-            val before = byKey(store(version))
+            val before = byKey(rows)
             lost(before, byKey(once)) to byKey(once).filterKeys { it !in before }.toSortedMap()
         }
 
@@ -46,33 +54,33 @@ class StoredSettingsTest {
         val wave = mapOf("device_local_wave_switch_migrated" to "boolean 1", "gesture_overrides" to "string {\"wave\":\"none\"}")
         assertEquals("1.0.1", emptyMap<String, String>() to startupMarkers + wave, upgraded("v1.0.1"))
         assertEquals("1.0.3", emptyMap<String, String>() to wave, upgraded("v1.0.3"))
+        assertEquals("1.0.11", emptyMap<String, String>() to wave + ("gesture_overrides" to "string {\"wave\":\"wake\"}"), upgraded("v1.0.11"))
     }
 
-    @Test fun an_upgrade_from_schema_17_replaces_only_the_auto_sleep_source() = assertEquals(
-        mapOf("auto_sleep_source" to "string home_assistant -> null", "config_schema" to "int 17 -> int 19") to
-            startupMarkers + ("gesture_overrides" to "string {\"wave\":\"none\"}") + ("presence_mode" to "string home_assistant"),
-        upgraded("schema-17"),
-    )
+    @Test fun an_upgrade_from_schema_17_replaces_only_the_auto_sleep_source() {
+        val expected = mapOf("auto_sleep_source" to "string home_assistant -> null", "config_schema" to "int 17 -> int 19") to
+            startupMarkers + ("gesture_overrides" to "string {\"wave\":\"none\"}") + ("presence_mode" to "string home_assistant")
+        assertEquals("1.0.1 candidate", expected, upgraded("schema-17"))
+        assertEquals("1.0.0", expected, upgraded("schema-17-1.0.0-line"))
+    }
 
-    @Test fun an_upgrade_from_schema_14_drops_only_retired_settings_and_shows_home_assistant_navigation() {
-        val (lost, added) = upgraded("schema-14")
-        assertEquals("boolean 1 -> boolean 0", lost["dashboard_native_kiosk"])
-        assertEquals("int 14 -> int 19", lost["config_schema"])
+    /** The 1.0.0 stand-in relabelled as the schema 16 of the 1.0.0 candidates. */
+    @Test fun an_upgrade_from_schema_16_replaces_only_the_auto_sleep_source() {
+        val relabelled = store("schema-17-1.0.0-line").map { if (it == """["config_schema","int","17"]""") """["config_schema","int","16"]""" else it }
         assertEquals(
-            listOf(
-                "auto_sleep_source", "dashboard_overscroll", "device_local_legacy_aid_bridge_pending_v1",
-                "ha_expose_camera_enabled", "kiosk_companion_packages", "last_discovery_version", "mqtt_address_family",
-                "mqtt_broker", "mqtt_password", "mqtt_update_shape_companion", "mqtt_update_shape_paneld", "mqtt_user",
-                "panel_assistant_authority", "panel_assistant_mqtt_discovery", "panel_assistant_update_owner_seen_ms",
-            ),
-            lost.filterValues { it.endsWith("-> null") }.keys.toList(),
+            mapOf("auto_sleep_source" to "string home_assistant -> null", "config_schema" to "int 16 -> int 19") to
+                startupMarkers + ("gesture_overrides" to "string {\"wave\":\"none\"}") + ("presence_mode" to "string home_assistant"),
+            upgraded(relabelled),
         )
-        assertEquals(17, lost.size)
-        assertEquals(
-            startupMarkers + ("gesture_overrides" to "string {\"wave\":\"wake\"}") +
-                ("network_address_family" to "string Automatic") + ("presence_mode" to "string home_assistant"),
-            added,
-        )
+    }
+
+    /** An owner who never touched Brightness Sensitivity keeps its default. */
+    @Test fun an_upgrade_leaves_an_untouched_brightness_sensitivity_alone() {
+        val untouched = store("schema-17-1.0.0-line").filterNot { "auto_brightness_response_percent" in it }
+        StoredSettingsPanel(untouched).use { panel ->
+            panel.upgrade()
+            assertEquals("50", panel.exported()["auto_brightness_response_percent"])
+        }
     }
 
     /** A default the panel's profile decides is what an untouched panel exports, and is never stored. */
@@ -85,7 +93,7 @@ class StoredSettingsTest {
         val (plain, plainRows) = fresh(null)
         assertEquals(
             mapOf(
-                "config_schema" to "int 19", "dashboard_native_kiosk" to "boolean 0", "dashboard_network_warning" to "boolean 1",
+                "config_schema" to "int 19",
                 "device_local_boot_chime_silenced" to "boolean 0", "device_local_prevent_idle_dim_applied" to "boolean 0",
                 "device_local_startup_settle_migrated_v1" to "boolean 1", "device_local_touch_sound_settled" to "boolean 0",
                 "device_local_wave_switch_migrated" to "boolean 1", "friendly_name" to "string Test panel",
@@ -148,23 +156,35 @@ class StoredSettingsTest {
 
     @Test fun a_1_0_1_export_comes_back_but_for_log_shipping() = assertEquals(same(logShipping), taken("v1.0.1"))
 
+    @Test fun a_1_0_0_line_export_comes_back_but_for_retired_settings() = assertEquals(
+        same(logShipping + mapOf("log_ship_system_enabled" to "false -> null", "auto_sleep_source" to "home_assistant -> null")),
+        taken("schema-17-1.0.0-line"),
+    )
+
+    @Test fun a_1_0_11_export_comes_back_but_for_log_shipping() = assertEquals(
+        same(logShipping + ("log_ship_system_enabled" to "false -> null")), taken("v1.0.11"),
+    )
+
     @Test fun a_schema_17_export_comes_back_but_for_retired_settings() = assertEquals(
         same(logShipping + learningRestarts + ("auto_sleep_source" to "home_assistant -> null")),
         taken("schema-17"),
     )
 
-    @Test fun a_schema_14_export_comes_back_but_for_retired_settings() = assertEquals(
-        same(
-            logShipping + learningRestarts + mapOf(
-                "auto_sleep_source" to "home_assistant -> null", "dashboard_native_kiosk" to "true -> false",
-                "dashboard_overscroll" to "false -> null", "ha_expose_camera_enabled" to "true -> null",
-                "kiosk_companion_packages" to "com.example.companion -> null", "log_ship_system_enabled" to "false -> null",
-                "mqtt_address_family" to "Automatic -> null", "mqtt_broker" to "tcp://ha.example.test:1883 -> null",
-                "mqtt_password" to "example-password -> null", "mqtt_user" to "example -> null",
-            ),
-        ),
-        taken("schema-14"),
-    )
+    /** 0.9.11 stored schema 14. An owner is told in plain words, and nothing on the panel changes. */
+    @Test fun settings_from_before_1_0_are_refused_and_change_nothing() {
+        val refusal = "[\"These settings are from before version 1.0 of Panel Assistant, and this version cannot read them. " +
+            "Nothing was changed. Choose settings saved by version 1.0 or later.\"]"
+        val old = fixture("export-schema-14.json")
+        StoredSettingsPanel(store("v1.0.3")).use { panel ->
+            panel.upgrade()
+            val before = panel.rows()
+            assertEquals("rejected errors=$refusal warnings=[]", panel.import(old))
+            assertEquals("refused ${JSONArray(refusal)}".replace("\"", ""), panel.restoreBackup(requireNotNull(ConfigBundle.parse(old))))
+            panel.recordRevision(requireNotNull(ConfigBundle.parse(old)))
+            assertEquals("rejected errors=$refusal warnings=[]", panel.rollBack())
+            assertEquals(before, panel.rows())
+        }
+    }
 
     /** A value other than the default for every setting an export carries, so none can pass by being skipped. */
     private fun everySettingChanged(): ConfigBundle {
@@ -218,7 +238,8 @@ class StoredSettingsTest {
     /** An export that turns the learner on claims a finished one when it is taken again; nothing else moves. */
     @Test fun a_second_import_changes_nothing_but_the_learners_claim() {
         val claimed = mapOf("dashboard_entity_learning_applied" to "boolean 0 -> boolean 1")
-        val expected = mapOf("schema-14" to claimed, "schema-17" to claimed, "v1.0.1" to emptyMap(), "v1.0.6" to claimed)
+        val expected = mapOf("schema-17" to claimed, "schema-17-1.0.0-line" to emptyMap(), "v1.0.1" to emptyMap(),
+            "v1.0.6" to claimed, "v1.0.11" to emptyMap())
         val changes = expected.mapValues { (version, _) ->
             StoredSettingsPanel().use { panel ->
                 panel.upgrade()
@@ -240,12 +261,15 @@ class StoredSettingsTest {
     @Test fun rolling_back_an_import_gives_the_panel_its_own_settings_again() {
         val area = "device_local_ha_area_user_override" to "boolean 0 -> boolean 1"
         val unread = "wake_on_wave" to "boolean 1 -> boolean 0"
-        val expected = mapOf("schema-14" to mapOf(area, unread), "schema-17" to mapOf(area), "v1.0.1" to mapOf(area))
+        val expected = mapOf("schema-17" to mapOf(area), "schema-17-1.0.0-line" to mapOf(area), "v1.0.1" to mapOf(area),
+            "v1.0.11" to mapOf(unread))
         val changes = expected.mapValues { (version, _) ->
             StoredSettingsPanel(store(version)).use { panel ->
                 panel.upgrade()
                 val before = byKey(panel.rows())
-                assertEquals(ACCEPTED, panel.import(fixture("export-v1.0.6.json")))
+                // Changing to "Automatic" would ask Android for its language, which a plain test does not have.
+                val language = panel.exported()["ui_language"]
+                assertEquals(ACCEPTED, panel.import(fixture("export-v1.0.6.json").replace("\"ui_language\": \"auto\"", "\"ui_language\": \"$language\"")))
                 assertEquals(RESTORED, panel.rollBack())
                 lost(before, byKey(panel.rows())) - "auto_sleep_generation_v1"
             }

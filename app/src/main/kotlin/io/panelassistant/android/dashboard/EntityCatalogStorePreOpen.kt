@@ -314,14 +314,16 @@ internal object EntityCatalogStorePreOpen {
 
     /** Runs the authoritative pre-open decision; refusal must prevent SQLiteOpenHelper from opening. */
     internal fun reconcileSchema(context: Context): SchemaReconcile {
+        val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
         return try {
-            val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
             val boundary = EntityCatalogSchema.DATABASE_COMPATIBILITY
             val restore = DatabaseRestoreTransaction(target)
             val resumed = restore.reconcile()
             if (resumed is DatabaseRestoreResult.Hold) {
                 throw DatabaseRestoreHoldException(resumed.reason)
             }
+            // After a restore this app began, and ahead of everything below, which repairs, copies or replaces files.
+            if (target.path !in clearedToOpen) SettingsBeforeVersion1.refuseStored(context)
             val unattended = resumed is DatabaseRestoreResult.Absent && !guardDbSessionPresent(context)
             val damaged = damagedFiles(context)
             fun withVault(found: DatabaseCompatibilityObservation) = try {
@@ -460,6 +462,19 @@ internal object EntityCatalogStorePreOpen {
             .onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
 
         vaultGeneration(context.filesDir, rows, System.currentTimeMillis())
+    }
+
+    /**
+     * A copy from before 1.0 no longer fills a new database, so a panel whose newest one is that old gets a
+     * current one. Best-effort: a later start tries again.
+     */
+    internal fun replaceCopyFromBeforeVersion1(context: Context) {
+        runCatching {
+            val newest = ConfigVault.newest(File(context.filesDir, ConfigVault.VAULT_DIRECTORY))
+            if (newest?.beforeVersion1 == true) {
+                vaultGeneration(context.filesDir, readLiveCatalog(context, ::readAppStateRows), System.currentTimeMillis())
+            }
+        }.onFailure { retainDatabaseFailure("database-vault-replace", it) }
     }
 
     /**

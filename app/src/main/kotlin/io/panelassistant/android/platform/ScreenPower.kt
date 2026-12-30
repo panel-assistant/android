@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.dashboard.SettingsBeforeVersion1
 import io.panelassistant.android.migrateSetupQuestionsForExistingInstall
 import io.panelassistant.android.setupEverCompleted
 
@@ -79,7 +80,12 @@ class PanelDeviceAdminReceiver(
     private val power: (Context) -> ScreenPower = ::AndroidScreenPower,
 ) : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
-        reconcileSetupDeviceAdmin(config(context), power(context))
+        try {
+            reconcileSetupDeviceAdmin(config(context), power(context))
+        } catch (_: SettingsBeforeVersion1.Refused) {
+            // The owner is asked to uninstall the app, which an active admin would hinder.
+            power(context).releaseDeviceAdmin()
+        }
     }
 }
 

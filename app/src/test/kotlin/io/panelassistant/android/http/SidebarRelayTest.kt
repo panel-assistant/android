@@ -609,7 +609,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 application { fixture.mount(this) }
                 startApplication()
                 // Over the 256 KiB a frame carries, so the sidebar sends it as a blob.
-                val bundle = """{"kind":"ha-paneld-config","schema":1,"values":{"friendly_name":"Imported from the sidebar"}}""" + " ".repeat(300 * 1024)
+                val bundle = """{"kind":"ha-paneld-config","schema":19,"values":{"friendly_name":"Imported from the sidebar"}}""" + " ".repeat(300 * 1024)
                 val reply = relayedBodyRequest(fixture, "config.import", bundle.toByteArray(), "reader-token-import01")
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))

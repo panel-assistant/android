@@ -9,15 +9,14 @@ import org.junit.Test
 
 /**
  * The dashboard can open before the service after an app update (Android 8.1 starts the HOME activity
- * first, and an install may start it explicitly). Its first page must still read migrated settings: a
- * schema-16 store that hid Home Assistant's navigation must not hide it on that page.
+ * first, and an install may start it explicitly). Its first page must still read migrated settings.
  */
 internal class DashboardStartupMigrationTest {
-    @Test fun theFirstPageAfterAnUpdateShowsNavigationAnOldStoreHid() {
-        DashboardRendererRig(stored(schema = 16, kiosk = true)).use { rig ->
-            val kiosk = firstPageKiosk(rig)
+    @Test fun theFirstPageAfterAnUpdateReadsMigratedSettings() {
+        DashboardRendererRig(stored(schema = 17, kiosk = false) + ("auto_sleep_source" to "touch")).use { rig ->
+            assertNull(firstPageKiosk(rig))
             assertEquals("store schema after dashboard startup", SettingsRegistry.SCHEMA, rig.store.values["config_schema"])
-            assertNull("the first page must not hide navigation", kiosk)
+            assertEquals("off", rig.store.values["presence_mode"])
         }
     }
 

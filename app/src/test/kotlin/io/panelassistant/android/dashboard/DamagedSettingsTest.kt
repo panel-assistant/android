@@ -41,6 +41,22 @@ class DamagedSettingsTest {
         assertEquals(lasting.toSet(), vaulted()?.toSet())
     }
 
+    /** 0.9.11 and older stored at most schema 14. */
+    @Test fun `a copy from before version 1_0 fills no new database and adds nothing to a damaged one`() {
+        val schema = row("config", "config_schema", "14", "int")
+        vault(listOf(older, schema))
+        assertEquals(null, vaulted())
+        assertTrue(save(listOf(row("config", "panel_id", "new")), lost = setOf("config" to "ha_url")))
+        assertEquals(listOf(row("config", "panel_id", "new")), vaulted())
+    }
+
+    @Test fun `a copy from version 1_0 or of unknown age fills a new database`() {
+        for (schema in listOf(listOf(row("config", "config_schema", "17", "int")), emptyList())) {
+            vault(schema + older)
+            assertEquals((schema + older).toSet(), vaulted()?.toSet())
+        }
+    }
+
     /** One value that does not parse stops the panel from reading its whole group. */
     @Test fun `a value that cannot be used costs only that setting`() {
         vault(older)
@@ -231,10 +247,13 @@ class DamagedSettingsTest {
     private fun row(namespace: String, key: String, value: String, type: String = "string") =
         ConfigVault.StateRow(namespace, key, type, value, 1L)
 
-    private fun save(rows: List<ConfigVault.StateRow>) = EntityCatalogStorePreOpen.saveDamagedSettings(directory, rows, 2_000)
+    private fun save(rows: List<ConfigVault.StateRow>, lost: Set<Pair<String, String>>? = emptySet()) =
+        EntityCatalogStorePreOpen.saveDamagedSettings(directory, rows, 2_000, lost = lost)
 
-    private fun vault(row: ConfigVault.StateRow, root: File = directory) =
-        checkNotNull(ConfigVault.write(File(root, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(listOf(row), emptyMap()), 1_000))
+    private fun vault(row: ConfigVault.StateRow, root: File = directory) = vault(listOf(row), root)
+
+    private fun vault(rows: List<ConfigVault.StateRow>, root: File = directory) =
+        checkNotNull(ConfigVault.write(File(root, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, emptyMap()), 1_000))
 
     private fun newest(root: File = directory) = ConfigVault.newestValid(File(root, ConfigVault.VAULT_DIRECTORY))
 

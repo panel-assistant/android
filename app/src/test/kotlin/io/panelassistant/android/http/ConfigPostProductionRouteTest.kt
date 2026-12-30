@@ -65,7 +65,6 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
-import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.Executors
@@ -874,40 +873,6 @@ class ConfigPostProductionRouteTest {
             assertTrue(!InstallProgress.running, "Retired settings must start no package operation")
         }
 
-    @Test fun `legacy bundle updater settings are retired while ordinary settings still import`() =
-        withRouteConfig { config, persistence, server, live ->
-            setField(server, "onInstallComponent", { _: String, _: String, _: String ->
-                error("An imported configuration must not install a package")
-            })
-            testApplication {
-                application {
-                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                        route("/api/v1") { with(server) { installConfigBundleRoutes() } }
-                    }
-                }
-                val legacy = ConfigBundle.fromValues(
-                    retiredUpdaterValues + mapOf("update_channel" to "stable", "friendly_name" to "Imported panel"),
-                ).copy(schema = 13)
-                val response = client.post("/api/v1/config/import") {
-                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                    setBody(legacy.serialize())
-                }
-                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-                val receipt = JSONObject(response.bodyAsText())
-                assertEquals("applied", receipt.getString("status"))
-                assertEquals(listOf("friendly_name"), receipt.getJSONArray("applied").let { applied ->
-                    (0 until applied.length()).map(applied::getString)
-                })
-                assertEquals("Imported panel", config.friendlyName)
-                assertEquals("Imported panel", persistence.initialize()["friendly_name"])
-                assertTrue(retiredUpdaterValues.keys.none { it in persistence.initialize() })
-                val exported = requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
-                assertTrue(retiredUpdaterValues.keys.none { it in exported.values })
-            }
-            assertEquals(listOf("reconfigure"), live)
-            assertTrue(!InstallProgress.running, "Legacy updater settings must start no package operation")
-        }
-
     private val retiredUpdaterValues = linkedMapOf(
         "self_update" to "true",
         "update_channel" to "prerelease",
@@ -1171,61 +1136,6 @@ class ConfigPostProductionRouteTest {
                         assertEquals(name, config.friendlyName)
                         assertEquals(enabled, config.restApi)
                     }
-                }
-            }
-        }
-
-    @Test fun `a backup written by an MQTT release restores supported values without its broker settings`() =
-        withFullReadServer { config, fixture ->
-            config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")
-            config.setRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.ADDRESS_FAMILY_KEY)), "Force IPv4")
-            val builder = fixture.backupBuilder(null, config) { spec, live -> effectiveSettingValue(config, spec, live) }
-            builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
-                // The last MQTT release wrote the same archive at the same schema, plus its broker settings and
-                // whether it was connected.
-                val legacy = Files.createTempFile(artifact.file.parentFile.toPath(), "legacy", ".zip").toFile()
-                java.util.zip.ZipFile(artifact.file).use { source ->
-                    java.util.zip.ZipOutputStream(legacy.outputStream()).use { out ->
-                        source.entries().asSequence().forEach { entry ->
-                            val bytes = source.getInputStream(entry).readBytes()
-                            out.putNextEntry(java.util.zip.ZipEntry(entry.name))
-                            if (entry.name == io.panelassistant.android.backup.PanelBackup.MANIFEST_ENTRY) {
-                                val manifest = JSONObject(String(bytes, Charsets.UTF_8))
-                                manifest.getJSONObject("config")
-                                    .put("mqtt_broker", "tcp://ha.example.test:1883")
-                                    .put("mqtt_user", "ha-paneld")
-                                    .put("mqtt_password", "fixture-password")
-                                manifest.put("mqtt_connected", true)
-                                out.write(manifest.toString().toByteArray(Charsets.UTF_8))
-                            } else {
-                                out.write(bytes)
-                            }
-                            out.closeEntry()
-                        }
-                    }
-                }
-                config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Changed panel")
-                config.setRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.ADDRESS_FAMILY_KEY)), "Automatic")
-                setField(fixture.server, "applySetting", { _: String, _: String -> LiveSettingRequestOutcome.APPLIED })
-                setField(fixture.server, "onReconfigure", { _: Set<String> -> })
-                testApplication {
-                    application { fixture.mount(this) }
-                    val restored = client.post("/api/v1/restore") { setBody(legacy.readBytes()) }
-                    assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
-                    kotlinx.coroutines.withTimeout(5_000) {
-                        while (InstallProgress.running) kotlinx.coroutines.delay(10)
-                    }
-                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals("partial", result.getString("status"), result.toString())
-                    val configResult = result.getJSONObject("config")
-                    assertEquals("partial", configResult.getString("status"))
-                    val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("Voice assistant: not restored"), unavailable)
-                    assertTrue(unavailable.contains("Network ADB: not restored"), unavailable)
-                    assertEquals("Original panel", config.friendlyName)
-                    assertEquals("Force IPv4", config.addressFamily)
-                    val exported = requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
-                    assertTrue(exported.values.keys.none { it.startsWith("mqtt_") }, exported.values.keys.toString())
                 }
             }
         }

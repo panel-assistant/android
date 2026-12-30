@@ -103,9 +103,8 @@ class ClonedDeviceIdentityTest {
     }
 
     @Test fun anArchiveCarryingTheMintedIdentityIsRefusedRatherThanApplied() {
-        val decision = PaneldServerAccess.planRestoreSettings(
+        val decision = io.panelassistant.android.http.planRestoreSettings(
             mapOf(Config.DEVICE_UID_PREF to "aaaa1111"),
-            configuredOrigin = null,
         )
 
         assertEquals("a restore must never write a device identity", emptyMap<String, String>(), decision.accepted)
@@ -119,9 +118,8 @@ class ClonedDeviceIdentityTest {
         // Everything an archive is allowed to carry, applied to a second panel.
         val target = panel()
         target.ensureDeviceUid()
-        val restorable = PaneldServerAccess.planRestoreSettings(
+        val restorable = io.panelassistant.android.http.planRestoreSettings(
             mapOf(Config.DEVICE_UID_PREF to source.deviceUid),
-            configuredOrigin = null,
         ).accepted
         restorable.forEach { (key, value) -> error("unexpectedly restorable: $key=$value") }
 
@@ -198,9 +196,4 @@ class ClonedDeviceIdentityTest {
     private companion object {
         private val writer = Executors.newSingleThreadExecutor()
     }
-}
-
-private object PaneldServerAccess {
-    fun planRestoreSettings(migrated: Map<String, String>, configuredOrigin: String?) =
-        io.panelassistant.android.http.planRestoreSettings(migrated, configuredOrigin)
 }

@@ -17,7 +17,6 @@ import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.setAutoSleep
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
 import io.panelassistant.android.util.ConfigUpgradeBackup
@@ -128,6 +127,9 @@ internal class StoredSettingsPanel(rows: List<String> = emptyList()) : AutoClose
     /** The revision the app keeps of itself just before it is updated. */
     fun recordBeforeUpdate() = check(ConfigUpgradeBackup.snapshot(config, directory)) { "no revision was kept" }
 
+    /** A revision an earlier version of the app kept on this panel. */
+    fun recordRevision(bundle: ConfigBundle) = revisions.snapshot(bundle.copy(kind = ConfigBundle.KIND_REVISION))
+
     /** Restores the revision this panel recorded just before its last change. */
     fun rollBack(): String = runBlocking {
         val id = revisions.list().first().first
@@ -142,7 +144,7 @@ internal class StoredSettingsPanel(rows: List<String> = emptyList()) : AutoClose
     /** The settings of a full backup, planned and committed as the restore does, with the entity filter it carries. */
     fun restoreBackup(bundle: ConfigBundle): String = runBlocking {
         val planned = planRestoreConfig(
-            JSONObject(bundle.values), bundle.schema, { canonicalHaOrigin(config.haUrl) }, { config.zigbeeRouterConfigured },
+            JSONObject(bundle.values), bundle.schema, { config.zigbeeRouterConfigured },
         )
         if (planned.errors.isNotEmpty()) return@runBlocking "refused ${planned.errors}"
         val admitted = planned.withAvailableLiveSettings(EVERY_CAPABILITY, config.adbKeepOff).admitSignIn(config, 0)

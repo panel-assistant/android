@@ -326,21 +326,6 @@ class ConfigTransactionTest {
         config.setZigbeeRouterEnabled(true)
         assertEquals("true", config.getRaw(SettingsRegistry.spec("network_adb")!!))
         assertEquals("true", config.getRaw(SettingsRegistry.spec("zigbee_router")!!))
-        assertEquals(false, listOf("network_adb_enabled", "zigbee_router_enabled").any(prefs.values::containsKey))
-        // An explicit OFF an older build stored under the controller keys survives the fold against a
-        // default-ON profile, and without the configured flag it still never claims the vendor gateway.
-        val legacyPrefs = fakePreferences(initial = mapOf(
-            "config_schema" to SettingsRegistry.SCHEMA,
-            "network_adb_enabled" to false, "zigbee_router_enabled" to false,
-        ))
-        val explicit = Config(legacyPrefs.instance)
-        explicit.attachProfile(profile)
-        assertTrue(explicit.migrateLiveStore())
-        assertFalse(explicit.networkAdbEnabled)
-        assertFalse(explicit.zigbeeRouterEnabled)
-        assertFalse(explicit.zigbeeRouterConfigured)
-        assertEquals("false", explicit.getRaw(SettingsRegistry.spec("network_adb")!!))
-        assertEquals("false", explicit.getRaw(SettingsRegistry.spec("zigbee_router")!!))
         // A stored value this build does not declare reads as the profile's default, not a fixed literal.
         val undeclared = Config(fakePreferences(initial = mapOf(
             "dashboard_theme" to "Sepia", "camera_resolution" to "4k",
@@ -384,53 +369,6 @@ class ConfigTransactionTest {
             ))
         } finally {
             directory.deleteRecursively()
-        }
-    }
-
-    @Test fun legacyKioskAllowanceIsIgnoredWithoutChangingLockOrOtherSettings() {
-        for (schema in listOf(13, SettingsRegistry.SCHEMA)) {
-            val prefs = fakePreferences(initial = mapOf(
-                "config_schema" to schema,
-                "kiosk_companion_packages" to "com.example.ava,com.other.app",
-                "kiosk_lock" to true,
-                "dashboard_package" to CompanionInstaller.MINIMAL_PKG,
-                "panel_id" to "existing_panel",
-            ))
-            val config = Config(prefs.instance)
-            // The return-loop decision uses only dashboard and administration state, even before
-            // startup cleanup runs or when a failed commit leaves the old record on disk.
-            for (adminVisible in listOf(false, true)) {
-                for (state in io.panelassistant.android.control.AppState.values()) {
-                    assertEquals(
-                        state == io.panelassistant.android.control.AppState.BG && !adminVisible,
-                        shouldKioskReturnToDashboard(state, adminVisible),
-                    )
-                }
-            }
-            assertTrue(config.migrateLiveStore())
-            assertTrue(config.kioskLock)
-            assertEquals(CompanionInstaller.MINIMAL_PKG, config.dashboardPackage)
-            assertEquals("existing_panel", config.panelId)
-            assertFalse(prefs.values.containsKey("kiosk_companion_packages"))
-            assertNull(SettingsRegistry.spec("kiosk_companion_packages"))
-            val committed = prefs.values.toMap()
-            assertTrue(config.migrateLiveStore())
-            assertEquals(committed, prefs.values)
-        }
-    }
-
-    @Test fun oldKioskAllowanceCannotReturnThroughBackupOrBundleRestore() {
-        for (schema in listOf(13, SettingsRegistry.SCHEMA, SettingsRegistry.SCHEMA + 1)) {
-            val (migrated, _) = Migrations.migrate(schema, mapOf(
-                "kiosk_companion_packages" to "com.example.ava",
-                "kiosk_lock" to "true",
-                "panel_id" to "existing_panel",
-            ))
-            val decision = io.panelassistant.android.http.planRestoreSettings(migrated, null)
-            assertEquals(emptyList<String>(), decision.errors)
-            assertFalse(decision.accepted.containsKey("kiosk_companion_packages"))
-            assertEquals("true", decision.accepted["kiosk_lock"])
-            assertEquals("existing_panel", decision.accepted["panel_id"])
         }
     }
 
@@ -524,13 +462,12 @@ class ConfigTransactionTest {
         assertTrue(config.haAreaUserOverride)
     }
 
-    @Test fun liveMigrationRemovesUpdateOwnersAndExposureFlagsWithoutChangingOtherSettings() {
-        for (schema in listOf(13, SettingsRegistry.SCHEMA)) {
+    @Test fun liveMigrationRemovesTheUpdateNoticeWithoutChangingOtherSettings() {
+        for (schema in listOf(17, SettingsRegistry.SCHEMA)) {
             val retired = retiredUpdatePreferences()
             val prefs = fakePreferences(initial = retired + mapOf(
                 "config_schema" to schema,
                 "panel_id" to "existing-panel",
-                "mqtt_broker" to "tcp://ha:1883",
                 "dashboard_package" to CompanionInstaller.MINIMAL_PKG,
                 "ha_expose_wake_on_wave" to true,
             ))
@@ -542,112 +479,18 @@ class ConfigTransactionTest {
             }
             assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
             assertEquals("existing-panel", config.panelId)
-            assertFalse("the broker address goes with the client", prefs.values.containsKey("mqtt_broker"))
             assertEquals(CompanionInstaller.MINIMAL_PKG, config.dashboardPackage)
             assertEquals(true, prefs.values["ha_expose_wake_on_wave"])
-            if (schema == SettingsRegistry.SCHEMA) {
-                assertFalse("current-schema cleanup must preserve absent defaults", prefs.values.containsKey(SettingsRegistry.RESPONSE_PERCENT_KEY))
-                assertEquals(50, config.autoBrightnessResponsePercent)
-            }
+            assertFalse("a default must stay a default", prefs.values.containsKey(SettingsRegistry.RESPONSE_PERCENT_KEY))
+            assertEquals(50, config.autoBrightnessResponsePercent)
             val committed = prefs.values.toMap()
             assertTrue(Config(prefs.instance).migrateLiveStore())
             assertEquals("a second startup must be a no-op", committed, prefs.values)
         }
     }
-
-    @Test fun liveMigrationCarriesTheAddressFamilyToItsRenamedKey() {
-        val prefs = fakePreferences(initial = mapOf(
-            "config_schema" to 14,
-            "mqtt_address_family" to "Force IPv4",
-            "mqtt_broker" to "tcp://ha:1883",
-        ))
-        val config = Config(prefs.instance)
-
-        assertTrue(config.migrateLiveStore())
-        assertEquals("Force IPv4", config.addressFamily)
-        assertFalse(prefs.values.containsKey("mqtt_address_family"))
-        assertFalse(prefs.values.containsKey("mqtt_broker"))
-        assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
-        val committed = prefs.values.toMap()
-        assertTrue(Config(prefs.instance).migrateLiveStore())
-        assertEquals("a second startup must be a no-op", committed, prefs.values)
-    }
-
-    @Test fun upgradeDeletesTheBrokerCredentialsAndEveryStateTheRemovedClientKept() {
-        for (schema in listOf(14, SettingsRegistry.SCHEMA)) {
-            val removed = removedClientPreferences()
-            val prefs = fakePreferences(initial = removed + mapOf(
-                "config_schema" to schema,
-                "panel_id" to "existing-panel",
-                "ha_url" to "http://ha.local:8123",
-            ))
-            val config = Config(prefs.instance)
-
-            assertTrue("migration from schema $schema", config.migrateLiveStore())
-            removed.keys.forEach { key ->
-                assertFalse("$key survived schema $schema migration", prefs.values.containsKey(key))
-            }
-            assertEquals("existing-panel", config.panelId)
-            assertEquals("http://ha.local:8123", config.haUrl)
-            assertTrue("a panel Panel Assistant already manages keeps that evidence", config.panelAssistantConnectionSeen)
-            val committed = prefs.values.toMap()
-            assertTrue(Config(prefs.instance).migrateLiveStore())
-            assertEquals("a second startup must be a no-op", committed, prefs.values)
-        }
-    }
-
-    @Test fun onlyAnAcceptedSessionOrAClaimedUpdateCarriesConnectionEvidenceAcrossTheUpgrade() {
-        for (authority in listOf("", "mqtt")) {
-            val prefs = fakePreferences(initial = mapOf(
-                "config_schema" to SettingsRegistry.SCHEMA,
-                "panel_assistant_authority" to authority,
-            ))
-            val config = Config(prefs.instance)
-
-            assertTrue(config.migrateLiveStore())
-            assertFalse(prefs.values.containsKey("panel_assistant_authority"))
-            assertFalse("authority '$authority' is no evidence of Panel Assistant", config.panelAssistantConnectionSeen)
-        }
-        for (evidence in listOf("panel_assistant_authority" to "shadow", "panel_assistant_update_owner_seen_ms" to 99L)) {
-            val prefs = fakePreferences(initial = mapOf("config_schema" to SettingsRegistry.SCHEMA, evidence))
-            val config = Config(prefs.instance)
-
-            assertTrue(config.migrateLiveStore())
-            assertFalse(prefs.values.containsKey(evidence.first))
-            assertTrue("${evidence.first} is carried forward", config.panelAssistantConnectionSeen)
-        }
-    }
-
-    @Test fun aFailedPurgeLeavesTheBrokerCredentialsForTheNextStartupToRetry() {
-        val initial = removedClientPreferences() + mapOf("config_schema" to SettingsRegistry.SCHEMA)
-        val prefs = fakePreferences(initial = initial, commitSucceeds = false)
-
-        assertFalse(Config(prefs.instance).migrateLiveStore())
-        assertEquals("a failed commit removes nothing", initial, prefs.values)
-        prefs.commitsSucceed.set(true)
-        assertTrue(Config(prefs.instance).migrateLiveStore())
-        assertFalse(prefs.values.containsKey("mqtt_password"))
-    }
-
-    /** Everything the removed broker client kept in the store, as an upgrading panel holds it. */
-    private fun removedClientPreferences(): Map<String, Any?> = mapOf(
-        "mqtt_broker" to "tcp://ha.local:1883",
-        "mqtt_user" to "panel",
-        "mqtt_password" to "secret",
-        "mqtt_update_shape_paneld" to "v1:110",
-        "panel_assistant_authority" to "native",
-        "panel_assistant_mqtt_discovery" to "withdraw",
-        "panel_assistant_update_owner_seen_ms" to 1234L,
-        "last_discovery_version" to "0.9.11",
-        "device_local_legacy_aid_bridge_pending_v1" to false,
-        "device_local_mqtt_family_broker" to "tcp://ha.local:1883",
-        "device_local_mqtt_family_ipv4" to true,
-        "device_local_mqtt_announcement_boundary_consumed" to "boundary",
-        "ha_expose_camera_enabled" to true,
-    )
 
     @Test fun failedUpdateOwnerRemovalLeavesTheCompleteStoreForTheNextStartupToRetry() {
-        for (schema in listOf(13, SettingsRegistry.SCHEMA)) {
+        for (schema in listOf(17, SettingsRegistry.SCHEMA)) {
             val initial = retiredUpdatePreferences() + mapOf(
                 "config_schema" to schema,
                 "panel_id" to "existing-panel",
@@ -668,31 +511,9 @@ class ConfigTransactionTest {
         }
     }
 
-    private fun retiredUpdatePreferences(): Map<String, Any?> {
-        val keys = listOf(
-            "self_update", "update_channel", "companion_auto_update", "companion_update_channel",
-            "webview_auto_update",
-        )
-        return keys.associateWith { key -> if (key.endsWith("channel")) "prerelease" else true } +
-            keys.associate { key -> "ha_expose_$key" to true } +
-            mapOf(
-                "webview_auto_last_version" to "137.0.7151.119", "update_ignored" to "HA Companion\t2026.6.5",
-                "update_target_paneld" to "", "update_target_companion" to "{}",
-            )
-    }
-
-    @Test fun dashboardNetworkWarningUpgradeMaterializesDefaultAndPreservesOptOut() {
-        val untouched = fakePreferences(initial = mapOf("config_schema" to 10))
-        assertTrue(Config(untouched.instance).migrateLiveStore())
-        assertEquals(true, untouched.values["dashboard_network_warning"])
-
-        val optedOut = fakePreferences(initial = mapOf(
-            "config_schema" to 10,
-            "dashboard_network_warning" to false,
-        ))
-        assertTrue(Config(optedOut.instance).migrateLiveStore())
-        assertEquals(false, optedOut.values["dashboard_network_warning"])
-    }
+    private fun retiredUpdatePreferences(): Map<String, Any?> = mapOf(
+        "update_ignored" to "HA Companion\t2026.6.5", "update_target_paneld" to "", "update_target_companion" to "{}",
+    )
 
     @Test fun uiLanguageDefaultsToAutoAndRoundTripsAnExplicitChoice() {
         val prefs = fakePreferences()
@@ -782,35 +603,8 @@ class ConfigTransactionTest {
         assertEquals(false, prefs.values["dashboard_native_kiosk"])
     }
 
-    @Test fun everyUpgradedPanelShowsHomeAssistantNavigationOnce() {
-        for (schema in listOf(1, 3, 4, 15, 16)) {
-            for (stored in listOf<Boolean?>(null, false, true)) {
-                val initial = mutableMapOf<String, Any>("config_schema" to schema, "panel_id" to "existing-panel")
-                if (stored != null) initial["dashboard_native_kiosk"] = stored
-                val prefs = fakePreferences(initial = initial)
-
-                assertTrue("migration from schema $schema, stored $stored", Config(prefs.instance).migrateLiveStore())
-                assertFalse("schema $schema, stored $stored", Config(prefs.instance).dashboardNativeKiosk)
-                assertEquals("the reset is an explicit choice", false, prefs.values["dashboard_native_kiosk"])
-                assertEquals("existing-panel", Config(prefs.instance).panelId)
-            }
-        }
-    }
-
-    @Test fun navigationHiddenAfterTheResetSurvivesLaterUpdates() {
-        val prefs = fakePreferences(initial = mapOf("config_schema" to 16, "dashboard_native_kiosk" to true))
-        val config = Config(prefs.instance)
-        assertTrue(config.migrateLiveStore())
-        assertFalse("the update first restores navigation", config.dashboardNativeKiosk)
-        config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_native_kiosk")), "true")
-        // A later build sees this schema marker, so it must keep the new explicit choice.
-        assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
-        assertTrue(Config(prefs.instance).migrateLiveStore())
-        assertTrue(Config(prefs.instance).dashboardNativeKiosk)
-    }
-
-    @Test fun postResetSchemaKeepsAnOwnersHiddenNavigationChoice() {
-        for (schema in listOf(17, 18)) {
+    @Test fun anUpgradeKeepsAnOwnersHiddenNavigationChoice() {
+        for (schema in listOf(16, 17, 18)) {
             val prefs = fakePreferences(initial = mapOf("config_schema" to schema, "dashboard_native_kiosk" to true))
             assertTrue(Config(prefs.instance).migrateLiveStore())
             assertTrue("schema $schema keeps the later choice", Config(prefs.instance).dashboardNativeKiosk)
@@ -921,8 +715,8 @@ class ConfigTransactionTest {
         assertEquals("off", imported("touch"))
         // The panel sensor depends on the importing panel's own wizard model, so its choice stands.
         assertEquals("manual", imported("panel"))
-        // A bundle older than schema 14 still reaches the schema-18 step with its source.
-        assertEquals("off", Migrations.migrate(13, mapOf("auto_sleep_source" to "touch")).first[PresenceMode.KEY])
+        // What 1.0 pre-releases stored reaches the same step.
+        assertEquals("off", Migrations.migrate(15, mapOf("auto_sleep_source" to "touch")).first[PresenceMode.KEY])
     }
 
     @Test fun explicitPresenceModeChangeFencesOutstandingAutoSleepWrites() {
@@ -1270,87 +1064,15 @@ class ConfigTransactionTest {
         assertFalse(Config(fakePreferences(initial = mapOf("wake_on_wave" to false)).instance).wakeOnWave)
     }
 
-    @Test fun schemaThreeUpgradePreservesImplicitWakeAndHaExposureDefaults() {
-        val prefs = fakePreferences(initial = mapOf("config_schema" to 3))
-        val config = Config(prefs.instance)
-
-        config.migrateLiveStore()
-
-        assertTrue(config.wakeOnWave)
-        SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-            assertTrue(config.haExposed(key))
+    @Test fun aStoreWithoutABrightnessResponseKeepsShowingTheDefault() {
+        for (schema in listOf(null, 17, 18)) {
+            val prefs = fakePreferences(initial = schema?.let { mapOf("config_schema" to it) }.orEmpty())
+            val config = Config(prefs.instance)
+            assertEquals(50, config.autoBrightnessResponsePercent)
+            assertTrue(config.migrateLiveStore())
+            assertEquals("schema $schema", 50, config.autoBrightnessResponsePercent)
+            assertFalse(prefs.values.containsKey(SettingsRegistry.RESPONSE_PERCENT_KEY))
         }
-        assertEquals(SettingsRegistry.SCHEMA, prefs.values["config_schema"])
-    }
-
-    @Test fun freshStoreReceivesNewOptInDefaultsWhileExplicitLegacyChoicesWin() {
-        val fresh = fakePreferences()
-        val freshConfig = Config(fresh.instance)
-        freshConfig.migrateLiveStore()
-        assertFalse(freshConfig.wakeOnWave)
-        SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-            assertFalse(freshConfig.haExposed(key))
-        }
-
-        val explicit = fakePreferences(initial = mapOf(
-            "config_schema" to 3,
-            "wake_on_wave" to false,
-            "ha_expose_auto_sleep" to false,
-        ))
-        val explicitConfig = Config(explicit.instance)
-        explicitConfig.migrateLiveStore()
-        assertFalse(explicitConfig.wakeOnWave)
-        assertFalse(explicitConfig.prefs.getBoolean("ha_expose_auto_sleep", true))
-    }
-
-    /**
-     * Schema 6 moves the adaptive response to a new key, so every pre-schema-6 store reaches this code
-     * without one. What separates "carry the old response forward" from "use the new default" is the
-     * schema marker, and that discriminator is backed by release history rather than by inference:
-     * v0.9.4 shipped schema 1 with no sensitivity setting at all, while v0.9.5 shipped schema 2 with the
-     * setting and ran this migration at startup. A store that has the setting has therefore been stamped
-     * at 2 or later; a store still on the schema-1 sentinel never had one.
-     */
-    @Test fun theResponseMigrationCarriesEveryUpgradeShapeAndLeavesAFreshInstallOnItsDefault() {
-        val default = SettingsRegistry.spec(SettingsRegistry.RESPONSE_PERCENT_KEY)!!.default.toInt()
-        val legacyImage = Migrations.rescaleSensitivity(SettingsRegistry.LEGACY_NEUTRAL_SENSITIVITY)
-
-        // Fresh install: the schema-1 sentinel, nothing materialized, no previous response to carry.
-        val fresh = fakePreferences()
-        val freshConfig = Config(fresh.instance)
-        assertTrue(freshConfig.migrateLiveStore())
-        assertEquals(default, freshConfig.autoBrightnessResponsePercent)
-        assertFalse(fresh.values.containsKey(SettingsRegistry.RESPONSE_PERCENT_KEY))
-
-        // An 0.9.5-era panel that never opened the control. This is the shape the review called
-        // indistinguishable from fresh state: no materialized sensitivity key. The schema marker is what
-        // tells them apart, and a panel with the setting always has one.
-        val untouched = fakePreferences(initial = mapOf("config_schema" to 2))
-        val untouchedConfig = Config(untouched.instance)
-        assertTrue(untouchedConfig.migrateLiveStore())
-        assertEquals(legacyImage, untouchedConfig.autoBrightnessResponsePercent)
-
-        // An explicitly tuned panel: rescaled to the identical gain, and the retired key removed so no
-        // older build can read the new number under the old scale.
-        val tuned = fakePreferences(initial = mapOf(
-            "config_schema" to 5,
-            SettingsRegistry.LEGACY_SENSITIVITY_KEY to 5,
-        ))
-        val tunedConfig = Config(tuned.instance)
-        assertTrue(tunedConfig.migrateLiveStore())
-        assertEquals(10, tunedConfig.autoBrightnessResponsePercent)
-        assertFalse(tuned.values.containsKey(SettingsRegistry.LEGACY_SENSITIVITY_KEY))
-
-        // A panel that already ran schema 6 keeps exactly what it has while advancing through later
-        // additive schemas.
-        val current = fakePreferences(initial = mapOf(
-            "config_schema" to 6,
-            SettingsRegistry.RESPONSE_PERCENT_KEY to 12,
-        ))
-        val currentConfig = Config(current.instance)
-        assertTrue(currentConfig.migrateLiveStore())
-        assertEquals(12, currentConfig.autoBrightnessResponsePercent)
-        assertEquals(SettingsRegistry.SCHEMA, current.values["config_schema"])
     }
 
     /**
@@ -1360,15 +1082,15 @@ class ConfigTransactionTest {
      */
     @Test fun aFailedLiveStoreMigrationIsReportedAndLeavesTheStoreAtItsOldSchema() {
         val prefs = fakePreferences(
-            initial = mapOf("config_schema" to 5, SettingsRegistry.LEGACY_SENSITIVITY_KEY to 5),
+            initial = mapOf("config_schema" to 17, SettingsRegistry.LEGACY_AUTO_SLEEP_SOURCE_KEY to "touch"),
             commitSucceeds = false,
         )
         val config = Config(prefs.instance)
 
         assertFalse("a migration that did not commit must not report success", config.migrateLiveStore())
-        assertEquals(5, prefs.values["config_schema"])
-        assertEquals(5, prefs.values[SettingsRegistry.LEGACY_SENSITIVITY_KEY])
-        assertFalse(prefs.values.containsKey(SettingsRegistry.RESPONSE_PERCENT_KEY))
+        assertEquals(17, prefs.values["config_schema"])
+        assertEquals("touch", prefs.values[SettingsRegistry.LEGACY_AUTO_SLEEP_SOURCE_KEY])
+        assertFalse(prefs.values.containsKey(PresenceMode.KEY))
     }
 
     @Test fun everyWakeOnWaveWriteInvalidatesAlreadyAdmittedGestureWork() {

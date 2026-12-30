@@ -587,8 +587,7 @@ class Config private constructor(
         if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !earlier) return stored
         val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
         if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
-        // A schema-3 store relied on the old true fallback without storing it (see [migrateLiveStore]).
-        val kept = if (prefs.getBoolean("wake_on_wave", storedSchema == 3)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
+        val kept = if (prefs.getBoolean("wake_on_wave", false)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
         return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to kept))
     }
     /**
@@ -2023,100 +2022,6 @@ class Config private constructor(
     private val storedSchema: Int get() = prefs.getInt("config_schema", 1)
 
     /**
-     * Migrate the live config store to the current [SettingsRegistry.SCHEMA] when it was
-     * written by an older shape, using the same [Migrations] chain as bundle import. When a key is renamed
-     * or retyped its persisted value must be carried forward, not silently reset to its default.
-     * A current store is a no-op unless it contains retired records from a legacy restore; call once at
-     * startup before the store is read. Committed synchronously so a reboot can't race the write.
-     */
-    /**
-     * Re-root the stored entity-filter owners onto the dashboard root.
-     *
-     * The owner key used to embed the whole configured route and now embeds only its root, so a panel
-     * that stored `…:key/lovelace/kiosk` computes `…:key/lovelace` after an upgrade, the ownership test
-     * fails, and the filter reads as unowned. The panel then opens Home Assistant with no interception
-     * and subscribes to the entire catalogue — the load the filter exists to prevent.
-     *
-     * The binding path already re-roots owners, but every route to it runs through entity learning, and
-     * committing a MANUAL filter sets `dashboard_entity_learning` false. So the repair could never run
-     * on exactly the panels that needed it.
-     *
-     * Shortening a stored owner to its own root is lossless and cannot adopt a different dashboard:
-     * learning fetches per dashboard root and extracts from the whole document, so a view and its
-     * dashboard yield the same set. A different root is left alone, because that is a genuine dashboard
-     * change and failing closed so it re-learns is the intended behaviour. Idempotent, so it runs on
-     * every start rather than only on a schema change — a panel that already booted an affected build
-     * is repaired too.
-     */
-    private fun rerootDashboardEntityOwners() = synchronized(CONFIG_LOCK) {
-        val editor = prefs.edit()
-        var changed = false
-        for (preference in listOf("dashboard_entity_filter_instance", "dashboard_entity_applied_instance")) {
-            val owner = prefs.getString(preference, "").orEmpty()
-            if (owner.isBlank()) continue
-            val instance = dashboardEntityInstanceOf(owner)
-            if (instance.isBlank()) continue
-            val rerooted = dashboardEntityTargetKey(instance, dashboardEntityPathOf(owner))
-            if (rerooted.isBlank() || rerooted == owner) continue
-            editor.putString(preference, rerooted)
-            changed = true
-        }
-        if (changed) editor.apply()
-    }
-
-    /**
-     * Canonicalize a `home_dashboard` stored before the setting had a validator.
-     *
-     * v0.9.6 stored whatever it was given, so an upgraded panel can hold `https://ha.example/lovelace/0`.
-     * The renderer canonicalizes as it reads and never noticed, but the Companion reload path now uses the
-     * stored value verbatim, on the premise that it is canonical by construction — true of anything this
-     * build wrote, false of anything an earlier one did. It then builds `homeassistant://navigate` plus a
-     * whole URL, and the reload lands nowhere.
-     *
-     * Applies exactly the rule the validator applies, so a stored value becomes what saving it today would
-     * have produced. A value that cannot be canonicalized is left alone: it is no worse than it already
-     * is, and silently rewriting it would change which dashboard the panel opens.
-     */
-    private fun canonicalizeStoredHomeDashboard() = synchronized(CONFIG_LOCK) {
-        val stored = prefs.getString("home_dashboard", "").orEmpty()
-        if (stored.isNotBlank()) {
-            // An absolute route has to lose its origin before the path rule can read it — the canonicalizer
-            // refuses a URL scheme outright, which is correct for a WRITE and useless here, where the value
-            // is already stored and the alternative is leaving it broken. Only this panel's own Home
-            // Assistant is stripped. A route naming a DIFFERENT origin is left exactly as it is: rewriting
-            // it would silently retarget the panel at a dashboard on another server.
-            val candidate = sameOriginDashboardRoute(stored) ?: stored
-            // The spec's own rule, without the write-time length gate: a stored value is repaired, not refused.
-            val canonical = (specOf("home_dashboard").validate(candidate) as? Validation.Ok)?.normalized
-            if (canonical != null && canonical != stored) {
-                prefs.edit().putString("home_dashboard", canonical).apply()
-            }
-        }
-    }
-
-    private fun sameOriginDashboardRoute(raw: String): String? =
-        sameOriginDashboardRoute(raw, canonicalHaOrigin(haUrl))
-
-    /**
-     * Remove [retired] keys, among them the legacy broker address and credentials. A panel whose last session
-     * was accepted, or whose integration claimed its update entity, keeps that as connection evidence.
-     */
-    private fun SharedPreferences.Editor.retireStoredKeys(retired: List<String>) {
-        val all = prefs.all
-        if (all["panel_assistant_authority"] in setOf("shadow", "native") ||
-            (all["panel_assistant_update_owner_seen_ms"] as? Long ?: 0L) > 0L
-        ) {
-            putBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, true)
-        }
-        // A controller's old storage key carries its value onto the setting's own key. It is what the
-        // panel acted on, so it wins over a registry write the controller had not followed.
-        SettingsRegistry.LEGACY_CONTROLLER_KEYS.forEach { (legacy, key) ->
-            (all[legacy] as? Boolean)?.let { putBoolean(key, it) }
-        }
-        retired.forEach(::remove)
-    }
-
-    /**
      * The schema-18 presence mode for a store written with the auto-sleep activity source. Home Assistant
      * and touch map directly; a store that had auto_sleep but never a source kept the Home Assistant
      * policy. The panel sensor, chosen or defaulted on an installed panel, depends on the wizard model in
@@ -2135,20 +2040,26 @@ class Config private constructor(
         }
     }
 
+    /**
+     * Migrate the live config store to the current [SettingsRegistry.SCHEMA] when it was
+     * written by an older shape, using the same [Migrations] chain as bundle import. When a key is renamed
+     * or retyped its persisted value must be carried forward, not silently reset to its default.
+     * A current store is a no-op unless it still holds retired records; call once at startup before the
+     * store is read. Committed synchronously so a reboot can't race the write. A store from before 1.0 never
+     * gets here: opening it is refused ([io.panelassistant.android.dashboard.SettingsBeforeVersion1]).
+     */
     fun migrateLiveStore(): Boolean = synchronized(CONFIG_LOCK) {
         // Also reads config_schema as install evidence, so ahead of every write of it below.
         migrateWaveSwitch()
         // Reads config_schema as upgrade evidence, so ahead of every write of it below.
         migrateStartupSettleMarkers()
-        rerootDashboardEntityOwners()
-        canonicalizeStoredHomeDashboard()
         val from = storedSchema
         val retired = prefs.all.keys.filter(SettingsRegistry::isRetired)
         val activateRestPolicy = !hasManagedRestApiPolicy() && restApiVerifier() != null
         if (from == SettingsRegistry.SCHEMA) {
             if (retired.isEmpty() && !activateRestPolicy) return@synchronized true
             return@synchronized durableCommit {
-                retireStoredKeys(retired)
+                retired.forEach(::remove)
                 if (activateRestPolicy) putBoolean(REST_API_MANAGED_PREF, true)
                 putInt("config_schema", SettingsRegistry.SCHEMA)
             }
@@ -2162,57 +2073,12 @@ class Config private constructor(
             val next = migrated[spec.key] ?: continue
             if (next != current[spec.key]) stage(ed, spec, next)
         }
-        if (from < 11 && !prefs.contains("dashboard_network_warning")) {
-            ed.putBoolean("dashboard_network_warning", true)
-        }
-        // Schema 6 moves the adaptive response to a new key, so the chain cannot carry it here: the
-        // retired key is no longer a registered setting and never appears in the map built above. This
-        // is the one place that can read it, and the one place that can tell a stored value from a
-        // defaulted one.
-        //
-        // The schema marker decides whether there is anything to carry. A store at schema 2 or later has
-        // booted a build that shipped the setting, so its response — chosen or defaulted — must survive.
-        // A store still on the schema-1 sentinel is either genuinely fresh or predates the setting
-        // entirely (v0.9.4 shipped schema 1 with no sensitivity setting; v0.9.5 shipped schema 2 with
-        // it), and in both cases has no previous response, so the current default is correct.
-        if (from >= SettingsRegistry.FIRST_SCHEMA_WITH_SENSITIVITY &&
-            !prefs.contains(SettingsRegistry.RESPONSE_PERCENT_KEY)
-        ) {
-            val legacy = prefs.getInt(
-                SettingsRegistry.LEGACY_SENSITIVITY_KEY,
-                SettingsRegistry.LEGACY_NEUTRAL_SENSITIVITY,
-            )
-            ed.putInt(SettingsRegistry.RESPONSE_PERCENT_KEY, Migrations.rescaleSensitivity(legacy))
-        }
-        ed.remove(SettingsRegistry.LEGACY_SENSITIVITY_KEY)
-        // Schema 15 renames the address family setting. As with the sensitivity above, the retired key is
-        // no registered setting, so only this read can carry a chosen value; the retired-key removal
-        // below then drops the old one in the same commit.
-        if (from < 15 && !prefs.contains(SettingsRegistry.ADDRESS_FAMILY_KEY)) {
-            prefs.getString(SettingsRegistry.LEGACY_ADDRESS_FAMILY_KEY, null)?.let {
-                ed.putString(SettingsRegistry.ADDRESS_FAMILY_KEY, it)
-            }
-        }
-        // Schema 17 shows Home Assistant navigation once on every panel, including explicit hidden choices.
-        // Persist the reset with its schema marker; choices made afterwards must survive later updates.
-        if (from < 17) {
-            ed.putBoolean(SettingsRegistry.NATIVE_KIOSK_KEY, false)
-        }
         // Schema 18 replaces the auto-sleep activity source with the presence mode. The retired key is no
         // registered setting, so only this read can carry it; the retired-key removal below drops it.
         if (from < 18 && !prefs.contains(PresenceMode.KEY)) stageLegacyPresence(ed, from)
-        // A schema-3 live store may have relied on the old true fallbacks without ever materializing
-        // them. Preserve that upgrade behavior, while fresh schema-1 stores receive schema-4 defaults.
-        if (from == 3) {
-            if (!prefs.contains("wake_on_wave")) ed.putBoolean("wake_on_wave", true)
-            SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-                val exposureKey = "${SettingsRegistry.HA_EXPOSE_PREFIX}$key"
-                if (!prefs.contains(exposureKey)) ed.putBoolean(exposureKey, true)
-            }
-        }
-        // Also clean a current-schema store dirtied by a raw legacy restore. Removal and the marker
-        // share one commit, so a failed migration leaves everything available for the next retry.
-        ed.retireStoredKeys(retired)
+        // Removal and the marker share one commit, so a failed migration leaves everything available for the
+        // next retry.
+        retired.forEach(ed::remove)
         if (activateRestPolicy) ed.putBoolean(REST_API_MANAGED_PREF, true)
         ed.putInt("config_schema", SettingsRegistry.SCHEMA)
         // The schema marker moves in the SAME transaction as the values it describes, so a failed commit
@@ -2326,26 +2192,6 @@ internal enum class LegacyAdbHoldAdoption {
     ADOPTED,
     INELIGIBLE,
     PERSIST_FAILED,
-}
-
-/**
- * The path of an absolute dashboard route that names [configuredOrigin], or null for anything else.
- *
- * Exists only for values stored before `home_dashboard` was validated. The path canonicalizer refuses a
- * URL scheme outright, which is right for a write and useless for a value already on disk, where the
- * alternative is leaving the panel with a route its own reload cannot use. A route naming a DIFFERENT
- * origin returns null and is left untouched: rewriting it would silently retarget the panel at a
- * dashboard on someone else's server.
- */
-internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): String? {
-    val trimmed = raw.trim()
-    val lower = trimmed.lowercase(Locale.ROOT)
-    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
-    if (configuredOrigin == null) return null
-    if (canonicalHaOrigin(trimmed) != configuredOrigin) return null
-    val afterScheme = trimmed.substringAfter("://")
-    val slash = afterScheme.indexOf('/')
-    return if (slash < 0) "/" else afterScheme.substring(slash)
 }
 
 /**

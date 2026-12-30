@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
@@ -17,7 +16,6 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.config.withoutRevisionHaConnection
 import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.haUrl
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -103,6 +101,7 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"wrong-kind-or-schema"}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
             return
         }
+        if (refuseBeforeVersion1(call, bundle)) return
         val (migrated, warnings) = Migrations.migrate(bundle.schema, bundle.values)
         val fleet = call.request.queryParameters["mode"] == "fleet"
         val dryRun = call.request.queryParameters["dry_run"] == "1"
@@ -131,11 +130,7 @@ internal class ConfigBundleRoutes(
             // The owner's REST API switch stays as it is: an import never turns it on (or off).
             if (key in SettingsRegistry.ownerOnlyKeys) { skipped.add(key); continue }
             if (fleet && (spec.scope != Scope.PORTABLE || spec.secret)) { skipped.add(key); continue }
-            // Same rule the upgrade and the restore apply: a value an older release was allowed to store
-            // is read in the form the current validator understands, so an import of an older export
-            // carries it across instead of silently dropping it. A route naming a different server is
-            // still refused here, exactly as it is there.
-            when (val v = SettingValue.validate(spec, restorableSettingValue(key, raw, canonicalHaOrigin(config.haUrl)))) {
+            when (val v = SettingValue.validate(spec, raw)) {
                 is Validation.Ok -> {
                     // A blank portable HA URL means “renderer not configured” on the source panel. In
                     // fleet mode it must not clear a target's URL and, through import dependencies, its
@@ -292,6 +287,16 @@ internal class ConfigBundleRoutes(
             "{\"id\":$id,\"exported_at\":\"${b.exportedAt}\",\"keys\":${b.values.size}}"
         } + "]"
 
+    private suspend fun refuseBeforeVersion1(call: OpCall, bundle: ConfigBundle): Boolean {
+        if (!SettingsRegistry.isBeforeVersion1(bundle.schema)) return false
+        call.respondText(
+            importJson("rejected", emptyList(), emptyList(), emptyList(), listOf(SettingsRegistry.BEFORE_VERSION_1_REFUSAL)),
+            ContentType.Application.Json,
+            HttpStatusCode.UnprocessableEntity,
+        )
+        return true
+    }
+
     /** Roll back to a stored revision (itself recorded as a new revision, so restores are undoable). */
     suspend fun handleRevisionRestore(call: OpCall, id: Long) {
         val bundle = revisions.get(id)
@@ -299,6 +304,7 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"not-found"}""", ContentType.Application.Json, HttpStatusCode.NotFound)
             return
         }
+        if (refuseBeforeVersion1(call, bundle)) return
         val savedEntityState = revisionEntityState(bundle.values)
         // Settings rollback keeps today's HA credentials. An older snapshot cannot establish
         // authority for them, so the current server continues to own the filter.

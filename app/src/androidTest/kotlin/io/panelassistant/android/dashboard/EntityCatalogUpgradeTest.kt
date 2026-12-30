@@ -118,7 +118,7 @@ class EntityCatalogUpgradeTest {
             )
             db.execSQL(
                 "INSERT INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) " +
-                    "VALUES('config','config_schema','int','2',1700000000000,1)",
+                    "VALUES('config','config_schema','int','17',1700000000000,1)",
             )
             db.version = 11
         }
@@ -127,7 +127,7 @@ class EntityCatalogUpgradeTest {
             val db = store.writableDatabase
             assertEquals(EntityCatalogSchema.CURRENT_VERSION, db.version)
             assertEquals("https://ha.example.test", scalar(db, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"))
-            assertEquals("2", scalar(db, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='config_schema'"))
+            assertEquals("17", scalar(db, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='config_schema'"))
             assertEquals("0", scalar(db, "SELECT analyzer_policy_version FROM dashboard"))
             assertEquals("101", scalar(db, "SELECT last_sync_at FROM dashboard WHERE instance='fixture' AND path='home'"))
             assertEquals("102", scalar(db, "SELECT ignored_at FROM dashboard_ignored_issue WHERE fingerprint='ignored-warning'"))

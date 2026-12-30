@@ -237,21 +237,17 @@ class PaneldServerBackupRestoreRoutesTest {
         }
     }
 
-    @Test fun `full mount previews legacy config without changing the panel`() {
+    @Test fun `full mount previews a backup without changing the panel`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
                 val response = client.post("/api/v1/restore?dry_run=1") {
-                    setBody("""{"kind":"ha-paneld-backup","schema":1,"panel_id":"source","config":{"panel_id":"restored"}}""")
+                    setBody("""{"kind":"ha-paneld-backup","schema":19,"panel_id":"source","config":{"panel_id":"restored"}}""")
                 }
                 assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
                 val body = JSONObject(response.bodyAsText())
                 assertEquals(true, body.getBoolean("dry_run"))
-                // Migrated voice enablement is unavailable on this fixture without a microphone.
-                assertEquals(26, body.getInt("config_keys"))
-                assertEquals(listOf("voice_enabled"), (0 until body.getJSONArray("config_skipped").length()).map {
-                    body.getJSONArray("config_skipped").getString(it)
-                })
+                assertEquals(1, body.getInt("config_keys"))
                 assertEquals("source", body.getString("panel_id"))
                 assertEquals(false, body.getBoolean("state_unavailable"))
                 assertEquals("contract-panel", fixture.config.panelId)
@@ -274,7 +270,7 @@ class PaneldServerBackupRestoreRoutesTest {
                 for (suffix in listOf("?dry_run=1", "")) {
                     for (bounds in invalidConfigs) {
                         val response = client.post("/api/v1/restore$suffix") {
-                            setBody("""{"kind":"ha-paneld-backup","schema":13,"config":{"friendly_name":"Must not apply",$bounds}}""")
+                            setBody("""{"kind":"ha-paneld-backup","schema":19,"config":{"friendly_name":"Must not apply",$bounds}}""")
                         }
                         val text = response.bodyAsText()
                         assertEquals(text, HttpStatusCode.UnprocessableEntity, response.status)
@@ -371,7 +367,7 @@ class PaneldServerBackupRestoreRoutesTest {
                 assertEquals(HttpStatusCode.BadRequest to "restore-not-panel-backup", large('x'))
                 assertEquals(HttpStatusCode.PayloadTooLarge to "restore-legacy-too-large", large('{'))
                 val invalid = client.post("/api/v1/restore?dry_run=1") {
-                    setBody("""{"kind":"ha-paneld-backup","schema":1,"config":{"panel_id":{}}}""")
+                    setBody("""{"kind":"ha-paneld-backup","schema":19,"config":{"panel_id":{}}}""")
                 }
                 assertEquals(HttpStatusCode.UnprocessableEntity, invalid.status)
                 assertEquals("invalid backup config", JSONObject(invalid.bodyAsText()).getString("error"))
@@ -464,7 +460,7 @@ class PaneldServerBackupRestoreRoutesTest {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
-                val sealed = PanelBackup.seal(LEGACY_BACKUP.toByteArray(), PASSPHRASE)
+                val sealed = PanelBackup.seal(SMALL_BACKUP.toByteArray(), PASSPHRASE)
                 val reply = socket {
                     manage("p1", "restore", JSONObject().put("blob", upload(client, sealed)).put("passphrase", PASSPHRASE).put("dry_run", 1))
                 }
@@ -484,7 +480,7 @@ class PaneldServerBackupRestoreRoutesTest {
                 application { fixture.mount(this) }
                 val response = client.post("/api/v1/restore?dry_run=1") {
                     header("X-Backup-Passphrase", PASSPHRASE)
-                    setBody(PanelBackup.seal(LEGACY_BACKUP.toByteArray(), PASSPHRASE))
+                    setBody(PanelBackup.seal(SMALL_BACKUP.toByteArray(), PASSPHRASE))
                 }
                 val text = response.bodyAsText()
                 assertEquals(text, HttpStatusCode.OK, response.status)
@@ -501,7 +497,7 @@ class PaneldServerBackupRestoreRoutesTest {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
-                val sealed = PanelBackup.seal(LEGACY_BACKUP.toByteArray(), PASSPHRASE)
+                val sealed = PanelBackup.seal(SMALL_BACKUP.toByteArray(), PASSPHRASE)
                 val http = client.post("/api/v1/restore?dry_run=1") { setBody(sealed) }
                 val reply = socket { manage("n1", "restore", JSONObject().put("blob", upload(client, sealed)).put("dry_run", 1)) }
 
@@ -518,7 +514,7 @@ class PaneldServerBackupRestoreRoutesTest {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
-                val bytes = LEGACY_BACKUP.toByteArray()
+                val bytes = SMALL_BACKUP.toByteArray()
                 val (badHash, badSize, good, spent) = socket {
                     fun preview(id: String, blob: JSONObject) = JSONObject().put("blob", blob).put("dry_run", 1).let { id to it }
                     val wrongHash = upload(client, bytes).put("sha256", sha256(bytes + 1))
@@ -601,7 +597,7 @@ class PaneldServerBackupRestoreRoutesTest {
 
     private companion object {
         const val PASSPHRASE = "correct horse"
-        const val LEGACY_BACKUP = """{"kind":"ha-paneld-backup","schema":1,"panel_id":"source","config":{"panel_id":"restored"}}"""
+        const val SMALL_BACKUP = """{"kind":"ha-paneld-backup","schema":19,"panel_id":"source","config":{"panel_id":"restored"}}"""
         const val NETWORK_ADB_BACKUP = """{"kind":"ha-paneld-backup","schema":15,"config":{"network_adb":"true","adb_keep_off":"false","friendly_name":"Restore candidate"}}"""
     }
     @Test fun `full mount refuses a sealed backup with the wrong passphrase before parsing it`() {

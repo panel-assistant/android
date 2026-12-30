@@ -162,23 +162,13 @@ class ConfigPostBodyTest {
 
     private companion object { const val TEST_LIMIT = 1_024L }
 
-    @Test fun `a request written for an MQTT release applies everything but the broker`() {
-        val old = normalizeConfigPostParameters(Parameters.build {
-            append("friendly_name", "Alpha")
-            append("mqtt_address_family", "Force IPv4")
-            append("mqtt_broker", "tcp://homeassistant.local:1883")
-            append("mqtt_user", "panel")
-            append("mqtt_password", "secret")
-        })
-        assertTrue("an MQTT-era request is admitted: $old", old is ConfigPostParameters.Ok)
-        old as ConfigPostParameters.Ok
-        assertEquals(setOf("friendly_name", "network_address_family"), old.values.names())
-        assertEquals("Force IPv4", old.values["network_address_family"])
-
-        val both = normalizeConfigPostParameters(Parameters.build {
-            append("mqtt_address_family", "Force IPv4")
-            append("network_address_family", "Prefer IPv4")
-        }) as ConfigPostParameters.Ok
-        assertEquals("the current key wins over the legacy one", listOf("Prefer IPv4"), both.values.getAll("network_address_family"))
+    @Test fun `a request with a name only versions before 1_0 knew is refused whole`() {
+        for (name in listOf("mqtt_broker", "mqtt_address_family", "auto_brightness_sensitivity")) {
+            val refused = normalizeConfigPostParameters(Parameters.build {
+                append("friendly_name", "Alpha")
+                append(name, "50")
+            })
+            assertEquals("$name: unknown setting", (refused as ConfigPostParameters.Bad).reason)
+        }
     }
 }
