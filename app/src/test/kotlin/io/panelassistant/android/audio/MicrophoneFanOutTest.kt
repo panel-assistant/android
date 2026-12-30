@@ -888,6 +888,7 @@ class MicrophoneFanOutTest {
         fan.lease(MicPurpose.WAKE_WORD, consumer = wakeWord, queueFrames = 8)
         val firstCall = caller.open(MicrophoneSource.SAMPLE_RATE_HZ, 1)
         val firstListener = fan.lease(MicPurpose.STREAM, consumer = RecordingConsumer(), queueFrames = 8)
+        awaitTrue("the microphone listens") { device.waitingForAudio }
         device.offerFrames(1, from = 1)
         awaitTrue("the first call is heard") { wakeWord.frames.get() == 1 }
         assertEquals(1, opened.size)
