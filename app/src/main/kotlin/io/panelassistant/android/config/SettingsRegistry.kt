@@ -1097,7 +1097,7 @@ object SettingsRegistry {
         // ---- Diagnostics -------------------------------------------------------------------------
         // Publish-only panel telemetry (readOnly sensors), all OPT-IN (haExposedByDefault=false): the
         // panel stays quiet in HA until a pip is enabled. Values come from [metrics.PanelMetrics] and
-        // are pushed on the heartbeat tick with a deadband so they never flap Home Assistant. (Issue #19)
+        // are reported once on every local pass, changed or not. (Issue #19)
         SettingSpec(
             key = "diag_ip", type = SettingType.STRING, group = "Diagnostics",
             shortDescriptionUsefulInPopover = true,

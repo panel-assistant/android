@@ -54,7 +54,7 @@ internal class ProximityCalibrationRuntime(
     private val formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
     /** The row the running calibration was read from, and the one setup saves to. */
     private var modelKey = fingerprint
-    private val reportGate = ProximityReportGate(densePresenceStabilityMs = 0)
+    private val reportGate = ProximityReportGate()
     private var userOverride = false
     private var readFailed = false
 
@@ -194,7 +194,8 @@ internal class ProximityCalibrationRuntime(
         return decision(now, false)
     }
 
-    fun needsTick(heldEvidence: Boolean = false): Boolean = !closed && (view.active || engine.needsTick(heldEvidence))
+    fun needsTick(heldEvidence: Boolean = false): Boolean =
+        !closed && (view.active || engine.needsTick(heldEvidence) || reportGate.holdingClear)
     fun isReady(): Boolean = isPresenceReady()
     fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && view.presenceReady
     fun isPresenceNear(): Boolean = isPresenceReady() && view.near == true
