@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import android.util.Log
 import android.view.KeyEvent
 import io.panelassistant.android.input.PanelAccessibilityService
 import io.panelassistant.android.platform.AccessibilityActions
@@ -8,6 +9,7 @@ import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -32,10 +34,14 @@ internal class InteractiveController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot(),
     private val allowSuFallback: Boolean = true,
+    private val log: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private val screenshotLock = ReentrantLock(true)
 
-    fun screenshot(): ByteArray? = screenshotWithRoute()?.value
+    /** Causes of a missing picture already logged; a picture that succeeds clears them. */
+    private val loggedFailures = ConcurrentHashMap.newKeySet<String>()
+
+    fun screenshot(waitForInFlightMs: Long = 0L): ByteArray? = screenshotWithRoute(waitForInFlightMs)?.value
 
     /**
      * Capture one screenshot and retain the route that supplied it. Ordinary screenshot requests keep
@@ -55,15 +61,36 @@ internal class InteractiveController(
             }
             val accessibility = accessibilityCapture()
             val snapshot = dashboardSnapshotCapture()
-            if (canSu) ShortOperationRouter.value(su, helper, accessibility, snapshot)
-            else if (allowSuFallback) ShortOperationRouter.value(helper, su, accessibility, snapshot)
-            else ShortOperationRouter.value(helper, accessibility, snapshot)
+            if (canSu) capture(su, helper, accessibility, snapshot)
+            else if (allowSuFallback) capture(helper, su, accessibility, snapshot)
+            else capture(helper, accessibility, snapshot)
         }
     }
 
-    /** Whether any capture route can serve a screenshot on this panel; root routes are [rootReady]'s to say. */
+    /** Try [attempts] in order. When none gives a picture, log the routes and how long each took, once for
+     * each set of routes until a picture succeeds, so a polling reader cannot fill the log. */
+    private fun capture(vararg attempts: ValueAttempt<ByteArray>): RoutedValue<ByteArray>? {
+        val tried = mutableListOf<String>()
+        val timed = attempts.map { attempt ->
+            ValueAttempt(attempt.route) {
+                val startedNs = System.nanoTime()
+                attempt.execute().also { tried += "${attempt.route} ${(System.nanoTime() - startedNs) / 1_000_000} ms" }
+            }
+        }
+        val picture = ShortOperationRouter.value(*timed.toTypedArray())
+        if (picture != null) loggedFailures.clear()
+        else logFailure(cause = attempts.joinToString { it.route.name }, detail = tried.joinToString())
+        return picture
+    }
+
+    private fun logFailure(cause: String, detail: String = cause) {
+        if (loggedFailures.add(cause)) log("no picture of the screen: $detail")
+    }
+
+    /** Whether any capture route can serve a screenshot on this panel. [rootReady] is only what this process
+     * has already seen, so after an app start a profile known to have su is asked rather than ruled out. */
     fun screenshotReady(rootReady: Boolean): Boolean =
-        rootReady || accessibility.canScreenshot() || dashboardSnapshot.canOffer()
+        rootReady || canSu || accessibility.canScreenshot() || dashboardSnapshot.canOffer()
 
     private fun accessibilityCapture() = ValueAttempt(PrivilegeRoute.ACCESSIBILITY) {
         accessibility.screenshot(ACCESSIBILITY_CAPTURE_TIMEOUT_MS)?.takeUnless { it.isEmpty() }
@@ -95,7 +122,7 @@ internal class InteractiveController(
                         ?.takeUnless { it.isEmpty() }
                 }
             }
-            ShortOperationRouter.value(attempt)
+            capture(attempt)
         }
 
     private inline fun <T> withScreenshotLock(waitForInFlightMs: Long, block: () -> T): T? {
@@ -105,7 +132,10 @@ internal class InteractiveController(
             Thread.currentThread().interrupt()
             false
         }
-        if (!acquired) return null
+        if (!acquired) {
+            logFailure("an earlier picture is still being taken")
+            return null
+        }
         return try {
             block()
         } finally {
@@ -197,6 +227,7 @@ internal class InteractiveController(
     }
 
     companion object {
+        private const val TAG = "ha-paneld/screenshot"
         private const val MAX_SCREENSHOT_BYTES = 32L * 1024 * 1024
         private const val ACCESSIBILITY_CAPTURE_TIMEOUT_MS = 3_000L
         private val tapsInFlight = AtomicInteger()

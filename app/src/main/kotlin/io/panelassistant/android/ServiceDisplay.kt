@@ -688,6 +688,7 @@ internal class ServiceDisplay(
     /** What the HTTP surface drives on this owner. */
     fun serverInputs() = ServerDisplayInputs(
         effectiveBrightness = { brightness.getBrightness() },
+        screenOff = { screen.isIntendedOff() || !screen.isOn() },
         powerSafety = { powerSafety.assess(config().keepAwake, config().preventIdleDim) },
         freshPowerSafetyRepairCapability = powerSafety::repairCapabilityFresh,
         onRepairPowerSafety = ::repairPowerSafety,

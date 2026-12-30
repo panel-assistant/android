@@ -114,7 +114,7 @@ class DashboardPageHttpTest {
                 val hydration = org.json.JSONObject(client.get("/api/v1/info?lang=en").bodyAsText())
                 val lan = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 val relayed = relayedPage(fixture, "info")
-                val card = { html: String -> requireNotNull(Regex("<div class=\"card\" id=\"shotcard\"[^>]*>.*?</a></div>").find(html)) { html }.value }
+                val card = { html: String -> requireNotNull(Regex("<div class=\"card\" id=\"shotcard\"[^>]*>.*?</p></div>").find(html)) { html }.value }
                 assertTrue(card(lan).contains("src=\"$url\""))
                 // The sidebar's page is the cold shell; hydration over the relay names the last capture.
                 assertEquals(url, hydration.getString("shotCached"))
@@ -185,7 +185,7 @@ class DashboardPageHttpTest {
                 assertEquals(false, shot())
                 val without = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(without.contains("id=\"infotbl\""))
-                assertTrue(!without.contains("id=\"shotcard\""))
+                assertTrue(without.contains("This panel cannot take pictures of its screen."))
                 fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
                     canSu = false,
                     root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),

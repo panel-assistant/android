@@ -69,4 +69,31 @@ class PicklesPageFixtureTest {
             }
         }
     }
+
+    @Test fun `export the Dashboard of a panel that can take pictures and of one that cannot`() {
+        val output = File("build/test-fixtures/screen-picture").apply { mkdirs() }
+        for (able in listOf(true, false)) for (cold in listOf(true, false)) PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            if (cold) fixture.enableColdDashboard() else fixture.enableWarmDashboard()
+            fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
+                canSu = false,
+                root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+                daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+                accessibility = object : io.panelassistant.android.platform.AccessibilityActions {
+                    override fun back() = false
+                    override fun recents() = false
+                    override fun tap(x: Int, y: Int) = false
+                    override fun canScreenshot() = able
+                },
+            ))
+            testApplication {
+                application { fixture.mount(this) }
+                val name = "${if (able) "able" else "unable"}-${if (cold) "cold" else "warm"}"
+                val page = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertEquals(name, HttpStatusCode.OK, page.status)
+                File(output, "$name.html").writeText(page.bodyAsText())
+                if (!cold) File(output, "$name-info.json").writeText(client.get("/api/v1/info?lang=en").bodyAsText())
+            }
+        }
+    }
 }

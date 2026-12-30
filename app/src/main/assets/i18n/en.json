@@ -15189,6 +15189,18 @@
       "softMaxChars": 28,
       "hardMaxChars": 56
     },
+    "dashboard.screenshot.capture_failed": {
+      "text": "The panel could not take a picture of its screen.",
+      "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when the panel tried and its capture gave nothing.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
+    },
     "dashboard.screenshot.capture_title": {
       "text": "Capture a fresh screenshot",
       "sourceHash": "a2ac11d561b3a135e493d0fd108c0a6115d94c5d8e927b282bebd43b88420d21",
@@ -15260,6 +15272,30 @@
       "frozen": [],
       "softMaxChars": 140,
       "hardMaxChars": 200
+    },
+    "dashboard.screenshot.not_received": {
+      "text": "The panel's picture did not reach this browser.",
+      "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when the panel took a picture but the browser could not collect or read it, or the connection was lost.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
+    },
+    "dashboard.screenshot.not_supported": {
+      "text": "This panel cannot take pictures of its screen.",
+      "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when this panel has no way to capture its screen at all, so there is no picture.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Open full size in a new window",
@@ -15345,6 +15381,18 @@
       "softMaxChars": 31,
       "hardMaxChars": 44
     },
+    "dashboard.screenshot.screen_off": {
+      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when the panel's screen is dark and it could not take a picture; its last picture, if any, stays above.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
+    },
     "dashboard.screenshot.sending_tap": {
       "text": "Sending tap…",
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -15405,18 +15453,6 @@
       "softMaxChars": 121,
       "hardMaxChars": 173
     },
-    "dashboard.screenshot.unavailable": {
-      "text": "⚠ screenshot unavailable",
-      "sourceHash": "93a81738c6e2f2cd474595a3c03c94a749a7927f173e9cbf420de1b54514205c",
-      "surface": "dashboard",
-      "context": "Static panel administration interface copy.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 48,
-      "hardMaxChars": 96
-    },
     "dashboard.screenshot.updated": {
       "text": "Screenshot updated.",
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
@@ -15428,6 +15464,18 @@
       "frozen": [],
       "softMaxChars": 27,
       "hardMaxChars": 38
+    },
+    "dashboard.screenshot.waiting": {
+      "text": "The panel has not sent a new picture yet.",
+      "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
+      "surface": "dashboard",
+      "context": "Dashboard page, one sentence under the picture on the Screenshot card, when five seconds have passed without an answer; the picture still appears if it comes, and an earlier one may be shown above.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 90,
+      "hardMaxChars": 130
     },
     "dashboard.secrets.hide": {
       "text": "Hide",

@@ -22,8 +22,8 @@ function body(s) {
   const profNote = `<p class="note">${s.t('dashboard.profile_note.prefix')} <a href="https://example.invalid/device-profiles" target="_blank" rel="noopener" style="color:var(--accent2)">${s.t('dashboard.profile_note.link')}</a>.<br><span class="profile-reference-links"><a href="https://example.invalid/vendor-manual" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><bdi class="profile-reference-label" dir="auto">Vendor installation manual</bdi> · <bdi class="profile-reference-host" dir="ltr">example.invalid</bdi></a></span></p>`;
   const capNote = `<p class="note"><a href="api/v1/diag" target="_blank" style="color:var(--accent2)">⭳ ${s.t('dashboard.diagnostics_dump.link')}</a> — ${s.t('dashboard.diagnostics_dump.explanation')}</p>`;
   const shotTitle = `<h2>${s.t('dashboard.card.screenshot')} <small>· ${s.t('dashboard.card.live_panel')}</small><a class="card-title-action" href="#" onclick="refreshScreenshot(this.closest('.card'));return false" title="${s.t('dashboard.screenshot.capture_title')}">↻ ${s.t('dashboard.action.refresh')}</a></h2>`;
-  const shotInner = `<a class="shot" href="api/v1/screenshot.png" target="_blank" rel="noopener" title="${s.t('dashboard.screenshot.open_full_size')}" data-error-label="${s.t('dashboard.screenshot.unavailable')}" style="aspect-ratio:480/480"><img  alt="${s.t('dashboard.screenshot.alt')}" onload="this.parentElement.classList.add('loaded')" onerror="this.parentElement.classList.add('failed')"></a>`;
-  const shotCard = `<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="0" style="display:none">${shotTitle}${shotInner}</div>`;
+  const shotInner = `<a class="shot" href="api/v1/screenshot.png" target="_blank" rel="noopener" title="${s.t('dashboard.screenshot.open_full_size')}" style="aspect-ratio:480/480"><img  alt="${s.t('dashboard.screenshot.alt')}" onload="this.parentElement.classList.add('loaded')"></a>`;
+  const shotCard = `<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="0">${shotTitle}${shotInner}<p class="note shot-note" role="status"></p></div>`;
   const cameraCard = `<div class="card" data-layout-key="camera-stream"><h2>${s.t('dashboard.camera.title')} <small id="camhdr"></small></h2>
 <table id="camtbl"><tr><td style="color:var(--dim)">${s.t('dashboard.status.reading')}</td></tr></table>
 <p class="note">${s.t('dashboard.camera.note')} ${s.t('dashboard.camera.settings_on')} <a href="${href(s, 'configure')}">${s.t('dashboard.camera.configure_link')}</a>.</p></div>`;
@@ -31,8 +31,8 @@ function body(s) {
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
 <div class="card" data-layout-key="controls"><h2>${s.t('dashboard.card.controls')} <small>· ${s.t('dashboard.card.software_nav_bar')}</small></h2>
 <div id="ctlzone">${controlsHtml(s, true)}</div></div>
-${tcard('infotbl', 'dashboard.card.panel_information')}
 ${shotCard}
+${tcard('infotbl', 'dashboard.card.panel_information')}
 ${tcard('nettbl', 'dashboard.card.networking', `<p class="note">${s.t('dashboard.networking.warning_guidance')}</p>`)}
 ${tcard('proftbl', 'dashboard.card.profile', profNote)}
 ${tcard('contexttbl', 'dashboard.card.runtime_diagnostics')}

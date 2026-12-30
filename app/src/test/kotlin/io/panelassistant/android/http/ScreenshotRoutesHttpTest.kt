@@ -17,10 +17,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.server.testing.testApplication
+import io.ktor.server.routing.routing
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.async
 import org.junit.Test
 
 class ScreenshotRoutesHttpTest {
@@ -82,6 +85,55 @@ class ScreenshotRoutesHttpTest {
                 assertEquals(HttpStatusCode.Forbidden, refused.status)
                 assertEquals(2, captures.get())
                 assertEquals("nosniff", cached.headers["X-Content-Type-Options"])
+            }
+        }
+    }
+
+    @Test fun `a failed capture says when the panel's screen is off`() {
+        var off = false
+        testApplication {
+            application {
+                routing {
+                    screenshotRoutes(ScreenshotCache(createTempDirectory("shots").toFile()), { null }, { off }, { true })
+                }
+            }
+            assertEquals("screenshot-unavailable\n", client.get("/screenshot.png").bodyAsText())
+            off = true
+            val dark = client.get("/screenshot.png")
+            assertEquals(HttpStatusCode.ServiceUnavailable, dark.status)
+            assertEquals("screenshot-screen-off\n", dark.bodyAsText())
+        }
+    }
+
+    @Test fun `a picture asked for while another is being taken waits for its turn`() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useInteractive(InteractiveController(
+                canSu = true,
+                root = object : RootShell by FakeRootShell(available = true, runResult = true) {
+                    override fun runBytesBounded(cmd: String, maxBytes: Long): ByteArray {
+                        started.countDown()
+                        release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                        return png
+                    }
+                },
+                daemon = FakeDaemon(available = false),
+            ))
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                kotlinx.coroutines.coroutineScope {
+                    val first = async(kotlinx.coroutines.Dispatchers.IO) { client.get("/api/v1/screenshot.png").status }
+                    started.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    val second = async(kotlinx.coroutines.Dispatchers.IO) { client.get("/api/v1/screenshot.png").status }
+                    // Long enough for the second request to reach the busy capture; today it is refused at once.
+                    kotlinx.coroutines.delay(300)
+                    release.countDown()
+                    assertEquals(HttpStatusCode.OK, first.await())
+                    assertEquals(HttpStatusCode.OK, second.await())
+                }
             }
         }
     }

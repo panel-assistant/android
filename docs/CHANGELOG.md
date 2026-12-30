@@ -6,6 +6,7 @@ The full notes for every release and pre-release, from 1.0.0 on, are on [panel-a
 
 - **No more notices for Companion app updates.** The panel no longer looks for new versions of the Home Assistant Companion app, or shows a banner or an update entity for them. You can still choose a Companion version on the Install page.
 - **Switch the ZX-SMT156's IO-1 and IO-2 terminals.** Home Assistant now shows them as two outputs beside the relays, thanks to @darktime78 (#247). They give a low-power signal for a logic input and do not switch a load.
+- **The Dashboard shows the panel's screen, or says why it cannot.** The picture now stands directly under Controls. If a new one cannot be shown, one sentence says so within a few seconds, and the last picture stays if there is one.
 
 ## v1.1.0-rc1
 

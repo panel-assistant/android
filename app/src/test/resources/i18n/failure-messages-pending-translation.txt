@@ -1,2 +1,7 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
+dashboard.screenshot.capture_failed 940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287
+dashboard.screenshot.not_received 208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e
+dashboard.screenshot.not_supported e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552
+dashboard.screenshot.screen_off 0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a
+dashboard.screenshot.waiting 0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7

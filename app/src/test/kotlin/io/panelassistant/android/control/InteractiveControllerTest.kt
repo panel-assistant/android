@@ -155,6 +155,30 @@ class InteractiveControllerTest {
         assertEquals(listOf("helper-bytes:SCREENCAP", "su-bytes:screencap -p", "a11y:screenshot"), calls)
     }
 
+    @Test fun aMissingPictureIsLoggedOnceWithItsRoutesUntilOneSucceeds() {
+        val lines = mutableListOf<String>()
+        val png = byteArrayOf(1)
+        val controller = InteractiveController(
+            canSu = true,
+            root = Root(mutableListOf(), emptyList(), listOf(null, null, png, null)),
+            daemon = Helper(mutableListOf(), emptyList()),
+            accessibility = Accessibility(mutableListOf(), emptyList()),
+            log = { lines += it },
+        )
+        assertNull(controller.screenshot())
+        assertNull(controller.screenshot())
+        assertEquals(1, lines.size)
+        assertTrue(lines[0], Regex("no picture of the screen: SU \\d+ ms, DAEMON \\d+ ms, ACCESSIBILITY \\d+ ms, APP \\d+ ms").matches(lines[0]))
+        assertArrayEquals(png, controller.screenshot())
+        assertNull(controller.screenshot())
+        assertEquals("a new failure after a success is news", 2, lines.size)
+    }
+
+    @Test fun aPanelKnownToHaveSuIsAskedForAPictureBeforeRootHasBeenSeen() {
+        assertTrue(controller(canSu = true, calls = mutableListOf()).screenshotReady(rootReady = false))
+        assertFalse(controller(canSu = false, calls = mutableListOf()).screenshotReady(rootReady = false))
+    }
+
     @Test fun concurrentScreenshotsAreSingleFlight() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

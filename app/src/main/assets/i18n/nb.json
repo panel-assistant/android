@@ -5293,6 +5293,11 @@
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
       "state": "machine-cross-checked"
     },
+    "dashboard.screenshot.capture_failed": {
+      "text": "The panel could not take a picture of its screen.",
+      "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
+      "state": "english-fallback"
+    },
     "dashboard.screenshot.capture_title": {
       "text": "Ta et nytt skjermbilde",
       "sourceHash": "a2ac11d561b3a135e493d0fd108c0a6115d94c5d8e927b282bebd43b88420d21",
@@ -5322,6 +5327,16 @@
       "text": "Flytt krysset med piltastene, eller hold Shift inne for å flytte det i små trinn. Trykk på Enter for å trykke på panelet der krysset står.",
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
       "state": "machine-cross-checked"
+    },
+    "dashboard.screenshot.not_received": {
+      "text": "The panel's picture did not reach this browser.",
+      "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
+      "state": "english-fallback"
+    },
+    "dashboard.screenshot.not_supported": {
+      "text": "This panel cannot take pictures of its screen.",
+      "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
+      "state": "english-fallback"
     },
     "dashboard.screenshot.open_full_size": {
       "text": "Åpne i full størrelse i et nytt vindu",
@@ -5358,6 +5373,11 @@
       "sourceHash": "35f2bb7b769820ffaac1665e2b02f1f6527413c71a61954dbb52e2e200a66f4d",
       "state": "machine-cross-checked"
     },
+    "dashboard.screenshot.screen_off": {
+      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
+      "state": "english-fallback"
+    },
     "dashboard.screenshot.sending_tap": {
       "text": "Sender trykk…",
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -5383,15 +5403,15 @@
       "sourceHash": "66a81d7eb49aaa9f087de9764c02adf4ad8bad0480dd19c4cb1a827e5d53d033",
       "state": "machine-cross-checked"
     },
-    "dashboard.screenshot.unavailable": {
-      "text": "⚠ skjermbilde utilgjengelig",
-      "sourceHash": "93a81738c6e2f2cd474595a3c03c94a749a7927f173e9cbf420de1b54514205c",
-      "state": "machine-cross-checked"
-    },
     "dashboard.screenshot.updated": {
       "text": "Skjermbildet er oppdatert.",
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
       "state": "machine-cross-checked"
+    },
+    "dashboard.screenshot.waiting": {
+      "text": "The panel has not sent a new picture yet.",
+      "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
+      "state": "english-fallback"
     },
     "dashboard.secrets.hide": {
       "text": "Skjul",

@@ -618,6 +618,17 @@ function screenshotStatus(text,error){var status=document.getElementById('screen
 // What went wrong stays said, through closing and opening again, until a new picture replaces the one it is about.
 function screenshotHint(newPicture){var status=document.getElementById('screenshot-dialog-status');
  if(status&&status.classList.contains('error')===!!newPicture)screenshotStatus(i18nText('dashboard.screenshot.click_to_tap','Click the screenshot to tap the panel.'),false);}
+// The card's own words, and never a shimmer behind them; no words means the picture speaks.
+function screenshotSay(card,text){var note=card.querySelector('.shot-note'),sc=card.querySelector('.shot');
+ clearTimeout(screenshotState(card).slow);if(note)note.textContent=text;if(sc)sc.classList.toggle('failed',!!text);scheduleDashboardColumnAlignment();}
+// A panel may need up to its whole time limit for a picture: its reader gets words after five seconds.
+function awaitScreenshot(card){screenshotSay(card,'');
+ screenshotState(card).slow=setTimeout(function(){screenshotSay(card,i18nText('dashboard.screenshot.waiting','The panel has not sent a new picture yet.'));},5000);}
+function screenshotReason(outcome){
+ if(outcome==='view_only')return viewOnlyText();
+ if(outcome==='screen_off')return i18nText('dashboard.screenshot.screen_off',"The panel's screen is off, so it cannot send a new picture.");
+ if(outcome==='lost')return i18nText('dashboard.screenshot.not_received',"The panel's picture did not reach this browser.");
+ return i18nText('dashboard.screenshot.capture_failed','The panel could not take a picture of its screen.');}
 function installScreenshotBlob(card,blob,generation,headers,seedCache){
  var state=screenshotState(card),sc=card.querySelector('.shot'),im=sc&&sc.querySelector('img');
  if(!im||generation!==state.generation)return Promise.resolve(false);
@@ -626,8 +637,7 @@ function installScreenshotBlob(card,blob,generation,headers,seedCache){
   next.onload=function(){
    if(generation!==state.generation){URL.revokeObjectURL(objectUrl);resolve(false);return;}
    var previous=state.objectUrl;state.objectUrl=objectUrl;
-   im.onload=function(){sc.classList.remove('failed');sc.classList.add('loaded');};
-   im.onerror=function(){sc.classList.add('failed');};im.src=objectUrl;
+   im.onload=function(){sc.classList.add('loaded');};im.src=objectUrl;screenshotSay(card,'');
    var dialogImage=document.getElementById('screenshot-dialog-image');
    if(dialogImage)dialogImage.src=objectUrl;
    screenshotHint(true);
@@ -640,19 +650,18 @@ function installScreenshotBlob(card,blob,generation,headers,seedCache){
   next.onerror=function(){URL.revokeObjectURL(objectUrl);resolve(false);};next.src=objectUrl;
  });
 }
-// Resolves to what the refresh came to: 'updated', 'failed' or 'view_only', or null when a tap overtook it.
+// Resolves to what the refresh came to: 'updated', a reason screenshotReason names, or null when a tap overtook it.
 function refreshScreenshot(card){
  var sc=card&&card.querySelector('.shot'),im=sc&&sc.querySelector('img');if(!im)return Promise.resolve(null);
  var state=screenshotState(card);if(state.tapping)return Promise.resolve(null);
  if(im.dataset.refreshing==='1')return state.refresh;
- var generation=++state.generation;im.dataset.refreshing='1';
+ var generation=++state.generation;im.dataset.refreshing='1';awaitScreenshot(card);
  state.refresh=PT.request('screenshot',{t:Date.now()}).then(function(r){
-  if(r.outcome!=='applied')return restOff(r)?'view_only':'failed';
-  return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true).then(function(updated){return updated?'updated':'failed';});})
- .catch(function(){return 'failed';})
+  if(r.outcome!=='applied')return restOff(r)?'view_only':r.result==='screenshot-screen-off\n'?'screen_off':'failed';
+  return installScreenshotBlob(card,r.result,generation,replyHeaders(r),true).then(function(updated){return updated?'updated':'lost';});})
+ .catch(function(){return 'lost';})
  .then(function(outcome){if(generation!==state.generation)return null;im.dataset.refreshing='0';
-  // With no earlier picture to keep, say so instead of shimmering for ever.
-  if(outcome!=='updated'&&!sc.classList.contains('loaded'))sc.classList.add('failed');
+  if(outcome!=='updated')screenshotSay(card,screenshotReason(outcome));
   if(outcome!=='updated')screenshotStatus(outcome==='view_only'?viewOnlyText():i18nText('dashboard.screenshot.refresh_failed','The screenshot could not be refreshed, so this is the previous one. Try again.'),true);
   return outcome;});
  return state.refresh;
@@ -660,7 +669,7 @@ function refreshScreenshot(card){
 function showAndRefreshScreenshot(card,cachedUrl){
  var im=card&&card.querySelector('img');if(!im)return;
  if(!im.getAttribute('src')&&cachedUrl){if(document.body.hasAttribute('data-ui-relay'))showCachedScreenshot(card,cachedUrl);else im.src=cachedUrl;}
- card.style.display='';refreshScreenshot(card);scheduleDashboardColumnAlignment();
+ refreshScreenshot(card);
 }
 // In the sidebar only the transport reaches the panel, so the last capture comes through it, by its id, as the
 // placeholder the LAN page shows from its URL: a live capture that fails or is slow then leaves it in place.
@@ -674,7 +683,7 @@ function showCachedScreenshot(card,cachedUrl){
    // A live capture that arrived first is newer: it stays.
    if(state.objectUrl){URL.revokeObjectURL(url);return;}
    state.objectUrl=url;
-   im.onload=function(){sc.classList.remove('failed');sc.classList.add('loaded');};im.src=url;
+   im.onload=function(){sc.classList.add('loaded');};im.src=url;
   };
   next.onerror=function(){URL.revokeObjectURL(url);};next.src=url;
  }).catch(function(){});
@@ -812,7 +821,7 @@ function localizedInfoArgs(){var locale=window.HaI18n&&typeof window.HaI18n.loca
   var cz=document.getElementById('ctlzone');if(cz&&d.controls){cz.innerHTML=d.controls;fitControls();}
   var sc=document.getElementById('shotcard');
   if(sc){if(d.shot){showAndRefreshScreenshot(sc,d.shotCached);}
-   else{sc.style.display='none';}}
+   else screenshotSay(sc,i18nText('dashboard.screenshot.not_supported','This panel cannot take pictures of its screen.'));}
   setupScreenshotOverlay();scheduleDashboardColumnAlignment();
   cardSizeSourceReady('info');
  }
@@ -824,6 +833,7 @@ function localizedInfoArgs(){var locale=window.HaI18n&&typeof window.HaI18n.loca
 })();
 // A warm server render does not run hydration, so explicitly start its background refresh too. A
 // cold shell may already show its disk-persisted placeholder, but hydration must confirm capture
-// access before that shell starts a privileged request.
-(function(){var sc=document.getElementById('shotcard');
- if(sc&&sc.style.display!=='none'&&sc.getAttribute('data-capture-ok')==='1')showAndRefreshScreenshot(sc,sc.getAttribute('data-cached-shot')||'');})();
+// access before that shell starts a privileged request. Its reader gets words meanwhile if that takes long.
+(function(){var sc=document.getElementById('shotcard');if(!sc)return;
+ if(sc.getAttribute('data-capture-ok')==='1')showAndRefreshScreenshot(sc,sc.getAttribute('data-cached-shot')||'');
+ else if(!sc.querySelector('.shot.failed'))awaitScreenshot(sc);})();
