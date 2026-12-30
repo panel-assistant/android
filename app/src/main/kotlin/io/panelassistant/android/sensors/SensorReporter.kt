@@ -204,7 +204,8 @@ class SensorReporter internal constructor(
     // Never probe sysfs or I2C on proximity-absent profiles; never run blocking helper I/O on startup.
     private val stkRawPresent = profile.proximityDeclared != false && proximitySensor != null && stkRawReader.isPresent()
     private val stkI2cEligible = profile.proximityDeclared != false && proximitySensor != null && !stkRawPresent && runCatching(stkI2cNodePresent).getOrDefault(false)
-    private val proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
+    /** The route that is read. [prepare] settles it, because a panel may hold a setup made for Android's sensor. */
+    @Volatile private var proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
         hasVi530x = profile.hasVi530x,
         proximityGpio = proximityGpio,
         hasHal = proximitySensor != null,
@@ -214,7 +215,7 @@ class SensorReporter internal constructor(
         hasExCtlHuman = profile.hasExCtlHuman && exCtlHumanReader.isPresent(),
         hasStkI2c = stkI2cEligible,
     )
-    private val proximityPolicy = proximitySourcePolicy(
+    @Volatile private var proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
         proximitySensor?.reportingMode,
     )
@@ -371,20 +372,41 @@ class SensorReporter internal constructor(
     fun prepare() {
         if (proximityPrepared) return
         proximityPrepared = true
-        val isStkScalar = proximityAcquisition == ProximityAcquisition.STK_RAW || proximityAcquisition == ProximityAcquisition.STK_I2C
-        val initialTier = proximityAcquisitionTier(proximityAcquisition)
-        activeScalarTier = initialTier
-        proximityRuntime = ProximityCalibrationRuntime(
-            appContext, proximitySourceIdentity(), profileId = profile.id, profileRevision = profile.revision,
+        val kept = if (proximityAcquisition == ProximityAcquisition.STK_I2C) savedForAndroidsSensor() else null
+        if (kept != null) {
+            proximityAcquisition = ProximityAcquisition.ANDROID_HAL
+            proximityPolicy = proximitySourcePolicy(proximityAcquisition, proximitySensor?.reportingMode)
+        }
+        activeScalarTier = proximityAcquisitionTier(proximityAcquisition)
+        proximityRuntime = kept ?: calibrationRuntime(proximityAcquisition)
+        updateLearnedEligibility()
+        resolveLegacyPresence()
+    }
+
+    /**
+     * 1.0.x read the chip on the I2C bus through Android's sensor. A setup or touch learning made there fits only
+     * those readings, so a panel that has one goes on reading that sensor. Null when nothing was saved for it.
+     */
+    private fun savedForAndroidsSensor(): ProximityCalibrationRuntime? {
+        val android = calibrationRuntime(ProximityAcquisition.ANDROID_HAL)
+        if (android.wizardMode() != null || android.touchLearning() != null) return android
+        android.close()
+        return null
+    }
+
+    private fun calibrationRuntime(route: ProximityAcquisition): ProximityCalibrationRuntime {
+        val isStkScalar = route == ProximityAcquisition.STK_RAW || route == ProximityAcquisition.STK_I2C
+        return ProximityCalibrationRuntime(
+            appContext, proximitySourceIdentity(route), profileId = profile.id, profileRevision = profile.revision,
             when {
                 isStkScalar -> null
-                proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
+                route == ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
                 else -> profile.proximityCalibration
             },
             observedSourceMode = if (isStkScalar) ProximityCalibrationEngine.Mode.RANGED else null,
-            driftMargin = proximityDriftMargin(proximityAcquisition),
-            driftDeclaredRange = proximityDriftDeclaredRange(proximityAcquisition, proximitySensor?.maximumRange),
-            keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(proximityAcquisition),
+            driftMargin = proximityDriftMargin(route),
+            driftDeclaredRange = proximityDriftDeclaredRange(route, proximitySensor?.maximumRange),
+            keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(route),
             presenceMode = { config.presenceMode },
             onExplicitSave = { config.adoptHybridAfterSetup() },
             store = proximityModels(appContext),
@@ -393,8 +415,8 @@ class SensorReporter internal constructor(
                 Log.w(TAG, "bundled profile ids could not be listed; proximity saved under another profile is not carried", it)
                 emptyList()
             },
-            acquisitionTier = initialTier,
-            sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(),
+            acquisitionTier = proximityAcquisitionTier(route),
+            sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(route),
             halMaximumRange = proximitySensor?.maximumRange ?: 0f,
             waveIsScreenWake = {
                 io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(config, true) ==
@@ -402,13 +424,11 @@ class SensorReporter internal constructor(
             },
             halProfile = profile.proximityCalibration,
             // The kernel file, the I2C bus and Android all read the one chip Android lists; a start uses the first that answers.
-            sensorIdentity = when (proximityAcquisition) {
+            sensorIdentity = when (route) {
                 ProximityAcquisition.STK_RAW, ProximityAcquisition.STK_I2C -> proximitySourceIdentity(ProximityAcquisition.ANDROID_HAL)
-                else -> proximitySourceIdentity()
+                else -> proximitySourceIdentity(route)
             },
         )
-        updateLearnedEligibility()
-        resolveLegacyPresence()
     }
 
     fun hasLight() = lightSensor != null
