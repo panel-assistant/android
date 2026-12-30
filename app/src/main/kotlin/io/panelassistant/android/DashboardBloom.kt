@@ -3,17 +3,23 @@ package io.panelassistant.android
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.view.View
 import android.widget.FrameLayout
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /**
- * The Home Assistant mark in its flower. While a dashboard loads, a soft highlight steps from petal to petal.
- * Each step only turns a cached layer, a few frames a second: every frame drawn here also draws the page
- * underneath, and a continuous animation delayed the first card by seconds on slow panels.
+ * The Home Assistant mark in its flower. While a dashboard loads, four rings of petals turn, the innermost
+ * fastest, so their bright patches start as one sector and wind into a spiral.
+ * Each step only turns cached layers, four times a second: ten steps a second showed the dashboard about a second
+ * later on a slow panel. The inner three rings move one petal at a time, so there only the bright patches seem to travel.
  */
 internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(context) {
     private val colours = if (dark) PanelTokens.Bloom.DARK else PanelTokens.Bloom.LIGHT
@@ -21,32 +27,18 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     private var moving = true
     private var visible = false
 
-    private val petals = object : View(context) {
-        private val layers = with(colours) {
-            arrayOf(
-                Petals(OUTER, OUTER_COUNT, 0f, OUTER_WIDTH, violetRoot, violetTip),
-                Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip),
-                Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip),
-                Petals(68f, 16, 10f, 10f, mintRoot, mintTip),
-            )
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            canvas.centre()
-            for (layer in layers) layer.draw(canvas)
-        }
-    }
-    private val highlight = object : View(context) {
-        private val petal = Petals(OUTER, OUTER_COUNT, 0f, OUTER_WIDTH, colours.mintTip, colours.mintTip)
-
-        override fun onDraw(canvas: Canvas) {
-            canvas.centre()
-            petal.draw(canvas, HIGHLIGHT_ALPHAS)
-        }
+    // From the outermost in. Fixed steps, so a busy panel slows the rings and never makes them jump.
+    private val rings = with(colours) {
+        listOf(
+            Ring(5f, mintTip, Petals(98f, 28, 0f, 10f, violetRoot, violetTip)),
+            Ring(15f, mintTip, Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip)),
+            Ring(18f, mintTip, Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip)),
+            Ring(22.5f, Color.WHITE, Petals(68f, 16, 10f, 10f, mintRoot, mintTip)),
+        )
     }
     private val step = object : Runnable {
         override fun run() {
-            highlight.rotation = (highlight.rotation + 360f / OUTER_COUNT) % 360f
+            for (ring in rings) ring.rotation = (ring.rotation + ring.degrees) % 360f
             postDelayed(this, STEP_MS)
         }
     }
@@ -54,10 +46,7 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setWillNotDraw(false)
-        petals.setLayerType(LAYER_TYPE_HARDWARE, null)
-        highlight.setLayerType(LAYER_TYPE_HARDWARE, null)
-        addView(petals)
-        addView(highlight)
+        for (ring in rings) addView(ring)
     }
 
     // Artboard diameter 220.
@@ -70,7 +59,8 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     override fun onDraw(canvas: Canvas) {
         canvas.save()
         canvas.centre()
-        canvas.translate(-24.5f, -24.5f)
+        // Up by a tenth of its height: the house shape carries its weight low.
+        canvas.translate(-24.5f, -29.4f)
         mark.setBounds(0, 0, 49, 49)
         mark.draw(canvas)
         canvas.restore()
@@ -97,7 +87,19 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
         super.onDetachedFromWindow()
     }
 
-    /** One reusable curved petal per layer. At radius 54 even the corners of the 49-unit
+    /** Petals that turn together by [degrees] a step, drawn once with their [glow] at the upper right. */
+    private inner class Ring(val degrees: Float, private val glow: Int, private val petals: Petals) : View(context) {
+        init {
+            setLayerType(LAYER_TYPE_HARDWARE, null)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.centre()
+            petals.draw(canvas, glow)
+        }
+    }
+
+    /** One reusable curved petal per ring. At radius 54 even the lower corners of the 49-unit
      * mark retain more than a quarter of its height in clear space. */
     private class Petals(
         radius: Float, private val count: Int, private val offset: Float, width: Float, root: Int, tip: Int,
@@ -115,13 +117,21 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
             alpha = 230
         }
 
-        /** Every petal, or with [alphas] only the first petals, each at its own strength. */
-        fun draw(canvas: Canvas, alphas: IntArray? = null) {
+        /** Every petal, then the ones within 60 degrees of the upper right again in [glow], fading to both sides. */
+        fun draw(canvas: Canvas, glow: Int) {
             canvas.save()
             canvas.rotate(offset)
-            repeat(alphas?.size ?: count) { index ->
-                if (alphas != null) paint.alpha = alphas[index]
+            repeat(count) {
                 canvas.drawPath(path, paint)
+                canvas.rotate(360f / count)
+            }
+            val bright = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glow }
+            repeat(count) { index ->
+                val away = abs((offset + index * 360f / count + 135f) % 360f - 180f)
+                if (away < 60f) {
+                    bright.alpha = (75 * (1 + cos(away * PI / 60))).roundToInt()
+                    canvas.drawPath(path, bright)
+                }
                 canvas.rotate(360f / count)
             }
             canvas.restore()
@@ -129,10 +139,6 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     }
 
     private companion object {
-        const val OUTER = 98f
-        const val OUTER_WIDTH = 10f
-        const val OUTER_COUNT = 24
         const val STEP_MS = 250L
-        val HIGHLIGHT_ALPHAS = intArrayOf(30, 70, 120, 150, 120, 70, 30)
     }
 }

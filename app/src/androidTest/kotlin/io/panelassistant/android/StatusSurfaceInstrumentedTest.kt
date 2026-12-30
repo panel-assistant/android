@@ -3,6 +3,7 @@ package io.panelassistant.android
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.i18n.AppLocale
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -330,6 +331,48 @@ class StatusSurfaceInstrumentedTest {
         } finally {
             StatusSurfaceTestHost.fontScaleOverride = 0f
             BuiltinDashboard.resetRendererPerf()
+        }
+    }
+
+    /** The rings lead each other towards the middle, which winds their bright patches into a spiral. */
+    @Test
+    fun theInnerRingsOfTheLaunchFlowerTurnFasterAndNothingTurnsWithAnimationsOff() {
+        assertEquals("this test changes and restores the animator scale only on an emulator", "1", shell("getprop ro.kernel.qemu"))
+        val original = shell("settings get global animator_duration_scale")
+        fun await(what: () -> String, met: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            while (!met()) {
+                assertTrue(what(), SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(20)
+            }
+        }
+        try {
+            for (animated in listOf(true, false)) {
+                shell("settings put global animator_duration_scale ${if (animated) 1 else 0}")
+                ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+                    await({ "the animator scale never reached the app" }) { ValueAnimator.areAnimatorsEnabled() == animated }
+                    lateinit var flower: ViewGroup
+                    scenario.onActivity { activity ->
+                        val screen = DashboardLoadingScreen(activity, Config(activity))
+                        flower = screen.getChildAt(0) as ViewGroup
+                        activity.setContentView(screen)
+                        screen.opening(true)
+                    }
+                    var turned = emptyList<Float>()
+                    fun look() = scenario.onActivity { turned = List(flower.childCount) { flower.getChildAt(it).rotation } }
+                    if (animated) {
+                        await({ "every ring must turn: $turned" }) { look(); turned.isNotEmpty() && turned.all { it > 0f } }
+                        assertEquals("each ring must be ahead of the one outside it: $turned", turned.distinct().sorted(), turned)
+                    } else {
+                        SystemClock.sleep(1_000)
+                        look()
+                        assertTrue("the flower must be on screen", flower.isShown)
+                        assertTrue("nothing may turn with animations off: $turned", turned.all { it == 0f })
+                    }
+                }
+            }
+        } finally {
+            shell(if (original == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $original")
         }
     }
 
@@ -750,9 +793,6 @@ class StatusSurfaceInstrumentedTest {
     @Test
     fun czechAndBrazilianPortugueseRealProximityActivityKeepsItsCopyAndActionsReachable() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
-            instrumentation.uiAutomation.executeShellCommand(command),
-        ).bufferedReader().use { it.readText().trim() }
         assertEquals("this test changes and restores font scale only on the AOSP emulator", "1", shell("getprop ro.kernel.qemu"))
         val originalFont = (shell("settings get system font_scale").toFloatOrNull() ?: 1f)
         val config = Config(instrumentation.targetContext)
@@ -828,6 +868,10 @@ class StatusSurfaceInstrumentedTest {
             assertEquals("the emulator's font setting was restored", originalFont, (shell("settings get system font_scale").toFloatOrNull() ?: 1f), 0.001f)
         }
     }
+
+    private fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+    ).bufferedReader().use { it.readText().trim() }
 
     private fun viewGroups(view: View): List<ViewGroup> = if (view is ViewGroup) {
         listOf(view) + (0 until view.childCount).flatMap { viewGroups(view.getChildAt(it)) }
