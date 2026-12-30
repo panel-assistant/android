@@ -49,7 +49,6 @@ enum class HelperIdentityIssue {
 
 sealed interface HelperIdentityStatus {
     data class Compatible(val identity: HelperIdentity) : HelperIdentityStatus
-    data object ReachableUnverified : HelperIdentityStatus
     data object Missing : HelperIdentityStatus
     data class Incompatible(
         val identity: HelperIdentity?,
@@ -271,7 +270,7 @@ internal fun exchangeHelperBootstrap(
     command: String, input: InputStream, output: java.io.OutputStream,
     setTimeoutMs: (Int) -> Unit, deadline: MonotonicDeadline,
 ): HelperBootstrapReply = try {
-    require(command == "VERSION" || command == "PING" || command == "COMPANIONCAPS" || command == "BUILDID")
+    require(command == "VERSION" || command == "COMPANIONCAPS" || command == "BUILDID")
     val remaining = deadline.remainingMs()
     if (remaining <= 0L) HelperBootstrapReply.Missing else {
         setTimeoutMs(remaining.toInt())
@@ -328,7 +327,6 @@ internal interface HelperCommandTransport {
 
 private data class HelperIdentityProbe(
     val status: HelperIdentityStatus,
-    val rawFallbackAllowed: Boolean = false,
     val reply: String? = null,
 )
 
@@ -725,62 +723,29 @@ internal class IdentityAdmittingHelperClient(
         session: HelperCommandSession,
         deadline: MonotonicDeadline,
     ): HelperIdentityProbe = when (val version = version(session, deadline)) {
-        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
+        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing)
         HelperBootstrapReply.Malformed -> HelperIdentityProbe(
             HelperIdentityStatus.Incompatible(null, HelperIdentityIssue.MALFORMED_IDENTITY),
         )
-        is HelperBootstrapReply.Line -> {
-            val status = if (version.value == "ERR") {
-                if (session.bootstrap("PING", deadline) == HelperBootstrapReply.Line("OK")) {
-                    HelperIdentityStatus.ReachableUnverified
-                } else {
-                    HelperIdentityStatus.Missing
-                }
-            } else {
-                classifyHelperIdentity(version.value)
-            }
-            HelperIdentityProbe(status, reply = version.value)
-        }
+        is HelperBootstrapReply.Line -> HelperIdentityProbe(
+            classifyHelperIdentity(version.value),
+            reply = version.value,
+        )
     }
 
     private fun openAdmittedSession(requireCompanionCapability: Boolean): HelperCommandSession? =
         admit(requireCompanionCapability)?.first
 
-    /** An admitted session and the `VERSION` reply it carried; null reply after the raw fallback. */
-    private fun admit(requireCompanionCapability: Boolean): Pair<HelperCommandSession, String?>? {
-        var session = transport.open() ?: return null
-        var deadline = newDeadline()
+    /** An admitted session and the verified `VERSION` reply it carried. */
+    private fun admit(requireCompanionCapability: Boolean): Pair<HelperCommandSession, String>? {
+        val session = transport.open() ?: return null
+        val deadline = newDeadline()
         val identity = probeIdentity(session, deadline)
-        when (identity.status) {
-            is HelperIdentityStatus.Incompatible -> {
-                session.close()
-                return null
-            }
-            HelperIdentityStatus.Missing -> {
-                if (!identity.rawFallbackAllowed) {
-                    session.close()
-                    return null
-                }
-                // A VERSION-unaware helper may close or ignore the bootstrap connection. Preserve the
-                // historical command attempt on one fresh connection. An explicit VERSION reply,
-                // including ERR followed by any non-OK PING outcome, is never eligible for this fallback.
-                session.close()
-                session = transport.open() ?: return null
-                deadline = newDeadline()
-                return admitted(session, deadline, requireCompanionCapability, null)
-            }
-            is HelperIdentityStatus.Compatible,
-            HelperIdentityStatus.ReachableUnverified -> Unit
+        if (identity.status !is HelperIdentityStatus.Compatible) {
+            session.close()
+            return null
         }
-        return admitted(session, deadline, requireCompanionCapability, identity.reply)
-    }
-
-    private fun admitted(
-        session: HelperCommandSession,
-        deadline: MonotonicDeadline,
-        requireCompanionCapability: Boolean,
-        reply: String?,
-    ): Pair<HelperCommandSession, String?>? {
+        val reply = requireNotNull(identity.reply)
         if (requireCompanionCapability &&
             session.bootstrap("COMPANIONCAPS", deadline) != HelperBootstrapReply.Line(COMPANION_CAPABILITY_VERSION)
         ) {
@@ -818,7 +783,7 @@ object HelperClient : Daemon by admittedHelperClient {
 
     /**
      * Read-only bootstrap probe for provisioning and diagnostics. Ordinary operations repeat this
-     * probe on their own connection; a deployed pre-VERSION helper remains reachable but unverified.
+     * probe on their own connection.
      */
     fun identityStatus(): HelperIdentityStatus = admittedHelperClient.identityStatus()
 

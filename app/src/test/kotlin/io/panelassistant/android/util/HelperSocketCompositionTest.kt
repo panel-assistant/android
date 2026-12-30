@@ -510,7 +510,7 @@ class HelperSocketCompositionTest {
         val directory = scratchDirectory("helper-socket-install-").toFile()
         val source = File(directory, "fixture.apk").apply { writeBytes(byteArrayOf(0x50, 0x4b, 0, 4, 0x7f)) }
         try {
-            assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(SocketDaemon(socketPath)).install(source, File(directory, "staging")))
+            assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(SocketDaemon(socketPath)).install(source))
             assertFalse(source.exists())
             assertFalse(File("/tmp/hapaneld-helper-install-stream-test.apk").exists())
         } finally {

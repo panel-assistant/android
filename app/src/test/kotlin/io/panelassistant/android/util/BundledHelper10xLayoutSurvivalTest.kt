@@ -287,7 +287,6 @@ class BundledHelper10xLayoutSurvivalTest {
         val apk = temporary.newFile("update.apk").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
         val outcome = HelperInstallTransaction(proto3Daemon).install(
             apk,
-            temporary.newFolder("staging"),
             replacingSelf = true,
             beforeSubmit = { null },
         )

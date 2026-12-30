@@ -208,8 +208,15 @@ class LogCaptureHelperLatchTest {
     /** Through the real helper client: another feature's command meets the newer helper. */
     @Test fun aHelperSeenWithAnotherIdentityIsAskedAgain() = seenAgain("HELPER version=1.2.0 proto=1.2")
 
-    /** The same for a helper old enough to answer `VERSION` with `ERR`. */
-    @Test fun aHelperThatAnswersVersionWithErrIsAskedAgainOnceReplaced() = seenAgain("ERR")
+    /** A helper answering `VERSION` with `ERR` is refused before `LOGCATCAPS` and opens once replaced. */
+    @Test fun aHelperThatAnswersVersionWithErrIsRefusedUntilReplaced() = withClient("ERR") { helper, client, lines ->
+        Thread.sleep(200)
+        assertEquals(0, helper.capabilityAsks.get())
+        helper.version = "HELPER version=1.9.0 proto=1.9"
+        assertTrue(client.available())
+        await { lines.any { it.endsWith("from the new helper") } }
+        assertEquals(1, helper.capabilityAsks.get())
+    }
 
     private fun seenAgain(initial: String) = withClient(initial) { helper, client, lines ->
         await { helper.capabilityAsks.get() == 1 }
@@ -250,11 +257,31 @@ class LogCaptureHelperLatchTest {
         assertEquals(1, helper.capabilityAsks.get())
     }
 
-    /** A refusal on the raw fallback names no helper, so it is retried until a session can say which helper refused. */
-    @Test fun aRefusalWithoutIdentityIsRetriedUntilTheHelperIsKnown() = withClient("HELPER version=1.2.0 proto=1.2", silent = 1) { helper, _, _ ->
-        await { helper.capabilityAsks.get() == 2 }
+    /** A VERSION timeout fails closed before `LOGCATCAPS` and latches once VERSION answers. */
+    @Test fun aVersionTimeoutFailsClosedAndLatchesOnceVersionAnswers() = withClient("HELPER version=1.2.0 proto=1.2", silent = 1) { helper, _, _ ->
+        await { helper.capabilityAsks.get() == 1 }
         Thread.sleep(300)
-        assertEquals("asked again once its identity is known, then latched", 2, helper.capabilityAsks.get())
+        assertEquals("asked once VERSION answers, then latched", 1, helper.capabilityAsks.get())
+    }
+
+    /** A refusal without an identity is retried until a session names the refusing helper. */
+    @Test fun aRefusalWithoutIdentityIsRetriedUntilTheHelperIsKnown() {
+        val opens = AtomicInteger()
+        val identities = HelperIdentities()
+        val open = {
+            if (opens.incrementAndGet() == 1) HelperLogcatOpenResult.Unsupported(null)
+            else {
+                identities.observed("A")
+                HelperLogcatOpenResult.Unsupported("A")
+            }
+        }
+        val cap = capture(LogCapture.helperLines(open, identities), CopyOnWriteArrayList())
+        val sub = cap.subscribe { }
+        try {
+            await { opens.get() == 2 }
+            Thread.sleep(300)
+            assertEquals("asked again once its identity is known, then latched", 2, opens.get())
+        } finally { sub.close(); cap.close() }
     }
 
     private fun withClient(initial: String, silent: Int = 0, body: (FakeHelper, IdentityAdmittingHelperClient, List<String>) -> Unit) {

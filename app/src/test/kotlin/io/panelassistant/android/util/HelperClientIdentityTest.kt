@@ -116,62 +116,39 @@ class HelperClientIdentityTest {
     }
 
     @Test
-    fun policyRevokedDuringVersionOrPingPreparationBlocksStreamSubmission() {
-        listOf(false, true).forEachIndexed { index, legacy ->
-            var admitted = true
-            val generation = FakeGeneration(version = HelperBootstrapReply.Line(
-                if (legacy) "ERR" else "HELPER version=1.1.0 proto=1.1",
-            ))
-            if (legacy) generation.afterPing = { admitted = false }
-            else generation.afterVersion = { admitted = false }
-            val transport = FakeHelperTransport(generation)
-            val source = temporary.newFile("bootstrap-$index.apk").apply { writeBytes(byteArrayOf(1, 2)) }
-            val directory = temporary.newFolder("bootstrap-staging-$index")
-            val refusal = InstallOutcome.Retryable("Panel Assistant must be online with update policy")
+    fun policyRevokedDuringVersionPreparationBlocksStreamSubmission() {
+        var admitted = true
+        val generation = FakeGeneration(version = HelperBootstrapReply.Line("HELPER version=1.1.0 proto=1.1"))
+        generation.afterVersion = { admitted = false }
+        val transport = FakeHelperTransport(generation)
+        val source = temporary.newFile("bootstrap.apk").apply { writeBytes(byteArrayOf(1, 2)) }
+        val refusal = InstallOutcome.Retryable("Panel Assistant must be online with update policy")
 
-            assertEquals(refusal, HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source, directory) {
-                if (admitted) null else refusal
-            })
-            assertEquals(if (legacy) listOf("VERSION", "PING") else listOf("VERSION"),
-                transport.bootstrapCommands.map { it.command })
-            assertTrue(transport.fileCommands.isEmpty())
-            assertTrue(transport.longCommands.isEmpty())
-            assertFalse(source.exists())
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
-            assertEquals(1, transport.closedSessions.size)
-        }
+        assertEquals(refusal, HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source) {
+            if (admitted) null else refusal
+        })
+        assertEquals(listOf("VERSION"), transport.bootstrapCommands.map { it.command })
+        assertTrue(transport.fileCommands.isEmpty())
+        assertTrue(transport.longCommands.isEmpty())
+        assertFalse(source.exists())
+        assertEquals(1, transport.closedSessions.size)
     }
 
     @Test
-    fun policyRevokedDuringLegacyInstallBootstrapDeletesOnlyClaimedInput() {
-        listOf(false, true).forEachIndexed { index, legacy ->
-            var admitted = true
-            val generation = FakeGeneration(
-                version = HelperBootstrapReply.Line(if (legacy) "ERR" else "HELPER version=1.1.0 proto=1.1"),
-                streamReply = DaemonStreamResult.Unsupported,
-            )
-            val transport = FakeHelperTransport(generation)
-            generation.afterStream = {
-                if (transport.fileCommands.size == 2) {
-                    if (legacy) generation.afterPing = { admitted = false }
-                    else generation.afterVersion = { admitted = false }
-                }
-            }
-            val source = temporary.newFile("fallback-$index.apk").apply { writeBytes(byteArrayOf(1, 2)) }
-            val directory = temporary.newFolder("fallback-staging-$index")
-            val unrelated = File(directory, "owner.apk").apply { writeBytes(byteArrayOf(9, 8)) }
-            val refusal = InstallOutcome.Rejected("refused (Panel Assistant update policy permits stable builds only)")
+    fun policyRevokedDuringVersionPreparationBlocksLongSubmission() {
+        var admitted = true
+        val generation = FakeGeneration(version = HelperBootstrapReply.Line("HELPER version=1.1.0 proto=1.1"))
+        generation.afterVersion = { admitted = false }
+        val transport = FakeHelperTransport(generation)
+        val client = IdentityAdmittingHelperClient(transport)
 
-            assertEquals(refusal, HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source, directory) {
-                if (admitted) null else refusal
-            })
-            assertEquals(listOf("INSTALLSTREAM2 2", "INSTALLSTREAM 2"), transport.fileCommands.map { it.command })
-            assertTrue(transport.longCommands.isEmpty())
-            assertFalse(source.exists())
-            assertEquals(listOf(unrelated), directory.listFiles().orEmpty().toList())
-            assertContentEquals(byteArrayOf(9, 8), unrelated.readBytes())
-            assertEquals(3, transport.closedSessions.size)
-        }
+        assertEquals(
+            DaemonLongResult.NotSubmitted,
+            client.sendLong("GRANT io.panelassistant.android ACCESSIBILITY", 1_000L) { admitted },
+        )
+        assertEquals(listOf("VERSION"), transport.bootstrapCommands.map { it.command })
+        assertTrue(transport.longCommands.isEmpty())
+        assertEquals(1, transport.closedSessions.size)
     }
 
     @Test
@@ -183,18 +160,16 @@ class HelperClientIdentityTest {
             else generation.afterStream = { admitted = false }
             val transport = FakeHelperTransport(generation)
             val source = temporary.newFile("accepted-bootstrap-$index.apk").apply { writeBytes(byteArrayOf(1, 2)) }
-            val directory = temporary.newFolder("accepted-bootstrap-staging-$index")
             val gate: (() -> InstallOutcome.Failure?)? = if (otherPackage) null else {
                 { if (admitted) null else InstallOutcome.Retryable("PA disconnected") }
             }
 
             assertEquals(InstallOutcome.Succeeded,
-                HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source, directory, beforeSubmit = gate))
+                HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source, beforeSubmit = gate))
             assertFalse(admitted)
             assertEquals(1, transport.fileCommands.size)
             assertTrue(transport.longCommands.isEmpty())
             assertFalse(source.exists())
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }
 
@@ -566,116 +541,67 @@ class HelperClientIdentityTest {
     }
 
     @Test
-    fun legacyHelperRemainsAvailableAndAdmitsEveryCommandShape() {
+    fun versionErrIsRejectedAsIncompatibleWithoutPingOrCommands() {
         val transport = FakeHelperTransport(FakeGeneration(version = HelperBootstrapReply.Line("ERR")))
         val client = IdentityAdmittingHelperClient(transport, nowNs = { 0L })
 
-        assertTrue(client.available())
-        assertEquals(HelperIdentityStatus.ReachableUnverified, client.identityStatus())
-        assertEquals("OK", client.send("LED 1 2 3"))
-        assertEquals(DaemonLongResult.Reply("OK"), client.sendLong("INSTALL file", 1_000L))
+        val status = assertIs<HelperIdentityStatus.Incompatible>(client.identityStatus())
+        assertEquals(HelperIdentityIssue.MALFORMED_IDENTITY, status.issue)
+        assertNull(status.identity)
+        assertFalse(client.available())
+        assertNull(client.send("LED 1 2 3"))
+        assertEquals(DaemonLongResult.NotSubmitted, client.sendLong("INSTALL file", 1_000L))
         assertEquals(
-            DaemonStreamResult.Reply("OK"),
+            DaemonStreamResult.NotSubmitted,
             client.sendFile("INSTALLSTREAM 4", File("unused"), 1_000L),
         )
-        assertContentEquals(byteArrayOf(1, 2, 3), client.sendBytes("SCREENCAP"))
+        assertNull(client.sendBytes("SCREENCAP"))
+        assertNull(client.sendBytesBounded("PERFDUMP", 4_096L))
+        assertEquals(HelperLogcatOpenResult.Failed, client.openLogcat())
+        assertEquals(
+            CompanionHelperProtocol.BackupResult.NotSubmitted,
+            client.backupCompanion("io.example.companion", File("unused"), 1_000L),
+        )
+        assertEquals(
+            CompanionHelperProtocol.RestoreResult.NOT_SUBMITTED,
+            client.restoreCompanion("io.example.companion", emptyMap(), 1_000L),
+        )
 
-        assertEquals(12, transport.bootstrapCommands.size)
-        assertTrue(transport.bootstrapCommands.chunked(2).all { pair -> pair.map { it.command } == listOf("VERSION", "PING") })
-        assertEquals(1, transport.longCommands.size)
-        assertEquals(1, transport.fileCommands.size)
-        assertEquals(1, transport.byteCommands.size)
+        assertEquals(10, transport.bootstrapCommands.size)
+        assertTrue(transport.bootstrapCommands.all { it.command == "VERSION" })
+        assertTrue(transport.operationSessions().isEmpty())
+        assertEquals(10, transport.closedSessions.size)
     }
 
     @Test
-    fun legacyErrRequiresExactPingOkWithoutRawFallbackForOrdinaryOrCompanionOperations() {
-        fun readPing(input: java.io.InputStream): HelperBootstrapReply = readHelperBootstrapLine(
-            input,
-            {},
-            MonotonicDeadline(1_000L) { 0L },
-        )
-
-        val failures = listOf(
-            "empty EOF" to readPing(ByteArrayInputStream(byteArrayOf())),
-            "partial EOF" to readPing(ByteArrayInputStream("O".toByteArray())),
-            "control byte" to readPing(ByteArrayInputStream("O\r\n".toByteArray())),
-            "timeout" to readPing(object : java.io.InputStream() {
-                override fun read(): Int = throw java.net.SocketTimeoutException("fixture")
-            }),
-            "partial timeout" to readPing(object : java.io.InputStream() {
-                private var first = true
-                override fun read(): Int = if (first) {
-                    first = false
-                    'O'.code
-                } else {
-                    throw java.net.SocketTimeoutException("fixture")
-                }
-            }),
-            "negative reply" to readPing(ByteArrayInputStream("NO\n".toByteArray())),
-            "untrimmed reply" to readPing(ByteArrayInputStream("OK \n".toByteArray())),
-        )
-
-        failures.forEach { (case, ping) ->
-            val transport = FakeHelperTransport(
-                FakeGeneration(version = HelperBootstrapReply.Line("ERR"), ping = ping),
-            )
-            val client = IdentityAdmittingHelperClient(transport, nowNs = { 0L })
-
-            assertEquals(HelperIdentityStatus.Missing, client.identityStatus(), case)
-            assertFalse(client.available(), case)
-            assertNull(client.send("LED 1 2 3"), case)
-            assertEquals(DaemonLongResult.NotSubmitted, client.sendLong("INSTALL file", 1_000L), case)
-            assertEquals(
-                DaemonStreamResult.NotSubmitted,
-                client.sendFile("INSTALLSTREAM 4", File("unused"), 1_000L),
-                case,
-            )
-            assertNull(client.sendBytes("SCREENCAP"), case)
-            assertNull(client.sendBytesBounded("PERFDUMP", 4_096L), case)
-            assertEquals(
-                CompanionHelperProtocol.BackupResult.NotSubmitted,
-                client.backupCompanion("io.example.companion", File("unused"), 1_000L),
-                case,
-            )
-            assertEquals(
-                CompanionHelperProtocol.RestoreResult.NOT_SUBMITTED,
-                client.restoreCompanion("io.example.companion", emptyMap(), 1_000L),
-                case,
-            )
-
-            assertEquals(18, transport.bootstrapCommands.size, case)
-            assertTrue(
-                transport.bootstrapCommands.chunked(2).all { commands ->
-                    commands.map(RecordedCommand::command) == listOf("VERSION", "PING")
-                },
-                case,
-            )
-            assertTrue(transport.operationSessions().isEmpty(), case)
-        }
-    }
-
-    @Test
-    fun missingVersionResponseDoesNotBreakPreVersionCommandCompatibility() {
+    fun missingVersionResponseFailsClosedWithoutRawFallback() {
         val transport = FakeHelperTransport(FakeGeneration(version = HelperBootstrapReply.Missing))
         val client = IdentityAdmittingHelperClient(transport, nowNs = { 0L })
 
-        assertEquals("OK", client.send("LEGACYCOMMAND"))
-        assertEquals(DaemonLongResult.Reply("OK"), client.sendLong("INSTALL file", 1_000L))
+        assertEquals(HelperIdentityStatus.Missing, client.identityStatus())
+        assertFalse(client.available())
+        assertNull(client.send("LED 1 2 3"))
+        assertEquals(DaemonLongResult.NotSubmitted, client.sendLong("INSTALL file", 1_000L))
         assertEquals(
-            DaemonStreamResult.Reply("OK"),
+            DaemonStreamResult.NotSubmitted,
             client.sendFile("INSTALLSTREAM 4", File("unused"), 1_000L),
         )
-        assertContentEquals(byteArrayOf(1, 2, 3), client.sendBytes("SCREENCAP"))
-        assertContentEquals(byteArrayOf(1, 2, 3), client.sendBytesBounded("PERFDUMP", 4_096L))
+        assertNull(client.sendBytes("SCREENCAP"))
+        assertNull(client.sendBytesBounded("PERFDUMP", 4_096L))
+        assertEquals(HelperLogcatOpenResult.Failed, client.openLogcat())
+        assertEquals(
+            CompanionHelperProtocol.BackupResult.NotSubmitted,
+            client.backupCompanion("io.example.companion", File("unused"), 1_000L),
+        )
+        assertEquals(
+            CompanionHelperProtocol.RestoreResult.NOT_SUBMITTED,
+            client.restoreCompanion("io.example.companion", emptyMap(), 1_000L),
+        )
 
-        assertEquals(5, transport.bootstrapCommands.size)
-        transport.operationSessions().forEach { operationSession ->
-            assertTrue(transport.bootstrapCommands.none { it.session == operationSession })
-        }
-
-        transport.generation = FakeGeneration(version = HelperBootstrapReply.Line("HELLO"))
-        assertNull(client.send("BLOCKED"))
-        assertEquals(listOf("LEGACYCOMMAND"), transport.lineCommands.map { it.command })
+        assertEquals(10, transport.bootstrapCommands.size)
+        assertTrue(transport.bootstrapCommands.all { it.command == "VERSION" })
+        assertTrue(transport.operationSessions().isEmpty())
+        assertEquals(10, transport.closedSessions.size)
     }
 
     @Test
@@ -766,29 +692,6 @@ class HelperClientIdentityTest {
     }
 
     @Test
-    fun missingVersionCompanionFallbackUsesOneFreshCapabilityAndOperationConnection() {
-        val transport = FakeHelperTransport(FakeGeneration(version = HelperBootstrapReply.Missing))
-        val client = IdentityAdmittingHelperClient(transport, nowNs = { 0L })
-
-        assertEquals(
-            CompanionHelperProtocol.BackupResult.Busy,
-            client.backupCompanion("io.example.companion", File("unused"), 1_000L),
-        )
-        assertEquals(
-            CompanionHelperProtocol.RestoreResult.COMMITTED,
-            client.restoreCompanion("io.example.companion", emptyMap(), 1_000L),
-        )
-
-        assertEquals(2, transport.bootstrapCommands.count { it.command == "VERSION" })
-        transport.companionCommands.forEach { operation ->
-            assertEquals(
-                listOf("COMPANIONCAPS"),
-                transport.bootstrapCommands.filter { it.session == operation.session }.map { it.command },
-            )
-        }
-    }
-
-    @Test
     fun companionOperationsBlockMalformedIncompatibleAndCapabilityMismatchBeforeSubmission() {
         listOf(
             FakeGeneration(version = HelperBootstrapReply.Malformed),
@@ -854,7 +757,6 @@ class HelperClientIdentityTest {
 private data class FakeGeneration(
     val id: Int = nextId(),
     val version: HelperBootstrapReply = HelperBootstrapReply.Line("HELPER version=1.1.0 proto=1.1"),
-    val ping: HelperBootstrapReply = HelperBootstrapReply.Line("OK"),
     val companionCaps: HelperBootstrapReply = HelperBootstrapReply.Line("COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"),
     val lineReply: String? = "OK",
     val bytesReplies: Map<String, ByteArray?> = emptyMap(),
@@ -863,7 +765,6 @@ private data class FakeGeneration(
     val logcatInput: java.io.InputStream? = null,
 ) {
     @Volatile var afterVersion: (() -> Unit)? = null
-    @Volatile var afterPing: (() -> Unit)? = null
     @Volatile var afterStream: (() -> Unit)? = null
 
     companion object {
@@ -895,7 +796,6 @@ private class FakeHelperTransport(initial: FakeGeneration = FakeGeneration()) : 
                 bootstrapCommands += RecordedCommand(session, snapshot.id, command)
                 return when (command) {
                     "VERSION" -> snapshot.version.also { snapshot.afterVersion?.invoke() }
-                    "PING" -> snapshot.ping.also { snapshot.afterPing?.invoke() }
                     "COMPANIONCAPS" -> snapshot.companionCaps
                     else -> error("unexpected bootstrap command $command")
                 }
