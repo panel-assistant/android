@@ -246,7 +246,7 @@ class DashboardZoomProfileTest {
 }
 
 /** Gives the allocated activity resources whose display density is [density]. */
-private fun DashboardActivity.withDensity(density: Float) {
+internal fun DashboardActivity.withDensity(density: Float) {
     val metrics = DisplayMetrics().also { it.density = density }
     @Suppress("DEPRECATION")
     val resources = object : Resources(null, null, null) {

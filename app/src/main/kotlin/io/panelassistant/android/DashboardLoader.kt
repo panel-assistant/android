@@ -56,6 +56,8 @@ internal class DashboardLoader(
     private var clearedThisLoad = false
     /** A link was let through and no page has come of it yet. */
     private var linkOpening = false
+    /** Only the current main frame can finish a load without a frontend handshake. */
+    private var startedPage: String? = null
 
     // --- loads the app starts ---
 
@@ -71,6 +73,7 @@ internal class DashboardLoader(
         // A reload accepted after this page is chosen keeps its own relaunch.
         val observedReloads = BuiltinDashboard.reloadRequests()
         val target = targetUrl(config, homePath)
+        startedPage = null
         bridge.expectPageStart(target)
         surface.loadUrl(target)
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
@@ -149,6 +152,7 @@ internal class DashboardLoader(
 
     private fun rotate(view: DashboardSurface, config: Config, generation: Long): Boolean = try {
         bridge.openDocumentForNavigation(view, config, generation)
+        startedPage = null
         true
     } catch (error: ExternalV2BridgeUnavailable) {
         Log.e(TAG, "secure V2 listener attachment failed", error)
@@ -176,8 +180,11 @@ internal class DashboardLoader(
             // Ownership transfers when the navigation BEGINS. The history callback alone is too late: a
             // correction completing between the two would overwrite a navigation the user had already started.
             home.pageWentTo(url)
+            // The bundled engine starts before asking permission. Keep only that same pending
+            // start across rotation. WebView reports its start after permission instead.
+            val alreadyStarted = startedPage == url
             if (!rotate(surface, config, generation)) return false
-            bridge.expectPageStart(url)
+            if (alreadyStarted) startedPage = url else bridge.expectPageStart(url)
             pacer.loadStarted()
             linkOpening = true
         }
@@ -188,6 +195,7 @@ internal class DashboardLoader(
         if (!page.current(generation, surface)) return
 
         Log.d(TAG, "page load started (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
+        startedPage = url
         val expected = bridge.consumeExpectedPageStart()
         if (!dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))) {
             // Native recovery/auth-latch documents are intentionally bridge-free. Their
@@ -223,6 +231,18 @@ internal class DashboardLoader(
         linkOpening = false
         page.shown.onCommitVisible(url)
         reportRoute(config, url)
+        // A committed /local/ page is the document the owner requested. It runs without the
+        // Home Assistant frontend, so uncover it without reporting a dashboard connection.
+        if (startedPage == url) {
+            startedPage = null
+            if (page.phase == RendererPhase.LOADING && isLocalPage(config, url)) {
+                pacer.disarmWatchdog()
+                pacer.retryPolicy.reset()
+                bridge.resetHandshake()
+                screens.clearReloadNotice()
+                page.on(RendererEvent.LOCAL_PAGE_SHOWN)
+            }
+        }
         // The bus session is suspended for any other document (the reconnecting page, by the cover that shows
         // it), so only a Home Assistant document can commit here.
         bridge.commitDocument(generation)
@@ -246,6 +266,13 @@ internal class DashboardLoader(
         url.takeIf { dashboardNavigationAllowed(config.haEffectiveUrl, it, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config)) }
             ?.let { DashboardPath.shareable(android.net.Uri.parse(it).path) },
     )
+
+    private fun isLocalPage(config: Config, url: String): Boolean {
+        val base = config.haEffectiveUrl
+        if (!dashboardNavigationAllowed(base, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))) return false
+        val prefix = java.net.URI(base.trim()).rawPath.orEmpty().trimEnd('/')
+        return java.net.URI(url.trim()).rawPath?.startsWith("$prefix/local/") == true
+    }
 
     /** Stop the pull-to-refresh spinner once the (main-frame) load settles, success or error, so it never
      *  spins forever on a hung reload. */
@@ -272,10 +299,10 @@ internal class DashboardLoader(
         pacer.reload("a link opened a file, not a page")
     }
 
-    /** A main-frame HTTP error only logs; recovery is the handshake watchdog's job (no `connected` will
-     *  arrive, so it reloads with backoff). */
+    /** An HTTP error body can still become visible. It must leave the watchdog free to retry. */
     fun httpError(surface: DashboardSurface, generation: Long, status: Int) {
         if (!page.current(generation, surface)) return
+        startedPage = null
         page.pull?.isRefreshing = false
         covers.loading?.dismiss()
         Log.w(TAG, "main-frame HTTP $status")
