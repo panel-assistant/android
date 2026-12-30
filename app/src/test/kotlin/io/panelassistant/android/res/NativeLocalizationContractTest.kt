@@ -87,7 +87,7 @@ class NativeLocalizationContractTest {
         val deliberateNonLanguageLiterals = setOf(
             "Panel Assistant",
             "v\${BuildConfig.VERSION_NAME}",
-            "\${(brightness.getCommanded().coerceAtLeast(0) * 100 + 127) / 255}%",
+            "\${(level.coerceAtLeast(0) * 100 + 127) / 255}%",
             "\${volume.getPercent()}%",
         )
         productionKotlin.forEach { (name, source) ->

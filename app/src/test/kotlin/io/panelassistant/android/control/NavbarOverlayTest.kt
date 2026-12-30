@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Resources
+import android.graphics.Typeface
 import android.media.ScriptedAudioManager
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import android.view.ViewPropertyAnimator
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.TextView
 import io.panelassistant.android.R
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
@@ -37,9 +39,8 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 
 /**
- * In Swipe reveal the bar covers the bottom of the dashboard for five seconds and then slides away. On a
- * narrow panel brightness and volume open a slider above the bar, and opening one holds the bar up. Once
- * the slider has closed the bar must slide away as well, or it stays over the dashboard for good.
+ * Observe the narrow bar and its sliders through the windows added to the dashboard, and the wide
+ * bar through the brightness and volume labels it displays.
  */
 @RunWith(WorkingViewsRunner::class)
 class NavbarOverlayTest {
@@ -47,6 +48,15 @@ class NavbarOverlayTest {
     private val tempDir: File = scratchDirectory("navbar-swipe-slider").toFile()
     private var activity = 0L
     private lateinit var controller: NavbarController
+    private var width = 480
+    private var setting = 128
+    private val brightness = BrightnessController(
+        PanelContext(), FakeDaemon(), BacklightScale.IDENTITY,
+        object : BrightnessSetting {
+            override fun write(value: Int): Boolean { setting = value; return true }
+            override fun read() = setting
+        },
+    )
 
     @Before fun dashboardInFront() {
         WorkingViews.startWith(PanelContext())
@@ -126,6 +136,29 @@ class NavbarOverlayTest {
         assertEquals(listOf("bar"), showing())
     }
 
+    @Test fun aWideBarFollowsBrightnessChangesEvenForThePanelsOwnWrites() {
+        width = 1280
+        val observer = BrightnessSettingObserver(
+            handler = null,
+            initialLevel = brightness.getCommanded(),
+            readSetting = { setting },
+            levelFromSetting = brightness::levelFromSetting,
+            consumeOwnedWrite = { brightness.consumeOwnedSettingChange(it) },
+            observedDark = { false },
+            noteExternal = { _, _ -> error("the panel wrote this level") },
+            background = { it() },
+            onLevel = controller::updateBrightLabel,
+        )
+        val outcome = controller.applyAsync(NavbarController.MODE_ALWAYS).get(10, TimeUnit.SECONDS)
+        assertEquals(NavbarModeApplyStatus.APPLIED, outcome.status)
+        assertEquals(setOf("50%", "0%"), WorkingViews.percentages())
+
+        brightness.setBrightness(200)
+        assertEquals(200, brightness.getCommanded())
+        observer.onChange(false)
+        assertEquals(setOf("78%", "0%"), WorkingViews.percentages())
+    }
+
     /** What the dashboard's own edge detector calls on a swipe up from the bottom. */
     private fun swipeUp() {
         BuiltinDashboard.requestNavbarReveal()
@@ -144,13 +177,7 @@ class NavbarOverlayTest {
         context = PanelContext(),
         system = allocate(SystemController::class.java),
         volume = VolumeController(PanelContext()),
-        brightness = BrightnessController(
-            PanelContext(), FakeDaemon(), BacklightScale.IDENTITY,
-            object : BrightnessSetting {
-                override fun write(value: Int) = true
-                override fun read() = 128
-            },
-        ),
+        brightness = brightness,
         launcherPkg = { "" },
         dashboardPkg = { "" },
         appCanSu = false,
@@ -177,7 +204,7 @@ class NavbarOverlayTest {
 
         @Suppress("DEPRECATION")
         override fun getResources(): Resources = object : Resources(null, null, null) {
-            override fun getDisplayMetrics() = DisplayMetrics().apply { density = 1f; widthPixels = 480; heightPixels = 480 }
+            override fun getDisplayMetrics() = DisplayMetrics().apply { density = 1f; widthPixels = width; heightPixels = 480 }
         }
 
         override fun getPackageName(): String = "io.panelassistant.android"
@@ -206,8 +233,14 @@ internal object WorkingViews {
         madeWith = context
         track = null
         touches.clear()
-        listOf(clicks, descriptions, animators, motions).forEach { it.clear() }
+        listOf(clicks, descriptions, animators, motions, labels).forEach { it.clear() }
     }
+
+    private val labels = IdentityHashMap<TextView, String>()
+    @JvmStatic fun setText(label: TextView, text: CharSequence?) { labels[label] = text.toString() }
+    fun percentages() = labels.values.toSet()
+
+    @JvmStatic fun create(unused: Typeface?, family: String?, style: Int): Typeface = allocate(Typeface::class.java)
 
     val release: MotionEvent = allocate(MotionEvent::class.java)
     private val outside: MotionEvent = allocate(MotionEvent::class.java)
@@ -306,6 +339,18 @@ private class WorkingViewsLoader(parent: ClassLoader) : ClassLoader(parent) {
                 access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?,
             ): MethodVisitor? {
                 val method = super.visitMethod(access, name, descriptor, signature, exceptions)
+                // The SDK stub leaves the default system face null.
+                if (reader.className == "android/graphics/Typeface" && name == "<clinit>") {
+                    method.visitCode()
+                    method.visitTypeInsn(Opcodes.NEW, reader.className)
+                    method.visitInsn(Opcodes.DUP)
+                    method.visitMethodInsn(Opcodes.INVOKESPECIAL, reader.className, "<init>", "()V", false)
+                    method.visitFieldInsn(Opcodes.PUTSTATIC, reader.className, "DEFAULT", "L${reader.className};")
+                    method.visitInsn(Opcodes.RETURN)
+                    method.visitMaxs(0, 0)
+                    method.visitEnd()
+                    return null
+                }
                 val target = replaced["${reader.className} $name $descriptor"] ?: return method
                 method.visitCode()
                 // Static SDK methods have no receiver.

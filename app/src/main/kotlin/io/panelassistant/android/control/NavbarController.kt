@@ -899,8 +899,8 @@ class NavbarController(
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, TIGHTEN)
     }
 
-    private fun updateBrightLabel() {
-        brightLabel?.text = "${(brightness.getCommanded().coerceAtLeast(0) * 100 + 127) / 255}%"
+    internal fun updateBrightLabel(level: Int = brightness.getCommanded()) {
+        brightLabel?.text = "${(level.coerceAtLeast(0) * 100 + 127) / 255}%"
     }
 
     private fun updateVolLabel() {
