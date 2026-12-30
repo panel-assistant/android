@@ -9994,8 +9994,8 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant.",
-      "sourceHash": "e28b2ef50ffd373145750f076fd4945c74ee15d6b973d8a0ded3560f6d391ef8",
+      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
       "state": "english-fallback"
     },
     "setup.ha_url.handover.generic": {

@@ -397,7 +397,7 @@
         [
           i18nText("setup.ha_url.handover.attempted", "Home Assistant said it is at {url}.", { url: failed.url }),
           handoverReasonText(failed.reason),
-          i18nText("setup.ha_url.handover.explanation", "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant."),
+          i18nText("setup.ha_url.handover.explanation", "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel."),
         ]));
     } else if (!savedHaUrl()) {
       kids.push(discoveryNote("ha_url"));

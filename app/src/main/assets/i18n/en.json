@@ -33101,8 +33101,8 @@
       "hardMaxChars": 90
     },
     "setup.ha_url.handover.explanation": {
-      "text": "If that address is right, check that no firewall stops this panel reaching it. Otherwise, change it below to the one you use to open Home Assistant.",
-      "sourceHash": "e28b2ef50ffd373145750f076fd4945c74ee15d6b973d8a0ded3560f6d391ef8",
+      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
       "surface": "setup",
       "context": "Setup wizard Home Assistant URL step; explains why the handed-over address may not be reachable and what to enter instead.",
       "risk": "setup",
@@ -33119,8 +33119,8 @@
       "frozen": [
         "Home Assistant"
       ],
-      "softMaxChars": 186,
-      "hardMaxChars": 266
+      "softMaxChars": 213,
+      "hardMaxChars": 306
     },
     "setup.ha_url.handover.generic": {
       "text": "This panel could not reach Home Assistant at that address.",
