@@ -8869,9 +8869,9 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.friendly_name.help": {
-   "text": "To tylko etykieta w Home Assistant. Możesz ją bezpiecznie zmienić w dowolnym momencie.",
-   "sourceHash": "c0cb163ff36450f4c08b82bbcc86f62b0906aa096da711e7c455a582dea9e9d7",
-   "state": "machine-cross-checked"
+   "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+   "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
+   "state": "english-fallback"
   },
   "setup.identity.friendly_name.label": {
    "text": "Przyjazna nazwa",
@@ -8896,11 +8896,6 @@
   "setup.identity.panel_id.label": {
    "text": "ID panelu",
    "sourceHash": "e738d52375d65eb02067cf41e0807c06c4e21f391d5334bb5bed79e9a2e61daf",
-   "state": "machine-cross-checked"
-  },
-  "setup.identity.preview_intro": {
-   "text": "Przykładowe ID encji z tym ID panelu:",
-   "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
    "state": "machine-cross-checked"
   },
   "setup.identity.title": {

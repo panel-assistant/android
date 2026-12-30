@@ -247,7 +247,6 @@
           }
         }
         typed[key] = e.target.value;
-        if (attrs && attrs.oninputExtra) attrs.oninputExtra(e);
       },
     }, attrs && attrs.input || {}));
     if (typed[key] !== undefined) input.value = typed[key];
@@ -318,20 +317,6 @@
 
   function identityCard() {
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    var preview = el("div", { class: "wiz-preview", "aria-live": "off" });
-    function paint(v) {
-      var s = slug(v) || "panel";
-      preview.textContent = "";
-      preview.appendChild(document.createTextNode(i18nText("setup.identity.preview_intro",
-        "Example entity IDs using this panel ID:")));
-      ["sensor." + s + "_temperature", "light." + s + "_screen", "button." + s + "_restart"]
-        .forEach(function (entityId) {
-          preview.appendChild(el("br"));
-          preview.appendChild(document.createTextNode("\u00a0\u00a0"));
-          preview.appendChild(el("b", { text: entityId }));
-        });
-    }
-    paint(id);
     var body = card(i18nText("setup.identity.title", "Name this panel"),
       i18nText("setup.identity.lead", "Choose a name for this panel. Use Save and continue before leaving this page. Unsaved changes may be lost."), [
       el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
@@ -342,11 +327,9 @@
             // rather than silently rewritten on save: what the field shows is what gets stored.
             value: id,
             sanitize: function (v) { return String(v).toLowerCase().replace(/[^a-z0-9_]/g, "_"); },
-            oninputExtra: function (e) { paint(e.target.value); },
           }),
-        preview,
         el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change the panel ID later. Check the actual entity IDs in Home Assistant before using them in automations, dashboards or scripts.") }),
-        field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "Just the label in Home Assistant. Safe to change any time."),
+        field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "The name Home Assistant shows, and uses when it creates this panel’s entity IDs."),
           { value: typed.friendly_name !== undefined ? typed.friendly_name : (journey.panel && journey.panel.name || "") }),
         primary(i18nText("setup.action.save_continue", "Save and continue"), saveIdentity),
       ]),

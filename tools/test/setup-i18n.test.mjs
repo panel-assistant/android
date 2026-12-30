@@ -1272,3 +1272,11 @@ for (const [engine, browserType] of [['chromium', chromium], ['webkit', webkit]]
     assert.equal(await custom.inputValue(), '/wall/hall', 'the path is the next stop after the menu, not a jump out of it');
   });
 }
+
+browserTest('The name step shows no made-up entity IDs and says which name Home Assistant builds them from', async (t) => {
+  const rig = await openRig(t, { initialJourney: journey('identity'), withHelper: false, locale: 'en' });
+  await rig.page.locator('#wiz-panel_id').fill('study');
+  assert.doesNotMatch(await rig.page.locator('.card').innerText(), /\b(?:sensor|light|button)\.\w+/);
+  const name = rig.page.locator('.wiz-fld', { has: rig.page.locator('#wiz-friendly_name') });
+  assert.match(await name.locator('small').textContent(), /entity IDs/);
+});

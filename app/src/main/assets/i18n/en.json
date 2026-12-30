@@ -33394,8 +33394,8 @@
       "hardMaxChars": 93
     },
     "setup.identity.friendly_name.help": {
-      "text": "Just the label in Home Assistant. Safe to change any time.",
-      "sourceHash": "c0cb163ff36450f4c08b82bbcc86f62b0906aa096da711e7c455a582dea9e9d7",
+      "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs.",
+      "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
       "surface": "setup",
       "context": "Setup wizard panel identity step; field help.",
       "risk": "setup",
@@ -33430,7 +33430,6 @@
       "context": "Setup wizard panel identity step; introductory guidance.",
       "risk": "setup",
       "siblings": [
-        "setup.identity.preview_intro",
         "setup.identity.title"
       ],
       "placeholders": [],
@@ -33487,21 +33486,6 @@
       "softMaxChars": 24,
       "hardMaxChars": 40
     },
-    "setup.identity.preview_intro": {
-      "text": "Example entity IDs using this panel ID:",
-      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
-      "surface": "setup",
-      "context": "Setup wizard panel identity step; user-visible copy.",
-      "risk": "setup",
-      "siblings": [
-        "setup.identity.lead",
-        "setup.identity.title"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 100,
-      "hardMaxChars": 140
-    },
     "setup.identity.title": {
       "text": "Name this panel",
       "sourceHash": "42054cbac53831e343a3982e3c7326fdeb206ef490271d88aaed7b799f5951d4",
@@ -33509,8 +33493,7 @@
       "context": "Setup wizard panel identity step; heading.",
       "risk": "setup",
       "siblings": [
-        "setup.identity.lead",
-        "setup.identity.preview_intro"
+        "setup.identity.lead"
       ],
       "placeholders": [],
       "frozen": [],

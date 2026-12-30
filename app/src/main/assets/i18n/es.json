@@ -10039,9 +10039,9 @@
       "text": "Introduce un ID del panel con al menos una letra o un dígito."
     },
     "setup.identity.friendly_name.help": {
-      "sourceHash": "c0cb163ff36450f4c08b82bbcc86f62b0906aa096da711e7c455a582dea9e9d7",
-      "state": "machine-cross-checked",
-      "text": "Es solo la etiqueta en Home Assistant. Puedes cambiarla cuando quieras sin problema."
+      "sourceHash": "9fb7737aee2b90d02cb2a3ad4fab9cf574b8fb6b5cc83e1c9b7d225dd1b704f8",
+      "state": "english-fallback",
+      "text": "The name Home Assistant shows, and uses when it creates this panel’s entity IDs."
     },
     "setup.identity.friendly_name.label": {
       "text": "Nombre descriptivo",
@@ -10067,11 +10067,6 @@
       "sourceHash": "e738d52375d65eb02067cf41e0807c06c4e21f391d5334bb5bed79e9a2e61daf",
       "state": "machine-cross-checked",
       "text": "ID del panel"
-    },
-    "setup.identity.preview_intro": {
-      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
-      "state": "machine-cross-checked",
-      "text": "Ejemplos de ID de entidades con este ID del panel:"
     },
     "setup.identity.title": {
       "sourceHash": "42054cbac53831e343a3982e3c7326fdeb206ef490271d88aaed7b799f5951d4",
