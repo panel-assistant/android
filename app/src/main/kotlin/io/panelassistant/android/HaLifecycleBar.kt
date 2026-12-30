@@ -90,8 +90,8 @@ internal const val HA_LIFECYCLE_PROGRESS_MAX = 10_000
 
 /**
  * A step advances on evidence. Its fill uses this dashboard's own measured time for that step, else the
- * connected panels' median. Home Assistant's own total comes last, in equal steps: it runs until every
- * integration is up, often minutes after the dashboard is back.
+ * connected panels' median, else its own for another kind of restart. Home Assistant's own total comes
+ * last, in equal steps: it runs until every integration is up, often minutes after the dashboard is back.
  * Never predict the next step or count down after the dashboard reconnects.
  */
 internal fun haLifecycleCard(
@@ -110,7 +110,7 @@ internal fun haLifecycleCard(
     }
     val ready = state == HaLifecycleState.BACK_ONLINE
     val usable = restart?.usableAtMs != null && dashboardConnected && !ready
-    val durations = restart?.durations ?: snap?.usualPhasesMs
+    val durations = restart?.durations ?: snap?.usualPhasesMs ?: restart?.otherKind
         ?: snap?.expectedMs?.let { total -> listOf(total / 3, total / 3, total - total / 3 * 2) }
     val expected = durations?.sum()?.takeIf { it > 0L && snap?.elapsedMs != null }
     val elapsed = snap?.elapsedMs?.coerceAtLeast(0L)
@@ -232,9 +232,9 @@ internal class HaLifecycleBar private constructor(
         restart?.takeIf { it.episode == snap.episode }?.let { return it }
         val history = runCatching(openHistory).getOrNull()
         val reason = snap.reason.wireValue
-        return DashboardRestart(snap.episode, history?.load(reason).orEmpty()) { sample ->
-            history?.save(reason, sample)
-        }.also { restart = it }
+        return DashboardRestart(
+            snap.episode, history?.load(reason).orEmpty(), { sample -> history?.save(reason, sample) }, history?.any(),
+        ).also { restart = it }
     }
 
     /**

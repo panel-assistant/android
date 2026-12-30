@@ -126,6 +126,11 @@ class HaLifecycleCardTest {
         val joined = DashboardRestart(1, "").apply { observe(HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L) }.snapshot(0), true) }
         joined.observe(tracker.snapshot(100), false, captures::add)
         joined.observe(tracker.snapshot(200), true)
+        // This one first heard of the restart after its connection dropped, from a server that was still loading.
+        val starting = HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L) }
+        val partial = DashboardRestart(1, "")
+        partial.observe(starting.snapshot(100), false, captures::add)
+        partial.observe(starting.snapshot(200), true)
         val (code, output) = Node.run(stdin = """
             const assert = require('node:assert/strict');
             let root;
@@ -134,7 +139,8 @@ class HaLifecycleCardTest {
                 'light.late':{state:'on', last_updated:'A'}}}, _curView:0, lovelace:{config:{views:[{cards:[{entities}]}]}}}; };
             const drop = arm => { root.hass.connected = false; arm(); root.hass = {connected:true, states:{}}; };
             const set = (id, last_updated) => { root.hass.states[id] = {state:'on', last_updated}; };
-            const first = () => ${captures[0]}, again = () => ${captures[1]}, late = () => ${captures[2]};
+            const first = () => ${captures[0]}, again = () => ${captures[1]}, late = () => ${captures[2]},
+                partial = () => ${captures[3]};
             open('light.room', 'light.late', 'sensor.disabled');
             drop(first);
             set('light.room', 'B');
@@ -160,6 +166,10 @@ class HaLifecycleCardTest {
             assert.equal(${joined.probe()}, false);
             set('light.room', 'C');
             assert.equal(${joined.probe()}, false);
+            open('light.room', 'light.late');
+            delete root.hass.states['light.late'];
+            drop(partial); set('light.room', 'B');
+            assert.equal(${partial.probe()}, false);
         """.trimIndent())
         assertEquals(output, 0, code)
         val (waiting, ready) = output.trim().lines().map { it.toBooleanStrict() }

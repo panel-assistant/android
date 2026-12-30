@@ -22,6 +22,8 @@ internal class DashboardRestart(
     val episode: Long,
     history: String,
     private val save: (String) -> Unit = {},
+    /** This panel's times for another kind of restart, to show when nobody has timed this kind. Never saved. */
+    val otherKind: List<Long>? = null,
 ) {
     private val samples = history.split(';').mapNotNull { row ->
         restartPhases(row.split(',').map { it.toLongOrNull() })
@@ -72,7 +74,7 @@ internal class DashboardRestart(
         evaluate(START_PROGRESS_JS) { if (generation == connection) starting = startProgress(it) }
     }
 
-    fun probe(arm: Boolean = false) = dashboardRestartJs(arm, beforeRestart = arm && !reconnected, episode, generation)
+    fun probe(arm: Boolean = false) = dashboardRestartJs(arm, beforeRestart = arm && sawShutdown && !reconnected, episode, generation)
 
     fun check(
         snap: HaLifecycle.Snapshot,
@@ -106,6 +108,8 @@ internal class RestartHistory(config: Config, private val prefs: SharedPreferenc
         EntityLearningProtocol.hash("${dashboardEntityInstanceKey.ifBlank { haEffectiveUrl }}|$homeDashboard")
     }
     fun load(reason: String) = if (prefs.getString("scope", null) == scope) prefs.getString(reason, "").orEmpty() else ""
+    /** This panel's usual time for each step in the first kind of restart it has timed. */
+    fun any(): List<Long>? = HaLifecycleReason.entries.firstNotNullOfOrNull { DashboardRestart(0, load(it.wireValue)).durations }
     /** This panel's usual time for each step, by restart reason, for Panel Assistant to average; null before it has any. */
     fun usual(): JSONObject? = JSONObject().apply {
         HaLifecycleReason.entries.forEach { reason ->
