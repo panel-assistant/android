@@ -54,6 +54,15 @@
       }
       sel.appendChild(o);
     });
+    // A closed list changes on an arrow or letter key in some browsers, which would leave for another panel: open it
+    // instead. Where the page cannot, the key does nothing; Space or a click still opens the list.
+    sel.onkeydown = function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey ||
+          !(/^[^ ]$/.test(event.key) || /^(Arrow|Home$|End$|Page)/.test(event.key))) return;
+      try { if (sel.matches(':open')) return; } catch (_) { /* a browser that cannot say */ }
+      event.preventDefault();
+      try { sel.showPicker(); } catch (_) { /* no way to open it from here */ }
+    };
     sel.onchange = function () {
       var base = targets[sel.selectedIndex] || '';
       sel.selectedIndex = selfIndex(sel);       // snap back to THIS panel so a later Back shows the right name
