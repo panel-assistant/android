@@ -30,6 +30,7 @@ class DashboardSignInAddressWatchTest {
 
     private class Rig(test: TestScope) {
         var address: String? = A
+        var answers = true
         val drawn = mutableListOf<String?>()
         val screens: DashboardStatusScreens
 
@@ -44,7 +45,7 @@ class DashboardSignInAddressWatchTest {
                 allocate(DashboardActivity::class.java), allocate(Handler::class.java), test.backgroundScope,
                 AdmissionRetryPolicy(), heldPage(), host, { address }, io,
             )
-            val check = SignInPageCheck(test.backgroundScope, now = { test.testScheduler.currentTime }, io = io, answers = { true })
+            val check = SignInPageCheck(test.backgroundScope, now = { test.testScheduler.currentTime }, io = io, answers = { answers })
             DashboardStatusScreens::class.java.getDeclaredField("signInPageCheck\$delegate")
                 .apply { isAccessible = true }.set(screens, lazyOf(check))
         }
@@ -65,6 +66,21 @@ class DashboardSignInAddressWatchTest {
             "after the address moved: the old address is dropped at once and B is offered once proven",
             listOf(null, A, null, B), rig.drawn,
         )
+    }
+
+    @Test fun aSignInPageThatStartsAnsweringLateIsOfferedAtTheSameAddress() = runTest {
+        val rig = Rig(this)
+        rig.answers = false
+        rig.draw(); runCurrent()
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals("nothing is offered or redrawn while the page does not answer", listOf<String?>(null), rig.drawn)
+
+        rig.answers = true
+        advanceTimeBy(SignInPageCheck.TRUST_MS + 6_000); runCurrent()
+        assertEquals("the code shows once the page answers", listOf(null, A), rig.drawn)
+
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals("an offered code is not redrawn again", listOf(null, A), rig.drawn)
     }
 
     @Test fun losingEveryScannableAddressOffersNoCodeOrFixLine() = runTest {

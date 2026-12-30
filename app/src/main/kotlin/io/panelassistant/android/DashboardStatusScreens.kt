@@ -186,8 +186,9 @@ internal class DashboardStatusScreens(
     /** The panel's own sign-in setting at [path], when it answers there; see [SignInPageCheck]. */
     fun provenSignInUrl(path: String, redraw: () -> Unit): String? {
         val address = signInAddress(path)
-        watchSignInAddress(path, address, redraw)
-        return signInPageCheck.proven(address, redraw)
+        val offered = signInPageCheck.proven(address, redraw)
+        watchSignInAddress(path, address, offered != null, redraw)
+        return offered
     }
 
     private var signInAddressWatch: Job? = null
@@ -195,13 +196,15 @@ internal class DashboardStatusScreens(
     /**
      * While a surface showing the sign-in address is up, re-read the address every
      * [SIGN_IN_ADDRESS_CHECK_MS] off the main thread (as the standing screen does) and redraw the surface
-     * when it moved, so its code and fix line never keep naming an address the panel no longer has. The
+     * when it moved, so its code and fix line never keep naming an address the panel no longer has, or when
+     * a page that did not answer before ([offered] false) now does, so the code still comes after a slow start. The
      * redraw draws through [provenSignInUrl] again, which re-arms this for the new address.
      */
-    private fun watchSignInAddress(path: String, drawn: String?, redraw: () -> Unit) {
+    private fun watchSignInAddress(path: String, drawn: String?, offered: Boolean, redraw: () -> Unit) {
         signInAddressWatch?.cancel()
         signInAddressWatch = scope.launch {
-            do delay(SIGN_IN_ADDRESS_CHECK_MS) while (withContext(addressReader) { signInAddress(path) } == drawn)
+            do delay(SIGN_IN_ADDRESS_CHECK_MS)
+            while (withContext(addressReader) { signInAddress(path) } == drawn && (offered || signInPageCheck.proven(drawn) {} == null))
             signInAddressWatch = null
             if (!page.destroyed) redraw()
         }
