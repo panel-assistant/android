@@ -69,6 +69,7 @@ internal class TalkBackSpeaker(
     private fun talk() {
         var output: VoiceOutput? = null
         var heard: EchoReference.Track? = null
+        var failed = false
         try {
             onSounding(true)
             val speaker = openOutput().also { output = it }
@@ -85,6 +86,9 @@ internal class TalkBackSpeaker(
             }
             write(ShortArray(CUSHION))
             speaker.play()
+            // Until it sounds it has room for the cushion and no more. The caller's first word waits in [arrived].
+            val startBy = System.nanoTime() + LIMIT_MS * 1_000_000L
+            while (speaker.playedFrames() == 0L && System.nanoTime() < startBy) Thread.sleep(START_POLL_MS)
             while (true) {
                 val voice = next() ?: break
                 val samples = ShortArray(voice.size) { MuLaw.decode(voice[it]) }
@@ -95,13 +99,16 @@ internal class TalkBackSpeaker(
             }
         } catch (error: Exception) {
             log("talk-back stopped: ${error.javaClass.simpleName}: ${error.message}")
-            // Not at once again for every packet of a voice nobody can hear.
-            Thread.sleep(idleMs)
-            synchronized(lock) { arrived.clear() }
+            failed = true
         } finally {
             output?.let { runCatching { it.pause(); it.flush() }; runCatching { it.release() } }
             heard?.close()
             onSounding(false)
+        }
+        if (failed) {
+            // Not at once again for every packet of a voice nobody can hear.
+            Thread.sleep(idleMs)
+            synchronized(lock) { arrived.clear() }
         }
     }
 
@@ -111,6 +118,7 @@ internal class TalkBackSpeaker(
         const val LATE_MS = 80
         const val LIMIT_MS = 240
         const val IDLE_MS = 2_000L
+        private const val START_POLL_MS = 5L
 
         private const val CUSHION = MuLaw.RATE_HZ * CUSHION_MS / 1_000
         private const val LATE = MuLaw.RATE_HZ * LATE_MS / 1_000

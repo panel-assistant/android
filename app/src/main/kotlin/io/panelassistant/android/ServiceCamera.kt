@@ -92,13 +92,13 @@ internal class ServiceCamera(
     fun settledPresence(): Boolean? = reason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable
 
     /**
-     * Whether this panel serves sound without a picture: it can play a caller, and Android has answered that it
-     * has no camera. Null while Android has not. Asked as Panel Assistant is told what the panel has, and the
-     * port opens with the first yes, so a panel no Panel Assistant has reached never opens it.
+     * Whether this panel can serve sound without a picture: it can play a caller, and Android has answered that
+     * it has no camera. Null while Android has not.
      */
-    fun offerSound(): Boolean? = settledPresence()?.let { camera ->
-        (!camera && profile().hasSpeaker).also { if (it) soundStream.setListening(true) }
-    }
+    fun offersSound(): Boolean? = settledPresence()?.let { camera -> !camera && profile().hasSpeaker }
+
+    /** Opens the port of a panel that [offersSound], for the Panel Assistant that accepted it and was told so. */
+    fun serveSound() = soundStream.setListening(true)
 
     private fun elapsedUs() = android.os.SystemClock.elapsedRealtimeNanos() / 1_000L
 

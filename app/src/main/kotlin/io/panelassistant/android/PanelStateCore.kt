@@ -64,8 +64,8 @@ internal class PanelStateCore(
     audio: StateAudioInputs,
     // Live profile/probe capability: null keeps the camera channels while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
-    // Whether the panel serves sound without a picture; null while Android has not said if it has a camera.
-    private val offerSound: () -> Boolean? = { false },
+    // Whether the panel can serve sound without a picture; null while Android has not said if it has a camera.
+    private val offersSound: () -> Boolean? = { false },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
     // Whether the panel can capture its screen now (InteractiveController.canCapture).
@@ -388,7 +388,7 @@ internal class PanelStateCore(
         "humidity" -> hasHumidity
         MEDIA_CHANNEL -> media != null
         "camera_enabled" -> hasCamera()
-        INTERCOM_CHANNEL -> offerSound()
+        INTERCOM_CHANNEL -> offersSound()
         "microphone_mute" -> microphoneOffered
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
@@ -1078,7 +1078,7 @@ internal class PanelStateCore(
     companion object {
         private const val TAG = "ha-paneld/state"
         internal const val MEDIA_CHANNEL = "media"
-        private const val INTERCOM_CHANNEL = "intercom"
+        internal const val INTERCOM_CHANNEL = "intercom"
         /** The hardware button event channel: no state, only `report_event`. */
         internal const val BUTTON_EVENT_CHANNEL = "button"
         /** The gesture event channel: a trigger id when its action runs in Home Assistant. */

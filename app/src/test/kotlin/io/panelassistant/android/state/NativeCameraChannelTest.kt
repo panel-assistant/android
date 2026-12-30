@@ -74,7 +74,7 @@ internal class NativeCameraChannelTest : PanelRuntimeRig() {
     /** Described only once it is settled, so a panel with a camera never gets a second one and then loses it. */
     @Test fun soundWithoutAPictureIsDescribedOnlyOnceThePanelIsKnownToHaveNoCamera() {
         var offered: Boolean? = null
-        val rig = rig(offerSound = { offered })
+        val rig = rig(offersSound = { offered })
         try {
             val native = PanelAssistantStateReporter(log = {})
             rig.core.addStateSink(native.bindShape(rig.core::nativeChannelShape))
