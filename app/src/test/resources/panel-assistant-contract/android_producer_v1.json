@@ -146,7 +146,8 @@
           "ha_trusted_certificates_v1",
           "notification_camera_v1",
           "voice_timers_v1",
-          "wake_claim_v1"
+          "wake_claim_v1",
+          "talk_back_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {
@@ -183,7 +184,7 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "f722137f900fec93e4444c8ef9e6ee69a9455ef561c7afaa03a3df2bae1e1f6d",
+        "contract_digest": "340226d3feb2f62b235389e444a4d98504090bf350022b5c710f01915bbac859",
         "managed_profiles": {"version": 1},
         "bluetooth_central": 1,
         "id": 1,
@@ -256,7 +257,7 @@
       }
     }
   ],
-  "sourceRevision": "28d6728cebc5e3115fd01021fa941e44680fcb53",
+  "sourceRevision": "a0c618e2cc3673444539d2a00136b2cf203216fc",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -1063,6 +1064,24 @@
       "state_class": "measurement",
       "family": null,
       "force_update": true
+    },
+    {
+      "entity_category": null,
+      "unique_suffix": "intercom",
+      "max": null,
+      "channel": "intercom",
+      "index": null,
+      "platform": "camera",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "intercom",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": null,
+      "force_update": false
     },
     {
       "entity_category": "config",

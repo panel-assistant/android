@@ -1580,6 +1580,32 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         harness.owner.close()
     }
 
+    /** A panel without a camera opens its sound port on this word, so no Home Assistant may bring it about by merely answering. */
+    @Test fun onlyAPanelAssistantThatAcceptsThePanelIsServedWhatItWasTold() = runTest {
+        for (code in listOf("unknown_command", "unknown_panel", "panel_user_mismatch", "protocol_unsupported")) {
+            val told = mutableListOf<Set<String>>()
+            val harness = harness(FakeConnection(Ha.refusing(code)), shadow = Shadow(listOf("intercom", "screen"), told::add).reporter)
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(1, harness.connector.times.size)
+            assertEquals(code, emptyList<Set<String>>(), told)
+            harness.owner.close()
+        }
+
+        val told = mutableListOf<Set<String>>()
+        val shadow = Shadow(listOf("screen"), told::add)
+        val accepted = { FakeConnection(Ha.accepting(capabilities = listOf("state"))) }
+        val harness = harness(accepted(), accepted(), shadow = shadow.reporter)
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertEquals("before Android has said there is no camera", listOf(setOf("screen")), told)
+        shadow.keys += "intercom"
+        shadow.sink("intercom", "ON")
+        advanceTimeBy(5_000)
+        assertEquals("and once it has", listOf(setOf("screen"), setOf("intercom", "screen")), told)
+        harness.owner.close()
+    }
+
     @Test fun retiredStateOwnerCannotCompleteFullSync() = runTest {
         val shadow = Shadow(listOf("screen"))
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))

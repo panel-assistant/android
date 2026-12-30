@@ -1,13 +1,13 @@
 package io.panelassistant.android.camera
 
 /** RFC 3640 AAC-hbr, one raw AAC-LC access unit (no ADTS), bounded fragments. */
-class RtpAacPacketizer(val ssrc: Int, firstSequence: Int, private val maxPayload: Int = 1400) {
+internal class RtpAacPacketizer(override val ssrc: Int, firstSequence: Int, private val maxPayload: Int = 1400) : RtpAudioPacketizer {
     var nextSequence = firstSequence and 0xFFFF
         private set
 
     init { require(maxPayload > 4) }
 
-    fun packetize(unit: ByteArray, timestamp: Long): List<ByteArray> {
+    override fun packetize(unit: ByteArray, timestamp: Long): List<ByteArray> {
         if (unit.isEmpty() || unit.size > 8191) return emptyList()
         val packets = ArrayList<ByteArray>()
         var offset = 0
@@ -23,10 +23,5 @@ class RtpAacPacketizer(val ssrc: Int, firstSequence: Int, private val maxPayload
             offset += size
         }
         return packets
-    }
-
-    companion object {
-        fun rtpTimestamp(ptsUs: Long): Long =
-            ((ptsUs / 1_000_000L) * 16_000L + (ptsUs % 1_000_000L) * 16_000L / 1_000_000L) and 0xFFFF_FFFFL
     }
 }

@@ -45,6 +45,8 @@ class CameraRtspServer(
      */
     private val afterAdoption: () -> Unit = {},
     private val audio: CameraAudioSource? = null,
+    /** Where a talking client is heard, or null on a panel that cannot play it: then no client is offered the track. */
+    private val talkBack: TalkBack? = null,
     /** Same monotonic origin as encoder PTS; Android supplies elapsed realtime. */
     private val clockUs: () -> Long = { System.nanoTime() / 1_000L },
     private val wallMs: () -> Long = System::currentTimeMillis,
@@ -61,6 +63,7 @@ class CameraRtspServer(
     private var attaching = 0
     private var nextClientId = 1
     private var stopped = false
+    private val callers = Callers(clockUs)
     private val audioLock = Any()
     private val audioEpoch = java.util.concurrent.atomic.AtomicLong()
     private var audioLease: AutoCloseable? = null
@@ -76,7 +79,7 @@ class CameraRtspServer(
      *  current, which [audioEpoch] proves, since every new lease and every drop advances it. */
     private fun refreshAudio(retiredEpoch: Long?): Unit = synchronized(audioLock) {
         if (retiredEpoch != null && (audioLease == null || audioEpoch.get() != retiredEpoch)) return@synchronized
-        val wanted = synchronized(lock) { !stopped && advertised.get() != null && clients.any { it.playing && it.session.audioRtpChannel != null } }
+        val wanted = synchronized(lock) { !stopped && clients.any { it.playing && it.session.audioRtpChannel != null && (it.pictureless || advertised.get() != null) } }
         if (!wanted) {
             synchronized(lock) { audioEpoch.incrementAndGet() }
             val retiring = audioLease
@@ -237,7 +240,7 @@ class CameraRtspServer(
         if (wire.isEmpty()) return
         val timestamp = RtpH264Packetizer.rtpTimestamp(ptsUs)
         lastRtpTimestamp = timestamp
-        val playing = synchronized(lock) { clients.filter { it.playing } }
+        val playing = synchronized(lock) { clients.filter { it.playing && it.session.rtpChannel != null } }
         playing.forEach { it.send(wire, timestamp, ptsUs) }
     }
 
@@ -294,7 +297,8 @@ class CameraRtspServer(
     private inner class Client(private val socket: Socket, id: Int) : StreamDescriber {
         val session = RtspSession(sessionId(), this)
         private val packetizer = RtpH264Packetizer(ssrc = random.nextInt(), firstSequence = random.nextInt(0x10000))
-        private val audioPacketizer = RtpAacPacketizer(random.nextInt(), random.nextInt(0x10000))
+        private val audioFormat = audio?.format ?: RtpAudio.AAC
+        private val audioPacketizer = audioFormat.packetizer(random.nextInt(), random.nextInt(0x10000))
         private val videoRtcp = RtcpSender(packetizer.ssrc)
         private val audioRtcp = RtcpSender(audioPacketizer.ssrc)
         private val queue = LinkedBlockingQueue<ByteArray>()
@@ -347,6 +351,9 @@ class CameraRtspServer(
 
         val attached: Boolean get() = synchronized(lock) { lease != null }
 
+        /** Under [lock]: attached to a panel without a camera, whose sound waits for no picture. */
+        val pictureless: Boolean get() = lease != null && params == null
+
         fun start() {
             runCatching {
                 socket.soTimeout = readTimeoutMs
@@ -359,8 +366,10 @@ class CameraRtspServer(
             reader.start()
         }
 
-        override fun describe(request: StreamRequest): Described {
-            synchronized(lock) { params }?.let { return sdpOrRefusal(it) }
+        override fun describe(request: StreamRequest, talkBack: Boolean): Described {
+            val offered = talkBack && this@CameraRtspServer.talkBack != null
+            val (attached, bound) = synchronized(lock) { (lease != null) to params }
+            if (attached) return sdpOrRefusal(bound, offered)
             val full = synchronized(lock) {
                 if (clients.count { it.attached } + attaching >= maxClients) true else { attaching++; describing = true; false }
             }
@@ -379,7 +388,7 @@ class CameraRtspServer(
                             } else {
                                 lease = admission.lease
                                 params = admission.params
-                                queueLimit = maxOf(queuePackets, packetsQueuedAt(admission.params.kbps))
+                                admission.params?.let { queueLimit = maxOf(queuePackets, packetsQueuedAt(it.kbps)) }
                                 grantedIn = admission.session
                                 true
                             }
@@ -390,7 +399,7 @@ class CameraRtspServer(
                             Described.Refused(CameraRefusal.STOPPING)
                         } else {
                             afterAdoption()
-                            sdpOrRefusal(admission.params)
+                            sdpOrRefusal(admission.params, offered)
                         }
                     }
                 }
@@ -405,14 +414,16 @@ class CameraRtspServer(
          * new encoder's sets here before it wakes anyone, and clears them when the encoder stops, so a
          * DESCRIBE that finds none is one that arrived while no encoder runs and is refused instead.
          */
-        private fun sdpOrRefusal(params: StreamParams): Described {
+        private fun sdpOrRefusal(params: StreamParams?, talkBack: Boolean): Described {
+            val sound = audio?.takeIf { it.available() }?.format
+            if (params == null) return Described.Ready(Sdp.sound(session.id, sound, talkBack))
             val current = advertised.get()?.sets ?: return Described.Refused(CameraRefusal.STARVED)
-            return Described.Ready(Sdp.video(session.id, current, params.fps, params.width, params.height, audio = audio?.available() == true))
+            return Described.Ready(Sdp.video(session.id, current, params.fps, params.width, params.height, sound, talkBack))
         }
 
         /** From the encoder's thread: packetise for this client and queue; overflow drops the client, never blocks. */
         fun send(wire: List<ByteArray>, rtpTimestamp: Long, ptsUs: Long) {
-            val channel = session.rtpChannel
+            val channel = session.rtpChannel ?: return
             for (packet in packetizer.packetize(wire, rtpTimestamp)) {
                 videoRtcp.sent(packet)
                 if (!offerOrDrop(RtspInterleaved.frame(channel, packet))) {
@@ -429,7 +440,7 @@ class CameraRtspServer(
             val accepted = synchronized(lock) {
                 if (closed || !playing || audioEpoch.get() != epoch) return
                 val channel = session.audioRtpChannel ?: return
-                val timestamp = RtpAacPacketizer.rtpTimestamp(ptsUs)
+                val timestamp = audioFormat.rtpTimestamp(ptsUs)
                 var fits = true
                 for (packet in audioPacketizer.packetize(unit, timestamp)) {
                     audioRtcp.sent(packet)
@@ -474,6 +485,7 @@ class CameraRtspServer(
                     val outcome = session.handle(request, packetizer.nextSequence, lastRtpTimestamp)
                     if (outcome.stopPlaying) {
                         playing = false
+                        stopTalking()
                         refreshAudio()
                     }
                     // The 200 PLAY is queued BEFORE media delivery is enabled, so on the one ordered
@@ -482,7 +494,7 @@ class CameraRtspServer(
                     enqueue(outcome.response.encode())
                     if (outcome.startPlaying) {
                         playing = true
-                        source().requestKeyFrame()
+                        if (session.rtpChannel != null) source().requestKeyFrame()
                         refreshAudio()
                     }
                     if (outcome.close) {
@@ -540,6 +552,7 @@ class CameraRtspServer(
                 grantedIn = null
                 clients.remove(this)
             }
+            stopTalking()
             runCatching { socket.close() }
             queue.clear()
             queue.offer(POISON)
@@ -548,9 +561,14 @@ class CameraRtspServer(
             return true
         }
 
+        private fun stopTalking() {
+            if (callers.gone(this)) talkBack?.stop()
+        }
+
         /**
-         * The next request's header block, or null at end of stream. Interleaved frames from the client
-         * (RTCP receiver reports on the data channel) are consumed and ignored, as RFC 2326 allows.
+         * The next request's header block, or null at end of stream. Of the interleaved frames that come
+         * between requests, those on the talk-back track are the client's voice; any other (RTCP receiver
+         * reports) is consumed and ignored, as RFC 2326 allows.
          */
         private fun readRequestHead(input: InputStream): String? {
             while (true) {
@@ -558,11 +576,16 @@ class CameraRtspServer(
                 val first = input.read()
                 if (first < 0) return null
                 if (first == RtspInterleaved.MAGIC.toInt()) {
-                    input.read()
+                    val channel = input.read()
                     val hi = input.read()
                     val lo = input.read()
                     if (hi < 0 || lo < 0) return null
-                    skip(input, (hi shl 8) or lo)
+                    val size = (hi shl 8) or lo
+                    if (playing && channel == session.talkRtpChannel) {
+                        val packet = ByteArray(size)
+                        java.io.DataInputStream(input).readFully(packet)
+                        MuLaw.payload(packet)?.let { if (callers.plays(MuLaw.source(packet), this)) talkBack?.play(it) }
+                    } else skip(input, size)
                     continue
                 }
                 input.reset()

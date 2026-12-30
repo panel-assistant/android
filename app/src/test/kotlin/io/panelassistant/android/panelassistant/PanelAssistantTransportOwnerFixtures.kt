@@ -112,10 +112,10 @@ abstract class PanelAssistantTransportOwnerFixtures {
         }
     }
 
-    internal class Shadow(initial: List<String>) {
+    internal class Shadow(initial: List<String>, onDescribed: (Set<String>) -> Unit = {}) {
         val keys = initial.toMutableList()
         val unsupported = mutableListOf<String>()
-        val reporter = PanelAssistantStateReporter(log = {})
+        val reporter = PanelAssistantStateReporter(log = {}, onDescribed = onDescribed)
         private val bound = reporter.bindShape { PanelAssistantChannelShape(keys.toList(), unsupported.toList()) }
 
         fun sink(channel: String, payload: String) = bound(channel, io.panelassistant.android.state.StateConverger.Observation.Known(payload))

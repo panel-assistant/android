@@ -88,7 +88,7 @@ internal fun interface MediaStreamFactory {
 
 /**
  * The panel's general-purpose media player: streams a URL directly (an endless stream included), and
- * steps aside for the announcement lane and a voice turn. While either holds, playing media is paused
+ * steps aside for the announcement lane, a voice turn and a caller's voice. While any holds, playing media is paused
  * and resumed afterwards; a stream without a known end is re-opened from its URL so it resumes at the
  * live point. Announcements themselves go to the existing lane.
  *
@@ -108,7 +108,7 @@ internal class PanelMediaPlayer(
     private val setMuted: (Boolean) -> Unit,
     private val log: (String) -> Unit = {},
 ) {
-    enum class Hold { ANNOUNCEMENT, VOICE }
+    enum class Hold { ANNOUNCEMENT, VOICE, TALK_BACK }
 
     private enum class Phase { IDLE, BUFFERING, PLAYING, PAUSED }
 

@@ -258,7 +258,7 @@ class PaneldService internal constructor(
             }
             io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.buttonDescriptor(types)
         } else io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.describe(wire)
-    })
+    }, onDescribed = { if (PanelStateCore.INTERCOM_CHANNEL in it) camera.serveSound() })
 
     // Native transport commands reach the current runtime generation's ordered command authority; the camera's
     // on-panel approval goes through the shared approval broker.
@@ -711,6 +711,7 @@ class PaneldService internal constructor(
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         audio = voiceAudio.stateInputs(),
         hasCamera = camera::settledPresence,
+        offersSound = camera::offersSound,
         canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
         canCapture = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canCapture,
         softwareUpdateSources = componentOperations::softwareUpdateSources,

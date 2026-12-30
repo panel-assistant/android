@@ -1,0 +1,258 @@
+package io.panelassistant.android.camera
+
+import io.panelassistant.android.audio.FakeMicrophoneSource
+import io.panelassistant.android.audio.MicPurpose
+import io.panelassistant.android.audio.MicState
+import io.panelassistant.android.audio.MicrophoneSource
+import io.panelassistant.android.camera.CameraRtspServerTest.Client
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Talking through a panel's own stream, and the sound of a panel without a camera, over real sockets. */
+class TalkBackTest {
+    private val sets = ParameterSets(byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0xDA.toByte(), 0x01, 0x40), byteArrayOf(0x68, 0xCE.toByte(), 0x06, 0xE2.toByte()))
+    private val leases = AtomicInteger()
+
+    private val camera = object : CameraStreamSource {
+        override fun acquireStream(request: StreamRequest): StreamAdmission {
+            leases.incrementAndGet()
+            return StreamAdmission.Granted(AutoCloseable { leases.decrementAndGet() }, StreamParams(640, 480, 15, 1_000, "fake", sets), session = 1L)
+        }
+
+        override fun requestKeyFrame() = Unit
+    }
+
+    private class Heard : TalkBack {
+        val voices = CopyOnWriteArrayList<List<Byte>>()
+        val stops = AtomicInteger()
+        override fun play(voice: ByteArray) { voices += voice.toList() }
+        override fun stop() { stops.incrementAndGet() }
+    }
+
+    private val heard = Heard()
+    private val now = java.util.concurrent.atomic.AtomicLong()
+    private val servers = ArrayList<CameraRtspServer>()
+
+    private fun cameraPanel(audio: CameraAudioSource? = null, talkBack: TalkBack? = heard): Int =
+        listen(CameraRtspServer(port = 0, source = { camera }, clockUs = now::get, audio = audio, talkBack = talkBack)).also { servers.last().onParameterSets(sets, attempt = 1L) }
+
+    private fun panelWithoutCamera(sound: PanelSound): Int =
+        listen(CameraRtspServer(port = 0, source = { NoPicture }, audio = sound, talkBack = heard))
+
+    private fun listen(server: CameraRtspServer): Int {
+        servers += server
+        server.setListening(true)
+        return requireNotNull(server.boundPort)
+    }
+
+    @After fun tearDown() = servers.forEach { it.stop() }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!condition()) {
+            assertTrue("timed out waiting for $what", System.nanoTime() < deadline)
+            Thread.sleep(5)
+        }
+    }
+
+    /** As go2rtc does: every request names the back channel; [tracks] are set up on channels 2n and 2n+1. */
+    private fun Client.open(port: Int, vararg tracks: Int): String {
+        val url = "rtsp://127.0.0.1:$port/live"
+        assertEquals(200, request("DESCRIBE", url, ASKS_TO_TALK).status)
+        var session: String? = null
+        for (track in tracks) {
+            val setup = request(
+                "SETUP", "$url/trackID=$track", "Transport: RTP/AVP/TCP;unicast;interleaved=${track * 2}-${track * 2 + 1}",
+                *listOfNotNull(session?.let { "Session: $it" }).toTypedArray(),
+            )
+            assertEquals("SETUP of track $track", 200, setup.status)
+            session = setup.headers.getValue("Session").substringBefore(';')
+        }
+        assertEquals(200, request("PLAY", url, "Session: $session").status)
+        return requireNotNull(session)
+    }
+
+    private fun Client.say(vararg voice: Byte) = sendInterleaved(4, MuLaw.packet(voice, 1, 0L, 7))
+
+    @Test fun onlyAClientThatAsksIsOfferedTheTalkBackTrack() {
+        val port = cameraPanel()
+        val url = "rtsp://127.0.0.1:$port/live"
+        Client(port).use { viewer ->
+            val body = viewer.request("DESCRIBE", url).body
+            assertEquals(1, body.lines().count { it.startsWith("m=") })
+            assertFalse(body, body.contains("only"))
+            assertEquals(404, viewer.request("SETUP", "$url/trackID=2", "Transport: RTP/AVP/TCP;interleaved=4-5").status)
+        }
+        Client(port).use { caller ->
+            val body = caller.request("DESCRIBE", url, ASKS_TO_TALK).body
+            assertTrue(body, body.contains("m=audio 0 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\na=control:trackID=2\r\n"))
+            assertEquals("every other track says it is the panel's to send", 1, body.lines().count { it == "a=recvonly" })
+        }
+        val silent = cameraPanel(talkBack = null)
+        Client(silent).use {
+            assertFalse("a panel without a speaker", it.request("DESCRIBE", "rtsp://127.0.0.1:$silent/live", ASKS_TO_TALK).body.contains("sendonly"))
+        }
+    }
+
+    /** go2rtc 1.10 talks over a second connection that sets up nothing else; 1.9 opens every track on one. */
+    @Test fun aVoiceIsPlayedWhetherItComesOnItsOwnConnectionOrBesideThePicture() {
+        val port = cameraPanel()
+        Client(port).use { viewer ->
+            viewer.open(port, 0)
+            Client(port).use { caller ->
+                val session = caller.open(port, 2)
+                caller.say(1, 2)
+                caller.sendInterleaved(5, ByteArray(40)) // its RTCP is no voice
+                caller.say(3)
+                await("both words") { heard.voices.size == 2 }
+                assertEquals(listOf(listOf<Byte>(1, 2), listOf<Byte>(3)), heard.voices.toList())
+
+                servers.single().onAccessUnit(listOf(byteArrayOf(0x65, 1)), keyFrame = true, ptsUs = 1_000_000L, attempt = 1L)
+                assertEquals("the viewer gets the picture", 0, viewer.readFrame().first)
+                assertEquals(
+                    "and nothing is sent to the caller before this answer",
+                    200, caller.request("GET_PARAMETER", "rtsp://127.0.0.1:$port/live", "Session: $session").status,
+                )
+            }
+            await("the caller's end stops the voice") { heard.stops.get() == 1 }
+        }
+        Client(port).use { both ->
+            both.open(port, 0, 2)
+            both.say(9)
+            await("a voice beside a picture") { heard.voices.last() == listOf<Byte>(9) }
+        }
+    }
+
+    /** The last to start speaking is heard; when it stops, somebody still speaking is. */
+    @Test fun oneVoiceIsPlayedAtATime() {
+        val port = cameraPanel()
+        val first = Client(port).apply { open(port, 2); say(1) }
+        await("the first caller") { heard.voices.size == 1 }
+        Client(port).use { second ->
+            second.open(port, 2)
+            // go2rtc keeps a connection for a caller who has gone, so one that has said nothing changes nothing.
+            first.say(2)
+            await("the first caller still") { heard.voices.size == 2 }
+            second.sendInterleaved(4, MuLaw.packet(byteArrayOf(3), 1, 0L, 8))
+            await("the second caller") { heard.voices.size == 3 }
+            first.say(4)
+            assertEquals("the first caller's word has been read", 200, first.request("OPTIONS", "*").status)
+            // Two callers of one go2rtc can share a connection.
+            second.sendInterleaved(4, MuLaw.packet(byteArrayOf(5), 1, 0L, 9))
+            second.sendInterleaved(4, MuLaw.packet(byteArrayOf(6), 2, 0L, 8))
+            await("the third caller") { heard.voices.size == 4 }
+            assertEquals("the second caller's word has been read", 200, second.request("OPTIONS", "*").status)
+            assertEquals(0, heard.stops.get())
+        }
+        await("silence when the caller goes") { heard.stops.get() == 1 }
+        first.say(7)
+        await("the first caller, still speaking") { heard.voices.size == 5 }
+        now.addAndGet(1_100_000L)
+        first.say(8)
+        await("and after a pause") { heard.voices.size == 6 }
+        assertEquals(listOf<Byte>(1, 2, 3, 5, 7, 8), heard.voices.flatten())
+        first.close()
+    }
+
+    /** The light follows the camera's lease, so whoever hears a room with a camera has it lit. */
+    @Test fun hearingARoomWithACameraHoldsTheCameraOpenEvenWithoutThePicture() {
+        val listening = AtomicInteger()
+        val audio = object : CameraAudioSource {
+            override fun available() = true
+            override fun start(output: (ByteArray, Long) -> Unit, retired: () -> Unit): AutoCloseable {
+                listening.incrementAndGet()
+                return AutoCloseable { listening.decrementAndGet() }
+            }
+        }
+        val port = cameraPanel(audio)
+        Client(port).use { listener ->
+            listener.open(port, 1)
+            await("room sound") { listening.get() == 1 }
+            assertEquals("the camera is held", 1, leases.get())
+            servers.single().onStreamEnded(through = 1L)
+            await("no sound once the camera has closed") { listening.get() == 0 }
+        }
+    }
+
+    /**
+     * Invariant: nobody who connects to a panel without a camera hears its room until a conversation opened at
+     * that panel hands over its microphone, nor after it ends.
+     */
+    @Test fun aPanelWithoutACameraSendsSilenceExceptDuringAConversationOpenedThere() {
+        val microphone = FakeMicrophoneSource()
+        val sound = PanelSound { System.nanoTime() / 1_000L }
+        val port = panelWithoutCamera(sound)
+        microphone.pushFrame(tone())
+        Client(port).use { listener ->
+            val url = "rtsp://127.0.0.1:$port/live"
+            assertFalse(listener.request("DESCRIBE", url, ASKS_TO_TALK).body.contains("m=video"))
+            listener.open(port, 1, 2)
+            listener.say(5)
+            await("talking to it needs no microphone") { heard.voices.size == 1 }
+            assertEquals(MicState.Closed, microphone.state.value)
+            val before = List(10) { listener.unit() }
+            assertTrue("silence", before.all { unit -> unit.voice.all { it == MuLaw.SILENCE } })
+            assertEquals("no gap in the sound", List(9) { 160L }, before.zipWithNext { a, b -> (b.timestamp - a.timestamp) and 0xFFFF_FFFFL })
+
+            val conversation = microphone.lease(MicPurpose.INTERCOM, consumer = sound)
+            repeat(20) { microphone.pushFrame(tone()) }
+            var peak = 0
+            while (peak < 8_000) peak = maxOf(peak, listener.unit().peak)
+            conversation.close()
+            repeat(20) { microphone.pushFrame(tone()) }
+            var quiet = 0
+            repeat(50) { if (listener.unit().peak == 0) quiet++ else quiet = 0 }
+            assertTrue("silent again ($quiet units)", quiet >= 40)
+        }
+    }
+
+    private class SoundUnit(val timestamp: Long, val voice: ByteArray) {
+        val peak get() = voice.maxOf { abs(MuLaw.decode(it).toInt()) }
+    }
+
+    private fun Client.unit(): SoundUnit {
+        while (true) {
+            val (channel, packet) = readFrame()
+            if (channel != 2) continue
+            return SoundUnit(java.nio.ByteBuffer.wrap(packet).getInt(4).toLong() and 0xFFFF_FFFFL, requireNotNull(MuLaw.payload(packet)))
+        }
+    }
+
+    private var phase = 0
+    private fun tone() = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) {
+        (12_000 * sin(2 * PI * 1_000 * phase++ / MicrophoneSource.SAMPLE_RATE_HZ)).toInt().toShort()
+    }
+
+    /** Values from ITU-T G.711 table 2a; every code survives a round trip except the second zero. */
+    @Test fun muLawMatchesTheStandard() {
+        assertEquals(listOf(-32_124, 32_124, 0, 0, -8, 8), listOf(0x00, 0x80, 0xFF, 0x7F, 0x7E, 0xFE).map { MuLaw.decode(it.toByte()).toInt() })
+        for (code in 0..255) if (code != 0x7F) assertEquals(code.toByte(), MuLaw.encode(MuLaw.decode(code.toByte())))
+        assertEquals("full scale does not wrap", listOf<Byte>(0x00, 0x80.toByte()), listOf(Short.MIN_VALUE, Short.MAX_VALUE).map(MuLaw::encode))
+    }
+
+    @Test fun onlyTheVoiceOfAMuLawPacketIsPlayed() {
+        val plain = MuLaw.packet(byteArrayOf(1, 2), 1, 0L, 7)
+        assertEquals(listOf<Byte>(1, 2), MuLaw.payload(plain)?.toList())
+        // One contributing source, a one-word extension and two bytes of padding.
+        val dressed = byteArrayOf(0xB1.toByte(), 0x80.toByte()) + plain.copyOfRange(2, 12) + ByteArray(4) +
+            byteArrayOf(0, 0, 0, 1) + ByteArray(4) + byteArrayOf(1, 2) + byteArrayOf(0, 2)
+        assertEquals(listOf<Byte>(1, 2), MuLaw.payload(dressed)?.toList())
+        assertNull("another codec", MuLaw.payload(plain.copyOf().also { it[1] = 8 }))
+        assertNull("cut short", MuLaw.payload(plain.copyOf(11)))
+        assertNull("padding longer than the packet", MuLaw.payload(plain.copyOf().also { it[0] = 0xA0.toByte(); it[13] = 99 }))
+        assertNull("an extension past the end", MuLaw.payload(plain.copyOf().also { it[0] = 0x90.toByte() }))
+    }
+
+    private companion object {
+        const val ASKS_TO_TALK = "Require: www.onvif.org/ver20/backchannel"
+    }
+}

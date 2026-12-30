@@ -1,7 +1,7 @@
 package io.panelassistant.android.camera
 
 /**
- * The RTSP 1.0 control protocol for live H.264 and optional AAC tracks, with no sockets in it. `CameraRtspServer`
+ * The RTSP 1.0 control protocol for a live picture, sound and talk-back, with no sockets in it. `CameraRtspServer`
  * reads requests off a connection and feeds them through an [RtspSession]; everything a client can
  * observe — status codes, the state a method is valid in, the SDP, the transport it is granted — is
  * decided here so it can be unit-tested and mutation-proven.
@@ -74,8 +74,11 @@ sealed interface Described {
 
 /** The camera side of a session: attach on the first describing request, detach when the session ends. */
 interface StreamDescriber {
-    /** Attach this session to the camera for [request] if it is not attached yet, and describe the track. */
-    fun describe(request: StreamRequest): Described
+    /**
+     * Attach this session to the camera for [request] if it is not attached yet, and describe its tracks:
+     * the talk-back track only when [talkBack] says this client asked for one.
+     */
+    fun describe(request: StreamRequest, talkBack: Boolean): Described
 }
 
 /**
@@ -100,18 +103,22 @@ class RtspSession(
 
     var state: State = State.INIT
         private set
-    var rtpChannel: Int = 0
-        private set
     private data class Track(val url: String, val rtp: Int, val rtcp: Int)
-    private val tracks = LinkedHashMap<Int, Track>()
-    val audioRtpChannel: Int? get() = tracks[1]?.rtp
-    val videoRtcpChannel: Int? get() = tracks[0]?.rtcp
-    val audioRtcpChannel: Int? get() = tracks[1]?.rtcp
+    private val tracks = LinkedHashMap<String, Track>()
+    /** Null for a track this client did not set up: it is sent, and heard, only on the ones it did. */
+    val rtpChannel: Int? get() = tracks[TRACK_CONTROL]?.rtp
+    val audioRtpChannel: Int? get() = tracks[AUDIO_TRACK_CONTROL]?.rtp
+    val talkRtpChannel: Int? get() = tracks[TALK_TRACK_CONTROL]?.rtp
+    val videoRtcpChannel: Int? get() = tracks[TRACK_CONTROL]?.rtcp
+    val audioRtcpChannel: Int? get() = tracks[AUDIO_TRACK_CONTROL]?.rtcp
+    /** This client named the ONVIF back channel, which is how one asks to talk (ONVIF Streaming 5.3.1). */
+    private var talkBack = false
 
-    /** [nextSequence] and [rtpTimestamp] describe the first packet PLAY will deliver, for `RTP-Info`. */
+    /** [nextSequence] and [rtpTimestamp] describe the first picture packet PLAY will deliver, for `RTP-Info`. */
     fun handle(request: RtspRequest, nextSequence: Int = 0, rtpTimestamp: Long = 0L): Outcome {
         val cseq = request.cseq ?: return Outcome(respond(400, "Bad Request", request), close = true)
         val onMount = onMount(request.path)
+        if (request.header("require")?.contains(BACK_CHANNEL) == true) talkBack = true
         return when (request.method) {
             "OPTIONS" -> Outcome(respond(200, "OK", request, PUBLIC))
             "DESCRIBE" -> describe(request, onMount)
@@ -136,7 +143,7 @@ class RtspSession(
         if (!onMount) return Outcome(respond(404, "Not Found", request))
         val accept = request.header("accept")
         if (accept != null && !accept.contains("application/sdp")) return Outcome(respond(406, "Not Acceptable", request))
-        return when (val described = describer.describe(StreamRequest.fromUrl(request.url))) {
+        return when (val described = describer.describe(StreamRequest.fromUrl(request.url), talkBack)) {
             is Described.Refused -> Outcome(respond(503, "Service Unavailable", request, listOf(CAMERA_HEADER to described.reason.token)))
             is Described.Ready -> Outcome(
                 respond(
@@ -160,22 +167,22 @@ class RtspSession(
             ?: return Outcome(respond(461, "Unsupported Transport", request))
         // The camera attaches on the first describing request; a client that skips DESCRIBE attaches here.
         val track = when (request.path.trimEnd('/')) {
-            mountPath, "$mountPath/$TRACK_CONTROL" -> 0
-            "$mountPath/$AUDIO_TRACK_CONTROL" -> 1
+            mountPath, "$mountPath/$TRACK_CONTROL" -> TRACK_CONTROL
+            "$mountPath/$AUDIO_TRACK_CONTROL" -> AUDIO_TRACK_CONTROL
+            "$mountPath/$TALK_TRACK_CONTROL" -> TALK_TRACK_CONTROL
             else -> return Outcome(respond(404, "Not Found", request))
         }
-        val description = when (val described = describer.describe(StreamRequest.fromUrl(request.url))) {
+        val description = when (val described = describer.describe(StreamRequest.fromUrl(request.url), talkBack)) {
             is Described.Refused -> return Outcome(respond(503, "Service Unavailable", request, listOf(CAMERA_HEADER to described.reason.token)))
             is Described.Ready -> described.sdp
         }
-        if (track == 1 && !description.lineSequence().any { it.trim() == "a=control:$AUDIO_TRACK_CONTROL" }) {
+        if (description.lineSequence().none { it.trim() == "a=control:$track" }) {
             return Outcome(respond(404, "Not Found", request))
         }
         if (interleaved.first == interleaved.second || tracks.any { (id, existing) ->
                 id != track && (existing.rtp in listOf(interleaved.first, interleaved.second) || existing.rtcp in listOf(interleaved.first, interleaved.second))
             }) return Outcome(respond(461, "Unsupported Transport", request))
         tracks[track] = Track(request.url, interleaved.first, interleaved.second)
-        if (track == 0) rtpChannel = interleaved.first
         state = State.READY
         return Outcome(
             respond(
@@ -186,13 +193,12 @@ class RtspSession(
     }
 
     private fun play(request: RtspRequest, nextSequence: Int, rtpTimestamp: Long): Outcome {
-        if (state == State.INIT || tracks[0] == null) return Outcome(respond(455, "Method Not Valid in This State", request))
+        if (state == State.INIT) return Outcome(respond(455, "Method Not Valid in This State", request))
         if (!sessionMatches(request)) return Outcome(respond(454, "Session Not Found", request))
         val wasPlaying = state == State.PLAYING
         state = State.PLAYING
-        val headers = session() + listOf(
-            "Range" to "npt=now-",
-            "RTP-Info" to "url=${tracks.getValue(0).url};seq=$nextSequence;rtptime=$rtpTimestamp",
+        val headers = session() + ("Range" to "npt=now-") + listOfNotNull(
+            tracks[TRACK_CONTROL]?.let { "RTP-Info" to "url=${it.url};seq=$nextSequence;rtptime=$rtpTimestamp" },
         )
         return Outcome(respond(200, "OK", request, headers), startPlaying = !wasPlaying)
     }
@@ -245,6 +251,8 @@ class RtspSession(
         const val MOUNT_PATH = "/live"
         const val TRACK_CONTROL = "trackID=0"
         const val AUDIO_TRACK_CONTROL = "trackID=1"
+        const val TALK_TRACK_CONTROL = "trackID=2"
+        private const val BACK_CHANNEL = "www.onvif.org/ver20/backchannel"
         const val SESSION_TIMEOUT_S = 60
         const val SERVER_NAME = "ha-paneld"
         /** Names the classified refusal on a 503 so a person reading a client log learns which gate held. */
@@ -277,11 +285,39 @@ class RtspSession(
     }
 }
 
-/** The live video track, with AAC only when microphone capture can be admitted. */
+/** The tracks a client may set up. */
 object Sdp {
     private const val CRLF = "\r\n"
 
-    fun video(sessionId: String, sets: ParameterSets, fps: Int, width: Int, height: Int, audio: Boolean = false): String = buildString {
+    /** The picture, with [audio] beside it when the microphone can be admitted. */
+    fun video(
+        sessionId: String,
+        sets: ParameterSets,
+        fps: Int,
+        width: Int,
+        height: Int,
+        audio: RtpAudio? = null,
+        talkBack: Boolean = false,
+    ): String = session(sessionId, audio, talkBack) {
+        append("m=video 0 RTP/AVP ").append(RtpH264Packetizer.PAYLOAD_TYPE).append(CRLF)
+        append("a=rtpmap:").append(RtpH264Packetizer.PAYLOAD_TYPE).append(" H264/").append(RtpH264Packetizer.CLOCK_RATE).append(CRLF)
+        append("a=fmtp:").append(RtpH264Packetizer.PAYLOAD_TYPE)
+            .append(" packetization-mode=1;profile-level-id=").append(sets.profileLevelId)
+            .append(";sprop-parameter-sets=").append(sets.spropParameterSets()).append(CRLF)
+        append("a=framerate:").append(fps).append(CRLF)
+        append("a=x-dimensions:").append(width).append(',').append(height).append(CRLF)
+        if (talkBack) append("a=recvonly").append(CRLF)
+        append("a=control:").append(RtspSession.TRACK_CONTROL).append(CRLF)
+    }
+
+    /** Sound with no picture. */
+    fun sound(sessionId: String, audio: RtpAudio?, talkBack: Boolean): String = session(sessionId, audio, talkBack) {}
+
+    /**
+     * ONVIF states directions from the client's side, so talk-back is `sendonly`. A client that did not ask to
+     * talk gets no direction lines and the same description as before talk-back existed.
+     */
+    private fun session(sessionId: String, audio: RtpAudio?, talkBack: Boolean, picture: StringBuilder.() -> Unit): String = buildString {
         append("v=0").append(CRLF)
         append("o=- ").append(sessionId).append(" 1 IN IP4 0.0.0.0").append(CRLF)
         append("s=ha-paneld camera").append(CRLF)
@@ -290,19 +326,16 @@ object Sdp {
         append("a=tool:ha-paneld").append(CRLF)
         append("a=range:npt=now-").append(CRLF)
         append("a=control:*").append(CRLF)
-        append("m=video 0 RTP/AVP ").append(RtpH264Packetizer.PAYLOAD_TYPE).append(CRLF)
-        append("a=rtpmap:").append(RtpH264Packetizer.PAYLOAD_TYPE).append(" H264/").append(RtpH264Packetizer.CLOCK_RATE).append(CRLF)
-        append("a=fmtp:").append(RtpH264Packetizer.PAYLOAD_TYPE)
-            .append(" packetization-mode=1;profile-level-id=").append(sets.profileLevelId)
-            .append(";sprop-parameter-sets=").append(sets.spropParameterSets()).append(CRLF)
-        append("a=framerate:").append(fps).append(CRLF)
-        append("a=x-dimensions:").append(width).append(',').append(height).append(CRLF)
-        append("a=control:").append(RtspSession.TRACK_CONTROL).append(CRLF)
-        if (audio) {
-            append("m=audio 0 RTP/AVP 97").append(CRLF)
-            append("a=rtpmap:97 MPEG4-GENERIC/16000/1").append(CRLF)
-            append("a=fmtp:97 streamtype=5;profile-level-id=1;mode=AAC-hbr;config=1408;SizeLength=13;IndexLength=3;IndexDeltaLength=3").append(CRLF)
+        picture()
+        if (audio != null) {
+            audio.sdp.forEach { append(it).append(CRLF) }
+            if (talkBack) append("a=recvonly").append(CRLF)
             append("a=control:").append(RtspSession.AUDIO_TRACK_CONTROL).append(CRLF)
+        }
+        if (talkBack) {
+            MuLaw.SDP.forEach { append(it).append(CRLF) }
+            append("a=sendonly").append(CRLF)
+            append("a=control:").append(RtspSession.TALK_TRACK_CONTROL).append(CRLF)
         }
     }
 }
