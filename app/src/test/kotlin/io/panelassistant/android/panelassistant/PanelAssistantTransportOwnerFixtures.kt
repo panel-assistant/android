@@ -159,6 +159,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
         onEntryRemoved: (HaApiSession, String?) -> Unit = { _, _ -> },
+        restartTimes: () -> JSONObject? = { null },
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -203,6 +204,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
             notificationConfig = notificationConfig,
             retireNotificationAudio = retireNotificationAudio,
             filterReporter = filterReporter,
+            restartTimes = restartTimes,
         )
         harness = Harness(owner, connector, forces)
         return harness

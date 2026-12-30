@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.sensors.HaLifecycle
+import io.panelassistant.android.sensors.HaLifecycleReason
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.sensors.restartPhases
 import io.panelassistant.android.sensors.startingIntegrationNames
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Integrations set up so far, out of those Home Assistant is setting up. */
@@ -21,8 +24,7 @@ internal class DashboardRestart(
     private val save: (String) -> Unit = {},
 ) {
     private val samples = history.split(';').mapNotNull { row ->
-        val times = row.split(',').map { it.toLongOrNull() }
-        times.filterNotNull().takeIf { times.size == 3 && it.size == 3 && it.all { t -> t in 0..3_600_000 } && it.sum() in 1..3_600_000 }
+        restartPhases(row.split(',').map { it.toLongOrNull() })
     }.takeLast(8)
 
     val durations = if (samples.isEmpty()) null else List(3) { phase ->
@@ -104,6 +106,12 @@ internal class RestartHistory(config: Config, private val prefs: SharedPreferenc
         EntityLearningProtocol.hash("${dashboardEntityInstanceKey.ifBlank { haEffectiveUrl }}|$homeDashboard")
     }
     fun load(reason: String) = if (prefs.getString("scope", null) == scope) prefs.getString(reason, "").orEmpty() else ""
+    /** This panel's usual time for each step, by restart reason, for Panel Assistant to average; null before it has any. */
+    fun usual(): JSONObject? = JSONObject().apply {
+        HaLifecycleReason.entries.forEach { reason ->
+            DashboardRestart(0, load(reason.wireValue)).durations?.let { put(reason.wireValue, JSONArray(it)) }
+        }
+    }.takeIf { it.length() > 0 }
     fun save(reason: String, samples: String) {
         val change = prefs.edit()
         if (prefs.getString("scope", null) != scope) change.clear()

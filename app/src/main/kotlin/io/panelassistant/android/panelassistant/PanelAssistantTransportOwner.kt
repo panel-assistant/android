@@ -253,6 +253,8 @@ internal class PanelAssistantTransportOwner(
     private val logs: PanelAssistantLogs? = null,
     /** Wake clips to hand over (section 29); null makes no `wake_clips` offer. */
     private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
+    /** This panel's usual restart times by reason, read for each hello; null states nothing. */
+    private val restartTimes: () -> JSONObject? = { null },
     /** Moves each wake clip's WAV to the upload slot Panel Assistant opens for it, on the session's own credential. */
     private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
@@ -847,6 +849,7 @@ internal class PanelAssistantTransportOwner(
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         val bluetoothOffer = bluetooth?.hello()
+        val usualRestartTimes = runCatching(restartTimes).getOrNull()
         var helloOffered = offered
         // Offered whatever Panel notifications says, so the switch takes effect on the live session.
         var notificationAudioOffered = notificationAudio != null &&
@@ -869,7 +872,7 @@ internal class PanelAssistantTransportOwner(
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
             readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(demand.builtinDashboard),
             wakeClips = wakeClips?.offered() == true,
-            lights = lightsOffer,
+            lights = lightsOffer, restartTimes = usualRestartTimes,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs

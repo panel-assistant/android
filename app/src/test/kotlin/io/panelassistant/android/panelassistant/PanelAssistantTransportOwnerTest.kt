@@ -1,5 +1,7 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.haLifecycleCard
+import io.panelassistant.android.DashboardRestart
 import io.panelassistant.android.security.ApprovalBroker
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -596,6 +598,47 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         } finally {
             harness.owner.close()
             HaLifecycleRuntime.uninstall(coordinator)
+        }
+    }
+
+    @Test fun `a hello states this panel's restart times and the shutdown notice brings the other panels' back`() = runTest {
+        fun notice(phase: String, elapsed: Any = 0, vararg extra: Pair<String, Any>) = JSONObject().put("phase", phase).put("reason", "restart")
+            .put("elapsed_ms", elapsed).put("expected_ms", 355_000).apply { extra.forEach { (key, value) -> put(key, value) } }
+        fun phases(vararg times: Int) = "usual_phases_ms" to JSONArray(times.toList())
+        val own = JSONObject().put("restart", JSONArray(listOf(1_000, 2_000, 3_000)))
+        // Each pair is what the shutdown notice says and the estimate a panel without its own times then shows.
+        for ((stated, usual) in listOf(
+            arrayOf(phases(20_000, 60_000, 10_000)) to 90_000L,
+            emptyArray<Pair<String, Any>>() to 355_000L, // An older Panel Assistant sends only its total.
+        )) {
+            val first = FakeConnection(Ha.accepting(lifecycle = notice("ready")))
+            // Another panel was back first, so only its times are known now.
+            val second = FakeConnection(Ha.accepting(lifecycle = notice("starting", 30_000, phases(5_000, 5_000, 5_000))))
+            val coordinator = HaLifecycleCoordinator(nowMs = { testScheduler.currentTime })
+            var times: JSONObject? = own
+            val harness = harness(first, second,
+                restartTimes = { times ?: error("settings are locked") },
+                onLifecycleNotice = coordinator::onNativeNotice,
+                onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
+                onLifecycleDisconnected = coordinator::onNativeDisconnected)
+            fun card() = coordinator.snapshot().let { haLifecycleCard(it.state, it, restart = DashboardRestart(it.episode, "")) }
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                assertEquals(own.toString(), JSONObject(first.sent.first()).optJSONObject("restart_times")?.toString())
+                times = null
+                first.inbound.send(JSONObject().put("type", "event").put("id", 1)
+                    .put("event", notice("shutting_down", 0, *stated).put("kind", "lifecycle")).toString())
+                runCurrent()
+                assertEquals(usual, card().usualMs)
+                assertEquals(usual, card().remainingMs)
+                first.inbound.close(IOException("Core stopped"))
+                advanceTimeBy(30_000L)
+                runCurrent()
+                assertEquals(HaLifecycleState.STARTING, coordinator.snapshot().state)
+                assertFalse("unreadable times never hold the hello up", JSONObject(second.sent.first()).has("restart_times"))
+                assertEquals("the estimate does not jump halfway", usual, card().usualMs)
+            } finally { harness.owner.close() }
         }
     }
 

@@ -58,7 +58,7 @@ class HaLifecycleCardTest {
             first.observe(snap, connected)
             return haLifecycleCard(snap.state, snap, connected, restart = first)
         }
-        assertNull(observe(1, true).usualMs)
+        assertEquals("Home Assistant's own total stands in", 355_000L, observe(1, true).usualMs)
         assertEquals(HaRestartStep.STOPPING, observe(2, true).step)
         observe(1000, false)
         assertEquals(HaRestartStep.RELOADING, observe(20_000, true).step)
@@ -82,6 +82,33 @@ class HaLifecycleCardTest {
         assertEquals("20000,0,7000", saved.single())
         val next = DashboardRestart(2, saved.single())
         assertEquals(27_000L, haLifecycleCard(HaLifecycleState.SHUTTING_DOWN, tracker.snapshot(1), restart = next).usualMs)
+    }
+
+    @Test fun aPanelWithoutItsOwnTimesBorrowsAndNeverKeepsTheLoan() {
+        val total = HaLifecycleNotice(HaLifecyclePhase.SHUTTING_DOWN, HaLifecycleReason.CORE_UPDATE, 0L, 90_001L)
+        val panels = total.copy(usualPhasesMs = listOf(20_000L, 40_000L, 10_000L))
+        fun show(notice: HaLifecycleNotice, history: String, at: Long) = HaLifecycle().apply { onNativeNotice(notice, 0L) }.snapshot(at)
+            .let { haLifecycleCard(it.state, it, restart = DashboardRestart(it.episode, history)) }
+        assertEquals("its own first", 6_000L, show(panels, "1000,2000,3000", 0L).usualMs)
+        val borrowed = show(panels, "", 10_000L)
+        assertEquals(70_000L, borrowed.usualMs)
+        assertEquals(60_000L, borrowed.remainingMs)
+        assertEquals(listOf(max / 2, 0, 0), borrowed.fills)
+        assertEquals("the track is drawn to the times the card counts with", listOf(20_000L, 40_000L, 10_000L), borrowed.durations)
+        val last = show(total, "", 15_000L)
+        assertEquals(90_001L, last.usualMs)
+        assertEquals("three equal steps", listOf(30_000L, 30_000L, 30_001L), last.durations)
+        assertEquals(listOf(max / 2, 0, 0), last.fills)
+
+        val tracker = HaLifecycle().apply { onNativeNotice(panels, 0L) }
+        val first = DashboardRestart(1, "", saved::add)
+        first.observe(tracker.snapshot(1_000L), false)
+        tracker.onNativeNotice(HaLifecycleNotice(HaLifecyclePhase.STARTING, HaLifecycleReason.CORE_UPDATE, 5_000L, null), 5_000L)
+        assertEquals("a notice from before the other panels are back takes nothing away", panels.usualPhasesMs, tracker.snapshot(5_000L).usualPhasesMs)
+        first.observe(tracker.snapshot(30_000L), true)
+        first.check(tracker.snapshot(34_000L), { it(true) }, { 0L })
+        assertEquals("only what this panel measured", "5000,25000,4000", saved.single())
+        assertEquals("and that wins from then on", 34_000L, show(panels, saved.single(), 0L).usualMs)
     }
 
     @Test fun aLastUpdateDuringShutdownIsStillCachedOnReconnect() {
@@ -490,6 +517,8 @@ class HaLifecycleCardTest {
         assertNull(card.overdueMs)
         assertNull(card.usualMs)
         assertEquals(R.string.ha_not_measured, haLifecycleDetail(card))
+        val powerCut = HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L, elapsedMs = null) }
+        assertEquals("no known start, so no countdown", R.string.ha_not_measured, haLifecycleDetail(cardAt(powerCut, 20_000L)!!))
         val reloading = haLifecycleCard(HaLifecycleState.STARTING, tracker.snapshot(20_000L), true)
         assertEquals(listOf(max, max, 0), reloading.fills)
         assertNull(reloading.remainingMs)

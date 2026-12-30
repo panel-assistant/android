@@ -61,13 +61,16 @@ class HaLifecycleBarTickTest {
 
         config.setHomeDashboard("/dashboard-a")
         val a = history()
+        assertEquals(null, a.usual())
         learn(1, 20_000)
+        assertEquals("""{"restart":[20000,0,0]}""", a.usual()?.toString())
         assertEquals("20000,0,0", a.load(reason.wireValue))
         assertEquals(listOf(20_000L, 0L, 0L), bar.restartFor(start(2), ::history).durations)
 
         learn(2, 30_000) { config.setHomeDashboard("/dashboard-b") }
         assertEquals("20000,0,0;30000,0,0", a.load(reason.wireValue))
         assertEquals(null, bar.restartFor(start(3), ::history).durations)
+        assertEquals("another home's times are not this dashboard's", null, history().usual())
         learn(3, 50_000)
         assertEquals("50000,0,0", history().load(reason.wireValue))
         assertEquals("", a.load(reason.wireValue))

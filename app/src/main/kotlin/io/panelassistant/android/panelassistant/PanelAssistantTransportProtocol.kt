@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import io.panelassistant.android.sensors.HaLifecycleNotice
 import io.panelassistant.android.sensors.HaLifecyclePhase
 import io.panelassistant.android.sensors.HaLifecycleReason
+import io.panelassistant.android.sensors.restartPhases
 import io.panelassistant.android.sensors.startingIntegrationNames
 import org.json.JSONArray
 import org.json.JSONObject
@@ -488,6 +489,8 @@ internal object PanelAssistantTransportProtocol {
         wakeClips: Boolean = false,
         /** The lights offer (a top-level object beside `presence`), sent while Room lights count as presence is on. */
         lights: JSONObject? = null,
+        /** This panel's usual restart times by reason; a top-level field an older Panel Assistant drops. */
+        restartTimes: JSONObject? = null,
     ): String = JSONObject()
         .put("id", id)
         .put("type", COMMAND_HELLO)
@@ -522,6 +525,7 @@ internal object PanelAssistantTransportProtocol {
         .apply { if (lights != null) put("lights", lights) }
         .apply { if (screenAccess != null) put("screen_access", screenAccess) }
         .apply { if (wakeClips) put("wake_clips", 1) }
+        .apply { if (restartTimes != null) put("restart_times", restartTimes) }
         .apply { if (notificationAudio && CAPABILITY_NOTIFICATION_RICH in capabilities) put("notification_audio", true) }
         .apply { if (addresses.isNotEmpty()) put("addresses", JSONArray(addresses)) }
         .apply { if (readdSetupProof != null) put("readd_setup_proof", readdSetupProof) }
@@ -826,7 +830,10 @@ internal object PanelAssistantTransportProtocol {
             (elapsed != null && elapsed < 0) || (expected != null && expected <= 0)) return null
         val integrations = if (phase != HaLifecyclePhase.STARTING) emptyList()
             else startingIntegrationNames(body.optJSONArray("starting_integrations")).orEmpty()
-        return HaLifecycleNotice(phase, reason, elapsed, expected, integrations)
+        val phases = body.optJSONArray("usual_phases_ms")?.let { times ->
+            restartPhases(List(times.length()) { index -> times.opt(index).let { (it as? Int)?.toLong() ?: it as? Long } })
+        }
+        return HaLifecycleNotice(phase, reason, elapsed, expected, integrations, phases)
     }
 
     private fun deadline(event: JSONObject): Long? = when (val raw = event.opt("deadline_ms")) {
