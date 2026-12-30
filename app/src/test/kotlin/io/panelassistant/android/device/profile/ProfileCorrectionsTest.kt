@@ -146,6 +146,8 @@ class ProfileCorrectionsTest {
         assertEquals("/sys/class/st_relay", profile.relayBase)
         assertEquals(2, profile.relayCount)
         assertEquals(RelayPolarity.NORMAL, profile.relayPolarity)
+        assertEquals(160, profile.displayGeometry(480, 480)?.factoryBaseDpi)
+        assertTrue(loaded.document.metadata.testedFirmware.isNotEmpty())
 
         val cal = loaded.document.sensors.proximityCalibration
         assertNotNull("Gen 2 must declare inverted binary proximity polarity", cal)

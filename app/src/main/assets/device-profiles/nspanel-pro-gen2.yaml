@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro-gen2
-version: 1.0.6
+version: 1.0.7
 display_name: Sonoff NSPanel Pro Gen2
 soc_class: RK3326-S
 soc:
@@ -13,9 +13,15 @@ metadata:
   source: https://panel-assistant.io/go/docs?page=hardware/nspanel-pro
   license: Apache-2.0
   maturity: experimental
-  tested_firmware: []
+  tested_firmware:
+    - NSPanel Pro Gen2 4.7.0 (ns_relay_4.7.0, Android 11 PX30_Android11)
+    - NSPanel Pro Gen2 4.10.0 (ns_relay_4.10.0, Android 11 PX30_Android11)
   limitations:
-    - Written from Sonoff's firmware for this panel (4.7.0 to 4.9.0). An owner has installed it and switched the relays through this control path.
+    - >-
+      Written from Sonoff's firmware (4.7.0 to 4.9.0) and confirmed on owner units running 4.7.0
+      (ns_relay_4.7.0) and 4.10.0 (ns_relay_4.10.0): Android 11 (PX30_Android11), 480x480 at 160
+      dpi base density, su root, permissive SELinux, dual relays at /sys/class/st_relay, Sensortek
+      STK3ACX light/proximity, and com.eWeLinkControlPanel installed.
     - The two relays switch mains loads. Which relay is which follows Sonoff's firmware.
     - Sonoff's panel app keeps its own relay settings, such as power-on state (/sys/class/st_relay/mode), interlock and pulse. While it runs it may also switch the relays; ha-paneld preserves /sys/class/st_relay/mode and does not apply those settings.
     - Settings beyond the relays use conservative defaults until an owner reports how the panel behaves.
@@ -47,7 +53,7 @@ platform:
   su_form: android
   app_can_su: true
   launcher:
-    # Sonoff's control-panel package on the first generation; assumed unchanged here until an owner reports.
+    # Confirmed installed on owner Gen2 units (vendor app 4.7.0 to 4.11.0).
     vendor_home_packages:
       - com.eWeLinkControlPanel
 hardware:
@@ -100,8 +106,9 @@ display:
     - width_px: 480
       height_px: 480
       active_diagonal_in: 3.95
+      factory_base_dpi: 160
       evidence: specification
-      evidence_note: SONOFF NSPanel Pro Gen2 specification, 3.95-inch 480x480.
+      evidence_note: SONOFF NSPanel Pro Gen2 specification, 3.95-inch 480x480; 160 dpi factory base density confirmed on owner units.
 provisioning:
   software: {}
   display: {}
