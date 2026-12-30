@@ -414,8 +414,17 @@ class SmatekSznanerPx30ProfileTest {
         assertEquals(4.0, requireNotNull(geometry.physical).diagonalInches, 1e-6)
         assertNull(profile.displayGeometry(1280, 800))
 
+        assertEquals(setOf("com.tuya.iotgateway.launcher"), profile.vendorHomePackages)
+        val tameByPkg = profile.tameVendorCandidates.associateBy { it.pkg }
+        assertTrue(
+            "com.tuya.iotgateway.launcher must stay optional so stock HOME is not default-disabled",
+            "com.tuya.iotgateway.launcher" in tameByPkg && !tameByPkg.getValue("com.tuya.iotgateway.launcher").defaultTame,
+        )
         val recommendedTame = profile.tameVendorCandidates.filter { it.defaultTame }.map { it.pkg }.toSet()
-        assertEquals(setOf("com.smatek.test", "com.rockchip.devicetest", "com.DeviceTest"), recommendedTame)
+        assertEquals(
+            setOf("com.smatek.test", "com.rockchip.devicetest", "com.DeviceTest", "com.cghs.stresstest"),
+            recommendedTame,
+        )
     }
 
     @Test fun sznanerPx30ProfileCovers86mFxF7WithWh7714ucWebViewPolicyAndTamePackages() {
