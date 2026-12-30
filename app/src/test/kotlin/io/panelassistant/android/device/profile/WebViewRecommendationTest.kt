@@ -267,7 +267,10 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.unofficialById.getValue("community.jbl-link-view"),
         )
         updated.forEach { loaded ->
-            val expectedMinCore = if (loaded.document.provisioning.software.webView?.launchOptions != null) {
+            val expectedMinCore = if (
+                loaded.document.provisioning.software.webView?.launchOptions != null ||
+                loaded.document.hardware.cameraOwnLight
+            ) {
                 "1.1.0-rc2"
             } else {
                 "1.1.0-rc1"

@@ -97,6 +97,12 @@ data class ProfileHardware(
     val minBrightness: Int? = null,
     /** Key-backlight transfer curve (`hardware.button_backlight`); null is the identity passthrough. */
     val buttonBacklight: ProfileLightCurve? = null,
+    /**
+     * Whether the panel lights its own hardware camera light whenever an app opens the camera
+     * (`hardware.camera_own_light`). Honoured only from a shipped profile that matches this panel's
+     * facts; otherwise the app draws its red on-screen light.
+     */
+    val cameraOwnLight: Boolean = false,
 ) {
     internal companion object : ProfileObject<ProfileHardware>(ProfileHardware(ProfileLed(""), "")) {
         private val RELAY_CLASSES = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay", "/sys/devices/platform/leds")
@@ -152,6 +158,9 @@ data class ProfileHardware(
                 "Hardware minimum visible backlight level on the 0..255 scale, 1 through 127; defaults to 10.",
                 rule = within(1..127, "Minimum brightness must be between 1 and 127.", "min-brightness-range"))
             optional("button_backlight", ProfileLightCurve, ProfileHardware::buttonBacklight, { copy(buttonBacklight = it) })
+            value("camera_own_light", BOOLEAN, ProfileHardware::cameraOwnLight, { copy(cameraOwnLight = it) },
+                "Panel lights its own camera light whenever an app opens the camera; honoured only from a shipped profile that matches the panel.",
+                omitDefault = true)
         }
     }
 }

@@ -47,12 +47,14 @@ class DashboardPageCameraTest {
     private val listening = Listening()
     private var cameraOn = true
     private var overlayHeld = true
+    private var cameraOwnLight = false
+    private var windowAdds = 0
     private var dark = false
     private val led = object : LedController by NoOpLedController() {
         override fun setRgb(r: Int, g: Int, b: Int) = false
         override fun off() = true
     }
-    private val owner: CameraSessionOwner by lazy { cameraOwner() }
+    private lateinit var owner: CameraSessionOwner
     private val rig = DashboardRendererRig(SIGNED_IN + ("ha_url" to HOME_ASSISTANT))
     private val page = RecordingWebView("$HOME_ASSISTANT/lovelace/0")
     private val client: WebChromeClient by lazy {
@@ -65,6 +67,7 @@ class DashboardPageCameraTest {
         MicrophoneAdmission.reset()
         MicrophoneAdmission.yieldToPagesWith(listening)
         MicrophoneAdmission.allowWebViewCaptureWhen { true }
+        owner = cameraOwner()
         PageCameraAdmission.source = owner
         rig.givePageCapture()
         rig.show(page)
@@ -255,6 +258,62 @@ class DashboardPageCameraTest {
         assertEquals(CameraIndication.NONE, light)
     }
 
+    @Test fun aPageThatGoesAwayKeepsOwnLightUntilItsCameraCloses() {
+        useOwnLightWithoutOverlay()
+        inACall()
+        rig.call("teardownWeb")
+        pass(10 * SECOND)
+        assertEquals(CameraIndication.LED, light)
+        assertEquals("no overlay window added", 0, windowAdds)
+        assertRefusedToTheStream()
+
+        cameras.setInUse(false)
+        pass(10 * SECOND)
+        assertGivenBack()
+        assertEquals(0, windowAdds)
+    }
+
+    @Test fun aServiceThatStopsEndsTheCallAndKeepsOwnLightUntilTheCameraCloses() {
+        useOwnLightWithoutOverlay()
+        inACall()
+        PageCameraAdmission.source = null
+        assertTrue("the service's own teardown waits for no page", owner.stop().isDone)
+        pass(10 * SECOND)
+        assertEquals("the page is reloaded: ${page.calls}", 1, page.calls.count(::isLoad))
+        assertEquals(CameraIndication.LED, light)
+        assertEquals("no overlay window added", 0, windowAdds)
+
+        cameras.setInUse(false)
+        pass(10 * SECOND)
+        assertEquals(CameraIndication.NONE, light)
+        assertEquals(0, windowAdds)
+    }
+
+    @Test fun turningTheCameraOffEndsTheCallAndOwnLightStaysUntilTheCameraCloses() {
+        useOwnLightWithoutOverlay()
+        inACall()
+        cameraOn = false
+        owner.onEnabledChanged()
+        pass(10 * SECOND)
+        assertEquals("the page is reloaded once: ${page.calls}", 1, page.calls.count(::isLoad))
+        assertEquals("the page still has the camera", CameraIndication.LED, light)
+        assertEquals(0, windowAdds)
+
+        cameras.setInUse(false)
+        pass(10 * SECOND)
+        cameraOn = true
+        owner.onEnabledChanged()
+        assertGivenBack()
+        assertEquals(0, windowAdds)
+    }
+
+    private fun useOwnLightWithoutOverlay() {
+        cameraOwnLight = true
+        overlayHeld = false
+        owner = cameraOwner()
+        PageCameraAdmission.source = owner
+    }
+
     /** A page with the camera open, on a call it was granted. */
     private fun inACall() {
         val call = asks(VIDEO)
@@ -289,7 +348,10 @@ class DashboardPageCameraTest {
     }
 
     private fun cameraOwner(): CameraSessionOwner {
-        val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, _, _ -> null }
+        val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, method, _ ->
+            if (method.name == "addView") windowAdds++
+            null
+        }
         val context = object : ContextWrapper(null) {
             override fun getSystemService(name: String): Any? = when (name) {
                 Context.WINDOW_SERVICE -> windows
@@ -306,7 +368,8 @@ class DashboardPageCameraTest {
             context = context, hasCamera = { true }, enabled = { cameraOn }, permissionGranted = { true },
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
-                context, LedEffectController(led), restoreLed = {}, screenOff = { dark }, overlayHeld = { overlayHeld },
+                context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
+                cameraOwnLight = cameraOwnLight, overlayHeld = { overlayHeld },
             ),
             foreground = object : CameraForegroundGate {
                 override fun promote(owner: Long, timeoutMs: Long) = false

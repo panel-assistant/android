@@ -169,9 +169,8 @@ class BundledProfileParityTest {
      * the arc visibly missed on each until they were declared. A board with no camera declares nothing.
      */
     @Test fun everyCameraPanelDeclaresWhereItsLensIs() {
-        // The Portal 10" (2nd gen) lens sits at the top LEFT. The schema can only describe a lens above
-        // the centre of the active area, so no offset would place the arc over it; it declares none
-        // until the schema gains a horizontal lens position.
+        // The Portal 10" (2nd gen) lights its own hardware green camera LED (`hardware.camera_own_light: true`),
+        // so ha-paneld draws no on-screen arc and no horizontal lens position is needed for it.
         val cameras = bundled.filter {
             it.document.hardware.cameraDeclared == true && it.document.id !in OFF_CENTRE_LENS_IDS
         }
@@ -439,7 +438,8 @@ class BundledProfileParityTest {
                 "${source.document.id} uses schema fields introduced in rc1/rc2",
                 when {
                     source.document.provisioning.software.webView?.launchOptions != null ||
-                        source.document.input.relayInputs.isNotEmpty() -> "1.1.0-rc2"
+                        source.document.input.relayInputs.isNotEmpty() ||
+                        source.document.hardware.cameraOwnLight -> "1.1.0-rc2"
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
                     } == true || source.document.hardware.ezspMode != null ||
@@ -1443,7 +1443,7 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
             "meta-portal-10-gen1.yaml" to "9cbd812ab15ff777dfecf8ef63ae350f58445cf08a353f8b58575f76f9b721e2",
-            "meta-portal-10-gen2.yaml" to "2927dfce784b9beb9ed30a9b82338297b648a7d73bcd4a0326d137941f52cd33",
+            "meta-portal-10-gen2.yaml" to "2f5ebd8765551e211f5e1e6aecd20003f585ee43413f87f0f2c58491d07de746",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
             "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
             "nspanel-pro.yaml" to "229515a941c6c7531daa0a69b24c27cf206a41b510523e2237d0f830f6335843",

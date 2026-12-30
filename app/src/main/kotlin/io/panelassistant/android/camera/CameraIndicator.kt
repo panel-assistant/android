@@ -173,6 +173,11 @@ object CameraIndicatorPulse {
  *   to full prominence, and every discontinuity goes through it: each camera open, including a reopen
  *   inside the post-close hold or after a fault, and the display coming back after screen-off. Consumers
  *   attaching and leaving inside one session never reach this class, so churn cannot flash it bright.
+ * - When [cameraOwnLight] is true (a matching shipped profile declares the panel lights its own camera
+ *   LED whenever an app opens the camera), [show] adds no window, asks for no overlay permission,
+ *   starts no pulse and never takes the LED hold; between [show] and the end of [hide] it counts as
+ *   shown and [route] answers [CameraIndication.LED], afterwards [CameraIndication.NONE], while still
+ *   staying negative when the screen is intended off.
  */
 class CameraIndicator(
     private val context: Context,
@@ -182,6 +187,8 @@ class CameraIndicator(
     private val screenOff: () -> Boolean,
     /** The active profile's measured lens offset in screen px; null falls back to the default. */
     private val cameraLensOffsetPx: Int? = null,
+    /** True only when a matching shipped profile declares the panel lights its own hardware camera LED. */
+    private val cameraOwnLight: Boolean = false,
     private val holdAfterCloseMs: Long = HOLD_AFTER_CLOSE_MS,
     /** Monotonic clock for the attenuation schedule; injected so the schedule is testable without waiting. */
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
@@ -195,6 +202,7 @@ class CameraIndicator(
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var view: View? = null
+    private var ownLightShown = false
     private var generation = 0L
     private var ledHold: LedEffectController.Hold? = null
     private var ledLit = false
@@ -236,10 +244,18 @@ class CameraIndicator(
         main.post(pulse)
     }
 
-    fun route(): CameraIndication = synchronized(lock) { CameraIndicationPolicy.route(view != null, ledLit) }
+    fun route(): CameraIndication = synchronized(lock) { CameraIndicationPolicy.route(view != null, ledLit || ownLightShown) }
 
     /** Attach the overlay and confirm the indication is positive; false means the camera must not open. */
     fun show(): Boolean {
+        if (cameraOwnLight) {
+            if (screenOff()) return false
+            synchronized(lock) {
+                generation++
+                ownLightShown = true
+            }
+            return true
+        }
         synchronized(lock) { generation++ }
         if (!ensureOverlayPermission()) {
             Log.w(TAG, "overlay permission missing; refusing to open the camera")
@@ -291,6 +307,7 @@ class CameraIndicator(
     fun refresh(): Boolean {
         val dark = screenOff()
         synchronized(lock) {
+            if (cameraOwnLight) return ownLightShown && !dark
             if (view == null) return false
             if (dark && ledHold == null) {
                 val hold = ledEffect.hold()
@@ -327,6 +344,7 @@ class CameraIndicator(
                 main.removeCallbacks(pulse)
                 view?.let { runCatching { wm.removeView(it) } }
                 view = null
+                ownLightShown = false
                 removeLed = ledHold != null
             }
             // The LED HAL blocks on every write; never restore it from the main looper.
@@ -339,6 +357,13 @@ class CameraIndicator(
      * teardown calls this from its runtime lane while the main thread waits for that lane.
      */
     fun forceHide() {
+        if (cameraOwnLight) {
+            synchronized(lock) {
+                ++generation
+                ownLightShown = false
+            }
+            return
+        }
         val token = synchronized(lock) { ++generation }
         val takeDown = Runnable {
             synchronized(lock) {
