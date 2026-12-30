@@ -284,8 +284,8 @@ body.revealed input.secret,input.secret:focus,input.secret.shown{color:var(--tex
 .shot.loaded img{opacity:1}
 .shot::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,var(--shimA) 30%,var(--shimB) 50%,var(--shimA) 70%);background-size:220% 100%;animation:shot-sheen 1.2s linear infinite}
 .shot.loaded::after{display:none}                          /* image arrived — drop the shimmer */
-.shot.failed::after{display:none}                          /* capture failed: the sheen would cover the message */
-.shot.failed::before{content:attr(data-error-label);position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--fg-bad);font-size:.85rem}
+.shot.failed:not(.loaded){display:none}                    /* no picture to show: the note below says why */
+.shot-note:empty{display:none}
 @keyframes shot-sheen{0%{background-position:120% 0}100%{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.shot::after{animation:none}}
 .support-dialog{box-sizing:border-box;width:560px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:18px 20px;color:var(--text);background:var(--card);border:1px solid var(--border-strong);border-radius:12px;box-shadow:0 18px 55px var(--shadow);font-size:.92rem;line-height:1.45}

@@ -234,6 +234,7 @@ internal class PaneldServerHttpFixture(
         observations.densityCache.set(io.panelassistant.android.control.DisplaySizingObservation(240, 320, 1.0f))
         field("managementObservations", observations)
         field("storageHealth", { io.panelassistant.android.storage.StorageHealthSnapshot.UNCHECKED })
+        field("screenOff", { false })
         val refreshStorage: suspend () -> io.panelassistant.android.storage.StorageHealthSnapshot? = { null }
         field("refreshStorageHealth", refreshStorage)
         field("stopping", stopping)

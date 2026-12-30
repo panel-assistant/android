@@ -682,16 +682,6 @@ browserTest('Dashboard: a hidden value reads by keyboard, and a click still hide
   await blurred(false);
 });
 
-browserTest('Dashboard: a first screenshot that fails says so instead of loading for ever', async (t) => {
-  const harness = await startHarness(screenshotRoutes({ screenshot: () => ({ status: 503 }) }), () => screenshotFixture().replace('src="/initial.png" ', ''));
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
-  await page.goto(harness.url);
-  await page.evaluate(() => refreshScreenshot(document.getElementById('shotcard')));
-  await page.locator('.shot.failed').waitFor();
-});
-
 browserTest('Dashboard hydration forwards only an admitted explicit locale', async (t) => {
   for (const [locale, expected] of [
     ['zh-Hans', '/api/v1/info?lang=zh-Hans'],

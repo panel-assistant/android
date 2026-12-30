@@ -199,6 +199,7 @@ class PaneldServer internal constructor(
     private val door = network.door
     private val storedOutsideCommand = network.storedOutsideCommand
     private val effectiveBrightness = display.effectiveBrightness
+    private val screenOff = display.screenOff
     private val powerSafety = display.powerSafety
     private val freshPowerSafetyRepairCapability = display.freshPowerSafetyRepairCapability
     private val onRepairPowerSafety = display.onRepairPowerSafety
@@ -255,6 +256,7 @@ class PaneldServer internal constructor(
         canSu = profile.appCanSu,
         allowSuFallback = profile.suForm != SuForm.NONE,
         dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(::effectiveDashboardIsBuiltin),
+        displayAsleep = display.displayAsleep,
     )
     // On-panel config revision history (ring buffer) — written on every successful apply.
     private val revisions = RevisionStore(appContext.filesDir)
@@ -609,7 +611,7 @@ class PaneldServer internal constructor(
                         invalidateCompanionObservation = { managementObservations.companionServerCache.invalidate() },
                     )
                     remoteControlRoutes { remoteControlRoutes }
-                    screenshotRoutes(screenshots, { interactive.screenshot() }, { admitActiveRead(it) })
+                    screenshotRoutes(screenshots, { interactive.screenshot(SCREENSHOT_QUEUE_MS) }, screenOff, { admitActiveRead(it) })
                     cameraRoutes(camera)
                     apiSpecificationRoute(asset)
                     tameRoutes {
@@ -1404,6 +1406,8 @@ class PaneldServer internal constructor(
         /** The session name for `GET /api/v1/status` (protocol section 20.3); `args.home_proof` adds the HOME proof. */
         internal const val MANAGE_STATUS = "status"
         private const val TAG = "ha-paneld/http"
+        /** How long a picture request waits for one already being taken, such as Home Assistant's camera refresh. */
+        private const val SCREENSHOT_QUEUE_MS = 5_000L
         private const val TAME_SHUTDOWN_MS = 5_000L
         private const val REMOTE_CONTROL_SHUTDOWN_MS = 5_000L
 

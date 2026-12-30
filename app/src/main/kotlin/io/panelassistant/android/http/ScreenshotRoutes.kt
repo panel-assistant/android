@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 internal fun Route.screenshotRoutes(
     screenshots: ScreenshotCache,
     capture: () -> ByteArray?,
+    screenOff: () -> Boolean,
     admitActiveRead: suspend (OpCall) -> Boolean,
 ) = ops {
     // Live panel screenshot via root `screencap` (LAN-only like the rest of this surface).
@@ -35,7 +36,9 @@ internal fun Route.screenshotRoutes(
             }
             call.respondBytes(png, ContentType.Image.PNG)
         } else {
-            call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)
+            // The Dashboard tells its reader about a dark screen; everything else reads the status.
+            val reason = if (screenOff()) "screenshot-screen-off\n" else "screenshot-unavailable\n"
+            call.respondText(reason, status = HttpStatusCode.ServiceUnavailable)
         }
     }
 }

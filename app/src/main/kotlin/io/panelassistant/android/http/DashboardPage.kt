@@ -26,23 +26,15 @@ internal fun dashboardScreenshotCard(
     relayed: Boolean = false,
 ): String {
     val shotTitle = """<h2>${esc(strings.get("dashboard.card.screenshot"))} <small>· ${esc(strings.get("dashboard.card.live_panel"))}</small><a class="card-title-action" href="#" onclick="refreshScreenshot(this.closest('.card'));return false" title="${esc(strings.get("dashboard.screenshot.capture_title"))}">↻ ${esc(strings.get("dashboard.action.refresh"))}</a></h2>"""
-    val shotInner = { src: String? ->
-        val source = src?.let { """src="${esc(it)}"""" } ?: ""
-        """<a class="shot" href="api/v1/screenshot.png" data-op="screenshot" data-file="screenshot.png" target="_blank" rel="noopener" title="${esc(strings.get("dashboard.screenshot.open_full_size"))}" data-error-label="${esc(strings.get("dashboard.screenshot.unavailable"))}" style="aspect-ratio:${aspectRatio()}"><img $source alt="${esc(strings.get("dashboard.screenshot.alt"))}" onload="this.parentElement.classList.add('loaded')" onerror="this.parentElement.classList.add('failed')"></a>"""
-    }
     // In the sidebar the last capture's URL is out of the browser's reach: the page asks for it through the
     // transport by the id the URL names, so it rides on the card instead of the image.
-    val image = if (relayed) null else cachedShot
-    val cached = if (relayed && cachedShot != null) """ data-cached-shot="${esc(cachedShot)}"""" else ""
-    return when {
-        cold && image != null ->
-            """<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="0">$shotTitle${shotInner(image)}</div>"""
-        cold ->
-            """<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="0" style="display:none">$shotTitle${shotInner(null)}</div>"""
-        canCapture ->
-            """<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="1"$cached>$shotTitle${shotInner(image)}</div>"""
-        else -> ""
-    }
+    val image = cachedShot?.takeIf { !relayed }?.let { """src="${esc(it)}"""" }.orEmpty()
+    val cached = if (relayed && !cold && cachedShot != null) """ data-cached-shot="${esc(cachedShot)}"""" else ""
+    // The card always says something: info.js puts words in the note when no new picture comes, and a panel that
+    // cannot take pictures is known here already.
+    val unable = !cold && !canCapture
+    val note = if (unable) esc(strings.get("dashboard.screenshot.not_supported")) else ""
+    return """<div class="card" id="shotcard" data-layout-key="screenshot" data-capture-ok="${if (cold || unable) 0 else 1}"$cached>$shotTitle<a class="shot${if (unable) " failed" else ""}" href="api/v1/screenshot.png" data-op="screenshot" data-file="screenshot.png" target="_blank" rel="noopener" title="${esc(strings.get("dashboard.screenshot.open_full_size"))}" style="aspect-ratio:${aspectRatio()}"><img $image alt="${esc(strings.get("dashboard.screenshot.alt"))}" onload="this.parentElement.classList.add('loaded')"></a><p class="note shot-note" role="status">$note</p></div>"""
 }
 
 internal fun dashboardCameraCard(present: Boolean, strings: AppStrings): String {
@@ -118,8 +110,8 @@ ${supportDialog(strings)}"""
 <div class="cards" id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
 <div class="card" data-layout-key="controls"><h2>${esc(strings.get("dashboard.card.controls"))} <small>· ${esc(strings.get("dashboard.card.software_nav_bar"))}</small></h2>
 <div id="ctlzone">${controls}</div></div>
-${tcard("infotbl", strings.get("dashboard.card.panel_information"), rowHtml("infotbl"))}
 $shotCard
+${tcard("infotbl", strings.get("dashboard.card.panel_information"), rowHtml("infotbl"))}
 ${tcard("nettbl", strings.get("dashboard.card.networking"), rowHtml("nettbl"), post = """<p class="note">${esc(strings.get("dashboard.networking.warning_guidance"))}</p>""")}
 ${tcard("proftbl", strings.get("dashboard.card.profile"), rowHtml("proftbl"), post = profNote)}
 ${tcard("contexttbl", strings.get("dashboard.card.runtime_diagnostics"), rowHtml("contexttbl"))}

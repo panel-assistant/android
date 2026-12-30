@@ -4563,6 +4563,11 @@
       "state": "machine-cross-checked",
       "text": "面板截图"
     },
+    "dashboard.screenshot.capture_failed": {
+      "text": "The panel could not take a picture of its screen.",
+      "sourceHash": "940873e1d60a4ec1fd1ec8d41aa69577c52dc8984b917bbc955a24627e6f4287",
+      "state": "english-fallback"
+    },
     "dashboard.screenshot.capture_title": {
       "sourceHash": "a2ac11d561b3a135e493d0fd108c0a6115d94c5d8e927b282bebd43b88420d21",
       "state": "machine-cross-checked",
@@ -4592,6 +4597,16 @@
       "sourceHash": "71eb6bfb7ad722b0ae140bb8eb1d125fe0135d3ceb37adb686352d4888183b24",
       "state": "machine-cross-checked",
       "text": "使用方向键移动十字光标，按住 Shift 可小幅移动。按 Enter 即可点按面板上的对应位置。"
+    },
+    "dashboard.screenshot.not_received": {
+      "text": "The panel's picture did not reach this browser.",
+      "sourceHash": "208bc4f688c1c9697d2f19d11e9fc916d7493d58ad4023f70b2f94273a7a1b8e",
+      "state": "english-fallback"
+    },
+    "dashboard.screenshot.not_supported": {
+      "text": "This panel cannot take pictures of its screen.",
+      "sourceHash": "e7e7734691e204e911ae9eed3f3904e2cef64c807bcc1d428f67375fde8a0552",
+      "state": "english-fallback"
     },
     "dashboard.screenshot.open_full_size": {
       "sourceHash": "bf6a692bef2ec013e93e8e3c01b0b9efa2948c7f53f74c7763af1cef20a61e6b",
@@ -4628,6 +4643,11 @@
       "state": "machine-cross-checked",
       "text": "正在刷新截图…"
     },
+    "dashboard.screenshot.screen_off": {
+      "text": "The panel's screen is off, so it cannot send a new picture.",
+      "sourceHash": "0c73a841b14dec98b00190594aaaebf0cac903207c8a126b0e1b139ffc3c215a",
+      "state": "english-fallback"
+    },
     "dashboard.screenshot.sending_tap": {
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
       "state": "machine-cross-checked",
@@ -4653,15 +4673,20 @@
       "state": "machine-cross-checked",
       "text": "面板无法确认此次轻点操作。请点击“刷新”并查看截图，然后再轻点。"
     },
-    "dashboard.screenshot.unavailable": {
-      "sourceHash": "93a81738c6e2f2cd474595a3c03c94a749a7927f173e9cbf420de1b54514205c",
-      "state": "machine-cross-checked",
-      "text": "⚠ 无法获取截图"
-    },
     "dashboard.screenshot.updated": {
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
       "state": "machine-cross-checked",
       "text": "截图已更新。"
+    },
+    "dashboard.screenshot.view_only": {
+      "text": "To see the panel's screen, open the panel from Panel Assistant in Home Assistant.",
+      "sourceHash": "a7e0f9876d3afd51045d9d410712984bca1ff32d31334de5291c681191f5399e",
+      "state": "english-fallback"
+    },
+    "dashboard.screenshot.waiting": {
+      "text": "The panel has not sent a new picture yet.",
+      "sourceHash": "0bf645dabbac64b3d38261678167994dd1ff03815b5fa2401fc63d09447fc4e7",
+      "state": "english-fallback"
     },
     "dashboard.secrets.hide": {
       "sourceHash": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",

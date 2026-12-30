@@ -92,6 +92,10 @@ internal class ServerDisplayInputs(
     // EFFECTIVE backlight (sysfs actual_brightness via BrightnessController, cached) — the sensors
     // endpoint + Live-state row report what the hardware is doing, not just the Android setting.
     val effectiveBrightness: () -> Int = { -1 },
+    /** The panel's screen is dark, by the app's own off or by Android's. */
+    val screenOff: () -> Boolean = { false },
+    /** Android's own display sleeps, so a capture would give a blank picture; with only the backlight off it does not. */
+    val displayAsleep: () -> Boolean = { false },
     // A Panel Assistant entry declared on its status poll that it owns the ha-paneld update entity.
     // One read-only Android power assessment shared by every user and diagnostic surface.
     val powerSafety: () -> PowerSafetyAssessment,
