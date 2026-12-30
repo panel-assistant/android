@@ -514,9 +514,10 @@
     }, true);
     // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
     document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
-    // The click follows the release in the same task, so an owed redraw runs after it. A drag ends without a release.
+    // A mouse's click follows the release in the same task, so an owed redraw runs after it; a finger's or pen's comes as a
+    // separate event a moment later. A drag ends without a release.
     ["pointerup", "pointercancel", "dragend"].forEach(function (name) {
-      document.addEventListener(name, function () {
+      document.addEventListener(name, function (event) {
         var released = pressed;
         setTimeout(function () {
           // On a busy page the next press can come before this runs; its own release draws.
@@ -524,7 +525,7 @@
           pressed = null;
           heldDraws.splice(0).forEach(function (draw) { draw(); });
           if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
-        }, 0);
+        }, event.pointerType === "mouse" ? 0 : 100);
       }, true);
     });
     // A step debounce still running when the page is hidden is sent now, not lost.
