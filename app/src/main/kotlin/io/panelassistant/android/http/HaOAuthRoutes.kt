@@ -67,6 +67,8 @@ internal data class HaOAuthRouteDependencies(
      *  otherwise Configure. Without it the callback dead-ends on a static "Back to Configure" page and
      *  a guided-setup user is stranded there instead of returning to their next step. */
     val successReturnPath: () -> String = { "/configure#cfg-ha_url" },
+    /** The panel opens its login before the owner is ready to type. Only its waiting period differs. */
+    val startOnPanel: (haUrl: String, panelOrigin: String, haBindingOwnerAuthorized: Boolean) -> HaOAuthStart? = start,
 )
 
 /** Browser OAuth transport. Mount beneath the guarded `/api/v1` route; credential persistence and
@@ -182,6 +184,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     dependencies.allowPseudoLocale,
                 ),
                 haBindingOwnerAuthorized = true,
+                plainStart = dependencies.startOnPanel,
             )
             if (started == null) {
                 call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
@@ -296,8 +299,9 @@ private fun HaOAuthRouteDependencies.startOAuth(
     panelOrigin: String,
     selection: HaOAuthStartSelection?,
     haBindingOwnerAuthorized: Boolean,
+    plainStart: (String, String, Boolean) -> HaOAuthStart? = start,
 ): HaOAuthStart? {
-    if (selection == null || startWithContext == null) return start(haUrl, panelOrigin, haBindingOwnerAuthorized)
+    if (selection == null || startWithContext == null) return plainStart(haUrl, panelOrigin, haBindingOwnerAuthorized)
     val context = runCatching { startContext(selection) }.getOrNull()
         ?.takeIf {
             it.locale == selection.locale &&
