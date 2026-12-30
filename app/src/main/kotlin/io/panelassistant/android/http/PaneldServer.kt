@@ -1,6 +1,8 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.localEntityFilterWritesBlocked
+import io.panelassistant.android.control.NavbarController
+import io.panelassistant.android.navbarMode
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.sensors.HaApiSession
@@ -1254,6 +1256,7 @@ class PaneldServer internal constructor(
             val caps = managementObservations.snapStaleOk().caps
             io.panelassistant.android.gesture.PanelGestures.performedActions(
                 ownDashboard = effectiveDashboardIsBuiltin(), speaker = caps.hasSpeaker, microphone = caps.microphone.offered,
+                overlayNavbar = config.navbarMode in NavbarController.OVERLAY_MODES,
             )
         },
     )

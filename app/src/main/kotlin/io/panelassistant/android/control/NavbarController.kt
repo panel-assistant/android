@@ -588,9 +588,9 @@ class NavbarController(
     private fun buildNarrowRow(row: LinearLayout, autoHide: Boolean) {
         addNavGroup(row, autoHide)
         row.addView(separator())
-        row.addView(sliderButton(R.drawable.ic_nav_bright_up, R.string.nav_brightness, Slider.BRIGHTNESS, autoHide))
+        row.addView(sliderButton(R.drawable.ic_nav_bright_up, R.string.nav_brightness, Slider.BRIGHTNESS))
         row.addView(separator())
-        row.addView(sliderButton(R.drawable.ic_nav_vol_up, R.string.nav_volume, Slider.VOLUME, autoHide))
+        row.addView(sliderButton(R.drawable.ic_nav_vol_up, R.string.nav_volume, Slider.VOLUME))
     }
 
     /** Back · Launcher · Dashboard · [Recents] · Reload — the navigation cluster shared by both layouts. Back/Recents/
@@ -607,12 +607,11 @@ class NavbarController(
 
     /** Narrow-panel control button: a single weight-1.0 icon that toggles a vertical pop-up slider for
      *  [kind] above it. Tap to open (re-tap to close); the slider drives brightness/volume live. */
-    private fun sliderButton(icon: Int, description: Int, kind: Slider, autoHide: Boolean): View {
+    private fun sliderButton(icon: Int, description: Int, kind: Slider): View {
         val cell = iconCell(icon, description, 1f)
         cell.isClickable = true
         cell.setOnClickListener {
-            if (autoHide) main.removeCallbacks(hideRunnable)   // keep the bar up while adjusting
-            if (sliderKind == kind) dismissSlider() else showSlider(kind, cell)
+            if (sliderKind == kind) dismissSliderOnTap() else showSlider(kind, cell)
         }
         exposeAsButton(cell) { cell.performClick() }
         return cell
@@ -646,7 +645,7 @@ class NavbarController(
             background = roundedBg()
             addView(slider, FrameLayout.LayoutParams(dp(SLIDER_TRACK_W_DP) + 2 * pad, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
             // Outside touch (FLAG_WATCH_OUTSIDE_TOUCH) closes; inside touches fall through to the slider.
-            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { dismissSlider(); true } else false }
+            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { dismissSliderOnTap(); true } else false }
         }
         val loc = IntArray(2); anchor.getLocationOnScreen(loc)
         val w = dp(SLIDER_TRACK_W_DP) + 4 * pad
@@ -675,7 +674,14 @@ class NavbarController(
         sliderView = null; sliderKind = null
     }
 
+    private fun dismissSliderOnTap() {
+        dismissSlider()
+        if (appliedMode == MODE_SWIPE) scheduleHide()
+    }
+
     private fun resetSliderTimeout() {
+        // Touch and accessibility adjustments share the same idle deadline.
+        if (appliedMode == MODE_SWIPE) scheduleHide()
         main.removeCallbacks(sliderHide)
         main.postDelayed(sliderHide, SLIDER_IDLE_MS)
     }
@@ -893,8 +899,8 @@ class NavbarController(
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, TIGHTEN)
     }
 
-    private fun updateBrightLabel() {
-        brightLabel?.text = "${(brightness.getCommanded().coerceAtLeast(0) * 100 + 127) / 255}%"
+    internal fun updateBrightLabel(level: Int = brightness.getCommanded()) {
+        brightLabel?.text = "${(level.coerceAtLeast(0) * 100 + 127) / 255}%"
     }
 
     private fun updateVolLabel() {

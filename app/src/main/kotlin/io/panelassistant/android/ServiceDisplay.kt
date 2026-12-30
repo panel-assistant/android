@@ -470,6 +470,7 @@ internal class ServiceDisplay(
             background = { task -> scope.launch(brightnessObserverLane) { task() } },
             captureOffGeneration = screen::currentOffGeneration,
             handleWhileOff = screen::noteBrightnessWhileOff,
+            onLevel = controls().navbar::updateBrightLabel,
         )
         service.contentResolver.registerContentObserver(
             Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS),

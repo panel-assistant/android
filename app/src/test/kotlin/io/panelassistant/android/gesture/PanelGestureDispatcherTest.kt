@@ -3,6 +3,8 @@ package io.panelassistant.android.gesture
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.control.NavbarController
+import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.http.ManagementSnapshot
 import io.panelassistant.android.http.PaneldServerHttpFixture
 import org.json.JSONObject
@@ -61,6 +63,8 @@ class PanelGestureDispatcherTest {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableConfigurePage()
+            fixture.config.attachProfile(BundledProfileFixtures.profile("wf1589t"))
+            fixture.values["gesture_overrides"] = """{"edge_left":"navbar"}"""
             testApplication {
                 application { fixture.mount(this) }
                 suspend fun offered(): Set<String> = JSONObject(client.get("/api/v1/config/values").bodyAsText())
@@ -68,6 +72,13 @@ class PanelGestureDispatcherTest {
                 val performed = expected.keys.map { action ->
                     if (':' in action && !action.startsWith("area:")) action.substringBefore(':') + ":" else action
                 }.toSet()
+                // Native by default, then explicitly Off. Keep the saved gesture through both modes.
+                assertEquals(false, "navbar" in offered())
+                fixture.values["navbar_mode"] = NavbarController.MODE_OFF
+                assertEquals(false, "navbar" in offered())
+                val settings = JSONObject(client.get("/api/v1/config/values").bodyAsText()).getJSONObject("settings")
+                assertEquals("navbar", JSONObject(settings.getString("gesture_overrides")).getString("edge_left"))
+                fixture.values["navbar_mode"] = NavbarController.MODE_SWIPE
                 // This panel has neither a speaker nor a microphone.
                 assertEquals(setOf("play_pause", "assist_stop"), performed - offered())
                 val bare = requireNotNull(fixture.snapCache.peek())
