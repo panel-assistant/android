@@ -226,7 +226,7 @@ $(BUILD)/sysexec-fd-boundary: $(SRC_DIR)/sysexec.c test/sysexec_fd_boundary.c | 
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(SRC_DIR)/sysexec.c test/sysexec_fd_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/sysexec-platform-wrapper: $(SRC_DIR)/sysexec.c test/sysexec_platform_wrapper.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) $(SRC_DIR)/sysexec.c test/sysexec_platform_wrapper.c $(LDLIBS) -Wl,--wrap=execve -o $@
+	$(CC) $(CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_INIT_ENVIRON_RC='"$(UNITS_TMP)/$(UNIT_NAME)/init.environ.rc"' -DHAPANELD_INIT_ENVIRON_RC_FALLBACK='"$(UNITS_TMP)/$(UNIT_NAME)/hw-init.environ.rc"' -DHAPANELD_DERIVED_CLASSPATH_RC='"$(UNITS_TMP)/$(UNIT_NAME)/derived/classpath"' -I$(SRC_DIR) $(SRC_DIR)/sysexec.c test/sysexec_platform_wrapper.c $(LDLIBS) -Wl,--wrap=execve -o $@
 
 # Peer-credential policy is owned by main.c rather than CORE_SRCS. The white-box test includes that
 # production implementation and opens a real listener for credential checks with inert module stubs.

@@ -17,6 +17,7 @@
 
 static char fixture[256];
 static const char *platform_path = "/system/bin/pm";
+static const char *const *expected_extra_env;
 static int forced_errno;
 static int failures, checks;
 
@@ -31,9 +32,22 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
         "PATH=/system/bin:/vendor/bin", "ANDROID_ROOT=/system", "ANDROID_DATA=/data",
         "LANG=C", "LC_ALL=C", NULL
     };
-    for (size_t i = 0; expected_env[i]; i++)
-        if (!envp[i] || strcmp(envp[i], expected_env[i]) != 0) _exit(98);
-    if (envp[5]) _exit(98);
+    const char *want[12];
+    size_t total = 0;
+    for (size_t i = 0; expected_env[i]; i++) want[total++] = expected_env[i];
+    if (expected_extra_env) {
+        for (size_t i = 0; expected_extra_env[i] && total < 12u; i++) want[total++] = expected_extra_env[i];
+    }
+    size_t count = 0;
+    while (envp[count]) {
+        if (count >= total) _exit(98);
+        size_t found = 0;
+        for (size_t i = 0; i < total; i++) found += strcmp(envp[count], want[i]) == 0;
+        if (found != 1u) _exit(98);
+        for (size_t i = 0; i < count; i++) if (strcmp(envp[count], envp[i]) == 0) _exit(98);
+        count++;
+    }
+    if (count != total) _exit(98);
     if (strcmp(path, platform_path) == 0) {
         if (forced_errno) { errno = forced_errno; return -1; }
         return __real_execve(fixture, argv, envp);
@@ -114,7 +128,8 @@ int main(void) {
     if (setenv("HAPANELD_TEST_LEAK", "must not survive", 1) != 0) return 2;
 
     static const char *const allowed[] = {
-        "/system/bin/pm", "/system/bin/am", "/system/bin/appops", "/system/bin/settings", "/system/bin/dpm"
+        "/system/bin/pm", "/system/bin/am", "/system/bin/appops", "/system/bin/settings",
+        "/system/bin/dpm", "/system/bin/monkey"
     };
     for (size_t i = 0; i < sizeof allowed / sizeof allowed[0]; i++) {
         platform_path = allowed[i];
@@ -222,6 +237,53 @@ int main(void) {
     CHECK(exited(sysexec_capture_argv_io(platform_path, dpm, output, sizeof output, 1000, &timed_out, -1, 1), 0) &&
           strcmp(output, "usage: dpm\nError: Unknown admin\n") == 0,
           "dpm without a shebang runs and its stderr refusal is captured");
+
+    // No-shebang dpm and monkey preserve validated platform runtime roots across the ENOEXEC sh
+    // fallback, while pm/am/appops/settings keep minimal clean_env even when init.environ.rc exists.
+    {
+        static const char rc_body[] =
+            "on early-init\n"
+            "    export ANDROID_ART_ROOT /apex/com.android.art\n"
+            "    export ANDROID_I18N_ROOT /apex/com.android.i18n\n"
+            "    export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n"
+            "    export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar\n"
+            "    export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\n";
+        int rfd = open(HAPANELD_INIT_ENVIRON_RC, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+        if (rfd < 0 || write(rfd, rc_body, sizeof rc_body - 1) != (ssize_t)(sizeof rc_body - 1) ||
+            fchmod(rfd, 0644) != 0 || close(rfd) != 0) exit(2);
+
+        static const char *const root_env[] = {
+            "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar",
+            "DEX2OATBOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar",
+            "ANDROID_ART_ROOT=/apex/com.android.art",
+            "ANDROID_I18N_ROOT=/apex/com.android.i18n",
+            "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata",
+            NULL,
+        };
+        write_fixture("# No shebang wrapper\nprintf '%s|%s\\n' \"$ANDROID_ART_ROOT\" \"$BOOTCLASSPATH\"\nexit 0\n", 0700);
+        expected_extra_env = root_env;
+        platform_path = "/system/bin/dpm";
+        timed_out = 0;
+        CHECK(exited(sysexec_capture_argv_io(platform_path, dpm, output, sizeof output, 1000, &timed_out, -1, 1), 0) &&
+              strcmp(output, "/apex/com.android.art|/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\n") == 0,
+              "no-shebang dpm preserves validated platform runtime roots across ENOEXEC fallback");
+        platform_path = "/system/bin/monkey";
+        const char *const monkey[] = { "monkey", "-p", "io.panelassistant.android", "1", NULL };
+        CHECK(exited(sysexec_run_argv_timeout(platform_path, monkey, 1, 1000, &timed_out), 0),
+              "no-shebang monkey preserves validated platform runtime roots across ENOEXEC fallback");
+
+        expected_extra_env = NULL;
+        static const char *const clean_only[] = {
+            "/system/bin/pm", "/system/bin/am", "/system/bin/appops", "/system/bin/settings"
+        };
+        write_fixture("# No shebang wrapper\nexit 0\n", 0700);
+        for (size_t i = 0; i < sizeof clean_only / sizeof clean_only[0]; i++) {
+            platform_path = clean_only[i];
+            CHECK(exited(sysexec_run_argv(platform_path, plain, 1), 0),
+                  "non-app_process wrapper keeps minimal clean_env even when init.environ.rc is present");
+        }
+        unlink(HAPANELD_INIT_ENVIRON_RC);
+    }
 
     close(9);
     unlink(fixture);
