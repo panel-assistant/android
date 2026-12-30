@@ -11,7 +11,7 @@ import org.junit.Test
 /** How far behind a caller is heard, and when the speaker is given back. Sound is told apart by its level. */
 class TalkBackSpeakerTest {
     /** Takes [capacity] frames ahead of what a test says has been played. */
-    private class Speaker(private val capacity: Int = 1_920) : VoiceOutput {
+    private class Speaker(private val capacity: Int = 1_920, private val broken: Boolean = false) : VoiceOutput {
         val samples = ArrayList<Int>()
         @Volatile var played = 0L
         @Volatile var released = false
@@ -19,6 +19,7 @@ class TalkBackSpeakerTest {
         @Volatile var refused = 0
         override fun play() = Unit
         override fun write(data: ByteArray, offset: Int, length: Int): Int = synchronized(samples) {
+            if (broken) return -6
             val room = (capacity - (samples.size - played)).toInt().coerceIn(0, length / 2)
             val shorts = java.nio.ByteBuffer.wrap(data, offset, length).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             repeat(room) { samples += shorts.get().toInt() }
@@ -110,6 +111,23 @@ class TalkBackSpeakerTest {
         idle.play(loud())
         await("a caller gone quiet") { opened.size == 3 && opened.last().released }
         await("nothing sounding") { sounding.last() == false }
+    }
+
+    @Test fun aSpeakerThatFailsIsGivenBackAndTheNextVoiceTriesAgain() {
+        val logged = CopyOnWriteArrayList<String>()
+        val talk = TalkBackSpeaker(
+            caller, onSounding = { sounding += it }, openOutput = { Speaker(broken = opened.isEmpty()).also { opened += it } },
+            log = { logged += it }, idleMs = 50,
+        )
+        talk.play(loud())
+        await("the panel's other sounds back") { sounding.toList() == listOf(true, false) }
+        assertTrue("$logged", logged.single().endsWith("the speaker failed (-6)"))
+        assertTrue(opened.single().released)
+        assertFalse("nothing is left for the canceller to wait for", caller.playing)
+
+        talk.play(loud())
+        await("the next voice") { opened.size == 2 && opened.last().written == 640 }
+        talk.stop()
     }
 
     /** The microphone's next 10 ms, read in order as it is captured: how loud the canceller is told the speaker is [ms] in. */
