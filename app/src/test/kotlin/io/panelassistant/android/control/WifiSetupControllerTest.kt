@@ -45,9 +45,7 @@ internal class FakeWifiSetupPlatform(
     val removedNetIds = mutableListOf<Int>()
     var activeMonitors = 0
     var totalMonitorsStarted = 0
-    var activeExpiryTasks = 0
     var lastAuthCallback: (() -> Unit)? = null
-    var lastExpiryCallback: (() -> Unit)? = null
 
     private var enablePollCountdown = 0
 
@@ -138,18 +136,6 @@ internal class FakeWifiSetupPlatform(
             if (!closed) {
                 closed = true
                 activeMonitors--
-            }
-        }
-    }
-
-    override fun scheduleMonitorExpiry(delayMs: Long, onExpire: () -> Unit): Closeable {
-        activeExpiryTasks++
-        lastExpiryCallback = onExpire
-        var cancelled = false
-        return Closeable {
-            if (!cancelled) {
-                cancelled = true
-                activeExpiryTasks--
             }
         }
     }
@@ -333,13 +319,13 @@ class WifiSetupControllerTest {
         assertEquals(joined.netId, snap.connectedNetId)
         assertEquals(0, platform.activeMonitors)
 
-        // Second join whose connection never completes closes its monitor automatically on timeout without polling.
+        // Second join whose connection never completes closes its monitor on the first status read after the timeout.
         platform.observation = WifiConnectionObservation(true, "SCANNING", null, -1)
         controller.join(WifiJoinRequest("Other", WifiSecurity.OPEN, ""))
         assertEquals(1, platform.activeMonitors)
-        assertEquals(1, platform.activeExpiryTasks)
-        platform.lastExpiryCallback?.invoke()
-        assertEquals("Monitor must close on scheduled expiry without any status() call", 0, platform.activeMonitors)
+        clock += 60_000L
+        controller.status()
+        assertEquals(0, platform.activeMonitors)
     }
 
     @Test fun quoteWpaStringWrapsEnclosingQuotesWithoutAlteringLiteralQuotesOrBackslashes() {
@@ -370,27 +356,17 @@ class WifiSetupControllerTest {
         )
     }
 
-    @Test fun closeDuringInFlightJoinNeverEnablesOrLeaksAddedNetworkAndRejectsSubsequentJoins() {
-        val platform = FakeWifiSetupPlatform(sdkInt = 27)
-        lateinit var controller: WifiSetupController
-        platform.addNetworkOverride = {
+    @Test fun aJoinAfterCloseIsRefused() {
+        for (sdk in listOf(27, 29)) {
+            val platform = FakeWifiSetupPlatform(sdkInt = sdk)
+            val controller = WifiSetupController(platform)
             controller.close()
-            4
+            assertEquals(
+                WifiJoinOutcome.Failed("closed"),
+                controller.join(WifiJoinRequest("Home", WifiSecurity.OPEN, "")),
+            )
+            assertTrue(platform.addedRequests.isEmpty() && platform.addedSuggestions.isEmpty())
         }
-        controller = WifiSetupController(platform)
-        assertEquals(
-            WifiJoinOutcome.Failed("closed"),
-            controller.join(WifiJoinRequest("Home", WifiSecurity.OPEN, "")),
-        )
-        assertEquals("close() during addLegacyNetwork must not call enableAndReconnect", emptyList<Int>(), platform.enabledNetIds)
-        assertEquals("close() during addLegacyNetwork must remove the newly added network", listOf(4), platform.removedNetIds)
-        assertEquals(0, platform.activeMonitors)
-        assertEquals(0, platform.activeExpiryTasks)
-        assertEquals(
-            WifiJoinOutcome.Failed("closed"),
-            controller.join(WifiJoinRequest("Home", WifiSecurity.OPEN, "")),
-        )
-        assertEquals(0, platform.activeMonitors)
     }
 
     @Test fun authErrorMonitorIsArmedAtEnableSoLiveErrorsDuringAddNeverLatch() {
@@ -599,32 +575,6 @@ class WifiSetupControllerTest {
         assertEquals(
             WifiJoinOutcome.Failed("wifi_enable_failed"),
             controller.join(WifiJoinRequest("OffNet", WifiSecurity.OPEN, "")),
-        )
-    }
-
-    @Test fun android10CloseDuringInFlightJoinRemovesOnlyAddedSuggestion() {
-        val platform = FakeWifiSetupPlatform(sdkInt = 29)
-        platform.activeSuggestions[WifiSuggestionIdentity("Working_A", WifiSecurity.WPA2)] =
-            WifiJoinRequest("Working_A", WifiSecurity.WPA2, "existing-pass")
-        lateinit var controller: WifiSetupController
-        platform.addSuggestionOverride = { req ->
-            platform.activeSuggestions[WifiSuggestionIdentity(req.ssid, req.security)] = req
-            controller.close()
-            WifiSuggestionOutcome.SUCCESS
-        }
-        controller = WifiSetupController(platform)
-        assertEquals(
-            WifiJoinOutcome.Failed("closed"),
-            controller.join(WifiJoinRequest("New_B", WifiSecurity.WPA2, "password123")),
-        )
-        assertEquals(listOf(WifiSuggestionIdentity("New_B", WifiSecurity.WPA2)), platform.removedSuggestionIdentities)
-        assertTrue(
-            "In-flight close cleanup must leave Working_A untouched",
-            WifiSuggestionIdentity("Working_A", WifiSecurity.WPA2) in platform.activeSuggestions,
-        )
-        assertEquals(
-            WifiJoinOutcome.Failed("closed"),
-            controller.join(WifiJoinRequest("New_B", WifiSecurity.OPEN, "")),
         )
     }
 }

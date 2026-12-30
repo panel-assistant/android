@@ -14,9 +14,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import java.io.Closeable
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Wi-Fi security modes understood by scan and join flows. */
@@ -118,7 +115,6 @@ internal sealed class WifiJoinOutcome {
         val mode: WifiJoinMode = WifiJoinMode.LEGACY,
     ) : WifiJoinOutcome()
     data class Invalid(val code: String) : WifiJoinOutcome()
-    data object Unsupported : WifiJoinOutcome()
     data object UnsupportedSecurity : WifiJoinOutcome()
     data object Busy : WifiJoinOutcome()
     data class Failed(val code: String) : WifiJoinOutcome()
@@ -127,7 +123,6 @@ internal sealed class WifiJoinOutcome {
 internal enum class WifiForgetOutcome {
     REMOVED,
     NOT_OWNED,
-    UNSUPPORTED,
     FAILED,
 }
 
@@ -152,8 +147,6 @@ internal interface WifiSetupPlatform {
     fun connectionObservation(): WifiConnectionObservation
     /** Register a receiver for authentication failures; returns an idempotent close handle. */
     fun startAuthErrorMonitor(onAuthError: () -> Unit): Closeable
-    /** Schedule a one-shot timeout callback so an auth monitor expires even without status polling. */
-    fun scheduleMonitorExpiry(delayMs: Long, onExpire: () -> Unit): Closeable
 }
 
 /**
@@ -182,7 +175,6 @@ internal class WifiSetupController(
         val startedAtMs: Long,
         @Volatile var authFailed: Boolean = false,
         var monitor: Closeable? = null,
-        var expiryTask: Closeable? = null,
     )
 
     private val stateLock = Any()
@@ -193,9 +185,6 @@ internal class WifiSetupController(
     fun capabilities(): WifiCapabilities = capabilitiesForSdk(platform.sdkInt)
 
     fun scan(): WifiScanResult {
-        if (!capabilities().supported) {
-            return WifiScanResult(ok = false, networks = emptyList(), scanRestricted = false)
-        }
         if (!platform.isWifiEnabled()) {
             runCatching { platform.setWifiEnabled(true) }
         }
@@ -212,30 +201,22 @@ internal class WifiSetupController(
 
     fun join(request: WifiJoinRequest): WifiJoinOutcome {
         val caps = capabilities()
-        if (!caps.supported) return WifiJoinOutcome.Unsupported
         val validationError = validateJoinRequest(request, caps)
         if (validationError != null) return validationError
 
         val priorMonitor: Closeable?
-        val priorExpiry: Closeable?
         synchronized(stateLock) {
             if (closed) return WifiJoinOutcome.Failed("closed")
             if (mutationInProgress) return WifiJoinOutcome.Busy
             mutationInProgress = true
             priorMonitor = activeSession?.monitor
-            priorExpiry = activeSession?.expiryTask
             activeSession?.monitor = null
-            activeSession?.expiryTask = null
         }
-        runCatching { priorExpiry?.close() }
         runCatching { priorMonitor?.close() }
 
         try {
             if (!ensureWifiEnabled()) {
                 return WifiJoinOutcome.Failed("wifi_enable_failed")
-            }
-            if (synchronized(stateLock) { closed }) {
-                return WifiJoinOutcome.Failed("closed")
             }
             if (caps.sdkInt == ANDROID_10_SDK) {
                 return joinWithSuggestion(request)
@@ -247,12 +228,6 @@ internal class WifiSetupController(
             }
             // Only mark as session-owned when pre-existing IDs were readable and did not contain netId.
             val added = preExistingIds != null && netId !in preExistingIds
-
-            // If close() arrived during addLegacyNetwork, abort before arming or enabling and remove the newly added ID.
-            if (synchronized(stateLock) { closed }) {
-                if (added) runCatching { platform.removeNetwork(netId) }
-                return WifiJoinOutcome.Failed("closed")
-            }
 
             // Arm the auth-error monitor only right before enableAndReconnect so any live
             // ERROR_AUTHENTICATING broadcast from a prior network during Wi-Fi enable or
@@ -275,55 +250,18 @@ internal class WifiSetupController(
                 return WifiJoinOutcome.Failed("enable_network_failed")
             }
 
-            var closedDuringJoin = false
-            var installedSession: ActiveJoinSession? = null
             synchronized(stateLock) {
-                if (closed) {
-                    closedDuringJoin = true
-                } else {
-                    val session = ActiveJoinSession(
-                        mode = WifiJoinMode.LEGACY,
-                        netId = netId,
-                        addedNetId = if (added) netId else null,
-                        suggestionIdentity = null,
-                        startedAtMs = nowMs(),
-                        authFailed = authFailedEarly,
-                        monitor = monitor,
-                    )
-                    sessionRef[0] = session
-                    activeSession = session
-                    installedSession = session
-                }
-            }
-            if (closedDuringJoin) {
-                if (added) runCatching { platform.removeNetwork(netId) }
-                runCatching { monitor?.close() }
-                return WifiJoinOutcome.Failed("closed")
-            }
-            val session = installedSession
-            if (session != null && monitor != null) {
-                val expiry = runCatching {
-                    platform.scheduleMonitorExpiry(AUTH_MONITOR_TTL_MS) {
-                        val expiredMonitor = synchronized(stateLock) {
-                            if (activeSession === session) {
-                                val m = session.monitor
-                                session.monitor = null
-                                session.expiryTask = null
-                                m
-                            } else null
-                        }
-                        runCatching { expiredMonitor?.close() }
-                    }
-                }.getOrNull()
-                var cancelLateExpiry = false
-                synchronized(stateLock) {
-                    if (activeSession === session && session.monitor != null && !closed) {
-                        session.expiryTask = expiry
-                    } else {
-                        cancelLateExpiry = true
-                    }
-                }
-                if (cancelLateExpiry) runCatching { expiry?.close() }
+                val session = ActiveJoinSession(
+                    mode = WifiJoinMode.LEGACY,
+                    netId = netId,
+                    addedNetId = if (added) netId else null,
+                    suggestionIdentity = null,
+                    startedAtMs = nowMs(),
+                    authFailed = authFailedEarly,
+                    monitor = monitor,
+                )
+                sessionRef[0] = session
+                activeSession = session
             }
             logInfo("wifi setup: join initiated netId=$netId added=$added security=${request.security.wireValue}")
             return WifiJoinOutcome.Initiated(netId = netId, added = added)
@@ -337,9 +275,6 @@ internal class WifiSetupController(
         var outcome = runCatching { platform.addNetworkSuggestion(request) }
             .getOrDefault(WifiSuggestionOutcome.FAILED)
         if (outcome == WifiSuggestionOutcome.DUPLICATE) {
-            if (synchronized(stateLock) { closed }) {
-                return WifiJoinOutcome.Failed("closed")
-            }
             // Android 10 WifiNetworkSuggestion.equals ignores passwords, so retrying the same
             // (ssid, security) with a corrected passphrase returns DUPLICATE until the prior
             // suggestion for that identity is removed first. Tie ownership release to removal.
@@ -363,23 +298,14 @@ internal class WifiSetupController(
             -> return WifiJoinOutcome.Failed("add_network_failed")
             WifiSuggestionOutcome.SUCCESS -> Unit
         }
-        var closedDuringJoin = false
         synchronized(stateLock) {
-            if (closed) {
-                closedDuringJoin = true
-            } else {
-                activeSession = ActiveJoinSession(
-                    mode = WifiJoinMode.SUGGESTION,
-                    netId = null,
-                    addedNetId = null,
-                    suggestionIdentity = identity,
-                    startedAtMs = nowMs(),
-                )
-            }
-        }
-        if (closedDuringJoin) {
-            runCatching { platform.removeNetworkSuggestion(identity) }
-            return WifiJoinOutcome.Failed("closed")
+            activeSession = ActiveJoinSession(
+                mode = WifiJoinMode.SUGGESTION,
+                netId = null,
+                addedNetId = null,
+                suggestionIdentity = identity,
+                startedAtMs = nowMs(),
+            )
         }
         logInfo("wifi setup: suggestion initiated added=true security=${request.security.wireValue}")
         return WifiJoinOutcome.Initiated(netId = null, added = true, mode = WifiJoinMode.SUGGESTION)
@@ -401,7 +327,6 @@ internal class WifiSetupController(
 
         var wrongPassword = false
         var monitorToClose: Closeable? = null
-        var expiryToClose: Closeable? = null
         synchronized(stateLock) {
             val session = activeSession
             if (session != null) {
@@ -416,13 +341,10 @@ internal class WifiSetupController(
                 val expired = nowMs() - session.startedAtMs >= AUTH_MONITOR_TTL_MS
                 if (joinedTarget || expired) {
                     monitorToClose = session.monitor
-                    expiryToClose = session.expiryTask
                     session.monitor = null
-                    session.expiryTask = null
                 }
             }
         }
-        runCatching { expiryToClose?.close() }
         runCatching { monitorToClose?.close() }
 
         return WifiStatusSnapshot(
@@ -438,7 +360,6 @@ internal class WifiSetupController(
 
     fun forget(netId: Int?): WifiForgetOutcome {
         val caps = capabilities()
-        if (!caps.supported) return WifiForgetOutcome.UNSUPPORTED
         if (caps.sdkInt == ANDROID_10_SDK) {
             if (netId != null) return WifiForgetOutcome.NOT_OWNED
             val session: ActiveJoinSession
@@ -486,18 +407,14 @@ internal class WifiSetupController(
             synchronized(stateLock) { mutationInProgress = false }
         }
         var monitorToClose: Closeable? = null
-        var expiryToClose: Closeable? = null
         if (removed) {
             synchronized(stateLock) {
                 if (activeSession === session) {
                     monitorToClose = session.monitor
-                    expiryToClose = session.expiryTask
                     session.monitor = null
-                    session.expiryTask = null
                     activeSession = null
                 }
             }
-            runCatching { expiryToClose?.close() }
             runCatching { monitorToClose?.close() }
         }
         logInfo("wifi setup: forget added netId=$netId removed=$removed")
@@ -506,16 +423,12 @@ internal class WifiSetupController(
 
     override fun close() {
         val monitorToClose: Closeable?
-        val expiryToClose: Closeable?
         synchronized(stateLock) {
             closed = true
             monitorToClose = activeSession?.monitor
-            expiryToClose = activeSession?.expiryTask
             activeSession?.monitor = null
-            activeSession?.expiryTask = null
             activeSession = null
         }
-        runCatching { expiryToClose?.close() }
         runCatching { monitorToClose?.close() }
     }
 
@@ -617,9 +530,6 @@ internal class WifiSetupController(
             }
             if (request.security == WifiSecurity.UNSUPPORTED || request.security !in caps.securities) {
                 return WifiJoinOutcome.UnsupportedSecurity
-            }
-            if (request.hidden && !caps.hiddenSupported) {
-                return WifiJoinOutcome.Invalid("hidden_unsupported")
             }
             val password = request.password
             if (request.security == WifiSecurity.OPEN || request.security == WifiSecurity.OWE) {
@@ -829,17 +739,9 @@ private class AndroidWifiSetupPlatform(
         }
     }
 
-    override fun scheduleMonitorExpiry(delayMs: Long, onExpire: () -> Unit): Closeable {
-        val future: ScheduledFuture<*> = expiryScheduler.schedule(onExpire, delayMs, TimeUnit.MILLISECONDS)
-        return Closeable { future.cancel(false) }
-    }
-
     private companion object {
         // Non-secret dummy ASCII passphrase solely to populate allowedKeyManagement when building
         // a targeted Android 10 removal stub (WifiNetworkSuggestion.equals ignores passphrases).
         const val SUGGESTION_REMOVAL_PLACEHOLDER = "00000000"
-        val expiryScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "wifi-setup-expiry").apply { isDaemon = true }
-        }
     }
 }
