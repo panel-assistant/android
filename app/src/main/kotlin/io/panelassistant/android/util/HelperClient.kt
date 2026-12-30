@@ -15,12 +15,6 @@ import io.panelassistant.android.platform.HelperGpioState
 import io.panelassistant.android.platform.HelperRelayClass
 import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.platform.HelperWifiStatus
-import io.panelassistant.android.platform.EzspSerialMode
-import io.panelassistant.android.platform.HelperEzspJoinReply
-import io.panelassistant.android.platform.HelperEzspJoinState
-import io.panelassistant.android.platform.HelperEzspState
-import io.panelassistant.android.platform.HelperEzspStatus
-import io.panelassistant.android.platform.HelperEzspStatusRead
 import io.panelassistant.android.platform.HelperZigbeeCrashes
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.HelperZigbeeProcess
@@ -105,19 +99,6 @@ private const val GOVREAD_PROTOCOL_MINOR = 5
 // ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
 private const val ZIGBEE_PROTOCOL_MINOR = 8
 private const val ZIGBEE_SUPERVISION_PROTOCOL_MINOR = 25
-// Protocol 1.21 adds passive EZSPSTATUS + join_seq, EZSPJOIN seq, and fail-closed /proc holder guards.
-// EZSPSTOP wire format ("OK\n") is unchanged since protocol 1.20 so a retained 1.20 helper can still be stopped.
-private const val EZSP_PROTOCOL_MINOR = 21
-private const val EZSP_STOP_PROTOCOL_MINOR = 20
-private const val MAX_EZSP_REPLY_BYTES = 512L
-private val EZSP_BASE_FIELDS = listOf(
-    "state", "mode", "ezsp", "stack", "eui64", "joined", "role", "pan", "epan", "channel", "node",
-)
-private val EZSP_STATUS_FIELDS = EZSP_BASE_FIELDS + listOf("join", "join_seq", "rx", "tx", "errors")
-private val EZSP_HEX4 = Regex("[0-9a-f]{4}")
-private val EZSP_HEX16 = Regex("[0-9a-f]{16}")
-private val EZSP_ADDR16 = Regex("0x[0-9a-f]{4}")
-private val EZSP_ROLES = setOf("router", "coordinator", "end_device", "unknown")
 private val HELPER_ERR_REPLY = "ERR\n".toByteArray(StandardCharsets.US_ASCII)
 private const val MAX_GOVERNOR_PAYLOAD_BYTES = 4095
 private const val MAX_GOVREAD_REPLY_BYTES = MAX_GOVERNOR_PAYLOAD_BYTES + 9L // prefix plus LF
@@ -199,63 +180,6 @@ private fun parseZigbeeHealth(bytes: ByteArray?): HelperZigbeeHealth? {
         if (it == "-") null else zigbeeHex(it, 4096, allowControls = true) ?: return null
     }
     return HelperZigbeeHealth(state, gateway, guard, total, recursive, netinfo)
-}
-
-internal fun parseEzspStatusReply(bytes: ByteArray?, verb: String, expectCounters: Boolean): HelperEzspStatus? {
-    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_EZSP_REPLY_BYTES || bytes.last() != 10.toByte() ||
-        bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
-    ) return null
-    val line = String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)
-    val prefix = "$verb "
-    if (!line.startsWith(prefix)) return null
-    val tokens = line.removePrefix(prefix).split(' ')
-    val expectedKeys = if (expectCounters) EZSP_STATUS_FIELDS else EZSP_BASE_FIELDS
-    if (tokens.size != expectedKeys.size) return null
-    val fields = HashMap<String, String>(expectedKeys.size)
-    for (i in expectedKeys.indices) {
-        val key = expectedKeys[i]
-        val tok = tokens[i]
-        if (!tok.startsWith("$key=")) return null
-        fields[key] = tok.removePrefix("$key=")
-    }
-    val state = HelperEzspState.ofWire(fields.getValue("state")) ?: return null
-    val mode = fields.getValue("mode").let { if (it == "-") null else EzspSerialMode.ofYaml(it)?.wireValue ?: return null }
-    val ezspVer = zigbeeNumber(fields.getValue("ezsp"))?.takeIf { it in 0..255 }?.toInt() ?: return null
-    val stack = fields.getValue("stack").let { if (it == "-") null else it.takeIf(EZSP_HEX4::matches) ?: return null }
-    val eui64 = fields.getValue("eui64").let { if (it == "-") null else it.takeIf(EZSP_HEX16::matches) ?: return null }
-    val joined = when (fields.getValue("joined")) {
-        "1" -> true
-        "0" -> false
-        "unknown" -> null
-        else -> return null
-    }
-    val role = fields.getValue("role").let {
-        when {
-            it == "none" -> null
-            it in EZSP_ROLES -> it
-            else -> return null
-        }
-    }
-    val pan = fields.getValue("pan").let { if (it == "-") null else it.takeIf(EZSP_ADDR16::matches) ?: return null }
-    val epan = fields.getValue("epan").let { if (it == "-") null else it.takeIf(EZSP_HEX16::matches) ?: return null }
-    val channel = zigbeeNumber(fields.getValue("channel"))?.takeIf { it in 0..26 }?.toInt() ?: return null
-    val node = fields.getValue("node").let { if (it == "-") null else it.takeIf(EZSP_ADDR16::matches) ?: return null }
-    if (!expectCounters) {
-        return HelperEzspStatus(
-            state = state, mode = mode, ezspVersion = ezspVer, stackVersion = stack, eui64 = eui64,
-            joined = joined, role = role, panId = pan, extendedPanId = epan, channel = channel, nodeId = node,
-        )
-    }
-    val joinState = HelperEzspJoinState.ofWire(fields.getValue("join")) ?: return null
-    val joinSeq = zigbeeNumber(fields.getValue("join_seq")) ?: return null
-    val rx = zigbeeNumber(fields.getValue("rx")) ?: return null
-    val tx = zigbeeNumber(fields.getValue("tx")) ?: return null
-    val errors = zigbeeNumber(fields.getValue("errors")) ?: return null
-    return HelperEzspStatus(
-        state = state, mode = mode, ezspVersion = ezspVer, stackVersion = stack, eui64 = eui64,
-        joined = joined, role = role, panId = pan, extendedPanId = epan, channel = channel, nodeId = node,
-        joinState = joinState, joinSeq = joinSeq, rxFrames = rx, txFrames = tx, errors = errors,
-    )
 }
 
 private const val HELPER_BOOTSTRAP_TIMEOUT_MS = 1_000L
@@ -554,59 +478,6 @@ internal class IdentityAdmittingHelperClient(
                 }
             }
         }
-
-    override fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = parseEzspStatusReply(
-        readVersioned("EZSPPROBE ${mode.wireValue}", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 6_000L),
-        verb = "EZSPPROBE",
-        expectCounters = false,
-    )
-
-    override fun ezspStart(mode: EzspSerialMode): HelperEzspStatus? = parseEzspStatusReply(
-        readVersioned("EZSPSTART ${mode.wireValue}", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 8_000L),
-        verb = "EZSPSTART",
-        expectCounters = false,
-    )
-
-    override fun ezspJoin(): HelperEzspJoinReply? {
-        val bytes = readVersioned("EZSPJOIN", EZSP_PROTOCOL_MINOR, 64L, 2_000L) ?: return null
-        if (bytes.isEmpty() || bytes.size > 64 || bytes.last() != 10.toByte() ||
-            bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
-        ) return null
-        val line = String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)
-        val tokens = line.split(' ')
-        if (tokens.size != 3 || tokens[0] != "EZSPJOIN" ||
-            !tokens[1].startsWith("state=") || !tokens[2].startsWith("seq=")
-        ) return null
-        val state = tokens[1].removePrefix("state=")
-        val seq = zigbeeNumber(tokens[2].removePrefix("seq=")) ?: return null
-        return when {
-            state == "searching" && seq > 0L -> HelperEzspJoinReply(state, seq)
-            state == "stopped" && seq == 0L -> HelperEzspJoinReply(state, seq)
-            else -> null
-        }
-    }
-
-    override fun ezspStop(): Boolean {
-        val bytes = readVersioned("EZSPSTOP", EZSP_STOP_PROTOCOL_MINOR, 32L, 3_000L) ?: return false
-        return bytes.contentEquals("OK\n".toByteArray(StandardCharsets.US_ASCII))
-    }
-
-    override fun ezspStatusRead(): HelperEzspStatusRead = when (
-        val read = readVersionedOutcome("EZSPSTATUS", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 2_000L)
-    ) {
-        VersionedRead.NoHelper -> HelperEzspStatusRead.Unavailable()
-        is VersionedRead.TooOld -> HelperEzspStatusRead.Unavailable(
-            HelperZigbeeStateRead.Reason.HelperTooOld(read.identity.version),
-        )
-        is VersionedRead.Replied ->
-            parseEzspStatusReply(read.bytes, verb = "EZSPSTATUS", expectCounters = true)
-                ?.let(HelperEzspStatusRead::Read)
-                ?: HelperEzspStatusRead.Unavailable(
-                    if (read.bytes.contentEquals(HELPER_ERR_REPLY)) {
-                        HelperZigbeeStateRead.Reason.Refused(read.identity.version)
-                    } else null,
-                )
-    }
 
     override fun wifiStatus(): HelperWifiStatus? {
         val bytes = readVersioned("WIFISTATUS", 9, 80) ?: return null
