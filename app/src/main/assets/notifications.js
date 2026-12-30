@@ -425,9 +425,9 @@
           if (!current()) { reader.cancel(); return null; }
           if (step.done) return chunks;
           total += step.value.length;
-          // Content-Length is advisory; the streamed count is the bound.
-          if (total > IMAGE_MAX_BYTES) { reader.cancel(); throw new Error('image too large'); }
           chunks.push(step.value);
+          // Content-Length is advisory; the streamed count is the bound. The header is already here.
+          if (total > IMAGE_MAX_BYTES) { reader.cancel(); return chunks; }
           return pump();
         });
       }
@@ -437,7 +437,10 @@
       var bytes = new Uint8Array(chunks.reduce(function (sum, c) { return sum + c.length; }, 0)), at = 0;
       chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
       var size = imageSize(bytes);
-      if (!size || !size.width || !size.height || size.width > maxSide || size.height > maxSide) throw new Error('image header refused');
+      if (!size || !size.width || !size.height) throw new Error('image header refused');
+      if (bytes.length > IMAGE_MAX_BYTES || size.width > maxSide || size.height > maxSide) {
+        throw Object.assign(new Error('image too large'), {ratio: size.width / size.height});
+      }
       return {url: URL.createObjectURL(new Blob([bytes], {type: size.type})), width: size.width, height: size.height};
     });
   }
@@ -619,10 +622,14 @@
     if (l.playing) { l.playing = false; arrange(); } // its last picture stays until the still is here, but is not live
     if (!l.over || l.ended) { l.over = true; still(l); }
   }
+  // Home Assistant squeezes a still cut from a camera's video into exactly the size asked for. So the first asks for no
+  // size, and the ones after it, or in place of one too large, for a size of the camera's own shape.
+  var shapes = Object.create(null);
   function still(l) {
     window.clearTimeout(l.next); window.clearTimeout(l.deadline);
     if (l.controller) l.controller.abort();
-    var controller = l.controller = new AbortController(), density = window.devicePixelRatio || 1;
+    var controller = l.controller = new AbortController(), density = window.devicePixelRatio || 1, shape = shapes[l.camera];
+    var width = window.innerWidth * density, height = window.innerHeight * density, across = Math.min(width, height * shape);
     function current() { return live === l && l.controller === controller && attached(); }
     l.deadline = window.setTimeout(function () { controller.abort(); done(null); }, IMAGE_DEADLINE_MS);
     function done(picture) {
@@ -645,14 +652,19 @@
       closeLive(); render();
       if (l.owner.path) loadImage(l.owner, l.owner.path);
     }
-    fetchPicture('/api/camera_proxy/' + l.camera + '?width=' + Math.round(window.innerWidth * density) + '&height=' + Math.round(window.innerHeight * density),
+    fetchPicture('/api/camera_proxy/' + l.camera + (shape ? '?width=' + Math.round(across) + '&height=' + Math.round(across / shape) : ''),
       controller.signal, STILL_MAX_SIDE, current).then(function (picture) {
       if (!picture) return;
+      if (!shape) shapes[l.camera] = picture.width / picture.height;
       // Decoded before it replaces the one on screen, so a refresh never blinks.
       var ready = new Image();
       ready.src = picture.url;
       return ready.decode().then(function () { done(picture); }, function () { URL.revokeObjectURL(picture.url); done(null); });
-    }).catch(function () { done(null); });
+    }).catch(function (error) {
+      if (shape || !error.ratio || !current()) { done(null); return; }
+      shapes[l.camera] = error.ratio;
+      still(l);
+    });
   }
   function play(l) {
     // Asked for once rather than read from hass.states: the dashboard's entity filter can leave this camera out, and

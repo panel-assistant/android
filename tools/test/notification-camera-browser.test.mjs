@@ -14,7 +14,7 @@ const ACTIONS = [{ action: 'UNLOCK', title: 'Unlock' }, { action: 'COMING', titl
 function prepare() {
   const host = document.querySelector('home-assistant');
   host.attachShadow({ mode: 'open' }).innerHTML = '<home-assistant-main style="position:fixed;inset:0;display:block"></home-assistant-main>';
-  Object.assign(window, { posts: [], fetched: [], stateReads: [], urls: new Set(), drawing: new Set(), players: 0, hiddenPage: false,
+  Object.assign(window, { posts: [], fetched: [], sizes: [], stateReads: [], urls: new Set(), drawing: new Set(), players: 0, hiddenPage: false,
     still: { width: 960, height: 960 }, stream: { width: 960, height: 960, fps: 24 } });
   window.haPaneldV2 = { postMessage(m) { m = JSON.parse(m); if (m.type === 'notificationLive') window.posts.push(m.payload.live); } };
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.hiddenPage });
@@ -34,11 +34,16 @@ function prepare() {
     callApi: (method, path) => { window.fetched.push(`${method} ${path}`); return window.state === null ? Promise.reject(new Error('404')) : Promise.resolve({ entity_id: path.slice(7), state: window.state || 'idle', attributes: { supported_features: window.features ?? 2 } }); },
     fetchWithAuth: async (path, { signal }) => {
       window.fetched.push(path.split('?')[0]);
-      const shape = path.startsWith('/api/camera_proxy/') ? window.still : { width: 64, height: 64 };
+      let shape = path.startsWith('/api/camera_proxy/') ? window.still : { width: 64, height: 64 };
+      // As Home Assistant does with a still cut from the camera's video: exactly the size asked for, whatever its shape.
+      const [width, height] = ['width', 'height'].map((side) => Number(new URL(path, 'http://ha.test').searchParams.get(side)));
+      if (shape?.cut) { window.sizes.push(width ? `${width}x${height}` : 'its own'); if (width) shape = { width, height }; }
       if (shape === 'never') await new Promise(() => {});
       if (!shape) throw new Error('no picture');
       window.drawing.add(signal); signal.addEventListener('abort', () => window.drawing.delete(signal));
-      return Object.defineProperty(await picture(shape), 'url', { value: 'http://ha.test' + path });
+      let reply = await picture(shape);
+      if (shape.heavy) reply = new Response(new Blob([await reply.blob(), new Uint8Array(2.5 * 1024 * 1024)]));
+      return Object.defineProperty(reply, 'url', { value: 'http://ha.test' + path });
     },
     connection: { addEventListener() {}, removeEventListener() {},
       subscribeMessage(cb) { window.q = cb; queueMicrotask(() => cb({ type: 'current', notifications: window.listed || {} })); return Promise.resolve(() => {}); } },
@@ -305,6 +310,20 @@ for (const engine of Object.keys(engines)) {
   // A gesture opens a camera with no notification behind it.
   const open = (p, id = 'camera.front_door') => p.evaluate((camera) => window.__panelNotifications.camera(camera), id);
   const press = (p, id) => p.evaluate((button) => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById(button).click(), id);
+
+  for (const [what, size, asked] of [
+    ['', { width: 1280, height: 720 }, ['its own', '720x405']],
+    [', also one too large to show', { width: 3840, height: 2160 }, ['its own', '720x405', '720x405']],
+    [', also one too heavy to load', { width: 1280, height: 720, heavy: true }, ['its own', '720x405', '720x405']],
+  ]) check(`the first picture has the camera's shape on a tall screen${what}`, { width: 720, height: 1440, setup: `Object.assign(window, { stream: null, still: ${JSON.stringify({ ...size, cut: true })} })` }, async (p) => {
+    await ring(p, 'door');
+    const first = await until(p, (s) => s.still, 'a still');
+    assert.ok(Math.abs(first.view.width / first.view.height - 16 / 9) < 0.02, JSON.stringify(first.view));
+    await pass(p, 3500);
+    const later = await look(p);
+    assert.ok(Math.abs(later.view.width / later.view.height - 16 / 9) < 0.02, JSON.stringify(later.view));
+    assert.deepEqual((await p.evaluate(() => window.sizes)).slice(0, asked.length), asked);
+  });
 
   check('a gesture shows its camera live under its own name, and Close ends it', { setup: () => {
     const host = document.querySelector('home-assistant'), read = host.hass.callApi;
