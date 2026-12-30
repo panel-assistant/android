@@ -289,7 +289,8 @@ internal class PanelStateCore(
         }
         channel("room_noise_level") {
             if (!microphoneOffered()) Observation.Unavailable
-            else if (!config.roomNoiseSensor || !config.haExposed("room_noise_level")) notShared
+            else if (!config.haExposed("room_noise_level")) notShared
+            else if (!config.roomNoiseSensor) noReading(NoReadingReason.TURNED_OFF)
             else lastRoomNoise?.let { known(it.toString()) } ?: waiting
         }
         channel("proximity") {
