@@ -620,7 +620,7 @@ class DashboardActivity private constructor(
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
         home.touched()
         // Before the page hears it, so a finger lifted closes the microphone without waiting for the page.
-        if (ev != null) PanelBroadcast.current?.touched(ev.actionMasked)
+        if (ev != null) PanelBroadcast.current?.touched(ev.actionMasked, ev.eventTime)
         if (ev?.actionMasked == MotionEvent.ACTION_DOWN) {
             PanelTouchObserver.shared(this).noteActivityTouch()
             BuiltinDashboard.noteTouch()
