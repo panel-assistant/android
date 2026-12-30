@@ -166,31 +166,6 @@ internal fun zigbeeHealthWire(
     appendLine("END")
 }.toByteArray()
 
-internal fun ezspWire(
-    verb: String = "EZSPSTATUS",
-    state: String = "stopped",
-    mode: String = "-",
-    ezsp: Int = 0,
-    stack: String = "-",
-    eui64: String = "-",
-    joined: String = "unknown",
-    role: String = "none",
-    pan: String = "-",
-    epan: String = "-",
-    channel: Int = 0,
-    node: String = "-",
-    join: String? = if (verb == "EZSPSTATUS") "idle" else null,
-    joinSeq: Long = 0L,
-    rx: Long = 0L,
-    tx: Long = 0L,
-    errors: Long = 0L,
-): ByteArray = buildString {
-    append("$verb state=$state mode=$mode ezsp=$ezsp stack=$stack eui64=$eui64 ")
-    append("joined=$joined role=$role pan=$pan epan=$epan channel=$channel node=$node")
-    if (join != null) append(" join=$join join_seq=$joinSeq rx=$rx tx=$tx errors=$errors")
-    append('\n')
-}.toByteArray()
-
 internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false

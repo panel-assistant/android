@@ -27,7 +27,6 @@ import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import io.panelassistant.android.platform.HelperRelayClass
 import io.panelassistant.android.platform.HelperZigbeeCrashes
-import io.panelassistant.android.platform.ezspStatus
 import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.platform.ZIGBEE_CONTAIN_TIMEOUT_MS
 import io.panelassistant.android.platform.HelperCdpState
@@ -382,14 +381,6 @@ class HelperSocketCompositionTest {
         assertEquals(2, daemon.relayCount(HelperRelayClass.STRELAY))
         assertEquals(1, daemon.relayCount(HelperRelayClass.ST_RELAY))
         assertEquals(0, daemon.relayCount(HelperRelayClass.RELAY))
-        val ezsp = daemon.ezspStatus()
-        assertTrue(
-            ezsp?.state == io.panelassistant.android.platform.HelperEzspState.UNAVAILABLE ||
-                ezsp?.state == io.panelassistant.android.platform.HelperEzspState.STOPPED,
-            "passive EZSPSTATUS without /dev/ttyS5 reports unavailable (or stopped if host has ttyS5), got ${ezsp?.state}",
-        )
-        assertEquals(null, daemon.ezspJoin())
-        assertTrue(daemon.ezspStop())
         assertEquals("OK", daemon.zigbeeContain())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
         assertEquals(false, daemon.relayRead(HelperRelayClass.STRELAY, 2))

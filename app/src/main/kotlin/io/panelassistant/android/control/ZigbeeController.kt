@@ -10,8 +10,6 @@ import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.platform.HelperZigbeeSupervisionCommand as SupervisionCommand
 import io.panelassistant.android.platform.HelperZigbeeSupervisionState as SupervisionState
-import io.panelassistant.android.platform.HelperEzspState
-import io.panelassistant.android.platform.HelperEzspStatusRead
 import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.util.MonotonicDeadline
 import java.util.concurrent.LinkedBlockingQueue
@@ -492,8 +490,6 @@ class ZigbeeController(
         current: () -> Boolean = { true },
     ): Boolean = synchronized(actuator) {
         if (!desiredOn && !current()) return@synchronized false
-        // The vendor gateway cannot open the radio while a native router an earlier build left holds it.
-        if (desiredOn) releaseNativeRouter()
         // An accepted join starts its record here, so a run that fails before the search never leaves the
         // previous attempt standing as if it were this one.
         val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
@@ -569,24 +565,6 @@ class ZigbeeController(
         }
         if (result == ZigbeeContainmentResult.COMPLETE) guardQuiescedByOff = false
         result
-    }
-
-    /**
-     * Stop a native EZSP router that an earlier build left running in the helper, so the vendor gateway can
-     * open the radio again. This build never starts one. A vendor gateway holding the radio reads as busy and
-     * is left alone; a helper that predates the native router is never asked, and a 1.20 helper, which cannot
-     * say whether one runs, is asked to stop, which is harmless when none does.
-     */
-    fun releaseNativeRouter() {
-        val running = when (val read = daemon.ezspStatusRead()) {
-            is HelperEzspStatusRead.Read ->
-                read.status.state == HelperEzspState.RUNNING || read.status.state == HelperEzspState.STARTING
-            is HelperEzspStatusRead.Unavailable ->
-                (read.reason as? HelperZigbeeStateRead.Reason.HelperTooOld)?.helperVersion?.startsWith("1.20.") == true
-        }
-        if (!running) return
-        Log.i(TAG, "zigbee: stopping a native EZSP router an earlier build left running")
-        if (!daemon.ezspStop()) Log.w(TAG, "zigbee: the helper did not confirm the native EZSP router stopped")
     }
 
     /** One accepted Request join: its generation and the wall time that is also its reqSequence. */
