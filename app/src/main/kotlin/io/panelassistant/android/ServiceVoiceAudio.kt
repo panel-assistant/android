@@ -102,8 +102,15 @@ internal class ServiceVoiceAudio(
             if (::roomNoise.isInitialized) roomNoise.onManualVolumeChange()
         }
     }
+    /**
+     * What the other end of a conversation says, as this panel plays it. Whoever plays it opens a track here for
+     * the whole conversation, and the shared microphone takes that voice back out of what it sends.
+     */
+    val caller = io.panelassistant.android.audio.EchoReference()
+
     /** A caller's voice, as the camera's stream brings it. */
     val talkBack = io.panelassistant.android.media.TalkBackSpeaker(
+        caller = caller,
         onSounding = { on ->
             playbackActivity.set("talk_back", on)
             media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.TALK_BACK, on)
@@ -226,12 +233,6 @@ internal class ServiceVoiceAudio(
             acceptVoiceStream = { voiceStream.accept(it) },
         )
     }
-
-    /**
-     * What the other end of a conversation says, as this panel plays it. Whoever plays it opens a track here for
-     * the whole conversation, and the shared microphone takes that voice back out of what it sends.
-     */
-    val caller = io.panelassistant.android.audio.EchoReference()
 
     /** The one microphone source voice and the camera stream share. */
     fun buildSharedMicrophone() {

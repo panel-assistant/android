@@ -1,5 +1,6 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.audio.EchoReference
 import io.panelassistant.android.audio.SpeechGain
 import io.panelassistant.android.camera.MuLaw
 import io.panelassistant.android.camera.TalkBack
@@ -17,6 +18,8 @@ import java.util.ArrayDeque
  * The speaker is held only while a voice arrives: [IDLE_MS] without any gives it back.
  */
 internal class TalkBackSpeaker(
+    /** Told what the speaker plays and when, so that the microphone sends a caller everything but their own voice. */
+    private val caller: EchoReference,
     /** The panel's other sounds and its wake word step aside while a caller is heard. */
     private val onSounding: (Boolean) -> Unit,
     private val openOutput: () -> VoiceOutput = {
@@ -65,15 +68,20 @@ internal class TalkBackSpeaker(
 
     private fun talk() {
         var output: VoiceOutput? = null
+        var heard: EchoReference.Track? = null
         try {
             onSounding(true)
             val speaker = openOutput().also { output = it }
+            val echo = caller.open(MuLaw.RATE_HZ, channels = 1).also { heard = it }
             var written = 0L
             fun write(samples: ShortArray) {
                 val bytes = ByteArray(samples.size * 2)
                 java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
                 // What does not fit is beyond the limit, and is dropped.
-                written += speaker.write(bytes, 0, bytes.size).also { check(it >= 0) { "the speaker failed ($it)" } } / 2
+                val taken = speaker.write(bytes, 0, bytes.size).also { check(it >= 0) { "the speaker failed ($it)" } } / 2
+                echo.write(samples, 0, taken)
+                written += taken
+                speaker.finishNs(written, MuLaw.RATE_HZ)?.let { echo.clock(written, it) }
             }
             write(ShortArray(CUSHION))
             speaker.play()
@@ -92,6 +100,7 @@ internal class TalkBackSpeaker(
             synchronized(lock) { arrived.clear() }
         } finally {
             output?.let { runCatching { it.pause(); it.flush() }; runCatching { it.release() } }
+            heard?.close()
             onSounding(false)
         }
     }

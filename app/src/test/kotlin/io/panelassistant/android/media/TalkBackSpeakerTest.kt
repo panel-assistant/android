@@ -1,8 +1,10 @@
 package io.panelassistant.android.media
 
+import io.panelassistant.android.audio.EchoReference
 import io.panelassistant.android.camera.MuLaw
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,11 +15,14 @@ class TalkBackSpeakerTest {
         val samples = ArrayList<Int>()
         @Volatile var played = 0L
         @Volatile var released = false
+        /** Writes it had no room for at all. */
+        @Volatile var refused = 0
         override fun play() = Unit
         override fun write(data: ByteArray, offset: Int, length: Int): Int = synchronized(samples) {
             val room = (capacity - (samples.size - played)).toInt().coerceIn(0, length / 2)
             val shorts = java.nio.ByteBuffer.wrap(data, offset, length).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             repeat(room) { samples += shorts.get().toInt() }
+            if (room == 0) refused++
             room * 2
         }
         override fun pause() = Unit
@@ -25,15 +30,17 @@ class TalkBackSpeakerTest {
         override fun stop() = Unit
         override fun release() { released = true }
         override fun playedFrames() = played
-        override fun finishNs(written: Long, rate: Int): Long? = null
+        /** The first sound leaves this speaker at time 0. */
+        override fun finishNs(written: Long, rate: Int): Long? = written * 1_000_000_000L / rate
         val written get() = synchronized(samples) { samples.size }
     }
 
     private val opened = CopyOnWriteArrayList<Speaker>()
     private val sounding = CopyOnWriteArrayList<Boolean>()
+    private val caller = EchoReference(aheadNs = 0L)
 
     private fun speaker(idleMs: Long = 60_000L) =
-        TalkBackSpeaker(onSounding = { sounding += it }, openOutput = { Speaker().also { opened += it } }, idleMs = idleMs)
+        TalkBackSpeaker(caller, onSounding = { sounding += it }, openOutput = { Speaker().also { opened += it } }, idleMs = idleMs)
 
     private fun loud() = ByteArray(160) { MuLaw.encode(8_000) }
     private fun quiet() = ByteArray(160) { MuLaw.encode(100) }
@@ -81,6 +88,7 @@ class TalkBackSpeakerTest {
         talk.sayAndWait(loud(), 640)
         for (written in 800..1_920 step 160) talk.sayAndWait(loud(), written)
         talk.play(loud())
+        await("a word too many") { opened.single().refused == 1 }
         opened.single().played = 160
         talk.sayAndWait(loud(), 1_920 + 160)
         talk.stop()
@@ -102,5 +110,33 @@ class TalkBackSpeakerTest {
         idle.play(loud())
         await("a caller gone quiet") { opened.size == 3 && opened.last().released }
         await("nothing sounding") { sounding.last() == false }
+    }
+
+    /** The microphone's next 10 ms, read in order as it is captured: how loud the canceller is told the speaker is [ms] in. */
+    private fun toldAt(ms: Int): Int {
+        var frame: ShortArray? = null
+        await("what plays at $ms ms") { caller.frameAt(ms * 1_000_000L).also { frame = it } != null }
+        return frame!!.average().toInt()
+    }
+
+    @Test fun theMicrophoneIsToldWhatTheSpeakerPlaysAndWhenUntilItIsGivenBack() {
+        assertFalse(caller.playing)
+        val talk = speaker()
+        talk.sayAndWait(loud(), 640)
+        assertTrue(caller.playing)
+        for (ms in 0 until 60 step 10) assertTrue("the cushion, $ms ms in", toldAt(ms) in -100..100)
+        for (ms in 60 until 80 step 10) assertTrue("the word, $ms ms in", toldAt(ms) > 7_000)
+
+        // A word the full speaker refuses is not told either: only what is heard can come back.
+        for (written in 800..1_920 step 160) talk.sayAndWait(loud(), written)
+        talk.play(loud())
+        await("a word too many") { opened.single().refused == 1 }
+        opened.single().played = 160
+        talk.sayAndWait(ByteArray(160) { MuLaw.encode(-8_000) }, 1_920 + 160)
+        for (ms in 80 until 240 step 10) assertTrue("$ms ms in", toldAt(ms) > 7_000)
+        for (ms in 240 until 260 step 10) assertTrue("the word after the lost one, $ms ms in", toldAt(ms) < -7_000)
+
+        talk.stop()
+        await("the conversation's end") { !caller.playing }
     }
 }
