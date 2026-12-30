@@ -7733,6 +7733,21 @@
       "state": "machine-cross-checked",
       "text": "Il ripristino dei profili dei dispositivi si è interrotto prima del completamento. Il profilo in uso non è stato modificato."
     },
+    "install.restore.result.component.companion": {
+      "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
+      "state": "english-fallback",
+      "text": "Companion"
+    },
+    "install.restore.result.component.config": {
+      "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
+      "state": "english-fallback",
+      "text": "Config"
+    },
+    "install.restore.result.component.profiles": {
+      "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
+      "state": "english-fallback",
+      "text": "Profiles"
+    },
     "install.restore.result.component.state": {
       "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",
       "state": "machine-cross-checked",

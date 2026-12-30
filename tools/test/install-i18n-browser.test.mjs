@@ -452,6 +452,19 @@ browserTest('Install restore result localizes closed outcomes and isolates arbit
   assert.equal(outcome.owned, undefined);
 });
 
+browserTest('Every restore result label comes from the catalogue, so it can be translated', async (t) => {
+  const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+  for (const key of Object.keys(projection.strings)) projection.strings[key] = `‹${projection.strings[key]}›`;
+  const { page } = await rig(t, { projection });
+  const lines = await page.evaluate(() => {
+    const failed = { status: 'failed' };
+    window.HaPaneldInstallPresentation.renderRestoreResult({ message: 'done',
+      result: { config: failed, profiles: failed, companion: failed, state: failed, wake_words: failed } });
+    return [...document.querySelectorAll('#bk-msg > br + span')].map((line) => line.textContent);
+  });
+  assert.deepEqual(lines, ['Config', 'Profiles', 'Companion', 'Panel state', 'Wake words'].map((label) => `‹${label}›: ‹failed›`));
+});
+
 browserTest('Install warning overlay localizes valid entries and preserves exact per-item English fallback', async (t) => {
   const status = {
     warnings: ['<b>legacy known</b>', '<i>legacy unknown</i>'],

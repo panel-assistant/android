@@ -8563,6 +8563,21 @@
       "sourceHash": "20ef50f4ea5206682cdbce29737e65e16d9c9422368857b368a2ee68017173e4",
       "state": "machine-cross-checked"
     },
+    "install.restore.result.component.companion": {
+      "text": "Companion",
+      "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
+      "state": "english-fallback"
+    },
+    "install.restore.result.component.config": {
+      "text": "Config",
+      "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
+      "state": "english-fallback"
+    },
+    "install.restore.result.component.profiles": {
+      "text": "Profiles",
+      "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
+      "state": "english-fallback"
+    },
     "install.restore.result.component.state": {
       "text": "Estado do painel",
       "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",

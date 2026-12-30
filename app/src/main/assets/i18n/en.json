@@ -25435,6 +25435,42 @@
       "softMaxChars": 106,
       "hardMaxChars": 152
     },
+    "install.restore.result.component.companion": {
+      "text": "Companion",
+      "sourceHash": "1dadb3284b8b358259ac6c0d3fb12e6884aa8d566282a1277d2a06a026d12c4f",
+      "surface": "install",
+      "context": "Label before a colon in the restore result list. Companion is the Home Assistant Companion app.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 20,
+      "hardMaxChars": 40
+    },
+    "install.restore.result.component.config": {
+      "text": "Config",
+      "sourceHash": "87e89abb4c1c551fe08d355d097f18b8de78edca5f556997085681662fce8eed",
+      "surface": "install",
+      "context": "Label before a colon in the restore result list. Config means the panel's settings.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 20,
+      "hardMaxChars": 40
+    },
+    "install.restore.result.component.profiles": {
+      "text": "Profiles",
+      "sourceHash": "535e52e4a2616ebec7326877d6e50887ce0005cb8de9d77c05ef31dabe8806d3",
+      "surface": "install",
+      "context": "Label before a colon in the restore result list. Profiles are the device profiles.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 20,
+      "hardMaxChars": 40
+    },
     "install.restore.result.component.state": {
       "text": "Panel state",
       "sourceHash": "5763b01fe1ef1bd33172556d06227fa0d06e03e3c9383ab73e9487cc8e84eeef",
