@@ -200,6 +200,7 @@ class PaneldServer internal constructor(
     private val storedOutsideCommand = network.storedOutsideCommand
     private val effectiveBrightness = display.effectiveBrightness
     private val screenOff = display.screenOff
+    private val displayAsleep = display.displayAsleep
     private val powerSafety = display.powerSafety
     private val freshPowerSafetyRepairCapability = display.freshPowerSafetyRepairCapability
     private val onRepairPowerSafety = display.onRepairPowerSafety
@@ -610,7 +611,7 @@ class PaneldServer internal constructor(
                         invalidateCompanionObservation = { managementObservations.companionServerCache.invalidate() },
                     )
                     remoteControlRoutes { remoteControlRoutes }
-                    screenshotRoutes(screenshots, { interactive.screenshot(SCREENSHOT_QUEUE_MS) }, screenOff, { admitActiveRead(it) })
+                    screenshotRoutes(screenshots, { if (displayAsleep()) null else interactive.screenshot(SCREENSHOT_QUEUE_MS) }, screenOff, { admitActiveRead(it) })
                     cameraRoutes(camera)
                     apiSpecificationRoute(asset)
                     tameRoutes {

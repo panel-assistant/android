@@ -105,6 +105,32 @@ class ScreenshotRoutesHttpTest {
         }
     }
 
+    @Test fun `a sleeping display is not captured, so its blank picture never replaces the last one`() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
+        var picture = png
+        var asleep = false
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useDisplaySleep { asleep }
+            fixture.useInteractive(InteractiveController(
+                canSu = true,
+                root = object : RootShell by FakeRootShell(available = true, runResult = true) {
+                    override fun runBytesBounded(cmd: String, maxBytes: Long): ByteArray = picture
+                },
+                daemon = FakeDaemon(available = false),
+            ))
+            testApplication {
+                application { fixture.mount(this) }
+                val id = client.get("/api/v1/screenshot.png").headers["X-ha-paneld-Screenshot-Id"]
+                picture = byteArrayOf(0) // What Android gives for a sleeping display: a picture with nothing on it.
+                asleep = true
+                val dark = client.get("/api/v1/screenshot.png")
+                assertEquals(HttpStatusCode.ServiceUnavailable, dark.status)
+                assertEquals("screenshot-screen-off\n", dark.bodyAsText())
+                assertArrayEquals(png, client.get("/api/v1/screenshot.png?cached=$id").bodyAsBytes())
+            }
+        }
+    }
+
     @Test fun `a picture asked for while another is being taken waits for its turn`() {
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
         val started = java.util.concurrent.CountDownLatch(1)

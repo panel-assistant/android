@@ -235,6 +235,7 @@ internal class PaneldServerHttpFixture(
         field("managementObservations", observations)
         field("storageHealth", { io.panelassistant.android.storage.StorageHealthSnapshot.UNCHECKED })
         field("screenOff", { false })
+        field("displayAsleep", { false })
         val refreshStorage: suspend () -> io.panelassistant.android.storage.StorageHealthSnapshot? = { null }
         field("refreshStorageHealth", refreshStorage)
         field("stopping", stopping)
@@ -379,6 +380,12 @@ internal class PaneldServerHttpFixture(
 
     fun useInteractive(controller: io.panelassistant.android.control.InteractiveController) {
         server.field("interactive", controller)
+    }
+
+    /** Android's display sleeps, as on a panel whose screen-off is more than its backlight. */
+    fun useDisplaySleep(asleep: () -> Boolean) {
+        server.field("screenOff", asleep)
+        server.field("displayAsleep", asleep)
     }
 
     fun useUnresolvedHome() {
