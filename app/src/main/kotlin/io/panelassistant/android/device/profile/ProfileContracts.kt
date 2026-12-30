@@ -716,6 +716,9 @@ interface ProfileAdmin {
         )
     }
 
+    /** What a backup from another installation restores here. */
+    fun backupFromAnotherPanel(payload: ProfileBackup): ProfileBackup = payload
+
     fun planBackupRestore(payload: ProfileBackup): ProfileBackupRestorePlan = ProfileBackupRestorePlan(
         status = status(),
         expectedCatalogRevision = status().catalogRevision,

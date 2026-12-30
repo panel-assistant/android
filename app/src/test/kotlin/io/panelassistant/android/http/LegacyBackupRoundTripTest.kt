@@ -612,4 +612,74 @@ class LegacyBackupRoundTripTest {
         } finally { scope.cancel() }
         return operationResult
     }
+
+    private val generic = ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true))
+    private fun stock(id: String, model: String) = ProfileYaml.serialize(
+        testProfileDocument(id = id, facts = DeviceFacts(model, "device", "fw-1"))
+            .copy(identity = ProfileIdentity(manufacturer = "Vendor", model = model)))
+    private val oldPanelYaml = stock("vendor.old-panel", "old-panel")
+    private val oldPanelRef = ProfileRef("vendor.old-panel", ProfileYaml.sha256(oldPanelYaml))
+
+    private fun stockRegistry(directory: File, model: String, preferences: ProfilePreferences) = RuntimeProfileRegistry(
+        filesDir = directory, preferences = preferences,
+        bundledLoader = { mapOf("generic.yaml" to generic, "old.yaml" to oldPanelYaml,
+            "new.yaml" to stock("vendor.new-panel", "new-panel")) },
+        facts = DeviceFacts(model, "device", "fw-1"), coreVersion = "1.0.0", clock = { 1000L },
+    )
+
+    private fun handPicked(discoveryId: String?, yaml: String? = null) = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+        .put("config", JSONObject().put("friendly_name", "Recovered kitchen"))
+        .put("profiles", (yaml?.let { ProfileRef("community.old-panel", ProfileYaml.sha256(it)) } ?: oldPanelRef).let { ref ->
+            ProfileBackup(revisions = listOfNotNull(yaml?.let { ProfileBackupRevision(ref, it) }),
+                selection = ProfileSelection.Pinned(ref), active = ref, lastKnownGood = null).toJson()
+        })
+        .apply { discoveryId?.let { put(BackupIdentity.DISCOVERY_ID_KEY, it) } }
+
+    @Test fun anotherModelsHandPickedProfileRestoresAsAutomatic() {
+        PaneldServerHttpFixture().use { fixture ->
+            val preferences = TransientProfilePreferences()
+            val profiles = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
+            assertEquals("vendor.new-panel", profiles.resolveForStartup().profile.id)
+            assertTrue(profiles.markResolvedStartupHealthy())
+            restore(fixture, profiles, preferences, handPicked(null).toString().toByteArray(), mutableMapOf())
+            assertEquals("Recovered kitchen", fixture.config.friendlyName)
+            assertEquals(ProfileSelection.Auto, profiles.status().selection)
+            val next = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
+            assertEquals("vendor.new-panel", next.resolveForStartup().profile.id)
+        }
+    }
+
+    @Test fun aHandPickedProfileIsKeptForTheSamePanelAndForAPanelNoProfileMatches() {
+        assertTrue(previewSwitchesProfile("new-panel", samePanel = true))
+        assertTrue(previewSwitchesProfile("unknown-panel", samePanel = false))
+        assertFalse(previewSwitchesProfile("new-panel", samePanel = false))
+    }
+
+    @Test fun anotherModelsImportedProfileIsNotSelectedEvenWhenNoProfileMatches() {
+        val yaml = stock("community.old-panel", "old-panel")
+        assertTrue(previewSwitchesProfile("old-panel", samePanel = false, yaml))
+        assertFalse(previewSwitchesProfile("unknown-panel", samePanel = false, yaml))
+    }
+
+    private fun previewSwitchesProfile(model: String, samePanel: Boolean, yaml: String? = null): Boolean {
+        PaneldServerHttpFixture().use { fixture ->
+            var switches = false
+            val uid = fixture.config.ensureDeviceUid { "this-installation" }
+            val profiles = stockRegistry(File(fixture.directory, "profiles"), model, TransientProfilePreferences())
+            testApplication {
+                application {
+                    fixture.mount(this)
+                    PaneldServer::class.java.getDeclaredField("profileAdmin")
+                        .apply { isAccessible = true }.set(fixture.server, profiles)
+                }
+                val response = client.post("/api/v1/restore?dry_run=1") {
+                    setBody(handPicked(if (samePanel) panelAssistantDiscoveryId(uid) else null, yaml).toString())
+                }
+                val body = response.bodyAsText()
+                assertEquals(body, HttpStatusCode.OK, response.status)
+                switches = JSONObject(body).getBoolean("profile_restart_required")
+            }
+            return switches
+        }
+    }
 }

@@ -446,6 +446,10 @@ internal class RestoreRoutes(
                 } else {
                     ProfileBackup.fromJson(it)
                 }
+            }?.let { decoded ->
+                val payload = decoded.payload
+                if (samePanel || payload == null || profileAdmin == null) decoded
+                else decoded.copy(payload = profileAdmin.backupFromAnotherPanel(payload))
             }
             if (profilesObj != null && profilePayload == null) return call.respondText(
                 withInstallPresentation(
