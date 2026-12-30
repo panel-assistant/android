@@ -71,6 +71,15 @@ class VerifiedWaveAfterSaveTest {
             setup.close()
         }
 
+        val restarting = open()
+        try {
+            // The first sensor value on a dark panel can be a hand already present, before any clear.
+            restarting.observe(example, now, false, live = false, calibrationLive = true)
+            assertFalse("a startup reading cannot admit a wake", restarting.isWaveReady())
+        } finally {
+            restarting.close()
+        }
+
         fun delivered(peak: Float): Boolean {
             val panel = open()
             try {

@@ -363,7 +363,7 @@ internal class ScalarProximityProcessor(
     /**
      * Ingest one fresh scalar sample at [now] ms.
      */
-    fun observe(raw: Float, now: Long): Diagnostics {
+    fun observe(raw: Float, now: Long, releaseArmed: Boolean = true): Diagnostics {
         if (!raw.isFinite() || now < 0L) return snapshot(now, wave = false, approachWave = false)
         val strength = normalizeProximityStrength(raw, tier, maxRange)
         // Learning below always keeps the source's own range.
@@ -403,7 +403,7 @@ internal class ScalarProximityProcessor(
             // Wave excursion tracking
             val waveTrig = effectiveWaveTriggerDelta()
             if (waveTrig != null) {
-                approachWaveEmitted = updateWaveExcursion(delta, waveTrig, now)
+                approachWaveEmitted = updateWaveExcursion(delta, waveTrig, now, releaseArmed)
             } else {
                 waveExcursionStartMs = null
                 waveExcursionContaminated = false
@@ -633,15 +633,16 @@ internal class ScalarProximityProcessor(
     }
 
     /** Returns true when a fresh inbound hand excursion just crossed [waveTrig] (immediate screen prelight). */
-    private fun updateWaveExcursion(delta: Float, waveTrig: Float, now: Long): Boolean {
+    private fun updateWaveExcursion(delta: Float, waveTrig: Float, now: Long, releaseArmed: Boolean): Boolean {
         val start = waveExcursionStartMs
         if (start == null) {
             if (delta >= waveTrig) {
                 waveExcursionStartMs = now
-                waveExcursionContaminated = lastTouchMs != Long.MIN_VALUE &&
+                val touched = lastTouchMs != Long.MIN_VALUE &&
                     lastTouchMs >= now - WAVE_PRE_TOUCH_GUARD_MS && lastTouchMs <= now
+                waveExcursionContaminated = touched || !releaseArmed
                 val cooldownOk = lastApproachWaveEmitMs == Long.MIN_VALUE || (now - lastApproachWaveEmitMs) >= WAVE_COOLDOWN_MS
-                if (!waveExcursionContaminated && cooldownOk) {
+                if (!touched && cooldownOk) {
                     lastApproachWaveEmitMs = now
                     return true
                 }
