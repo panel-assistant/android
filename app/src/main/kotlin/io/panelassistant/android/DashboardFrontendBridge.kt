@@ -574,9 +574,10 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is HaPaneldV2Protocol.Incoming.Broadcast -> return handleBroadcast(incoming, page)
             HaPaneldV2Protocol.Incoming.TalkQuery -> return page(SoundLink.state(link?.offered() == true))
-            is HaPaneldV2Protocol.Incoming.TalkStart -> return converse(
-                incoming.camera, hear = true, connected = { page(SoundLink.CONNECTED) }, ended = { page(SoundLink.ended(it)) },
-            )
+            is HaPaneldV2Protocol.Incoming.TalkStart -> {
+                converse(incoming.camera, hear = true, connected = { page(SoundLink.CONNECTED) }, ended = { page(SoundLink.ended(it)) })
+                return
+            }
             HaPaneldV2Protocol.Incoming.TalkStop -> link?.close(SoundLink.End.HUNG_UP)
             else -> Unit
         }
@@ -595,8 +596,8 @@ internal class DashboardFrontendBridge(
     /** What the page asked for and has not ended, for which the screen stays lit; one more while a new one replaces the last. */
     private val conversations = mutableSetOf<SoundLink.Listener>()
 
-    private fun converse(camera: String, hear: Boolean, connected: (String) -> Unit, ended: (SoundLink.End) -> Unit) {
-        val link = host.soundLink() ?: return ended(SoundLink.End.UNAVAILABLE)
+    private fun converse(camera: String, hear: Boolean, connected: (String) -> Unit, ended: (SoundLink.End) -> Unit): String? {
+        val link = host.soundLink() ?: return null.also { ended(SoundLink.End.UNAVAILABLE) }
         val asked = object : SoundLink.Listener {
             override fun connected(id: String) { main.post { connected(id) } }
             override fun ended(id: String, end: SoundLink.End) {
@@ -609,8 +610,11 @@ internal class DashboardFrontendBridge(
         }
         conversations += asked
         setWatched(WatchedCamera.CONVERSATION, true)
-        link.start(camera, hear, asked)
+        return link.start(camera, hear, asked)
     }
+
+    /** The camera dialog's, which Home Assistant can name, to stop it, only once it has connected. */
+    private var dialogConversation: String? = null
 
     /** The camera dialog plays the camera's sound itself, so its conversation only sends. */
     private fun startStream(request: ExternalBusProtocol.Incoming.StreamStart, generation: Long, session: ExternalBusController.Session) {
@@ -620,7 +624,7 @@ internal class DashboardFrontendBridge(
         if (request.streamType != "microphone") return answer(ExternalBusProtocol.streamRefused(request.id, "unsupported_stream_type"))
         val camera = request.camera ?: return answer(ExternalBusProtocol.streamRefused(request.id, SoundLink.End.UNAVAILABLE.code))
         var stream: String? = null
-        converse(camera, hear = false, connected = {
+        dialogConversation = converse(camera, hear = false, connected = {
             stream = it
             answer(ExternalBusProtocol.streamStarted(request.id, it))
         }, ended = { end ->
@@ -955,8 +959,11 @@ internal class DashboardFrontendBridge(
                 host.onFrontendLoaded(generation, session)
             }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
-            is ExternalBusProtocol.Incoming.MoreInfo ->
+            is ExternalBusProtocol.Incoming.MoreInfo -> {
                 setWatched(WatchedCamera.DIALOG, incoming.entityId?.startsWith("camera.") == true)
+                // The dialog has closed or moved on, so whatever it had asked for is over.
+                dialogConversation?.let { host.soundLink()?.close(SoundLink.End.HUNG_UP, it) }
+            }
             // Only a page told the panel takes the button may hand it a press.
             is ExternalBusProtocol.Incoming.AssistShow ->
                 if (v2BridgeDocument?.assistAdvertised == true && host.nativeAssist()) host.showAssist(incoming)

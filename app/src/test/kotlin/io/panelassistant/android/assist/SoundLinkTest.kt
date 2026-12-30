@@ -325,6 +325,24 @@ class SoundLinkTest {
         assertEquals("the page stopped it and needs no word of it", 1, panel.answers.size)
     }
 
+    @Test fun `leaving the camera's dialog ends its microphone before it has connected too, and never a card's`() = runTest {
+        // Home Assistant can name a conversation, to stop it, only once it has connected.
+        for ((type, entity) in listOf("closed" to CAMERA, "opened" to "light.hall")) {
+            val panel = Panel(this)
+            fun dialog(type: String, entity: String) = panel.bus("""{"type":"more_info/$type","payload":{"entity_id":"$entity"}}""")
+            dialog("opened", CAMERA)
+            panel.touch()
+            panel.stream()
+            assertTrue(panel.holdsMicrophone())
+            dialog(type, entity)
+            panel.assertReleased("the dialog $type")
+            assertEquals("interrupted", panel.answers.single().getJSONObject("error")["code"])
+            panel.press()
+            dialog(type, entity)
+            assertTrue("a card's conversation is its own", panel.holdsMicrophone())
+        }
+    }
+
     @Test fun `the dialog is told when the panel ends it, and why it never began`() = runTest {
         val panel = Panel(this)
         panel.touch()
