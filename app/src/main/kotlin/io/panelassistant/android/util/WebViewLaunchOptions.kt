@@ -8,17 +8,21 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.profile.ProfileWebViewLaunchOptions
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 internal enum class WebViewLaunchOptionsState(val wire: String) {
     NONE("none"),
     APPLIED("applied"),
+    PRESERVED_UNMANAGED("preserved_unmanaged"),
     IGNORED_GECKO("ignored_gecko"),
     UNSUPPORTED_USER_BUILD("unsupported_user_build"),
     UNSUPPORTED_NO_ROOT("unsupported_no_root"),
@@ -44,9 +48,19 @@ internal data class WebViewLaunchOptionsReconcile(
 
 private sealed interface OwnershipMarker {
     data object None : OwnershipMarker
-    data object Managed : OwnershipMarker
-    /** Uncertain SET over pre-existing unmanaged bytes; tracks the exact override lines PA sent. */
-    data class Pending(val lines: Set<String>) : OwnershipMarker
+    /** Exact canonical lines (without trailing newline) written or in-flight by PA. */
+    data class Owned(val lines: Set<String>) : OwnershipMarker
+    /** Legacy marker (`managed=1\n`) written by earlier 1.1.0-rc2 builds before per-line tracking. */
+    data object LegacyManaged : OwnershipMarker
+}
+
+private sealed interface CommandLineFile {
+    data object Absent : CommandLineFile
+    data class Regular(val content: String) : CommandLineFile
+    /** Exists on disk, but is not a small readable regular file (symlink, dir, unreadable, or oversized). */
+    data object PresentOther : CommandLineFile
+    /** Path could not be inspected due to I/O or security error; existence is unknown. */
+    data object InspectionFailed : CommandLineFile
 }
 
 /**
@@ -54,17 +68,23 @@ private sealed interface OwnershipMarker {
  *
  * Chromium only reads this file on `userdebug`/`eng` builds at WebView process startup. GeckoView
  * never reads it. Every Chromium switch is assembled from compile-time constants and validated
- * bounds, never free text, and an atomically published ownership marker in `noBackupFilesDir`
- * ensures Panel Assistant never deletes an unrelated hand-created file.
+ * bounds, never free text. An atomically published ownership marker in `noBackupFilesDir` records
+ * the exact line(s) Panel Assistant wrote or started writing, so any hand-created or owner-edited
+ * file is left untouched while an interrupted PA write is still recognized and cleared on rollback.
  */
 internal object WebViewLaunchOptions {
     private const val TAG = "ha-paneld/wv-flags"
     internal const val HELPER_PROTOCOL_MINOR = 25
     internal const val COMMAND_LINE_PATH = "/data/local/tmp/webview-command-line"
     private const val MANAGED_MARKER_NAME = "webview-launch-options-managed"
-    private const val MANAGED_MARKER_CONTENT = "managed=1\n"
+    private const val LEGACY_MANAGED_MARKER_CONTENT = "managed=1\n"
+    private const val MANAGED_PREFIX = "managed="
     private const val PENDING_PREFIX = "pending="
+    private const val MAX_OWNED_FILE_BYTES = 1024L
     private val SAFE_LINE = Regex("""^_( --[a-z0-9-]+(?:=[0-9]+)?)+$""")
+    private val CANONICAL_APP_LINE = Regex(
+        """^_(?: --force-gpu-mem-available-mb=([0-9]+))?(?: --gpu-program-cache-size-kb=([0-9]+))?(?: --disable-gpu-rasterization)?(?: --num-raster-threads=2)?$""",
+    )
     private val SAFE_PATH = Regex("""^/[A-Za-z0-9_./-]+$""")
 
     @Volatile
@@ -221,16 +241,33 @@ internal object WebViewLaunchOptions {
             )
         }
 
-        val existing = readRegularFile(commandLinePath)
-        val targetExists = existing != null || Files.exists(commandLinePath, LinkOption.NOFOLLOW_LINKS)
+        val file = inspectCommandLineFile(commandLinePath)
         val priorMarker = readMarker(markerFile)
         val desiredTrimmed = desiredLine.removeSuffix("\n")
-        val pendingLanded = priorMarker is OwnershipMarker.Pending &&
-            existing != null && existing.removeSuffix("\n") in priorMarker.lines
-        val alreadyOwned = priorMarker == OwnershipMarker.Managed || pendingLanded
-        if (alreadyOwned && existing == desiredLine) {
-            if (pendingLanded) writeMarkerContent(markerFile, MANAGED_MARKER_CONTENT, syncMarker)
-            return record(WebViewLaunchOptionsState.APPLIED, changed = false)
+
+        when (file) {
+            CommandLineFile.InspectionFailed -> {
+                return record(WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT, changed = false, failed = true)
+            }
+            CommandLineFile.PresentOther -> {
+                if (priorMarker != OwnershipMarker.None) markerFile.delete()
+                return record(WebViewLaunchOptionsState.PRESERVED_UNMANAGED, changed = false)
+            }
+            is CommandLineFile.Regular -> {
+                if (!isOwnedFile(priorMarker, file.content)) {
+                    if (priorMarker != OwnershipMarker.None) markerFile.delete()
+                    return record(WebViewLaunchOptionsState.PRESERVED_UNMANAGED, changed = false)
+                }
+                if (file.content == desiredLine) {
+                    if (priorMarker == OwnershipMarker.LegacyManaged ||
+                        (priorMarker is OwnershipMarker.Owned && priorMarker.lines != setOf(desiredTrimmed))
+                    ) {
+                        writeMarkerLines(markerFile, setOf(desiredTrimmed), syncMarker)
+                    }
+                    return record(WebViewLaunchOptionsState.APPLIED, changed = false)
+                }
+            }
+            CommandLineFile.Absent -> Unit
         }
 
         val minor = helperMinor()
@@ -240,18 +277,18 @@ internal object WebViewLaunchOptions {
             return record(WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT, changed = false, failed = priorMarker != OwnershipMarker.None)
         }
 
-        // Atomically publish ownership BEFORE mutating the target file. When writing over a
-        // pre-existing unmanaged file, record `pending=<line>` first so a timeout followed by a
-        // late rename still identifies and clears our override without deleting unrelated bytes.
-        val preWriteContent = when {
-            priorMarker == OwnershipMarker.Managed -> null
-            pendingLanded || (!targetExists && priorMarker == OwnershipMarker.None) -> MANAGED_MARKER_CONTENT
-            else -> {
-                val pendingLines = ((priorMarker as? OwnershipMarker.Pending)?.lines.orEmpty() + desiredTrimmed)
-                pendingLines.joinToString("") { "$PENDING_PREFIX$it\n" }
-            }
+        // Atomically publish ownership BEFORE mutating the target file. Keep any previously owned
+        // lines alongside the new desired line until the write confirms, so an interrupted or
+        // timed-out write is still recognized as ours whether the rename lands late or never lands.
+        val priorLines = when (priorMarker) {
+            is OwnershipMarker.Owned -> priorMarker.lines
+            OwnershipMarker.LegacyManaged ->
+                (file as? CommandLineFile.Regular)?.content?.removeSuffix("\n")?.let(::setOf).orEmpty()
+            OwnershipMarker.None -> emptySet()
         }
-        if (preWriteContent != null && !writeMarkerContent(markerFile, preWriteContent, syncMarker)) {
+        val preWriteLines = priorLines + desiredTrimmed
+        val needsPreWrite = priorMarker !is OwnershipMarker.Owned || priorMarker.lines != preWriteLines
+        if (needsPreWrite && !writeMarkerLines(markerFile, preWriteLines, syncMarker)) {
             return record(WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT, changed = false, failed = true)
         }
 
@@ -264,25 +301,22 @@ internal object WebViewLaunchOptions {
             // Only undo the marker update on definite helper refusal (`ERR`, before renameat). On an
             // uncertain reply (`UNKNOWN`, e.g. timeout where renameat may still complete late), keep
             // the published marker untouched so rollback/handback clears our override once settled.
-            if (reply == WebViewFlagsReply.ERR && preWriteContent != null && !pendingLanded) {
+            if (reply == WebViewFlagsReply.ERR && needsPreWrite) {
                 when (priorMarker) {
                     OwnershipMarker.None -> markerFile.delete()
-                    is OwnershipMarker.Pending -> writeMarkerContent(
-                        markerFile,
-                        priorMarker.lines.joinToString("") { "$PENDING_PREFIX$it\n" },
-                        syncMarker,
-                    )
-                    OwnershipMarker.Managed -> Unit
+                    OwnershipMarker.LegacyManaged -> writeMarkerContent(markerFile, LEGACY_MANAGED_MARKER_CONTENT, syncMarker)
+                    is OwnershipMarker.Owned -> writeMarkerLines(markerFile, priorMarker.lines, syncMarker)
                 }
             }
             return record(WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT, changed = false, failed = true)
         }
-        // Promote pending ownership to full managed ownership once SET is confirmed; if promotion fails
-        // (e.g. ENOSPC), the pending=<desiredLine> marker already matches disk and still clears cleanly.
-        if (preWriteContent != null && preWriteContent != MANAGED_MARKER_CONTENT) {
-            writeMarkerContent(markerFile, MANAGED_MARKER_CONTENT, syncMarker)
+        // Narrow ownership to the confirmed line so an older line is not treated as ours if the
+        // owner later edits the file back to it; if narrowing fails (e.g. ENOSPC), the broader set
+        // already on disk still recognizes the newly written line.
+        if (preWriteLines != setOf(desiredTrimmed)) {
+            writeMarkerLines(markerFile, setOf(desiredTrimmed), syncMarker)
         }
-        return record(WebViewLaunchOptionsState.APPLIED, changed = existing != desiredLine)
+        return record(WebViewLaunchOptionsState.APPLIED, changed = true)
     }
 
     internal fun clearIfManaged(
@@ -294,27 +328,28 @@ internal object WebViewLaunchOptions {
         runSu: (String) -> Boolean,
         updateState: Boolean = true,
     ): WebViewLaunchOptionsCleanup {
-        when (val marker = readMarker(markerFile)) {
-            OwnershipMarker.None -> return WebViewLaunchOptionsCleanup.NOT_MANAGED
-            is OwnershipMarker.Pending -> {
-                val current = readRegularFile(commandLinePath)
-                if (current == null) {
-                    if (!Files.exists(commandLinePath, LinkOption.NOFOLLOW_LINKS)) {
-                        val removed = !markerFile.exists() || markerFile.delete()
-                        if (updateState && removed) currentState = WebViewLaunchOptionsState.NONE
-                        return if (removed) WebViewLaunchOptionsCleanup.NOT_MANAGED else WebViewLaunchOptionsCleanup.FAILED
-                    }
-                    if (updateState) currentState = WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT
-                    return WebViewLaunchOptionsCleanup.FAILED
-                }
-                if (current.removeSuffix("\n") !in marker.lines) {
-                    // The uncertain SET never replaced the owner's unrelated bytes; leave them untouched.
+        val marker = readMarker(markerFile)
+        if (marker == OwnershipMarker.None) return WebViewLaunchOptionsCleanup.NOT_MANAGED
+
+        when (val file = inspectCommandLineFile(commandLinePath)) {
+            CommandLineFile.InspectionFailed -> {
+                if (updateState) currentState = WebViewLaunchOptionsState.UNSUPPORTED_NO_ROOT
+                return WebViewLaunchOptionsCleanup.FAILED
+            }
+            CommandLineFile.Absent,
+            CommandLineFile.PresentOther -> {
+                val removed = !markerFile.exists() || markerFile.delete()
+                if (updateState && removed) currentState = WebViewLaunchOptionsState.NONE
+                return if (removed) WebViewLaunchOptionsCleanup.NOT_MANAGED else WebViewLaunchOptionsCleanup.FAILED
+            }
+            is CommandLineFile.Regular -> {
+                if (!isOwnedFile(marker, file.content)) {
+                    // Owner replaced or edited the file after PA managed it; leave it untouched.
                     val removed = !markerFile.exists() || markerFile.delete()
                     if (updateState && removed) currentState = WebViewLaunchOptionsState.NONE
                     return if (removed) WebViewLaunchOptionsCleanup.NOT_MANAGED else WebViewLaunchOptionsCleanup.FAILED
                 }
             }
-            OwnershipMarker.Managed -> Unit
         }
         val minor = helperMinor()
         val cleared = when {
@@ -335,29 +370,84 @@ internal object WebViewLaunchOptions {
 
     internal fun isManagedMarker(markerFile: File): Boolean = readMarker(markerFile) != OwnershipMarker.None
 
+    private fun isOwnedFile(marker: OwnershipMarker, content: String): Boolean = when (marker) {
+        OwnershipMarker.None -> false
+        OwnershipMarker.LegacyManaged -> isCanonicalAppLine(content)
+        is OwnershipMarker.Owned -> content.endsWith("\n") && content.dropLast(1) in marker.lines
+    }
+
+    private fun isCanonicalAppLine(content: String): Boolean {
+        if (!content.endsWith("\n")) return false
+        val line = content.dropLast(1)
+        if (line.length <= 1) return false
+        val match = CANONICAL_APP_LINE.matchEntire(line) ?: return false
+        val gpuMemText = match.groupValues[1]
+        if (gpuMemText.isNotEmpty()) {
+            val gpuMem = gpuMemText.toIntOrNull()
+            if (gpuMem == null || gpuMem !in 64..256) return false
+        }
+        val cacheKbText = match.groupValues[2]
+        if (cacheKbText.isNotEmpty()) {
+            val cacheKb = cacheKbText.toIntOrNull()
+            if (cacheKb == null || cacheKb !in 4096..32768) return false
+        }
+        return true
+    }
+
     private fun readMarker(markerFile: File): OwnershipMarker {
         val text = runCatching {
             if (!markerFile.isFile) return OwnershipMarker.None
             markerFile.readText(StandardCharsets.UTF_8)
         }.getOrNull() ?: return OwnershipMarker.None
-        if (text == MANAGED_MARKER_CONTENT) return OwnershipMarker.Managed
+        if (text == LEGACY_MANAGED_MARKER_CONTENT) return OwnershipMarker.LegacyManaged
         if (!text.endsWith("\n")) return OwnershipMarker.None
-        val lines = text.removeSuffix("\n").split('\n')
-        if (lines.isEmpty() || lines.any { !it.startsWith(PENDING_PREFIX) }) return OwnershipMarker.None
-        val parsed = lines.map { it.removePrefix(PENDING_PREFIX) }
+        val rawLines = text.removeSuffix("\n").split('\n')
+        if (rawLines.isEmpty()) return OwnershipMarker.None
+        val parsed = rawLines.map { line ->
+            when {
+                line.startsWith(MANAGED_PREFIX) -> line.removePrefix(MANAGED_PREFIX)
+                line.startsWith(PENDING_PREFIX) -> line.removePrefix(PENDING_PREFIX)
+                else -> return OwnershipMarker.None
+            }
+        }
         if (parsed.any { !SAFE_LINE.matches(it) }) return OwnershipMarker.None
-        return OwnershipMarker.Pending(parsed.toSet())
+        return OwnershipMarker.Owned(parsed.toSet())
     }
 
-    private fun readRegularFile(path: Path): String? = runCatching {
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !Files.isReadable(path)) return null
-        String(Files.readAllBytes(path), StandardCharsets.UTF_8)
-    }.getOrNull()
+    private fun inspectCommandLineFile(path: Path): CommandLineFile = try {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        when {
+            attrs.isSymbolicLink || !attrs.isRegularFile || !Files.isReadable(path) || attrs.size() > MAX_OWNED_FILE_BYTES ->
+                CommandLineFile.PresentOther
+            else -> CommandLineFile.Regular(String(Files.readAllBytes(path), StandardCharsets.UTF_8))
+        }
+    } catch (_: NoSuchFileException) {
+        CommandLineFile.Absent
+    } catch (_: IOException) {
+        CommandLineFile.InspectionFailed
+    } catch (_: SecurityException) {
+        CommandLineFile.InspectionFailed
+    }
 
     internal fun writeMarker(
         markerFile: File,
+        content: String,
         sync: (FileOutputStream) -> Unit = { it.fd.sync() },
-    ): Boolean = writeMarkerContent(markerFile, MANAGED_MARKER_CONTENT, sync)
+    ): Boolean {
+        val line = content.removeSuffix("\n")
+        require(SAFE_LINE.matches(line)) { "Refusing non-canonical WebView command line marker" }
+        return writeMarkerLines(markerFile, setOf(line), sync)
+    }
+
+    private fun writeMarkerLines(
+        markerFile: File,
+        lines: Set<String>,
+        sync: (FileOutputStream) -> Unit,
+    ): Boolean {
+        if (lines.isEmpty() || lines.any { !SAFE_LINE.matches(it) }) return false
+        val encoded = lines.sorted().joinToString("") { "$MANAGED_PREFIX$it\n" }
+        return writeMarkerContent(markerFile, encoded, sync)
+    }
 
     private fun writeMarkerContent(
         markerFile: File,

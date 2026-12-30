@@ -53,6 +53,11 @@ class WebViewRoutesTest {
             webViewCommandLine("userdebug", file.toPath(), launchOptionsState = "ignored_gecko")
                 .getString("launch_options_state"),
         )
+        assertEquals(
+            "preserved_unmanaged",
+            webViewCommandLine("userdebug", file.toPath(), launchOptionsState = WebViewLaunchOptionsState.PRESERVED_UNMANAGED.wire)
+                .getString("launch_options_state"),
+        )
     }
 
     @Test fun `HTTP observation exposes typed candidate and install accepts JSON without caller URLs`() = testApplication {
