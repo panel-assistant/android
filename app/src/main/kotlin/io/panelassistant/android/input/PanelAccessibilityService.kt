@@ -402,19 +402,27 @@ class PanelAccessibilityService : AccessibilityService() {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) return super.onKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return super.onKeyEvent(event)
         val name = KeyEvent.keyCodeToString(event.keyCode)
-        Log.d(TAG, "key: $name device=${event.device?.name} scan=${event.scanCode} action=${event.action} repeat=${event.repeatCount}")
+        val device = event.device?.name
+        // A panel button can share a letter key's scan code with a connected keyboard.
+        val button = BUTTON_KEY.matches(name) ||
+            AccessibilityKeyRouter.buttons.any { it.deviceName == device && it.code == event.scanCode }
+        if (button) {
+            Log.d(TAG, "key: $name device=$device scan=${event.scanCode} action=${event.action} repeat=${event.repeatCount}")
+        }
         val consumed = AccessibilityKeyRouter.dispatch(
-            deviceName = event.device?.name,
+            deviceName = device,
             scanCode = event.scanCode,
             down = event.action == KeyEvent.ACTION_DOWN,
             repeatCount = event.repeatCount,
-            eventType = name,
+            // An undeclared event would leave a transport log entry for every character.
+            eventType = name.takeIf { button },
         )
         return consumed || super.onKeyEvent(event)
     }
 
     companion object : AccessibilityActions {
         private const val TAG = "ha-paneld/buttons"
+        private val BUTTON_KEY = Regex("KEYCODE_(F[0-9]+|FUNCTION|MEDIA_.*|VOLUME_.*|MUTE|POWER|HOME|BACK|DPAD_CENTER|UNKNOWN)|[0-9]+")
 
         // Set while the a11y service is connected; lets the command path perform global nav
         // actions (back/recents/home) with no root — performGlobalAction is an a11y capability.

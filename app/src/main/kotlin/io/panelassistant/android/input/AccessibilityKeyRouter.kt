@@ -36,7 +36,7 @@ internal object AccessibilityKeyRouter {
 
     fun disconnected() { proximity?.unavailable?.invoke() }
 
-    fun dispatch(deviceName: String?, scanCode: Int, down: Boolean, repeatCount: Int, eventType: String): Boolean {
+    fun dispatch(deviceName: String?, scanCode: Int, down: Boolean, repeatCount: Int, eventType: String?): Boolean {
         val relayInput = declaredRelayInputs.firstOrNull { it.deviceName == deviceName && it.code == scanCode }
         if (relayInput != null) {
             if (down && repeatCount == 0) {
@@ -64,6 +64,8 @@ internal object AccessibilityKeyRouter {
             }
             return false
         }
+        // A typing key still goes through the hardware mappings above, never the generic button bus.
+        if (eventType == null) return false
         // A mapped key from another device is not this panel's physical button.
         if (named.any { it.code == scanCode || it.eventType == eventType }) return false
         ButtonEventPolicy.accessibility(down, repeatCount, eventType)?.let(ButtonBus::emit)
