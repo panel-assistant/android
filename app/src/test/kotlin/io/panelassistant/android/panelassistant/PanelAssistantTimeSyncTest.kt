@@ -214,6 +214,17 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
         harness.owner.close()
     }
 
+    @Test fun `a session retired as the clock is set changes neither the clock nor the timezone`() = runTest {
+        val harness = connect()
+        harness.device.beforeClockWrite = { harness.owner.replaceDemand(null) }
+        harness.answer(harness.reads().single(), time())
+        runCurrent()
+        assertEquals(EPOCH - 600_000, harness.device.currentTimeMs())
+        assertEquals("UTC", harness.device.timeZone())
+        assertEquals("waiting", harness.status.last().state)
+        harness.owner.close()
+    }
+
     @Test fun `a new credential epoch for the same HA account retires a measured warning`() = runTest {
         val files = scratchDirectory("ha-time-warning-epoch").toFile()
         val writer = Executors.newSingleThreadExecutor()
