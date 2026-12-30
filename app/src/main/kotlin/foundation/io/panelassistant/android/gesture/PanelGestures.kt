@@ -73,11 +73,17 @@ internal object PanelGestures {
      * with no [microphone]. [supported] never depends on this, so a saved choice is kept on a panel that has
      * lost the means to run it.
      */
-    fun performedActions(ownDashboard: Boolean, speaker: Boolean, microphone: Boolean): List<String> =
+    fun performedActions(
+        ownDashboard: Boolean,
+        speaker: Boolean,
+        microphone: Boolean,
+        overlayNavbar: Boolean = true,
+    ): List<String> =
         (PANEL_ACTIONS + HOME_ASSISTANT_ACTIONS + listOf(DASHBOARD_PREFIX, CAMERA_PREFIX, SCRIPT_PREFIX, AUTOMATION_PREFIX))
             .filter { action ->
                 when (action) {
                     SEARCH, GUIDE, CAMERA_PREFIX -> ownDashboard
+                    "navbar" -> overlayNavbar
                     PLAY_PAUSE -> speaker
                     ASSIST_STOP -> speaker || microphone
                     else -> true
