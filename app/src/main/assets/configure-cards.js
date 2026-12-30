@@ -169,7 +169,7 @@
       cfg.el("div", { class: "flabel" }, [
         cfg.el("span", { text: cfg.i18nText("configure.oauth.sign_in", "Sign in") }),
         cfg.haOauthStatus,
-        cfg.el("small", { text: cfg.i18nText("configure.oauth.sign_in_help", "Sign in from this computer. To sign in as another user, copy the link into a private window.") }),
+        cfg.el("small", { text: cfg.i18nText("configure.oauth.sign_in_help", "Sign in from this device. To sign in as another user, copy the link into a private window.") }),
         cfg.EMBEDDED ? cfg.el("small", { class: "ha-oauth-guidance", text: cfg.i18nText("configure.oauth.panel_reachability", "To finish sign-in, this browser must reach the panel's address. If it cannot, open Configure from the panel's network or sign in on the panel.") }) : null,
         cfg.haOauthEnterUrl,
         guidance ? cfg.el("small", { class: "ha-oauth-guidance", text: guidance }) : null

@@ -165,7 +165,7 @@ for (const engine of engines) {
     const { origin } = await panel(t, { start: { status: 403, body: { error: 'rest_api_off' } } });
     const page = await open(t, origin);
     await notice(page).getByRole('button', { name: 'Sign in to Home Assistant' }).click();
-    await notice(page).getByText(/Start it on the panel/).waitFor();
+    await notice(page).getByText(/Sign in on the panel's own screen/).waitFor();
     assert.equal(await notice(page).getByRole('button', { name: 'Sign in to Home Assistant' }).isEnabled(), true);
   });
 

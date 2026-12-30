@@ -1454,14 +1454,14 @@
       "state": "machine-cross-checked"
     },
     "configure.oauth.sign_in_help": {
-      "text": "Přihlaste se z tohoto počítače. Chcete-li se přihlásit jako jiný uživatel, zkopírujte odkaz do soukromého okna.",
-      "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
-      "state": "machine-cross-checked"
+      "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+      "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
+      "state": "english-fallback"
     },
     "configure.oauth.start_elsewhere": {
-      "text": "Dokud je REST API vypnuté, nelze z této stránky zahájit přihlášení. Zahajte ho na panelu nebo v aplikaci Panel Assistant na stránce Konfigurovat pro tento panel.",
-      "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
-      "state": "machine-cross-checked"
+      "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+      "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
+      "state": "english-fallback"
     },
     "configure.oauth.start_failed": {
       "text": "Přihlášení se nepodařilo zahájit. Zkuste to znovu nebo se přihlaste na panelu.",
@@ -5829,9 +5829,9 @@
       "state": "machine-cross-checked"
     },
     "entities.scan.sign_in_rejected": {
-      "text": "Home Assistant odmítl přihlášení tohoto panelu, takže se skenování nedokončilo a přehled zůstal beze změny. V části Konfigurovat použijte možnost „Přihlášení přes prohlížeč“ a potom znovu vyberte možnost „Prohledat ovládací panel nyní“.",
-      "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
-      "state": "machine-cross-checked"
+      "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+      "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
+      "state": "english-fallback"
     },
     "entities.scan.start_failed": {
       "text": "Panel nemohl spustit skenování. Počkejte minutu a znovu vyberte možnost „Prohledat ovládací panel nyní“. Pokud se skenování stále nedaří spustit, na kartě Ovládací panel vyberte možnost „Zeptat se vývojáře“.",
@@ -6234,9 +6234,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.dynamic.refused": {
-      "text": "Panel tento soubor APK odmítl, takže se nic nenainstalovalo. Aplikaci Panel Assistant aktualizujte pomocí příslušného řádku na této stránce nebo prostřednictvím aktualizace v systému Home Assistant.",
-      "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
-      "state": "machine-cross-checked"
+      "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+      "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
+      "state": "english-fallback"
     },
     "install.apk.dynamic.signer": {
       "text": "Otisk podpisovatele SHA-256",
@@ -9744,9 +9744,9 @@
       "state": "machine-cross-checked"
     },
     "setup.done.taming_link": {
-      "text": "Omezování balíčků najdete na kartě Instalace.",
-      "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",
-      "state": "machine-cross-checked"
+      "text": "See Vendor packages on the Install tab.",
+      "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
+      "state": "english-fallback"
     },
     "setup.done.title": {
       "text": "✓ Tento panel je nastaven",
@@ -9994,9 +9994,9 @@
       "state": "machine-cross-checked"
     },
     "setup.ha_url.handover.explanation": {
-      "text": "Níže zadejte místo současné adresy tu, kterou v této síti používáte k otevření Home Assistant.",
-      "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-      "state": "machine-cross-checked"
+      "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+      "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
+      "state": "english-fallback"
     },
     "setup.ha_url.handover.generic": {
       "text": "Tento panel se na této adrese nemohl připojit k Home Assistant.",
@@ -10274,9 +10274,9 @@
       "state": "machine-cross-checked"
     },
     "setup.webview.after_update": {
-      "text": "Po aktualizaci panel znovu spustí svou aplikaci. Nechte tuto stránku otevřenou: sama pokračuje na adresu Home Assistant.",
-      "sourceHash": "9ea7a503304638a49a546bcfb1bed7aadfd5fa80c58ac23e4ec88e51240cda80",
-      "state": "machine-cross-checked"
+      "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+      "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
+      "state": "english-fallback"
     },
     "setup.webview.found": {
       "text": "Prohlížečový engine tohoto panelu (Android System WebView) má Chromium {found}. Aktuální ovládací panel Home Assistant potřebuje Chromium {needed} nebo novější.",

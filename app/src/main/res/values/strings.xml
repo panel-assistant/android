@@ -96,7 +96,7 @@
     <string name="cannot_reach_ha">The panel cannot reach Home Assistant</string>
     <string name="cannot_check_ha_detail">The panel could not check Home Assistant, so the dashboard has not opened. The panel keeps trying by itself.\n\n%1$s\n\nTechnical details (English):\n%2$s</string>
     <string name="ha_transport_not_ready">The Home Assistant connection is not ready yet.</string>
-    <string name="ha_transport_tls_trust">This panel does not trust Home Assistant’s security certificate. Check that the certificate has not expired and that the panel’s date and time are right.</string>
+    <string name="ha_transport_tls_trust">This panel does not trust Home Assistant’s security certificate. Check that the certificate has not expired and that the panel’s date and time are right. If you use your own certificate authority, install its certificate in the panel’s Android settings.</string>
     <string name="ha_transport_secure_connection">The secure connection to Home Assistant failed. Check that the address shown on this screen opens Home Assistant in a browser without a warning.</string>
     <string name="ha_transport_name_not_found">The panel could not find the name in the Home Assistant address. Check that this panel is on the network and that the address shown on this screen is right.</string>
     <string name="ha_transport_timeout">Home Assistant did not answer in time. Check that it is running and that this panel’s network connection is working.</string>

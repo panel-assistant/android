@@ -1249,14 +1249,14 @@
    "state": "machine-cross-checked"
   },
   "configure.oauth.sign_in_help": {
-   "text": "Log in vanaf deze computer. Om als een andere gebruiker in te loggen, kopieer je de link naar een privévenster.",
-   "sourceHash": "129beb36192074bfb2af9ea57a84a2d437e0567d3f71c2a72e45fb79fd56d84a",
-   "state": "machine-cross-checked"
+   "text": "Sign in from this device. To sign in as another user, copy the link into a private window.",
+   "sourceHash": "8e6fa8baee9480643fa1b8a96df6f00e4861598ecfd858ac3bc1a374555514af",
+   "state": "english-fallback"
   },
   "configure.oauth.start_elsewhere": {
-   "text": "Zolang de REST API is uitgeschakeld, kun je de aanmelding niet vanaf deze pagina starten. Start de aanmelding op het paneel of via de pagina Configureren van dit paneel in Panel Assistant.",
-   "sourceHash": "089133749db4ca86d04060e785e982d7c009741b28210b4a2604f93a4bb5c347",
-   "state": "machine-cross-checked"
+   "text": "Sign-in cannot start from this page while the REST API is off. Sign in on the panel's own screen, under Configure → Home Assistant connection.",
+   "sourceHash": "a1147945fecbadca369ecae5b052ea5e16c07a13c179fb9d5db65fb9634105c8",
+   "state": "english-fallback"
   },
   "configure.oauth.start_failed": {
    "text": "De aanmelding kon niet starten. Probeer het opnieuw of meld je aan op het paneel.",
@@ -5404,9 +5404,9 @@
    "state": "machine-cross-checked"
   },
   "entities.scan.sign_in_rejected": {
-   "text": "Home Assistant heeft de aanmelding van dit paneel geweigerd. Daardoor is de scan niet voltooid en is het dashboard niet gewijzigd. Gebruik Aanmelden via browser onder Configureren en kies daarna opnieuw Dashboard nu scannen.",
-   "sourceHash": "c29331159321094778c02eca749fee8f70f8b54813abde41ce4a035329be0566",
-   "state": "machine-cross-checked"
+   "text": "Home Assistant did not accept this panel's sign-in, so the scan did not finish and the dashboard was not changed. Sign in again under Configure → Home Assistant connection, then select Scan dashboard now again.",
+   "sourceHash": "6a362c4d92a931acee357bdf53f962e7b28bb9f6c11d355569a321b6629c9630",
+   "state": "english-fallback"
   },
   "entities.scan.start_failed": {
    "text": "Het paneel kon de scan niet starten. Wacht een minuut en kies opnieuw Dashboard nu scannen. Lukt het nog steeds niet? Kies dan Vraag het de ontwikkelaar op het tabblad Dashboard.",
@@ -5794,9 +5794,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.dynamic.refused": {
-   "text": "Het paneel heeft deze APK geweigerd. Er is niets geïnstalleerd. Werk Panel Assistant bij via de bijbehorende rij op deze pagina of via de update in Home Assistant.",
-   "sourceHash": "26ad99b66ac3aa92313b21f2b0c90fbf65578e5957173da67e19f5d8b36aacd4",
-   "state": "machine-cross-checked"
+   "text": "The panel refused this APK, so nothing was installed. To update Panel Assistant, use its update in Home Assistant.",
+   "sourceHash": "480b215b2661332f409a363ebe618c8ce7f68f5a0f9cfb280ed0267da6e33c6e",
+   "state": "english-fallback"
   },
   "install.apk.dynamic.signer": {
    "text": "SHA-256-vingerafdruk ondertekenaar",
@@ -8529,9 +8529,9 @@
    "state": "machine-cross-checked"
   },
   "setup.done.taming_link": {
-   "text": "Het temmen van pakketten vind je op het tabblad ‘Installeren’.",
-   "sourceHash": "956a23e9e8dd79a2ed5b094a9725e0ac7d1dbaccd3ca53d7c5389c8faaaaaa89",
-   "state": "machine-cross-checked"
+   "text": "See Vendor packages on the Install tab.",
+   "sourceHash": "38193d856ee14b8b162402c98110538de2d1846d1844e198ae4f5808283a8a65",
+   "state": "english-fallback"
   },
   "setup.done.title": {
    "text": "✓ Dit paneel is ingesteld",
@@ -8789,9 +8789,9 @@
    "state": "machine-cross-checked"
   },
   "setup.ha_url.handover.explanation": {
-   "text": "Vervang het adres hieronder door het adres waarmee je Home Assistant op dit netwerk opent.",
-   "sourceHash": "642efe25c7804e8ed04931bc42a1f7e5c0b919e2241b398d2c2fc662b4ae7ba3",
-   "state": "machine-cross-checked"
+   "text": "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel.",
+   "sourceHash": "cc914bb801cfe72efaf4d6639ebf6e7eb874f95b005e0fd4a4014308f0387202",
+   "state": "english-fallback"
   },
   "setup.ha_url.handover.unresolvable": {
    "text": "Dit paneel kon dat adres niet opzoeken op zijn netwerk.",
@@ -9059,9 +9059,9 @@
    "state": "machine-cross-checked"
   },
   "setup.webview.after_update": {
-   "text": "Na de update start het paneel zijn app opnieuw op. Laat deze pagina open: ze gaat vanzelf verder naar het Home Assistant-adres.",
-   "sourceHash": "9ea7a503304638a49a546bcfb1bed7aadfd5fa80c58ac23e4ec88e51240cda80",
-   "state": "machine-cross-checked"
+   "text": "After the update the panel restarts its app. Keep this page open and carry on here.",
+   "sourceHash": "bd3430195d0eaa2054fe87e7a12da488ecf36d088b30fe59b75b663765410acc",
+   "state": "english-fallback"
   },
   "setup.webview.found": {
    "text": "De browser-engine van dit paneel (Android System WebView) heeft Chromium {found}. Een actueel Home Assistant-dashboard heeft Chromium {needed} of nieuwer nodig.",
