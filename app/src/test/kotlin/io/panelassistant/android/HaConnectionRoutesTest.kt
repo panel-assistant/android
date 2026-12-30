@@ -948,6 +948,62 @@ class HaConnectionRoutesTest {
         assertEquals(1, endpoint.requests.count { it.path == "/auth/token" })
     }
 
+    /** Home Assistant answers at the configured address but did not load Panel Assistant: safe mode, a failed
+     *  setup, or the last panel entry deleted before a restart. */
+    @Test fun theDashboardStillOpensAfterHomeAssistantRestartsWithoutPanelAssistant() = runTest {
+        val ha = server()
+        val (config, values) = config(ha.url)
+        values["ha_token"] = "held"
+        values["ha_token_expiry"] = Long.MAX_VALUE
+        val native = native(config, Socket { result ->
+            result.put("entry_id", "entry")
+                .put("connection", JSONObject().put("instance_id", instance).put("user_id", user).put("urls", JSONArray()))
+        })
+        native.owner.replaceDemand(PanelAssistantTransportDemand(HaConnectionRoutes.current(config).owner, helloIdentity))
+        runCurrent()
+        assertTrue(HaConnectionRoutes.hasLearned(config))
+        native.owner.close()
+        runCurrent()
+
+        suspend fun dashboard() = DashboardV2CompatibilityProbe(Config(preferences(values, true))).check()
+        val live = DashboardV2ProbeResult.Compatible("2026.5.0")
+        assertEquals(live, dashboard())
+        ha.panelAssistantLoaded = false
+        assertEquals(live, dashboard())
+        assertEquals(2, ha.requests.count { it.path == "/api/config" && it.authorization == "Bearer held" })
+        ha.panelAssistantLoaded = true
+        ha.identity = "d".repeat(32)
+        assertTrue(dashboard() is DashboardV2ProbeResult.Unavailable)
+        assertEquals(2, ha.requests.count { it.path == "/api/config" })
+    }
+
+    @Test fun onlyTheConfiguredAddressCanRefreshWithoutPanelAssistantAndAProvedPeerWinsAgain() {
+        val ha = server()
+        val peer = server()
+        val other = server().apply { panelAssistantLoaded = false }
+        val (config, _) = config(ha.url)
+        assertTrue(learn(config, peer.url, other.url))
+        val provider = DashboardHaApiSessionProvider(config)
+        ha.status = 401
+        assertEquals(peer.url, provider.resolve(force = true).baseUrl)
+        peer.panelAssistantLoaded = false
+        assertNull(provider.resolve(force = true).accessToken)
+        ha.status = 200
+        ha.panelAssistantLoaded = false
+        val fallback = provider.resolve(force = true)
+        assertEquals("fresh", fallback.accessToken)
+        assertEquals(ha.url, fallback.baseUrl)
+        assertEquals(1, ha.requests.count { it.path == "/auth/token" })
+        assertEquals(1, peer.requests.count { it.path == "/auth/token" })
+
+        peer.panelAssistantLoaded = true
+        assertEquals(peer.url, provider.resolve(force = true).baseUrl)
+        assertEquals(2, peer.requests.count { it.path == "/auth/token" })
+        assertNoProofCredentials(peer)
+        assertEquals(setOf("/api/panel_assistant/instance"), other.requests.map { it.path }.toSet())
+        assertNoProofCredentials(ha)
+    }
+
     @Test fun advertisedRoutesRejectNonOriginsAndUnsupportedSchemes() {
         for (url in listOf("ftp://ha.example", "https://user:password@ha.example", "https://ha.example/path",
                 "https://ha.example?token=x", "https://ha.example#fragment", "https://ha.example:0")) {
@@ -1090,6 +1146,8 @@ class HaConnectionRoutesTest {
         @Volatile var tokenStatus = 200
         @Volatile var identity = "a".repeat(32)
         @Volatile var location = ""
+        /** False answers 404 at Panel Assistant's own paths while the rest of Home Assistant works. */
+        @Volatile var panelAssistantLoaded = true
         @Volatile var holdToken = CountDownLatch(0)
         val tokenArrived = CountDownLatch(1)
         val requests = CopyOnWriteArrayList<Request>()
@@ -1103,10 +1161,16 @@ class HaConnectionRoutesTest {
                 val token = path == "/auth/token"
                 if (token) { tokenArrived.countDown(); holdToken.await(10, TimeUnit.SECONDS) }
                 val body = if (token) """{"access_token":"fresh","expires_in":1800}"""
+                    else if (path == "/api/config") """{"version":"2026.5.0"}"""
                     else """{"instance_id":"$identity"}"""
                 if (location.isNotBlank()) exchange.responseHeaders.set("Location", location)
                 val bytes = body.toByteArray()
-                exchange.sendResponseHeaders(if (token) tokenStatus else status, bytes.size.toLong())
+                val code = when {
+                    token -> tokenStatus
+                    !panelAssistantLoaded && path.startsWith("/api/panel_assistant/") -> 404
+                    else -> status
+                }
+                exchange.sendResponseHeaders(code, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
             }
             start()

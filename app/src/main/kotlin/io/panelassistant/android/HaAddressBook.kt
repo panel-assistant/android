@@ -41,7 +41,7 @@ internal data class HaAddress(
 
 /**
  * The addresses Home Assistant stated for the signed-in account, with their records. It only orders what
- * [HaConnectionRoutes] tries: every address still proves its instance before each use. It has a key of its own
+ * [HaConnectionRoutes] tries: learned alternatives still prove their instance before each use. It has a key of its own
  * because an upgrade compares the route record's text and age. Callers hold the configuration lock.
  */
 internal object HaAddressBook {
