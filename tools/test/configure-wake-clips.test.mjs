@@ -13,6 +13,7 @@ import { tabTo } from './fixtures/keyboard.mjs';
 const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(function(){var real=window.PaneldTransport.request;
   var RealAudio=window.Audio;window.Audio=function(src){window.played.push(src);return new RealAudio(src);};
   var clips=[];for(var n=0;n<${stored};n++)clips.push({clip:("0000000000000000000000000000000"+n.toString(16)).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:n%2===0});
+  window.addClip=function(){var n=clips.length;clips.push({clip:("0000000000000000000000000000000"+n.toString(16)).slice(-32),recorded_at:new Date(Date.UTC(2026,11,3,14,n)).toISOString(),wake_word:"okay_nabu",phrase:"Okay Nabu",score:0.97,cutoff:0.9,command_followed:true});};
   window.PaneldTransport.request=function(op,args){
     if(op.indexOf("voice.wake_clips.")!==0)return real.apply(this,arguments);
     window.wakeClipOps.push([op,JSON.stringify(args||{})]);
@@ -24,10 +25,10 @@ const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(
     return Promise.resolve({outcome:"applied",result:r});
   };})();</script>`;
 
-function fixture(embedded = false, clipCount = 7, strings = {}, advanced = true) {
+function fixture(embedded = false, clipCount = 7, strings = {}, advanced = true, extra = '') {
   const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced }))})}catch(e){}</script>`;
   return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings })}</head><body>
-    ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}
+    ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}${extra && `<script>${extra}</script>`}
     <button id="tab-basic"></button><button id="tab-adv"></button>
     <p id="cfg-msg"></p><p id="cfg-status"></p><div id="cfg-groups"></div>
     <div id="proximity-learning-mount"></div><div id="savebar" hidden><button id="savebtn"></button></div>
@@ -51,7 +52,7 @@ async function body(request) {
 const ELSEWHERE = "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.";
 
 // [locked] is the schema's answer for a viewer the panel refuses; [refuse] is the panel refusing a save anyway.
-async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium, locked = false, refuse = false, strings = {}, advanced = true }) {
+async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium, locked = false, refuse = false, strings = {}, advanced = true, extra = '' }) {
   const posts = [];
   const relayed = [];
   const harness = await startHarnessWith(async (path, request) => {
@@ -67,12 +68,13 @@ async function open(t, { until, clips, embedded = false, stored = 7, launcher = 
       }
       return json({ settings: { voice_enabled: 'true', voice_wake_clips_until: String(until), rest_api: 'true' }, ha_expose: {}, ha_auth: {} });
     }
+    if (path === '/api/v1/voice/microphone' && clips?.down) return json({ error: 'gone' }, 500);
     if (path === '/api/v1/voice/microphone') return json({ presence: 'proven', check: 'not_run', detail: null, muted: false, wake_clips: clips });
     if (path.startsWith('/api/v1/voice/wake_clips')) { relayed.push(path); return json({ error: 'unknown' }, 404); }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/health') return { body: 'ok cfg=test' };
-  }, fixture(embedded, stored, strings, advanced));
+  }, fixture(embedded, stored, strings, advanced, extra));
   const browser = await launcher.launch(launcher === chromium ? { executablePath: chrome, headless: true } : { headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(3_000);
@@ -104,6 +106,98 @@ for (const engine of engines) {
       return Number(posts.at(-1)?.voice_wake_clips_until);
     })();
     assert.ok(until >= before + 86_400_000 && until <= Date.now() + 86_400_000, `one day from now, got ${until}`);
+  });
+
+  engineTest(`${engine.name}: a clip Home Assistant collects while the page is open joins the empty list`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const clips = { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null };
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 0, until, clips });
+    await voice(page).getByText('No clips yet.', { exact: false }).waitFor();
+    await page.evaluate(() => {
+      const real = window.PaneldTransport.request;
+      const clip = { clip: 'a'.repeat(32), recorded_at: new Date().toISOString(), wake_word: 'okay_nabu', phrase: 'Okay Nabu', score: 0.97, cutoff: 0.9, command_followed: true };
+      window.PaneldTransport.request = function (op) {
+        return op === 'voice.wake_clips.list' ? Promise.resolve({ outcome: 'applied', result: { count: 1, bytes: 96044, clips: [clip] } }) : real.apply(this, arguments);
+      };
+    });
+    clips.last_handover = Date.now();
+    await voice(page).getByRole('button', { name: 'Play', exact: true }).waitFor({ timeout: 6_000 });
+  });
+
+  engineTest(`${engine.name}: a second clip collected while the list is still being read joins it too`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const clips = { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null };
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 0, until, clips });
+    await voice(page).getByText('No clips yet.', { exact: false }).waitFor();
+    await page.evaluate(() => {
+      const real = window.PaneldTransport.request;
+      const clip = (id) => ({ clip: id.repeat(32), recorded_at: new Date().toISOString(), wake_word: 'okay_nabu', phrase: 'Okay Nabu', score: 0.97, cutoff: 0.9, command_followed: true });
+      window.clipReads = 0;
+      window.PaneldTransport.request = function (op) {
+        if (op !== 'voice.wake_clips.list') return real.apply(this, arguments);
+        window.clipReads += 1;
+        const held = window.clipReads === 1 ? [clip('a')] : [clip('b'), clip('a')];
+        const answer = { outcome: 'applied', result: { count: held.length, bytes: 96044 * held.length, clips: held } };
+        return window.clipReads === 1 ? new Promise((done) => { window.releaseFirstRead = () => done(answer); }) : Promise.resolve(answer);
+      };
+    });
+    clips.last_handover = Date.now();
+    await page.waitForFunction(() => window.clipReads === 1, null, { timeout: 6_000 });
+    const seen = page.waitForResponse(async (response) => (await response.text().catch(() => '')).includes(String(clips.last_handover)), { timeout: 6_000 });
+    clips.last_handover += 1_000;
+    await seen;
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.releaseFirstRead());
+    await assert.doesNotReject(voice(page).getByRole('button', { name: 'Play', exact: true }).nth(1).waitFor({ timeout: 2_000 }));
+    assert.equal(await page.evaluate(() => window.clipReads), 2, 'one more read is enough');
+  });
+
+  // The first read of the list is held until the test lets it go, and answers with what there was when it was asked.
+  const HELD_READ = `(function(){var real=window.PaneldTransport.request;window.clipReads=0;window.PaneldTransport.request=function(op){
+    var answer=real.apply(this,arguments);if(op!=="voice.wake_clips.list")return answer;window.clipReads+=1;
+    return window.clipReads===window.holdRead?new Promise(function(done){window.releaseRead=function(){done(answer);};}):answer;};})();`;
+
+  engineTest(`${engine.name}: a clip collected before the panel first says so still joins the list`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const clips = { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: Date.now() };
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 0, until, clips, extra: `window.holdRead=1;${HELD_READ}` });
+    await page.waitForFunction(() => window.clipReads === 1 && window.releaseRead);
+    await voice(page).getByText('Until ', { exact: false }).first().waitFor();
+    await page.waitForResponse((response) => response.url().includes('/voice/microphone'), { timeout: 6_000 });
+    await page.evaluate(() => { window.addClip(); window.releaseRead(); });
+    await voice(page).getByRole('button', { name: 'Play', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.clipReads), 2, 'one more read is enough');
+  });
+
+  engineTest(`${engine.name}: a list that could not be read as the connection dropped is read again once it is back`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const clips = { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null };
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 1, until, clips, extra: `(function(){var real=window.PaneldTransport.request;window.PaneldTransport.request=function(op){
+      return window.gone&&op==="voice.wake_clips.list"?Promise.reject(new Error("closed")):real.apply(this,arguments);};})();` });
+    const play = voice(page).getByRole('button', { name: 'Play', exact: true });
+    await play.waitFor();
+    await page.evaluate(() => { window.gone = true; window.addClip(); });
+    clips.last_handover = Date.now();
+    await voice(page).getByText('The wake clips could not be read', { exact: false }).waitFor({ timeout: 6_000 });
+    clips.down = true;
+    await page.waitForResponse((response) => response.url().includes('/voice/microphone') && response.status() === 500, { timeout: 10_000 });
+    await page.evaluate(() => { window.gone = false; });
+    clips.down = false;
+    await play.nth(1).waitFor({ timeout: 20_000 });
+  });
+
+  engineTest(`${engine.name}: Show older clips chosen while the list is being read again is not lost`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const clips = { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null };
+    const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 7, until, clips, extra: `window.holdRead=2;${HELD_READ}` });
+    const older = voice(page).getByRole('button', { name: 'Show 2 older clips' });
+    await older.waitFor();
+    await page.evaluate(() => window.addClip());
+    clips.last_handover = Date.now();
+    await page.waitForFunction(() => window.clipReads === 2, null, { timeout: 6_000 });
+    await older.click();
+    await page.evaluate(() => window.releaseRead());
+    await voice(page).getByRole('button', { name: 'Play', exact: true }).nth(6).waitFor();
   });
 
   engineTest(`${engine.name}: while on the card says until when, why saving is paused, and leaves the clips to Panel Assistant`, async (t) => {

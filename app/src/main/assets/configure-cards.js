@@ -222,9 +222,19 @@
   function loadVoiceMicrophone() {
     if (voiceMicrophoneWatch) return;
     voiceMicrophoneWatch = window.PaneldTransport.subscribe("microphone", function (d, state) {
-      if (state !== "known") return; // the card keeps what it last knew
+      if (state !== "known") { // the card keeps what it last knew
+        // A list read may have failed with the connection, so the next status counts as a new handover.
+        if (voiceMicrophone) wakeClipHandover = undefined;
+        return;
+      }
       var changed = JSON.stringify(d) !== JSON.stringify(voiceMicrophone);
       voiceMicrophone = d;
+      // Home Assistant collected a clip, perhaps after the list on this page was read.
+      var clips = wakeClipStatus(), handover = clips && clips.last_handover || null;
+      if (clips && handover !== wakeClipHandover) {
+        wakeClipHandover = handover;
+        if (wakeClipList || wakeClipLoading) rereadWakeClips();
+      }
       // A panel with no microphone has nothing to re-read.
       if (d && d.presence === "absent" && d.check !== "running") voiceMicrophoneWatch.close();
       if (changed) cfg.render();
@@ -673,7 +683,7 @@
   // clips themselves live in Home Assistant, so only the sidebar's embedded page lists, plays or deletes them,
   // through ops Panel Assistant answers itself.
   var WAKE_CLIP_SPANS = { "1h": 3600000, "1d": 86400000, "7d": 604800000 };
-  var wakeClipList = null, wakeClipLoading = false, wakeClipShown = 5;
+  var wakeClipList = null, wakeClipLoading = null, wakeClipStale = false, wakeClipShown = 5, wakeClipHandover = null;
 
   function wakeClipStatus() { return voiceMicrophone && voiceMicrophone.wake_clips ? voiceMicrophone.wake_clips : null; }
   function wakeClipsUntil() { var until = Number(cfg.values.voice_wake_clips_until) || 0; return until > Date.now() ? until : 0; }
@@ -742,6 +752,7 @@
     // Delete all waits out every read, so the read it asks about always starts after its own click.
     var deleteAll = document.getElementById("wake-clips-delete-all");
     if (deleteAll) deleteAll.disabled = true;
+    wakeClipStale = false;
     // Panel Assistant pages at most 50 clips a read.
     wakeClipLoading = window.PaneldTransport.request("voice.wake_clips.list", { limit: Math.min(wakeClipShown, 50) }).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : null;
@@ -751,6 +762,7 @@
       wakeClipList = { failed: true, clips: [] };
     }).then(function () {
       wakeClipLoading = null;
+      if (wakeClipStale) return loadWakeClips();
       cfg.render();
     });
     return wakeClipLoading;
@@ -767,7 +779,9 @@
   // 0 as well when the last read failed or was refused.
   function wakeClipCount() { return Number(wakeClipList.count) || wakeClipList.clips.length; }
 
-  function refreshWakeClips() { wakeClipList = null; loadWakeClips(); }
+  // A read under way may have started before the change, so one more follows it.
+  function rereadWakeClips() { if (wakeClipLoading) wakeClipStale = true; else loadWakeClips(); }
+  function refreshWakeClips() { wakeClipList = null; rereadWakeClips(); }
 
   var wakeClipMessage = "";
   function wakeClipFailed(text) { wakeClipMessage = text; cfg.render(); }
