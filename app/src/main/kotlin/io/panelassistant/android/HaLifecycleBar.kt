@@ -29,6 +29,7 @@ internal fun haDashboardLostMs(snap: HaLifecycle.Snapshot?, renderer: RendererAd
 /**
  * Select the notice shown over the dashboard from the current owners' observations.
  *
+ * The reconnecting screen owns the relay buttons, including during a planned restart. Elsewhere
  * Panel Assistant's lifecycle notices come first. A panel without a live Panel Assistant session gets
  * none, so its own dashboard dropping is the last rule: past the offline grace it says it cannot reach
  * Home Assistant, and a notice arriving later replaces that with the restart card.
@@ -38,6 +39,7 @@ internal fun haLifecycleNoticeState(
     renderer: RendererAdmissionRuntime.Live?,
     nowMs: Long = SystemClock.elapsedRealtime(),
 ): HaLifecycleState? = when {
+    renderer?.phase == RendererPhase.RECONNECTING || renderer?.retryBehindCover == true -> null
     snap?.state == HaLifecycleState.SHUTTING_DOWN || snap?.state == HaLifecycleState.STARTING -> snap.state
     renderer?.phase == RendererPhase.AUTH_LATCHED -> null
     snap?.state == HaLifecycleState.CONNECTION_LOST && snap.offlineGraceRemainingMs > 0L -> null

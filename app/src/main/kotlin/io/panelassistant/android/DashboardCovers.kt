@@ -46,10 +46,11 @@ internal class DashboardCovers(
     /** How many cards the held frame shows. */
     private var heldCards = 1
 
-    // The notice over the page: up only while the phase is reconnecting or latched (see [phaseMoved]).
+    // A reconnecting notice stays over the page while the watchdog loads it again.
     private val webCover = DashboardWebCover(activity, main, screenAwake = { pacer.screenAwake }, post = postClock)
     /** When the reconnecting cover first went up, for its "unreachable for" hero; 0 while it is down. */
     private var reconnectingSinceMs = 0L
+    val reconnectingCoverUp: Boolean get() = reconnectingSinceMs != 0L
     /** The detail last shown on the reconnect page, so a theme change can redraw it unchanged. */
     private var reconnectingDetail = ""
 
@@ -66,6 +67,8 @@ internal class DashboardCovers(
         if (phase != RendererPhase.LOADING && phase != RendererPhase.CONNECTED && event != RendererEvent.TORN_DOWN) {
             loading?.let { page.root?.removeView(it) }
         }
+        // Retry behind the same relay buttons and clock. Consent explicitly replaces this screen.
+        if (phase == RendererPhase.LOADING && reconnectingCoverUp && event != RendererEvent.CONSENT) return
         if (phase != RendererPhase.RECONNECTING) reconnectingSinceMs = 0L
         if (phase != RendererPhase.RECONNECTING && phase != RendererPhase.AUTH_LATCHED) webCover.hide()
         // The next outage, or a login just refused, is news again; one more failed retry is not.
@@ -114,6 +117,7 @@ internal class DashboardCovers(
      * whatever reloads it; the flower stands only where there is no dashboard to keep.
      */
     fun coverLoad(shown: Boolean) {
+        if (reconnectingCoverUp) return
         val screen = loading
         when {
             screen != null -> screen.opening(pacer.screenAwake)

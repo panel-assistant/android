@@ -20,8 +20,8 @@ internal fun ViewGroup.overPage(): Int = (0 until childCount).indexOfFirst { get
 /**
  * The native full-screen Notice standing over the dashboard's WebView while the WebView has nothing of
  * Home Assistant's to show: the reconnecting state, or a sign-in the panel has stopped retrying. It is a
- * cover, not a replacement: the WebView keeps its document and every retry path behind it. The caller's
- * two state flags own its life; the caller hides it whenever neither holds.
+ * cover, not a replacement: the WebView keeps its document and every retry path behind it. [DashboardCovers]
+ * keeps the reconnecting screen in place as a retry starts.
  *
  * Its clock ticks only while the screen is lit: nobody can read it in the dark, so it stops there (even on a
  * cover first put up in the dark) and repaints from its unchanged origin as the screen wakes.
@@ -40,7 +40,7 @@ internal class DashboardWebCover(
 ) {
     private var cover: StatusSurface? = null
     private var hero: TextView? = null
-    /** What a cover last had read out. It outlives [hide]: every failed retry takes the cover down and puts it up again. */
+    /** What a cover last had read out. It outlives [hide] when a failed retry redraws the notice. */
     var said: String? = null
     private var sinceMs = 0L
     private val tick = object : Runnable {
