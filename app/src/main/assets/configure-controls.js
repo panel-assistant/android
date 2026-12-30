@@ -122,15 +122,9 @@
           cfg.el("span", { class: "ha-entity-name", text: name }),
           cfg.el("small", { text: id + (unit ? " · " + unit : "") })
         ]);
-        option.addEventListener("pointerdown", function (event) {
-          // Keep input focus stable until selection completes (covers mouse, pen and touch).
-          event.preventDefault();
-          choose(index);
-        });
-        // Assistive technology and old WebViews may emit click without a preceding pointer event.
-        option.addEventListener("click", function () {
-          if (input.value !== id || !list.hidden) choose(index);
-        });
+        // Keeps focus in the field, so the list stays open until the release chooses.
+        option.addEventListener("mousedown", function (event) { event.preventDefault(); });
+        option.addEventListener("click", function () { choose(index); });
         list.appendChild(option);
       });
       if (renderedItems.length) note.textContent = options.messages.available(renderedItems.length);

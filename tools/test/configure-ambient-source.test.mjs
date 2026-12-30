@@ -373,3 +373,43 @@ browserTest('Auto-brightness switched off can be switched on again while its cho
   await toggle.click();
   await page.locator('#cfg-auto_brightness [role=switch][aria-checked="true"]').waitFor();
 });
+
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`Configure takes an ambient source on release, so sliding off one cancels, in ${engine}`, async (t) => {
+    const posts = [], settings = { auto_brightness_ha_entity: '' };
+    const harness = await startHarness(async (path, request) => {
+      if (path === '/api/v1/config/schema') return json([{ key: 'auto_brightness_ha_entity', label: 'Ambient source', group: 'Display', type: 'STRING', tier: 'ADVANCED', available: true, picker: 'ha_illuminance' }]);
+      if (path === '/api/v1/config' && request.method === 'POST') {
+        const form = Object.fromEntries(new URLSearchParams(await requestBody(request)));
+        posts.push(form); Object.assign(settings, form);
+        return json({ status: 'saved', settings, ha_expose: {}, ha_auth: {} });
+      }
+      if (path === '/api/v1/config' || path === '/api/v1/config/values') return json({ settings, ha_expose: {}, ha_auth: {} });
+      if (path === '/api/v1/auto-brightness/sources') return json({ available: true, items: [{ entityId: 'sensor.window_lux', friendlyName: 'Window light', unit: 'lx', currentLux: 42, available: true }] });
+      if (path === '/api/v1/apps') return json({ apps: [] });
+      if (path === '/api/v1/auto-brightness' || path === '/api/v1/auto-brightness/history') return json({ available: true });
+      return json({});
+    }, configureVisualFixture);
+    const browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome, headless: true } : { headless: true });
+    const page = await browser.newPage({ viewport: { width: 480, height: 800 } });
+    page.setDefaultTimeout(5_000);
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    await page.goto(harness.url, { waitUntil: 'domcontentloaded' });
+    const input = page.locator('.ha-entity-input'), option = page.locator('.ha-entity-option');
+    await input.focus();
+    await option.waitFor();
+    await option.hover();
+    await page.mouse.down();
+    await page.mouse.move(2, 2);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    assert.deepEqual(posts, [], 'sliding off changes nothing');
+    assert.equal(await input.inputValue(), '');
+    await option.hover();
+    await page.mouse.down();
+    await page.evaluate(() => window.ConfigurePage.render()); // the panel's own update lands mid-press
+    await page.mouse.up();
+    for (let i = 0; i < 40 && !posts.length; i++) await page.waitForTimeout(25);
+    assert.deepEqual(posts, [{ auto_brightness_ha_entity: 'sensor.window_lux' }]);
+  });
+}

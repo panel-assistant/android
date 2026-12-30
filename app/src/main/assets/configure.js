@@ -510,7 +510,7 @@
       if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
     });
     document.addEventListener("pointerdown", function (event) {
-      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,[role=button]") ? event : null;
+      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,[role=button],[role=option]") ? event : null;
     }, true);
     // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
     document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
