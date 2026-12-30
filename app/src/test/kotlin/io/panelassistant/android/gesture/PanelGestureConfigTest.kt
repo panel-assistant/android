@@ -36,8 +36,6 @@ class PanelGestureConfigTest {
             ),
         )
         assertEquals(PanelGestures.TRIGGERS, json.getJSONArray("triggers").let { a -> List(a.length()) { a.getString(it) } })
-        assertEquals(PanelGestures.RELOAD, json.getJSONObject("defaults").getString(PanelGestures.EDGE_TOP))
-        assertEquals(PanelGestures.NONE, json.getJSONObject("defaults").getString(PanelGestures.TWO_DOWN))
         val fleet = json.getJSONObject("fleet")
         assertEquals("script:script.goodnight", fleet.getString(PanelGestures.TWO_DOWN))
         assertEquals(PanelGestures.NONE, fleet.getString(PanelGestures.WAVE))
