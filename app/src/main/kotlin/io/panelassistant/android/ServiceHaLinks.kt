@@ -112,8 +112,6 @@ internal fun bindAcceptedHello(
     whileCurrent: (() -> Unit) -> Unit = { it() },
     whileFilterSessionCurrent: ((() -> Unit) -> Unit)? = whileCurrent.takeIf { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY },
     resolvedFilterHome: ResolvedFilterHome? = null,
-    /** Captures setter authority in the same transaction that learns the accepted binding. */
-    onBinding: (HaConnectionRoute) -> Unit = {},
     /** Runs here, on the owner's IO worker, never in the HTTP request path. */
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
@@ -139,7 +137,6 @@ internal fun bindAcceptedHello(
             (previousEntry == null || previousEntry == accepted.entryId) && "entity_filter" in accepted.capabilities) {
             filterRoute = HaConnectionRoutes.current(config)
         }
-        if (recorded) onBinding(HaConnectionRoutes.current(config))
         recorded
     }
     // Peer lookup can outlive this session even when its successor uses the same route.
@@ -297,10 +294,6 @@ internal fun releaseRemovedEntry(
 private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
     HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
 
-/** A durable account or route change retires clock authority before renderer/reconfigure callbacks run. */
-internal fun Config.isHaTimeBindingCurrent(binding: HaConnectionRoute?): Boolean =
-    binding != null && HaConnectionRoutes.current(this) == binding
-
 /**
  * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
  * URL's host resolves to (a literal is itself). A failed lookup keeps the connected peer alone; with no connected
@@ -413,8 +406,6 @@ internal class ServiceHaLinks(
         val managementBlobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority)
         val filterRuntime = filterRuntimeFactory?.invoke(haSocketClock, managementBlobs)
         val filterLoads = filterRuntime?.loads ?: filterLoadFactory?.invoke(haSocketClock)
-        // Guarded by Config's transaction lock; the accepted hello may itself advance the route epoch.
-        var timeBinding: HaConnectionRoute? = null
         panelAssistantTransport = PanelAssistantTransportOwner(
             scope = scope,
             auth = haSessionAuthority,
@@ -485,9 +476,6 @@ internal class ServiceHaLinks(
                 platform = io.panelassistant.android.platform.AndroidHaTime(context),
                 enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
             ),
-            timeSyncCurrent = {
-                config.isHaTimeBindingCurrent(timeBinding) && !teardownBoundary.isStopping
-            },
             notifications = PanelNotificationRuntime,
             notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
                 if (config.notificationsEnabled) {
@@ -548,7 +536,6 @@ internal class ServiceHaLinks(
                 bindAcceptedHello(
                     config, session.route, accepted,
                     resolvedFilterHome = resolved,
-                    onBinding = { timeBinding = it },
                     whileCurrent = whileCurrent,
                     onBound = {
                         scope.launch {

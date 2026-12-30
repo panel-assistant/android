@@ -81,7 +81,7 @@ internal class PanelAssistantTimeSync(
             fun emit(status: HaTimeSyncSnapshot, message: String?) = publishCurrent {
                 if (context.isActive) report(revision, status, message)
             }
-            // Preference and binding reads may wait for Config. Check cancellation after both waits.
+            // The preference read may wait for Config. Check cancellation after it.
             fun admit() = enabled() && sessionCurrent() && context.isActive && HaTimeSyncStatus.preferenceRevision() == revision
             val active = enabled()
             if (active) {
