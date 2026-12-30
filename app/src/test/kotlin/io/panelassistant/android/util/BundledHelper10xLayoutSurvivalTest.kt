@@ -349,7 +349,107 @@ class BundledHelper10xLayoutSurvivalTest {
         }
     }
 
+    @Test fun `unreleased dev supervise registrations on old paths are refused without touching disk`() {
+        val unreleasedLayouts = listOf(
+            LegacyLayoutFixture(
+                name = "dev supervised /system/bin",
+                topology = "system",
+                binaryRelativePath = "system/bin/hapaneld-helper",
+                registrationRelativePath = "system/etc/init/hapaneld-helper.rc",
+                registrationMode = 644,
+                registrationBytes = DEV_SUPERVISED_SYSTEM_RC,
+                expectedRegistrationSha = "1ec2c7baef1b3961f3d8a4c20222fe63c358896238022f4d87bbb5b8b51bdf8e",
+            ),
+            LegacyLayoutFixture(
+                name = "dev supervised /data/adb service.d",
+                topology = "systemless",
+                binaryRelativePath = "data/adb/hapaneld/hapaneld-helper",
+                registrationRelativePath = "data/adb/service.d/hapaneld-helper.sh",
+                registrationMode = 755,
+                registrationBytes = DEV_SUPERVISED_SERVICE_SH,
+                expectedRegistrationSha = "cc3eb30416693865345eb241493efaf846c803b9c7370883d0e7eed8101d1411",
+            ),
+            LegacyLayoutFixture(
+                name = "dev supervised /vendor hybrid",
+                topology = "hybrid",
+                binaryRelativePath = "data/adb/hapaneld/hapaneld-helper",
+                registrationRelativePath = "vendor/etc/init/hapaneld-helper.rc",
+                registrationMode = 644,
+                registrationBytes = DEV_SUPERVISED_HYBRID_RC,
+                expectedRegistrationSha = "0bdc270e81edee3af5150dd6fe599cb5f3dd0571a7df5214be13ccbbbca33eba",
+            ),
+        )
+        for (layout in unreleasedLayouts) {
+            assertEquals(layout.name, layout.expectedRegistrationSha, sha256(layout.registrationBytes))
+            val root = scratchDirectory("helper-dev-supervise-refused-").toFile()
+            try {
+                val dataLocal = File(root, "data/local").apply { mkdirs() }
+                File(root, "dev").mkdirs()
+                val oldBin = File(root, layout.binaryRelativePath).apply { parentFile!!.mkdirs() }
+                val registration = File(root, layout.registrationRelativePath).apply { parentFile!!.mkdirs() }
+                val incumbentReady = File(dataLocal, ".incumbent-serving").apply { writeText("ready\n") }
+                val oldBytes = fakeHelper(old09xBuild, candidate = false, starts = true, incumbentReadyMarker = incumbentReady)
+                val helper110Bytes = fakeHelper(build110, candidate = true, starts = true)
+                writeExecutable(oldBin, oldBytes, 755)
+                writeExecutable(registration, layout.registrationBytes, layout.registrationMode)
+                val stage = File(dataLocal, ".hapaneld-helper.new")
+                writeExecutable(stage, helper110Bytes, 700)
+                if (layout.topology != "systemless") {
+                    File(root, "system/bin").mkdirs()
+                    writeExecutable(
+                        File(root, "system/bin/stop"),
+                        "#!/bin/sh\necho stopped > '${File(root, "stopped").absolutePath}'\n",
+                        755,
+                    )
+                }
+
+                val exit = runTakeoverCommand(
+                    bundledLegacyHelperTakeoverCommand(
+                        sha256(helper110Bytes), build110, old09xBuild,
+                        filesystemRoot = root.absolutePath, polls = 1,
+                    ),
+                )
+                assertEquals("${layout.name}: must be refused", 1, exit)
+                assertEquals(layout.name, oldBytes, oldBin.readText())
+                assertEquals(layout.name, layout.registrationBytes, registration.readText())
+                assertEquals(layout.name, helper110Bytes, stage.readText())
+                assertFalse(layout.name, File(dataLocal, "hapaneld-helper").exists())
+                assertFalse(layout.name, File(dataLocal, ".hapaneld-helper.legacy-takeover").exists())
+                assertFalse(layout.name, File(root, "stopped").exists())
+                assertFalse(layout.name, File(root, "dev/.hapaneld-helper-transaction.lock").exists())
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
     companion object {
+        private val DEV_SUPERVISED_SYSTEM_RC = """
+            service hapaneld_helper /system/bin/hapaneld-helper --supervise
+                class main
+                user root
+                group root
+                seclabel u:r:su:s0
+        """.trimIndent() + "\n"
+
+        private val DEV_SUPERVISED_SERVICE_SH = """
+            #!/system/bin/sh
+            while [ "${'$'}(getprop sys.boot_completed)" != "1" ]; do sleep 3; done
+            /system/bin/stop hapaneld_helper 2>/dev/null
+            /system/bin/stop hapaneld_ledd 2>/dev/null
+            /system/bin/pkill -x hapaneld-helper 2>/dev/null
+            /system/bin/pkill -x hapaneld-ledd 2>/dev/null
+            /data/adb/hapaneld/hapaneld-helper --supervise >/dev/null 2>&1 &
+        """.trimIndent() + "\n"
+
+        private val DEV_SUPERVISED_HYBRID_RC = """
+            service hapaneld_helper /data/adb/hapaneld/hapaneld-helper --supervise
+                class main
+                user root
+                group root
+                seclabel u:r:su:s0
+        """.trimIndent() + "\n"
+
         private val STANDALONE_SYSTEM_RC = """
             # ha-paneld root helper — boot-persistent control daemon (LED, screen backlight, buttons, sysctls).
             #
