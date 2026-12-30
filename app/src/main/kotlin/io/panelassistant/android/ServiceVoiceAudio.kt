@@ -95,6 +95,10 @@ internal class ServiceVoiceAudio(
     private val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            if (intent.action == STREAM_MUTE_CHANGED_ACTION) {
+                runCatching { runtime().current().core.mediaChanged() }
+                return
+            }
             // Android also announces a volume set to its current value; only a real change holds.
             val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
             val previous = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
@@ -404,7 +408,8 @@ internal class ServiceVoiceAudio(
         }
         scope.launch { if (!teardownBoundary.isStopping) voice.start() }
         androidx.core.content.ContextCompat.registerReceiver(
-            service, volumeChangeReceiver, android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            service, volumeChangeReceiver,
+            android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(STREAM_MUTE_CHANGED_ACTION) },
             // A system broadcast: exported, as NavbarController registers it.
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
@@ -505,6 +510,8 @@ internal class ServiceVoiceAudio(
     companion object {
         private const val TAG = PaneldService.TAG
         private const val VOICE_SETTINGS_COALESCE_MS = 300L
+        // AudioManager.STREAM_MUTE_CHANGED_ACTION, which the SDK hides.
+        private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
 
         // The running service, if any, for the activity's foreground signal. Android refuses a
         // microphone foreground service started from the background, so a claim the platform refused

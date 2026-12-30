@@ -2438,6 +2438,23 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `a conversation whose question could not be played does not listen for an answer`() {
+        sounding = CompletableDeferred<Unit>().apply {
+            completeExceptionally(AssistPlaybackException(message = "audio download failed"))
+        }
+        val c = coordinator()
+        c.start()
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        runBlocking { withTimeout(2_000) { done.await() } }
+        settleUntil { !c.running || runners.isNotEmpty() }
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("nobody heard a question, so nothing listens", runners.isEmpty())
+        assertEquals("only the wake word holds the microphone", listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertEquals(VoiceState.IDLE, state.current())
+    }
+
+    @Test
     fun `start conversation listens after the announcement, with no wake word`() {
         val c = coordinator()
         c.start()

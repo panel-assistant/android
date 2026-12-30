@@ -858,7 +858,7 @@ class VoiceAssistantCoordinator internal constructor(
                             }
                         }
                         finishActiveAnnouncement(request, retire = played.isFailure)
-                        if (accepted.stream != null && played.isFailure) listens = false
+                        if (played.isFailure) listens = false
                         played.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                     }
                     if (listens && mic != null) {

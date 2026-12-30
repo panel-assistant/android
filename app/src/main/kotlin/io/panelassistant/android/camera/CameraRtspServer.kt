@@ -8,7 +8,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -52,7 +54,7 @@ class CameraRtspServer(
 
     private val lock = Any()
     private val random = SecureRandom()
-    /** The listener's own state: the socket it bound, or null while it is binding or after it failed. */
+    /** The listener's own state: the socket it bound, or null while it is binding or waiting to try again. */
     private var listener: Listener? = null
     private val clients = LinkedHashSet<Client>()
     /** Clients between their capacity check and their lease, so two simultaneous DESCRIBEs cannot both pass. */
@@ -133,7 +135,8 @@ class CameraRtspServer(
     val boundPort: Int?
         get() {
             val current = synchronized(lock) { listener } ?: return null
-            return runCatching { current.bound.get(BIND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+            runCatching { current.settled.await(BIND_WAIT_MS, TimeUnit.MILLISECONDS) }
+            return current.current
         }
 
     override fun setListening(on: Boolean) {
@@ -175,43 +178,49 @@ class CameraRtspServer(
     }
 
     private inner class Listener {
-        /** Settled by the acceptor thread: the bound port, or null when the bind failed. */
-        val bound = java.util.concurrent.CompletableFuture<Int?>()
+        /** Open once the acceptor thread's first bind has an answer. */
+        val settled = CountDownLatch(1)
+        private val closing = CountDownLatch(1)
         val thread = Thread(::run, "camera-rtsp-accept").apply { isDaemon = true }
         private var socket: ServerSocket? = null
 
-        /** The bound port right now, without waiting; null while binding or after a failure. */
-        val current: Int? get() = bound.getNow(null)
+        /** The bound port right now, without waiting; null while binding or waiting to try again. */
+        @Volatile var current: Int? = null
+            private set
 
         private fun run() {
-            val server = openSocket()
-            try {
-                server.reuseAddress = true
-                server.bind(InetSocketAddress(this@CameraRtspServer.port))
-            } catch (e: IOException) {
-                // A socket that failed to bind is still an open file.
-                runCatching { server.close() }
-                log("rtsp listener could not bind port $port: ${e.javaClass.simpleName}")
-                synchronized(lock) { if (listener === this) listener = null }
-                bound.complete(null)
-                return
-            }
+            val server = bind() ?: return
             val closedEarly = synchronized(lock) {
-                if (listener !== this) true else { socket = server; false }
+                if (listener !== this) true else { socket = server; current = server.localPort; false }
             }
-            if (closedEarly) {
-                runCatching { server.close() }
-                bound.complete(null)
-                return
+            settled.countDown()
+            if (closedEarly) runCatching { server.close() } else acceptLoop(this, server)
+        }
+
+        /** Another app may hold the port for a while: try again until it is free, or null once closed. */
+        private fun bind(): ServerSocket? {
+            var refusals = 0
+            while (true) {
+                val server = openSocket()
+                try {
+                    server.reuseAddress = true
+                    server.bind(InetSocketAddress(this@CameraRtspServer.port))
+                    return server
+                } catch (e: IOException) {
+                    // A socket that failed to bind is still an open file.
+                    runCatching { server.close() }
+                    if (refusals == 0) log("rtsp listener could not bind port $port, retrying: ${e.javaClass.simpleName}")
+                }
+                settled.countDown()
+                if (closing.await(minOf(60, 1L shl minOf(refusals++, 6)), TimeUnit.SECONDS)) return null
             }
-            bound.complete(server.localPort)
-            acceptLoop(this, server)
         }
 
         fun close() {
             val s = synchronized(lock) { socket }
             s?.let { runCatching { it.close() } }
-            bound.complete(null)
+            closing.countDown()
+            settled.countDown()
         }
     }
 

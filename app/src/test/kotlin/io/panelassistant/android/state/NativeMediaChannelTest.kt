@@ -66,6 +66,55 @@ internal class NativeMediaChannelTest : PanelRuntimeRig() {
         }
     }
 
+    private class MuteChanged : android.content.Intent() {
+        override fun getAction(): String = "android.media.STREAM_MUTE_CHANGED_ACTION"
+        override fun getIntExtra(name: String?, defaultValue: Int): Int =
+            if (name == "android.media.EXTRA_VOLUME_STREAM_TYPE") android.media.AudioManager.STREAM_MUSIC else defaultValue
+    }
+
+    @Test(timeout = 60_000)
+    fun aMuteChangedOnThePanelReachesHomeAssistantAtOnce() {
+        val rig = rig(media = player())
+        val observed = CopyOnWriteArrayList<String>()
+        rig.core.addStateSink { channel, observation ->
+            if (channel == "media") observed += (observation as StateConverger.Observation.Known).payload
+        }
+        val runtime = io.panelassistant.android.util.ServiceRuntimeOwner(
+            io.panelassistant.android.PaneldService.NetworkRuntime(
+                rig.core,
+                io.panelassistant.android.DashboardRendererRig.allocate(io.panelassistant.android.PanelCommandDispatcher::class.java),
+                io.panelassistant.android.DashboardRendererRig.allocate(io.panelassistant.android.MdnsAdvertiser::class.java),
+            ),
+            "mute-test",
+        )
+        val audio = io.panelassistant.android.ServiceVoiceAudio(
+            service = android.content.ContextWrapper(null),
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()),
+            teardownBoundary = io.panelassistant.android.ServiceTeardownBoundary(),
+            notifications = io.panelassistant.android.DashboardRendererRig.allocate(io.panelassistant.android.ServiceNotifications::class.java),
+            config = { error("not read") }, profile = { error("not read") },
+            standingDown = { false }, silentBootChime = { false },
+            runtime = { runtime },
+            volume = { error("not read") }, mainHandler = { error("not read") }, reconfigure = {},
+        )
+        val receiver = io.panelassistant.android.ServiceVoiceAudio::class.java.getDeclaredField("volumeChangeReceiver")
+            .apply { isAccessible = true }.get(audio) as android.content.BroadcastReceiver
+        try {
+            rig.start()
+            rig.core.mediaChanged()
+            awaitObserved(observed, """{"state":"idle","muted":false}""")
+            drainStatePump()
+            observed.clear()
+
+            muted = true
+            receiver.onReceive(null, MuteChanged())
+
+            awaitObserved(observed, """{"state":"idle","muted":true}""")
+        } finally {
+            rig.close()
+        }
+    }
+
     @Test(timeout = 60_000)
     fun aPanelWithoutASpeakerStatesMediaUnsupported() {
         val rig = rig(media = null)

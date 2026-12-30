@@ -309,6 +309,35 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("wake_on_wave", true)
     }
 
+    /** A scene that turns on a switch already on must leave the wave doing what the owner chose. */
+    @Test fun turningOnAWaveSwitchThatIsAlreadyOnKeepsThePanelsWaveAction() {
+        for (allPanels in listOf(null, "event")) {
+            val rig = started()
+            allPanels?.let {
+                rig.config.prefs.edit().putString(
+                    io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.GESTURES_PREF, """{"wave":"$it"}""",
+                ).commit()
+            }
+            rig.config.setRaw(requireNotNull(SettingsRegistry.spec("gesture_overrides")), """{"wave":"screensaver"}""")
+            rig.core.publishConfigurationChanges(setOf("gesture_overrides"))
+            val session = Session(rig)
+            session.value("wake_on_wave", true)
+            fun wave() = io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(rig.config, proximityReady = true)
+
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "on"))
+            assertEquals("All panels $allPanels", "screensaver", wave())
+            session.value("wake_on_wave", true)
+
+            // A real change still changes the wave.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "off"))
+            session.value("wake_on_wave", false)
+            assertEquals("none", wave())
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "on"))
+            session.value("wake_on_wave", true)
+            assertEquals(allPanels ?: "wake", wave())
+        }
+    }
+
     /** The select shows the owner's choice; an Ambient flip changes only the scheme it resolves to. */
     @Test fun anAmbientFlipLeavesTheSelectOnAmbient() {
         val rig = started { it.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_theme")), "Ambient") }

@@ -20,6 +20,8 @@ data class DownloadableWakeWord(
     val manifestSha256: String,
     val modelSha256: String,
     val modelBytes: Long,
+    /** The models earlier versions of the list pinned under this id: a new pin moves the old digest here. */
+    val earlierModelSha256: Set<String> = emptySet(),
 ) {
     companion object {
         private val SHA256 = Regex("^[0-9a-f]{64}$")
@@ -47,6 +49,8 @@ data class DownloadableWakeWord(
                 manifestSha256 = digest("manifest_sha256"),
                 modelSha256 = digest("model_sha256"),
                 modelBytes = entry.getLong("model_bytes").also { require(it > 0) { "model_bytes" } },
+                earlierModelSha256 = entry.optJSONArray("earlier_model_sha256")
+                    ?.let { all -> (0 until all.length()).mapTo(HashSet()) { all.getString(it) } }.orEmpty(),
             )
         }
     }

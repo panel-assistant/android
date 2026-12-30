@@ -448,7 +448,8 @@ internal class PanelCommandDispatcher(
             Log.w(TAG, "ignoring wake_on_wave command without a proximity source")
             throw LiveSettingUnavailableException("wake_on_wave")
         }
-        config.setWakeOnWave(on)
+        // The switch only shows whether the wave does something: a command it already matches keeps the wave's action.
+        if (on != config.wakeOnWave) config.setWakeOnWave(on)
         core.reconcile("wake_on_wave")
     }
 

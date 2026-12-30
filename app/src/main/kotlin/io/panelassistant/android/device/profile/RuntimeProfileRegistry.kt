@@ -405,6 +405,23 @@ class RuntimeProfileRegistry internal constructor(
         )
     }
 
+    /**
+     * A hand-picked profile that does not fit this panel gives way to automatic matching. A bundled one is
+     * kept when no bundled profile fits: the owner may have picked it for exactly that reason.
+     */
+    @Synchronized
+    override fun backupFromAnotherPanel(payload: ProfileBackup): ProfileBackup {
+        ensureHydrated()
+        val pinned = payload.selection as? ProfileSelection.Pinned ?: return payload
+        val carried = payload.revisions.firstOrNull { it.ref == pinned.ref }
+        val entry = entries[pinned.ref] ?: currentBundledAsset(pinned).takeIf { carried == null }
+        val document = entry?.document ?: carried?.let { catalog.measuredParse(it.rawYaml).document } ?: return payload
+        if (document.matches(facts)) return payload
+        val imported = carried != null || entry?.origin == ProfileOrigin.IMPORTED
+        if (!imported && autoResolve().entry?.document?.matches(facts) != true) return payload
+        return payload.copy(selection = ProfileSelection.Auto)
+    }
+
     @Synchronized
     override fun planBackupRestore(payload: ProfileBackup): ProfileBackupRestorePlan {
         ensureHydrated()

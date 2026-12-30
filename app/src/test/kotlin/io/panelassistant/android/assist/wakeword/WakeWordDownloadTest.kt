@@ -116,6 +116,17 @@ class WakeWordDownloadTest {
         assertEquals("My Nocturna", catalog().available().single { it.id == "nocturna" }.wakeWord)
     }
 
+    @Test fun `a model the owner retrained keeps its place when it has the listed wake word and author`() {
+        val retrained = byteArrayOf(8, 8)
+        catalog().import("nocturna", manifest, retrained)
+
+        val result = catalog().download("nocturna")
+
+        assertArrayEquals(retrained, File(folder.root, "nocturna/nocturna.tflite").readBytes())
+        assertEquals("a wake word you imported is already named \"nocturna\"", (result as WakeWordCatalog.ImportResult.Refused).reason)
+        assertEquals(emptyList<String>(), fetched)
+    }
+
     @Test fun `a list entry whose author is not its manifest's is refused`() {
         list = listOf(entry("nocturna").put("author", "Someone famous"))
 
@@ -129,7 +140,8 @@ class WakeWordDownloadTest {
         catalog().download("nocturna")
         val newer = byteArrayOf(1, 1, 2, 3, 5)
         served["$base/nocturna.tflite"] = newer
-        list = listOf(entry("nocturna").put("model_sha256", WakeWordCatalog.sha256(newer)).put("model_bytes", newer.size))
+        list = listOf(entry("nocturna").put("model_sha256", WakeWordCatalog.sha256(newer)).put("model_bytes", newer.size)
+            .put("earlier_model_sha256", org.json.JSONArray(listOf(WakeWordCatalog.sha256(model)))))
 
         val result = catalog().download("nocturna")
 

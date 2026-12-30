@@ -49,15 +49,32 @@ internal class NativeNoReadingTest : PanelRuntimeRig() {
         } finally { rig.close() }
     }
 
+    /** The owner has two switches to look at, so the reason names the one that is off. */
+    @Test(timeout = 90_000) fun roomNoiseSaysWhetherItIsTurnedOffOrNotShared() {
+        val rig = rig()
+        try {
+            val sensor = requireNotNull(SettingsRegistry.spec("room_noise_sensor"))
+            val native = session(rig)
+            fun reasonWith(on: Boolean, shared: Boolean): String {
+                rig.config.setRaw(sensor, on.toString())
+                rig.config.setHaExposed("room_noise_level", shared)
+                rig.core.reconcile("room_noise_level")
+                drainStatePump()
+                return reason(fullSync(native, unknownGranted = true), "room_noise_level")
+            }
+            assertEquals("turned_off", reasonWith(on = false, shared = true))
+            assertEquals("not_shared", reasonWith(on = true, shared = false))
+            assertEquals("waiting", reasonWith(on = true, shared = true))
+        } finally { rig.close() }
+    }
+
     /** The page reads whether a sensor is shared from the registry; the reports must agree when nobody chose. */
     @Test(timeout = 90_000) fun anUntouchedPanelSharesWhatItsPageSaysItShares() {
-        // The rig shares a few entities itself; this panel's owner has chosen nothing. The room noise
-        // sensor is on because its reading says "not shared" while that sensor is off, whatever is chosen.
+        // The rig shares a few entities itself; this panel's owner has chosen nothing.
         val rig = rig(lightChannel = { true }, hasCht8305 = true, configure = { config ->
             val editor = config.editor()
             SettingsRegistry.persistedExposureDefaults().keys.forEach(editor::remove)
             check(config.commit(editor))
-            config.setRaw(requireNotNull(SettingsRegistry.spec("room_noise_sensor")), "true")
         })
         try {
             val report = fullSync(session(rig), unknownGranted = true)

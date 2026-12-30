@@ -1,5 +1,5 @@
 {
-  "note": "Community microWakeWord models a panel can download. Each is pinned to an upstream commit, the SHA-256 of its manifest and model, and the licence of its repository; a model whose source names no licence is never listed.",
+  "note": "Community microWakeWord models a panel can download. Each is pinned to an upstream commit, the SHA-256 of its manifest and model, and the licence of its repository; a model whose source names no licence is never listed. When a pin moves to a newer model, add the old model_sha256 to earlier_model_sha256, or panels take their own earlier download for an import.",
   "models": [
     {
       "id": "hey_home_assistant",
