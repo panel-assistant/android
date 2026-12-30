@@ -548,10 +548,9 @@ internal class ServicesChurnTest : PanelRuntimeRig() {
                 val sampled = CountDownLatch(2)
                 val presence = ExCtlHumanPresenceClient(
                     ExCtlHumanPresenceReader(human), pollIntervalMs = 1L,
-                    onSample = { _, _ -> sampled.countDown() }, onUnavailable = { sampled.countDown() }, clock = { 0L },
+                    onSample = { sampled.countDown() }, onUnavailable = { sampled.countDown() },
                 )
                 presence.start()
-                presence.requestFreshRead()
                 assertTrue(sampled.await(10, TimeUnit.SECONDS))
                 presence.stop()
 

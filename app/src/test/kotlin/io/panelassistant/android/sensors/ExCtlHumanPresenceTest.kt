@@ -84,18 +84,6 @@ class ExCtlHumanPresenceTest {
         }
     }
 
-    @Test fun leaseExpiresIndependentlyOfIoAndDeadlineRejectsLateCompletions() {
-        val lease = ExCtlHumanPresenceLease(leaseMs = 2_000L)
-        assertTrue(lease.markFresh(10_000L))
-        assertFalse(lease.expire(11_999L))
-        assertTrue("lease must expire at 2_000 ms without I/O", lease.expire(12_000L))
-        assertFalse("expiry fires once per transition", lease.expire(12_500L))
-
-        assertEquals(0f, exCtlReadWithinDeadline(0f, startedAt = 10_000L, deliveredAt = 10_500L))
-        assertEquals(null, exCtlReadWithinDeadline(0f, startedAt = 10_000L, deliveredAt = 10_501L))
-        assertEquals(null, exCtlReadWithinDeadline(null, startedAt = 10_000L, deliveredAt = 10_100L))
-    }
-
     @Test fun acquisitionPolicyAndDriftMarginHandleExCtlHuman() {
         assertEquals(
             ProximityAcquisition.EX_CTL_HUMAN,
@@ -133,7 +121,7 @@ class ExCtlHumanPresenceTest {
         val client = ExCtlHumanPresenceClient(
             reader = ExCtlHumanPresenceReader(node),
             pollIntervalMs = 20L,
-            onSample = { v, _ ->
+            onSample = { v ->
                 if (values.lastOrNull() != v) {
                     values.add(v)
                     if (values.size == 1) firstSeen.countDown()
@@ -153,40 +141,6 @@ class ExCtlHumanPresenceTest {
 
             assertTrue(node.delete())
             assertTrue("missing node should trigger unavailable", unavailableSeen.await(2, TimeUnit.SECONDS))
-        } finally {
-            client.stop()
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test fun requestFreshReadDeliversSteadyValueOffCallerThread() {
-        val dir = scratchDirectory("ex-ctl-human-fresh").toFile()
-        val node = File(dir, "human")
-        node.writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
-        val values = CopyOnWriteArrayList<Float>()
-        val threads = CopyOnWriteArrayList<String>()
-        val firstSeen = CountDownLatch(1)
-        val freshSeen = CountDownLatch(2)
-        val client = ExCtlHumanPresenceClient(
-            reader = ExCtlHumanPresenceReader(node),
-            pollIntervalMs = 60_000L,
-            onSample = { v, _ ->
-                values.add(v)
-                threads.add(Thread.currentThread().name)
-                firstSeen.countDown()
-                freshSeen.countDown()
-            },
-        )
-        try {
-            client.start()
-            assertTrue(firstSeen.await(2, TimeUnit.SECONDS))
-            assertEquals(listOf(1f), values.toList())
-
-            // Node stays steady at "1\n\0"; requestFreshRead() must still deliver off the caller thread.
-            client.requestFreshRead()
-            assertTrue("steady value must be redelivered on requestFreshRead", freshSeen.await(2, TimeUnit.SECONDS))
-            assertEquals(listOf(1f, 1f), values.toList())
-            assertTrue("fresh read must run off caller thread", threads.all { it == "ha-paneld-ex-ctl-human" })
         } finally {
             client.stop()
             dir.deleteRecursively()
