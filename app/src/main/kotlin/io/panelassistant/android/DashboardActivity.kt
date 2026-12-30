@@ -418,7 +418,7 @@ class DashboardActivity private constructor(
             }
         }
         override fun redrawCoverPage() = covers.redraw()
-    }, screenAwake = { pacer.screenAwake }, postWaiting = post)
+    }, screenAwake = { pacer.screenAwake }, postWaiting = post, outageCardUp = { lifecycleBar?.visible == true })
     private val shownSettings = createShownSettings()
     private fun createShownSettings() = DashboardShownSettings(page) { activityConfig }
     private val covers: DashboardCovers = createCovers { tick, delay -> main.postDelayed(tick, delay) }
@@ -1859,6 +1859,7 @@ class DashboardActivity private constructor(
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come
         // up looking calm.
         lifecycleBar = HaLifecycleBar.attach(this, container, ::ownAdmission, w) { visible ->
+            if (visible) statusScreens.clearReloadNotice() // the outage card takes over from it
             if (page.current(generation, w)) {
                 w.evaluate(InjectionScript.lifecycleNoticeJs(visible), null)
             }

@@ -191,6 +191,18 @@ class DashboardNetworkBlipTest {
         assertEquals(emptyList<String>(), rig.reloadNotices)
     }
 
+    @Test fun aRetryUnderTheOutageCardPutsNoSecondCardOverIt() {
+        val card = DashboardRendererRig.allocate(HaLifecycleBar::class.java)
+        HaLifecycleBar::class.java.getDeclaredField("visible").apply { isAccessible = true }.set(card, true)
+        rig.set("lifecycleBar", card)
+        rig.loader.recoveryStarting()
+        assertEquals("the outage card already says it", emptyList<String>(), rig.reloadNotices)
+
+        rig.set("lifecycleBar", null)
+        rig.loader.recoveryStarting()
+        assertEquals("with no outage card the reload is announced", listOf(RECONNECT_RELOAD_REASON), rig.reloadNotices)
+    }
+
     @Test fun aChangedEndpointRecoversOnceWithTheNotice() {
         drop()
         assertTrue(rig.config.setHaConnection("http://ha-new.local:8123", null))

@@ -244,7 +244,8 @@ internal class HaLifecycleBar private constructor(
      * only a WAKE-UP HINT: the runnable re-reads the canonical snapshot and the canonical clock alone
      * decides. It is always cancelled before rearming.
      */
-    private var visible = false
+    var visible = false
+        private set
     private fun visibility(next: Boolean) {
         scroll.visibility = if (next) View.VISIBLE else View.GONE
         if (visible != next) {

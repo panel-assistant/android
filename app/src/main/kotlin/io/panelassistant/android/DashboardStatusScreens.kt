@@ -62,6 +62,8 @@ internal class DashboardStatusScreens(
     private val paintWaitingHero: (TextView, String) -> Unit = { view, text -> view.text = text },
     private val paintReloadCard: (AppCompatActivity, View?, String) -> View = ::showReloadCard,
     private val offlineRelays: () -> OfflineRelayAccess? = { BuiltinDashboard.offlineRelays() },
+    /** Whether the outage or restart card is up: it already says what a reload notice would. */
+    private val outageCardUp: () -> Boolean = { false },
 ) {
     interface Host {
         fun teardownWeb()
@@ -163,6 +165,7 @@ internal class DashboardStatusScreens(
         /** Whether a screen reader is told too; false where it has already heard this. */
         spoken: Boolean = true,
     ) {
+        if (outageCardUp()) return
         if (!BuiltinDashboard.restartAnnouncements.shouldAnnounce(
                 learning = learning,
                 dashboardShown = page.surface != null,
