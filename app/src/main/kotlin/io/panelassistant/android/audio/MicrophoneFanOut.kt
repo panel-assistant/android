@@ -54,13 +54,15 @@ interface PcmCaptureDevice {
  * Cleans the microphone for the leases somebody at the other end listens to ([MicPurpose.conversation]). The
  * others, the wake word and Assist among them, always get the sound as captured.
  *
- * One stage lives for one capture generation: only the capture thread touches it, and closes it as it leaves.
+ * One stage lives for one capture generation: only the capture thread touches it. It is closed whenever no such
+ * lease is listening, so nothing it heard reaches the next conversation, and as the thread leaves.
  * A stage that throws is closed and the generation carries on without it, so a fault never costs the audio.
  */
 interface CaptureStage : AutoCloseable {
     /** The cleaned copy of [samples], or null when there is nothing to clean; never changes [samples]. */
     fun process(samples: ShortArray, timestampNs: Long): ShortArray?
 
+    /** Frees what it holds, if anything; a later [process] starts afresh. */
     override fun close()
 }
 
@@ -487,9 +489,13 @@ class MicrophoneFanOut(
                 }
                 val snapshot = targets
                 var cleaned: ShortArray? = null
-                if (stage != null && snapshot.any { it.purpose.conversation && it.deliverable }) {
+                if (stage != null) {
                     try {
-                        cleaned = stage.process(samples, timestampNs)
+                        if (snapshot.any { it.purpose.conversation && it.deliverable }) {
+                            cleaned = stage.process(samples, timestampNs)
+                        } else {
+                            stage.close()
+                        }
                     } catch (t: Throwable) {
                         logger("cleaning the microphone for a conversation failed; it goes on as captured", t)
                         runCatching { stage?.close() }

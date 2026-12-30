@@ -63,8 +63,11 @@ internal class ConversationStage(
         talking = false
         val running = canceller ?: return
         canceller = null
-        if (frames > 0) report(running)
-        running.close()
+        try {
+            if (frames > 0) report(running)
+        } finally {
+            running.close()
+        }
     }
 
     private companion object {

@@ -876,6 +876,37 @@ class MicrophoneFanOutTest {
     }
 
     @Test
+    fun aConversationThatEndsWhileTheWakeWordListensLeavesNothingToTheNextOne() {
+        val device = FakeCaptureDevice()
+        val caller = EchoReference()
+        val opened = CopyOnWriteArrayList<IdleCanceller>()
+        val fan = fanOutOf(
+            { device },
+            stageFactory = { ConversationStage(caller, log = {}, open = { IdleCanceller().also(opened::add) }) },
+        )
+        val wakeWord = RecordingConsumer()
+        fan.lease(MicPurpose.WAKE_WORD, consumer = wakeWord, queueFrames = 8)
+        val firstCall = caller.open(MicrophoneSource.SAMPLE_RATE_HZ, 1)
+        val firstListener = fan.lease(MicPurpose.STREAM, consumer = RecordingConsumer(), queueFrames = 8)
+        device.offerFrames(1, from = 1)
+        awaitTrue("the first call is heard") { wakeWord.frames.get() == 1 }
+        assertEquals(1, opened.size)
+
+        firstListener.close()
+        device.offerFrames(1, from = 2)
+        awaitTrue("the wake word listens on") { wakeWord.frames.get() == 2 }
+        assertEquals("the canceller is freed though its track is still open", 1, opened[0].closes.get())
+
+        firstCall.close()
+        caller.open(MicrophoneSource.SAMPLE_RATE_HZ, 1)
+        fan.lease(MicPurpose.STREAM, consumer = RecordingConsumer(), queueFrames = 8)
+        device.offerFrames(1, from = 3)
+        awaitTrue("the second call is heard") { wakeWord.frames.get() == 3 }
+        assertEquals("the second call has a canceller of its own", 2, opened.size)
+        assertEquals("freed once only", 1, opened[0].closes.get())
+    }
+
+    @Test
     fun aStageThatCannotStartLeavesTheConversationAsCaptured() {
         val device = FakeCaptureDevice()
         val fan = fanOutOf({ device }, stageFactory = { throw IllegalStateException("no stage") })
@@ -1056,6 +1087,19 @@ private class ThrowingConsumer : RecordingConsumer() {
     override fun onFrame(frame: PcmFrame) {
         attempts.incrementAndGet()
         throw IllegalStateException("this consumer always fails")
+    }
+}
+
+/** Changes nothing; counts how often it was freed. */
+private class IdleCanceller : EchoCanceller {
+    val closes = AtomicInteger()
+
+    override fun process(samples: ShortArray, speaker: ShortArray?) = Unit
+
+    override fun report() = ""
+
+    override fun close() {
+        closes.incrementAndGet()
     }
 }
 
