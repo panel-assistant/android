@@ -51,7 +51,10 @@ internal object Churn {
             println("churn ${gauge.name}: climb=$climb over ${step * SAMPLES} cycles ${series[i]}")
             if (climb > gauge.allowance) "${gauge.name} climbed by $climb over ${step * SAMPLES} cycles: ${series[i]}" else null
         }
-        if (climbing.isNotEmpty()) fail(climbing.joinToString("\n"))
+        if (climbing.isNotEmpty()) {
+            val alive = Thread.getAllStackTraces().keys.groupingBy { it.name.replace(Regex("\\d+"), "#") }.eachCount()
+            fail((climbing + "threads now: $alive").joinToString("\n"))
+        }
     }
 
     private fun median(values: List<Long>) = values.sorted()[values.size / 2]

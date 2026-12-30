@@ -812,6 +812,8 @@ tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
+    // Private CI keeps the log and no test reports: a failure that does not come back needs its message and stack there.
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     // PicklesPageFixtureTest and NoticeFixtureTest write the pages and rows the browser tests render. Declaring
     // the directory as an output makes a build-cache hit restore them instead of leaving them absent.
     outputs.dir(layout.buildDirectory.dir("test-fixtures")).withPropertyName("testFixtures")
