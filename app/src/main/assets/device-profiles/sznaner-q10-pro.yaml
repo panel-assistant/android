@@ -1,6 +1,6 @@
 schema: 2
 id: sznaner-q10-pro
-version: 1.0.0
+version: 1.0.1
 display_name: Naner Q10 Pro
 soc_class: Allwinner A133
 soc:
@@ -16,12 +16,15 @@ metadata:
       url: https://www.sznaner.com/productshow.php?cid=285&id=726&lang=en
   license: Apache-2.0
   maturity: experimental
-  tested_firmware: []
+  tested_firmware:
+    - ceres_b3-userdebug 11 RP1A.201005.006 eng.and11.20241115.121124 test-keys (owner reports, vendor app 5.6.7)
   limitations:
     - >-
-      Built from owner-contributed observations on 2 GB and 4 GB Naner Q10 Pro (Allwinner A133,
-      Android 11, ARM32 userspace, board exdroid, product ceres_b3); live-hardware profile
-      qualification and wake paths are still owed.
+      Confirmed on owner Naner Q10 Pro units (Allwinner A133, Android 11, pure 32-bit armeabi-v7a,
+      board exdroid, product ceres_b3, 1280x800 at 213 dpi base density, no /sys/class/backlight
+      node, sunxi-keyboard input, permissive SELinux, com.sznaner.bgmz9 5.6.7, and microphone
+      capture check passed); physical display diagonal, live rotary event capture, and wake paths
+      still need owner confirmation.
     - >-
       The rotary knob reports KEYCODE_F1 (counter-clockwise), KEYCODE_F2 (clockwise), and
       KEYCODE_F3 (press) via sunxi-keyboard with grab disabled. OEM software (com.sznaner.bgmz9

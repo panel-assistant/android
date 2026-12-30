@@ -1462,7 +1462,7 @@ class BundledProfileParityTest {
             "smt1019.yaml" to "496e23be4f9efb02797a2d8b1edac91903a0c352642245acfc668acd49011f62",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "sznaner-q10-pro.yaml" to "546320a7b8965e51adbb2c59d7f6c5155d45460b2a506184318f30e1eea1af40",
+            "sznaner-q10-pro.yaml" to "7580cb4da067e40717810eb3f42ce58db25e770fe68ae54e4cc8f8c000199500",
             "tpa10.yaml" to "f0837229508e73e8fc98a14cb8f42ec7d15ed34b112eaf48b2da77143d386d18",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "69ff6e739efde26a708390e611370313af109b994eccb760e1daaa0a36e3f0f9",
