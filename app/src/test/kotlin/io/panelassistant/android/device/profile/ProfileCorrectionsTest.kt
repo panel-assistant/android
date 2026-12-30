@@ -234,9 +234,13 @@ class ProfileCorrectionsTest {
     }
 
     @Test fun smt1019ProfileDocumentsVi530xAbsHat1xNotAbsDistance() {
-        val raw = BundledProfileFixtures.bundledById.getValue("smt1019").rawYaml
+        val loaded = BundledProfileFixtures.bundledById.getValue("smt1019")
+        val raw = loaded.rawYaml
         assertTrue("smt1019.yaml must document ABS_HAT1X 0x0012", raw.contains("ABS_HAT1X 0x0012"))
         assertFalse("smt1019.yaml must not claim ABS_DISTANCE 0x0012", raw.contains("ABS_DISTANCE 0x0012"))
+        val geometry = requireNotNull(loaded.profile().displayGeometry(800, 1280))
+        assertEquals(160, geometry.factoryBaseDpi)
+        assertEquals(10.1, requireNotNull(geometry.physical).diagonalInches, 0.01)
     }
 
     private fun resolve(facts: DeviceFacts): ResolvedProfile {
