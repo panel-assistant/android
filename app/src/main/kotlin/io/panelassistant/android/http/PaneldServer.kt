@@ -1383,6 +1383,8 @@ class PaneldServer internal constructor(
             scope = scope,
             executor = executor,
             wakeWords = wakeWords,
+            configLiveValues = configLiveValues,
+            pendingLiveSettings = pendingLiveSettings,
         ).handle(call, fetched)
     }
 
