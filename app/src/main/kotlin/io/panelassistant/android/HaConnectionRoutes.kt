@@ -323,7 +323,7 @@ internal object HaConnectionRoutes {
         return recordValue(owner, serving, connection, null).toString()
     }
 
-    /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
+    /** Prefer a proved instance. Only the configured address can serve an ordinary sign-in without Panel Assistant. */
     fun resolve(
         config: Config,
         tls: HaWebSocketClients.TlsTrust? = null,
@@ -343,7 +343,12 @@ internal object HaConnectionRoutes {
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         val client = proofClient(tls)
         val proofs = firstProof(choice, known.instanceId, client)
-        val url = choice.getOrNull(proofs.indexOfFirst(Proof::matched))
+        val proved = choice.getOrNull(proofs.indexOfFirst(Proof::matched))
+        // In safe mode Core can still serve the dashboard without Panel Assistant's identity view.
+        // Keep the learned identity for the next check. A managed sign-in always requires that proof.
+        val url = proved ?: route.owner.url.takeIf { configured ->
+            !managed && proofs.getOrNull(choice.indexOf(configured))?.evidence == HaTransportFault.evidenceOfHttpStatus(404)
+        }
         if (url == null) {
             // Nothing the panel relies on answers. The caller reports that now, and every address is asked behind it.
             sweep(config, route, known.instanceId, client, all, answered = false, urgent = true, nowMs)
@@ -362,7 +367,8 @@ internal object HaConnectionRoutes {
         val urgent = url in coolingUntil
         sweep(
             config, route, known.instanceId, client,
-            all.filter { it.url != url && (it.unsettled || urgent) }, answered = true, urgent, nowMs,
+            all.filter { it.url != url && (it.unsettled || urgent || proved == null) },
+            answered = proved != null, urgent, nowMs,
         )
         if (!isCurrent(config, route)) return HaConnectionResolution()
         if (url == route.url) return HaConnectionResolution(route)
@@ -371,15 +377,17 @@ internal object HaConnectionRoutes {
         if (!config.commitHaConnectionRecord(route, moved.toString(), changedRoute = true)) {
             return HaConnectionResolution()
         }
-        val refused = choice.take(proofs.size - 1)
-        remember(config, route) { if (it.url in refused) it.missed() else it }
+        if (proved != null) {
+            val refused = choice.take(proofs.size - 1)
+            remember(config, route) { if (it.url in refused) it.missed() else it }
+        }
         val selected = HaConnectionRoute(route.owner, url, route.epoch + 1)
         return HaConnectionResolution(selected.takeIf { isCurrent(config, it) })
     }
 
     /**
-     * What to try while the dashboard waits: the current address and the best other proven one, plus a configured
-     * HTTPS address, whose certificate refusal is what the panel reports. One that failed in the last minute after
+     * What to try while the dashboard waits: the current address and the best other proven one, plus the configured
+     * address for a missing view or certificate refusal. One that failed in the last minute after
      * proving itself yields to its peers but is never the reason nothing is tried.
      */
     private fun choose(all: List<HaAddress>, route: HaConnectionRoute, coolingUntil: Map<String, Long>): List<String> {
@@ -387,7 +395,7 @@ internal object HaConnectionRoutes {
             compareBy<HaAddress> { coolingUntil[it.url] ?: Long.MIN_VALUE }
                 .thenBy { it.misses > 0 }.thenBy { !it.local }.thenByDescending { it.reliability },
         ).take(1)
-        val bound = all.filter { isBoundHttpsOrigin(route.owner, it.url) }
+        val bound = all.filter { it.url == route.owner.url || isBoundHttpsOrigin(route.owner, it.url) }
         return (all.filter { it.url == route.url } + best + bound).map(HaAddress::url).distinct()
             .sortedBy { coolingUntil[it] ?: Long.MIN_VALUE }
     }

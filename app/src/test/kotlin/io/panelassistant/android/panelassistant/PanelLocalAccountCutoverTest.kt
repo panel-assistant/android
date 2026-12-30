@@ -281,6 +281,12 @@ class PanelLocalAccountCutoverTest {
             assertEquals(1, endpoint.tokenArguments.size)
             assertTrue(endpoint.proofHeaders.all { (authorization, cookie) -> authorization == null && cookie == null })
 
+            endpoint.instanceStatus = HttpStatusCode.NotFound
+            assertEquals(null, provider.resolve(force = false).accessToken)
+            assertEquals(null, provider.resolve(force = true).accessToken)
+            assertEquals(1, endpoint.tokenArguments.size)
+
+            endpoint.instanceStatus = HttpStatusCode.OK
             endpoint.instance = INSTANCE
             assertEquals(CANDIDATE_ACCESS, provider.resolve(force = true).accessToken)
             assertEquals(2, endpoint.tokenArguments.size)
@@ -541,6 +547,7 @@ class PanelLocalAccountCutoverTest {
 
     internal class Endpoint(tlsFiles: TestTls) : AutoCloseable {
         @Volatile var instance = INSTANCE
+        @Volatile var instanceStatus = HttpStatusCode.OK
         @Volatile var redirect = false
         @Volatile var tokenStatus = HttpStatusCode.OK
         @Volatile var userId = PANEL_USER
@@ -557,7 +564,7 @@ class PanelLocalAccountCutoverTest {
                 get("/api/panel_assistant/instance") {
                     instanceRequests.incrementAndGet()
                     proofHeaders += call.request.headers[HttpHeaders.Authorization] to call.request.headers[HttpHeaders.Cookie]
-                    call.respondText(JSONObject().put("instance_id", instance).toString())
+                    call.respondText(JSONObject().put("instance_id", instance).toString(), status = instanceStatus)
                 }
                 post("/auth/token") {
                     val form = call.receiveParameters()
