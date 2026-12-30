@@ -49,14 +49,13 @@ internal data class GestureTargets(
     }
 }
 
-/** The `config/gestures` read: the contract's triggers, the defaults, the shared map with defaults filled, and the targets. */
+/** The `config/gestures` read: the contract's triggers, the shared map with defaults filled, and the targets. */
 internal fun gestureConfigJson(fleet: Map<String, String>, proximity: Boolean, targets: GestureTargets): String {
     fun list(items: List<GestureTarget>) = JSONArray().apply {
         items.forEach { put(JSONObject().put("target", it.target).put("name", it.name)) }
     }
     return JSONObject()
         .put("triggers", JSONArray(PanelGestures.TRIGGERS))
-        .put("defaults", JSONObject().apply { PanelGestures.TRIGGERS.forEach { put(it, PanelGestures.default(it)) } })
         .put("fleet", JSONObject().apply { PanelGestures.TRIGGERS.forEach { put(it, PanelGestures.effective(it, fleet)) } })
         .put("proximity", proximity)
         .put(
