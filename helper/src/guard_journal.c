@@ -1614,7 +1614,7 @@ int guard_maintenance_init(void) {
     guard_initialized = safe;
     close(dir);
     pthread_mutex_unlock(&guard_lock);
-    return safe ? 0 : -1;
+    return safe ? 0 : 1;
 }
 
 int guard_maintenance_replacement_safe(void) {

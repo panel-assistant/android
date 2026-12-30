@@ -51,7 +51,9 @@ enum guard_phase {
 
 const char *guard_phase_name(enum guard_phase phase);
 
-/* Reconcile durable state and start the deadline worker. Must run before the accept loop. */
+/* Reconcile durable state and acquire custody ownership. Must run before the accept loop.
+ * Returns 0 when Guard is initialized, 1 when custody is owned but Guard records are in
+ * fail-closed hold, and -1 when custody setup or owner-lock acquisition fails. */
 int guard_maintenance_init(void);
 void guard_maintenance_set_supervised(int supervised);
 void guard_maintenance_set_worker_retirement(_Atomic int *retirement);
