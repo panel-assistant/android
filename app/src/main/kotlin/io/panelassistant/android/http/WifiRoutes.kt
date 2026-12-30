@@ -80,13 +80,6 @@ internal fun Route.wifiRoutes(
             )
         }
         val result = withContext(Dispatchers.IO) { wifi.scan() }
-        if (!result.ok) {
-            return@post call.respondText(
-                """{"error":"scan_failed"}""",
-                ContentType.Application.Json,
-                HttpStatusCode.BadGateway,
-            )
-        }
         val networks = JSONArray()
         for (net in result.networks) {
             networks.put(
@@ -140,11 +133,6 @@ internal fun Route.wifiRoutes(
                 """{"error":"unsupported_security"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
-            )
-            WifiJoinOutcome.Unsupported -> call.respondText(
-                """{"error":"unsupported"}""",
-                ContentType.Application.Json,
-                HttpStatusCode.NotImplemented,
             )
             WifiJoinOutcome.Busy -> call.respondText(
                 """{"error":"busy"}""",
@@ -207,11 +195,6 @@ internal fun Route.wifiRoutes(
                 """{"error":"not_owned"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.Forbidden,
-            )
-            WifiForgetOutcome.UNSUPPORTED -> call.respondText(
-                """{"error":"unsupported"}""",
-                ContentType.Application.Json,
-                HttpStatusCode.NotImplemented,
             )
             WifiForgetOutcome.FAILED -> call.respondText(
                 """{"error":"forget_failed"}""",
