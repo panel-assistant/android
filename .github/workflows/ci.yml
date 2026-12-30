@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The Android build runs on the project's self-hosted runner when one is online: two jobs, the unit
-  # tests and the APKs, with a persistent Gradle home and a preinstalled toolchain. (One job doing both
-  # took 10 to 11 minutes on the private CI, over the ten-minute limit every CI job keeps.) Everything else stays hosted. Pull requests, including Dependabot
+  # The Android build runs on the project's self-hosted runner when one is online: three jobs, the unit
+  # tests' compile, the APKs and the unit tests, with a persistent Gradle home and a preinstalled toolchain. (One
+  # job doing it all passed the ten-minute limit every CI job keeps.) Everything else stays hosted. Pull requests, including Dependabot
   # and forks, always use hosted runners so outside code never runs on the project machine.
   #
   # The two Android jobs below are fixed rather than built from this job's output, so the workflow also
@@ -119,23 +119,20 @@ jobs:
       # every leg passed ten minutes; two at once peaked at 15.8 GiB.
       max-parallel: 2
       matrix:
-        # Legs start in this order. The APKs build beside the first shard, so the second shard starts after
-        # them and takes the debug and unit-test classes the first shard compiled from the shared build cache
-        # rather than compiling them a second time beside it. Run in the old order (both shards together,
-        # then the APKs), the matrix took 12 minutes privately: the shards compiled the same test classes
-        # side by side, and the APKs waited for both. The first job compiles, so it runs one shard of twelve:
-        # with one of four it ran past the ten-minute limit on a busy runner. The second runs six test processes,
-        # not half its six CPUs, because many tests wait rather than compute: with three quarters of the tests and
-        # its classes already compiled, it took 6m 4s with three and 4m 17s with six. `checks` marks the one leg
+        # Legs start in this order. The first only compiles: with a single test shard beside the compile it ran past
+        # the ten-minute limit whenever app code changed on a busy runner. The other legs take its classes from
+        # the shared build cache rather than compiling them again side by side. The tests run in six processes,
+        # not half the six CPUs, because many of them wait rather than compute. `checks` marks the one leg
         # that runs the once-per-workflow checks before its Gradle task.
         include:
-          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/12", apks: "no", classes: own, fixtures: true, checks: true}
+          - {name: compile unit tests, tasks: ":app:compileDebugUnitTestJavaWithJavac", apks: "no", classes: own}
           - name: assemble APKs
             tasks: >-
               :app:assembleDebug :app:assembleDebugAndroidTest
               :app:assembleRelease -x lintVitalRelease
             apks: both
-          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2-12/12 -Phapaneld.testForks=6", apks: "no"}
+            checks: true
+          - {name: unit tests, tasks: ":app:testDebugUnitTest -Phapaneld.testForks=6", apks: "no", fixtures: true}
     steps: &android-steps
       # The Gradle step runs as root and hands the tree back in an EXIT trap, but a cancelled run (a newer
       # push supersedes it) is killed before the trap runs. On a reused workspace the root-owned build
@@ -198,9 +195,9 @@ jobs:
           python3 tools/tests/brand_sync_test.py
 
       # This Node runs the check below and the unit tests' Node contract scripts (app/src/test/js);
-      # the APK builds never call it.
+      # compiling and building the APKs never call it.
       - name: Set up Node.js
-        if: matrix.checks || matrix.apks == 'no'
+        if: matrix.checks || (matrix.apks == 'no' && !startsWith(matrix.tasks, ':app:compile'))
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.2'

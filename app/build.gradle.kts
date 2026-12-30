@@ -743,20 +743,22 @@ val unitTestGeneratedAssetExcludes = listOf("cdprelay-arm*", "hapaneld-helper-ar
 val unitTestForks = providers.gradleProperty("hapaneld.testForks").map { it.toInt() }
     .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6))
 
+// A run of the bundled engine's own tests compiles those and what they use: -Phapaneld.skipTestSources=<file> names the
+// other test sources, one path under src/test/kotlin a line (tools/engine_tests.py writes it).
+providers.gradleProperty("hapaneld.skipTestSources").orNull?.let { list ->
+    val skipped = providers.fileContents(rootProject.layout.projectDirectory.file(list)).asText.get().lines().filter(String::isNotEmpty)
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name == "compileDebugUnitTestKotlin" }
+        .configureEach { exclude(skipped) }
+}
+
 // CI splits each JVM unit-test task across jobs so no job passes ten minutes: -Phapaneld.testShard=K/N
 // runs the test classes whose top-level class name hashes to K-1 modulo N, so the N shards together run
-// every class exactly once. K-L/N runs shards K to L in one job, for a job with more time to spare than
-// the others. Classes that write fixtures another job reads stay in shard 1, the job that uploads them.
-// Without the property every class runs, as before.
-val unitTestShard: Pair<IntRange, Int>? = providers.gradleProperty("hapaneld.testShard").orNull?.let { spec ->
-    val parts = Regex("""(\d{1,4})(?:-(\d{1,4}))?/(\d{1,4})""").matchEntire(spec)?.groupValues?.map { it.toIntOrNull() }
-    val first = parts?.get(1) ?: 0
-    val last = parts?.get(2) ?: first
-    val count = parts?.get(3) ?: 0
-    require(first in 1..last && last <= count) {
-        "hapaneld.testShard must be K/N or K-L/N with 1 <= K <= L <= N, not '$spec'"
-    }
-    first..last to count
+// every class exactly once. Classes that write fixtures another job reads stay in shard 1, the job that
+// uploads them. Without the property every class runs, as before.
+val unitTestShard: Pair<Int, Int>? = providers.gradleProperty("hapaneld.testShard").orNull?.let { spec ->
+    val parts = Regex("""(\d{1,4})/(\d{1,4})""").matchEntire(spec)?.destructured?.toList()?.map(String::toInt)
+    require(parts != null && parts[0] in 1..parts[1]) { "hapaneld.testShard must be K/N with 1 <= K <= N, not '$spec'" }
+    parts[0] to parts[1]
 }
 val unitTestShardFirstClasses = setOf(
     "io/panelassistant/android/http/PicklesPageFixtureTest",
@@ -765,14 +767,14 @@ val unitTestShardFirstClasses = setOf(
 
 tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
     val shard = unitTestShard ?: return@configureEach
-    val (shards, count) = shard
+    val (index, count) = shard
     val first = unitTestShardFirstClasses
-    inputs.property("testShard", "$shards/$count")
+    inputs.property("testShard", "$index/$count")
     exclude { element ->
         if (element.isDirectory || !element.path.endsWith(".class")) return@exclude false
         val topLevel = element.path.removeSuffix(".class").substringBefore('$')
         val owner = if (topLevel in first) 0 else Math.floorMod(topLevel.hashCode(), count)
-        owner + 1 !in shards
+        owner + 1 != index
     }
 }
 
@@ -883,9 +885,9 @@ afterEvaluate {
     val callerOnlySelection = exactSelection && selectedCallers.values.all { it.isNotEmpty() }
     val webViewSelections = selectedCallers.filterValues { classes -> classes.any { it in webViewCallerClasses } }.keys
     val tlsSelections = selectedCallers.filterValues { tlsCallerClass in it }.keys
-    val webViewCallerInShard = unitTestShard == null || 1 in unitTestShard.first
-    val tlsCallerInShard = unitTestShard?.let { (shards, count) ->
-        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) + 1 in shards
+    val webViewCallerInShard = unitTestShard == null || unitTestShard.first == 1
+    val tlsCallerInShard = unitTestShard?.let { (index, count) ->
+        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) + 1 == index
     } ?: true
     // One pair per variant, each on its own variant's classes: borrowing the debug classes made the nightly
     // release suite compile the whole app and its tests a second time, past the ten-minute job limit.

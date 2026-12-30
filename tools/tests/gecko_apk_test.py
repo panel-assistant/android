@@ -81,19 +81,33 @@ class GeckoApkTest(unittest.TestCase):
                 file.write_text(text)
 
             shared = "test/kotlin/io/panelassistant/android"
-            source(f"{shared}/dash/ReloadTest.kt", "class ReloadTest {\n val rig = DashboardRendererRig()\n}\ninternal class ReloadSlowlyTest")
-            source(f"{shared}/VolumeTest.kt", "class VolumeTest")
-            source(f"{shared}/DashboardRendererRig.kt", "class DashboardRendererRig")
-            source("geckoTest/kotlin/io/panelassistant/android/gecko/BridgeTest.kt", "class BridgeTest")
+            head = "package io.panelassistant.android"
+            source(f"{shared}/dash/ReloadTest.kt", f"{head}.dash\nimport io.panelassistant.android.http.serve\n"
+                   "class ReloadTest {\n val rig = DashboardRendererRig()\n val served = serve(PAGE)\n"
+                   " val clock = io.panelassistant.android.util.ClockTest.fixed()\n}\ninternal class ReloadSlowlyTest")
+            source(f"{shared}/dash/PagesTest.kt", f'{head}.dash\ninternal const val PAGE = "page"\nclass PagesTest')
+            source(f"{shared}/http/ServerTest.kt", f"{head}.http\ninternal fun serve(page: String) = Routes(page)\nclass ServerTest")
+            source(f"{shared}/http/RoutesTest.kt", f"{head}.http\ndata class Routes(val page: String)\nclass RoutesTest")
+            source(f"{shared}/util/ClockTest.kt", f"{head}.util\nclass ClockTest {{\n companion object {{ fun fixed() = 0L }}\n}}")
+            source(f"{shared}/other/PageTest.kt", f'{head}.other\ninternal const val PAGE = "other"\nclass PageTest')
+            source(f"{shared}/VolumeTest.kt", f"{head}\nclass VolumeTest")
+            source(f"{shared}/DashboardRendererRig.kt", f"{head}\nclass DashboardRendererRig")
+            source("geckoTest/kotlin/io/panelassistant/android/gecko/BridgeTest.kt", f"{head}.gecko\nclass BridgeTest")
             self.assertEqual(
                 [
                     "-Phapaneld.renderer=gecko -Phapaneld.abi=arm64-v8a :app:testDebugUnitTest"
-                    " --tests io.panelassistant.android.gecko.BridgeTest"
+                    " -Phapaneld.skipTestSources=app/build/skipped-test-sources.txt"
                     " --tests io.panelassistant.android.dash.ReloadTest"
-                    " --tests io.panelassistant.android.dash.ReloadSlowlyTest --info",
+                    " --tests io.panelassistant.android.dash.ReloadSlowlyTest"
+                    " --tests io.panelassistant.android.gecko.BridgeTest --info",
                     "-Phapaneld.renderer=gecko -Phapaneld.abi=armeabi-v7a :app:compileDebugKotlin --info",
                 ],
                 run("--engine-tests", "--info"),
+            )
+            # The compile leaves out only tests that no chosen test uses, directly or through another one.
+            self.assertEqual(
+                ["io/panelassistant/android/VolumeTest.kt", "io/panelassistant/android/other/PageTest.kt"],
+                (root / "app/build/skipped-test-sources.txt").read_text().split(),
             )
             # Nothing chosen from the shared tests is a broken rule, not a short run.
             (root / "app/src" / shared / "dash/ReloadTest.kt").unlink()
@@ -111,3 +125,7 @@ class GeckoApkTest(unittest.TestCase):
                  "DashboardObserverReloadTest", "DashboardRendererGoneObserverCleanupTest", "GeckoBridgeStateTest"},
                 chosen,
             )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The unit-test jobs of each CI job group together run every shard exactly once (app/build.gradle.kts, hapaneld.testShard)."""
+"""Each CI job group runs every unit test exactly once (app/build.gradle.kts, hapaneld.testShard) and its other checks once."""
 from pathlib import Path
 import re
 import unittest
@@ -14,16 +14,24 @@ class UnitTestShards(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
         sharded = {}
         for name, job in jobs.items():
-            legs = job.get('strategy', {}).get('matrix', {}).get('include', [])
-            specs = re.findall(r'hapaneld\.testShard=(\d+)(?:-(\d+))?/(\d+)', ' '.join(leg.get('tasks', '') for leg in legs))
-            if specs:
-                sharded[name] = specs
+            legs = [leg['tasks'] for leg in job.get('strategy', {}).get('matrix', {}).get('include', [])
+                    if ':app:testDebugUnitTest' in leg.get('tasks', '')]
+            if legs:
+                # A job without a shard runs them all.
+                for tasks in legs:
+                    self.assertNotRegex(tasks, r'--tests|(^| )(-x|--exclude-task) ', 'a leg that leaves tests out')
+                sharded[name] = [(re.findall(r'hapaneld\.testShard=(\S+)', tasks) or ['1/1'])[0] for tasks in legs]
         self.assertEqual(set(sharded), {'build-self-hosted', 'unit-tests'})
         for name, specs in sharded.items():
             with self.subTest(job=name):
-                self.assertEqual(len({count for _, _, count in specs}), 1, 'one job group, one number of shards')
-                run = sorted(k for first, last, _ in specs for k in range(int(first), int(last or first) + 1))
-                self.assertEqual(run, list(range(1, int(specs[0][2]) + 1)))
+                self.assertEqual(sorted(specs), [f'{k}/{len(specs)}' for k in range(1, len(specs) + 1)])
+
+    def test_the_once_per_workflow_checks_run_in_one_job(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
+        for name in ('build-self-hosted', 'build'):
+            with self.subTest(job=name):
+                legs = [leg for leg in jobs[name]['strategy']['matrix']['include'] if leg.get('checks')]
+                self.assertEqual(1, len(legs))
 
 
 if __name__ == '__main__':
