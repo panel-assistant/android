@@ -242,8 +242,6 @@ class SensorReporter internal constructor(
     private var roomClimateExecutor: ScheduledExecutorService? = null
     private var gpioClient: GpioProximityClient? = null
     private var exCtlHumanClient: ExCtlHumanPresenceClient? = null
-    private var exCtlHumanLease: ExCtlHumanPresenceLease? = null
-    private var exCtlHumanWatchdog: Runnable? = null
     private var keyProximitySubscription: AutoCloseable? = null
     private var vi530xClient: Vi530xProximityClient? = null
     private var proximitySampleCount = 0
@@ -580,8 +578,6 @@ class SensorReporter internal constructor(
                         activeRun?.let(::deliverUnavailable)
                     } else sensorHandler?.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                 }
-            } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
-                exCtlHumanClient?.requestFreshRead()
             }
             scheduleCalibrationTick()
         }
@@ -774,37 +770,14 @@ class SensorReporter internal constructor(
     }
 
     private fun startExCtlHuman(run: SensorRunCallbacks, handler: Handler) {
-        val lease = ExCtlHumanPresenceLease()
-        exCtlHumanLease = lease
-        // A blocked sysfs read must not retain readiness. This handler watchdog is independent of
-        // both read completion and whether the calibration runtime currently needs gesture ticks.
-        val watchdog = object : Runnable {
-            override fun run() {
-                if (!run.isOpen() || activeRun !== run) return
-                if (lease.expire(SystemClock.elapsedRealtime())) deliverUnavailable(run)
-                handler.postDelayed(this, 100L)
-            }
-        }
-        exCtlHumanWatchdog = watchdog
-        handler.postDelayed(watchdog, 100L)
-        val onSample: (Float, Long) -> Unit = { raw, startedAt ->
+        val onSample: (Float) -> Unit = { raw ->
             handler.post {
-                if (!run.isOpen() || activeRun !== run) return@post
-                val now = SystemClock.elapsedRealtime()
-                val admitted = exCtlReadWithinDeadline(raw, startedAt, now)
-                if (admitted == null) {
-                    lease.markUnavailable()
-                    deliverUnavailable(run)
-                } else {
-                    lease.markFresh(now)
-                    handleProximity(admitted, run)
-                }
+                if (run.isOpen() && activeRun === run) handleProximity(raw, run)
             }
         }
         val onUnavailable: () -> Unit = {
             handler.post {
                 if (!run.isOpen() || activeRun !== run) return@post
-                lease.markUnavailable()
                 deliverUnavailable(run)
             }
         }
@@ -1174,10 +1147,6 @@ class SensorReporter internal constructor(
         humidityActivation = null
         gpioClient?.stop()
         gpioClient = null
-        exCtlHumanWatchdog?.let { sensorHandler?.removeCallbacks(it) }
-        exCtlHumanWatchdog = null
-        exCtlHumanLease?.close()
-        exCtlHumanLease = null
         exCtlHumanClient?.stop()
         exCtlHumanClient = null
         keyProximitySubscription?.close()

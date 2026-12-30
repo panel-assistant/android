@@ -380,7 +380,6 @@ class SunworldP76s01ProfileTest {
             assertTrue(exCtlReader.isPresent())
 
             val pollTasks = mutableListOf<Runnable>()
-            val immediateTasks = mutableListOf<Runnable>()
             val manualExecutor = object : ScheduledThreadPoolExecutor(1) {
                 override fun scheduleWithFixedDelay(
                     command: Runnable,
@@ -391,19 +390,9 @@ class SunworldP76s01ProfileTest {
                     pollTasks += command
                     return super.schedule({}, 1L, TimeUnit.HOURS)
                 }
-
-                override fun execute(command: Runnable) {
-                    immediateTasks += command
-                }
             }
             fun runPoll() {
                 pollTasks.toList().forEach { it.run() }
-                SystemClock.advanceSensorTest(1_000L)
-            }
-            fun runFreshReads() {
-                val batch = immediateTasks.toList()
-                immediateTasks.clear()
-                batch.forEach { it.run() }
                 SystemClock.advanceSensorTest(1_000L)
             }
 
@@ -447,19 +436,18 @@ class SunworldP76s01ProfileTest {
                 assertEquals(false, delivered.lastOrNull())
 
                 // Start calibration while /sys/ex_ctl/human stays steady at "1\n\0":
-                // start queues an immediate off-handler read so availability recovers without waiting for a change.
+                // the next poll delivers the unchanged value, so availability recovers without waiting for a change.
                 assertTrue("calibration start must succeed", reporter.startProximityCalibration())
                 SystemClock.advanceSensorTest(0L)
                 val sessionId = JSONObject(reporter.proximityJson()).getString("sessionId")
                 assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
                 assertTrue(reporter.proximityCalibrationVisible())
                 assertEquals("source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
-                assertTrue("start must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
-                runFreshReads()
-                assertEquals("fresh read on start must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+                runPoll()
+                assertEquals("the next poll after start must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
 
                 // Begin, cancel, then Retry while still steady at "1\n\0":
-                // retry also queues an immediate off-handler read and recovers health.
+                // the next poll recovers health again.
                 assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
                 assertTrue(reporter.proximityCalibrationVisible())
                 assertTrue("begin must succeed once steady EX_CTL proved live", reporter.proximityCalibrationAction("begin"))
@@ -468,10 +456,9 @@ class SunworldP76s01ProfileTest {
                 assertTrue(reporter.proximityCalibrationVisible())
                 assertTrue("retry must be accepted", reporter.proximityCalibrationAction("retry"))
                 SystemClock.advanceSensorTest(0L)
-                assertEquals("retry clears health before fresh read runs", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
-                assertTrue("retry must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
-                runFreshReads()
-                assertEquals("fresh read on retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("retry clears health before the next poll runs", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                runPoll()
+                assertEquals("the next poll after retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
 
                 // End calibration and return to operational near ("0\n\0") state.
                 assertTrue(reporter.proximityCalibrationAction("cancel"))
@@ -480,17 +467,15 @@ class SunworldP76s01ProfileTest {
                 assertEquals(true, delivered.lastOrNull())
                 assertEquals("healthy", JSONObject(reporter.proximityJson()).getString("health"))
 
-                // Fault injection after a near sample: no poll completions arrive (stalled sysfs read).
-                // Handler watchdog must expire readiness within 2_000 ms independently of sensor I/O.
-                SystemClock.advanceSensorTest(2_100L)
-                assertEquals("blocked I/O after near sample must expire readiness within lease", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
-                assertEquals("expired lease must clear delivered presence", null, delivered.lastOrNull())
-
-                // Recovery after the stalled read: the very next timely, unchanged near ("0\n\0") poll
-                // must NOT be dropped by deduplication — health and near=true must both recover immediately.
+                // The node goes away after a near sample, then comes back with the same value.
+                assertTrue(exCtlNode.delete())
                 runPoll()
-                assertEquals("timely unchanged near sample after stall must recover health", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
-                assertEquals("timely unchanged near sample after stall must recover near=true", true, delivered.lastOrNull())
+                assertEquals("source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("a missing node clears delivered presence", null, delivered.lastOrNull())
+                exCtlNode.writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals("healthy", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("the unchanged near sample recovers presence", true, delivered.lastOrNull())
             } finally {
                 reporter.stop().get()
             }
