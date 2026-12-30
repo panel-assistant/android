@@ -17,11 +17,11 @@ import org.json.JSONObject
  * endpoint emits JSON), but they all agree on the SET of findings this returns. Pure — unit-tested in HealthAuditTest.
  */
 object HealthAudit {
-    enum class Kind { SCHEMA_ROLLED_BACK, WEBVIEW_OLD, NO_RENDERER }
+    enum class Kind { WEBVIEW_OLD, NO_RENDERER }
 
     data class Finding(
         val kind: Kind,
-        /** WEBVIEW_OLD: the WebView version string. SCHEMA_ROLLED_BACK: the schema-version detail. Empty otherwise. */
+        /** WEBVIEW_OLD: the WebView version string. Empty otherwise. */
         val detail: String = "",
         /** NO_RENDERER: the built-in dashboard is in use and only lacks a Home Assistant address. */
         val addressMissing: Boolean = false,
@@ -33,45 +33,30 @@ object HealthAudit {
      * @param hasRenderer    a supported dashboard app (built-in / Companion / configured package) is present
      * @param homeAssistantConfigured whether the panel is set up for Home Assistant (a Panel Assistant
      *   connection); renderer setup follows it
-     * @param schemaRolledBack   config was reset by a version downgrade (last reconcile was PRESERVED_FRESH)
-     * @param schemaRollbackDetail the schema-version detail to show (e.g. "schema 13 → 11")
      */
     fun evaluate(
         webViewTooOld: Boolean,
         webViewDisplay: String,
         hasRenderer: Boolean,
         homeAssistantConfigured: Boolean,
-        schemaRolledBack: Boolean = false,
-        schemaRollbackDetail: String = "",
         addressMissing: Boolean = false,
     ): List<Finding> = buildList {
-        // A downgrade that reset config to defaults is the most severe finding — render it first.
-        if (schemaRolledBack) add(Finding(Kind.SCHEMA_ROLLED_BACK, detail = schemaRollbackDetail))
         if (webViewTooOld) add(Finding(Kind.WEBVIEW_OLD, detail = webViewDisplay))
         if (homeAssistantConfigured && !hasRenderer) add(Finding(Kind.NO_RENDERER, addressMissing = addressMissing))
     }
 
     /**
      * Locale-neutral metadata for one finding. Values which are structured only at the call site are
-     * supplied explicitly; neither the schema rollback detail nor any English label is parsed to recover
-     * semantics. Invalid or incomplete dynamic values deliberately return null so the legacy English
-     * warning remains the exact fallback.
+     * supplied explicitly; no English label is parsed to recover them. An invalid or incomplete dynamic
+     * value returns null on purpose, so the English warning stays the exact fallback.
      */
     fun presentation(
         finding: Finding,
         targetChromium: Int? = null,
-        fromSchema: Int? = null,
-        toSchema: Int? = null,
         guideUrl: String? = null,
         /** The Dashboard app setting names a separate app, so no renderer means that app is not installed. */
         separateDashboardApp: Boolean = false,
     ): InstallPresentation? = when (finding.kind) {
-        Kind.SCHEMA_ROLLED_BACK -> {
-            if (fromSchema == null || toSchema == null) null else InstallPresentation.create(
-                "status-schema-rollback",
-                mapOf("from_schema" to fromSchema.toString(), "to_schema" to toSchema.toString()),
-            )
-        }
         Kind.WEBVIEW_OLD -> {
             if (targetChromium == null) null else InstallPresentation.create(
                 "status-webview-old",

@@ -18,7 +18,6 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.config.navbarModeDefault
-import io.panelassistant.android.config.isLiteralNullAreaName
 import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.config.panelIdSlug
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
@@ -318,18 +317,6 @@ class Config private constructor(
             }
         }
     }
-
-    /** Synchronous variant for writes that must survive an immediate reboot. Still composes into a batch. */
-    private fun editCommit(block: SharedPreferences.Editor.() -> Unit): Boolean =
-        synchronized(CONFIG_LOCK) {
-            val b = batchEditor
-            if (b != null && batchThread === Thread.currentThread()) {
-                b.block()
-                true
-            } else {
-                durableCommit(block)
-            }
-        }
 
     /** Persist a new panel id (used by the HTTP config page). */
     fun setPanelId(id: String) {
@@ -1087,15 +1074,7 @@ class Config private constructor(
      * re-trigger the write-back side effect.
      */
     var haArea: String
-        get() = synchronized(CONFIG_LOCK) {
-            val stored = stringPref("ha_area")
-            val invalid = isLiteralNullAreaName(stored)
-            if (invalid) editCommit {
-                putString("ha_area", "")
-                putBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
-            }
-            if (invalid) "" else stored
-        }
+        get() = stringPref("ha_area")
         set(value) = synchronized(CONFIG_LOCK) {
             durableCommit { putString("ha_area", normalizedHaAreaName(value)) }
             Unit
@@ -1109,10 +1088,7 @@ class Config private constructor(
      * every deliberate divergence seconds after it was saved.
      */
     var haAreaUserOverride: Boolean
-        get() = synchronized(CONFIG_LOCK) {
-            haArea // Repair a legacy literal and its stale override before either can be reported.
-            prefs.getBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
-        }
+        get() = prefs.getBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
         set(value) = synchronized(CONFIG_LOCK) {
             durableCommit { putBoolean(HA_AREA_USER_OVERRIDE_PREF, value) }
             Unit
@@ -1572,7 +1548,6 @@ class Config private constructor(
         // complete user-captured near/far pair. New proximity state is owned by the learner.
         proximityCalibrationProfilePrefix = "profile_calibration.${sanitizeProfileIdentity(p.id)}"
         proximityCalibrationPrefix = "${proximityCalibrationProfilePrefix}.${sanitizeProfileIdentity(p.revision)}"
-        migrateLegacyButtonBacklight(p)
         profile = p
     }
 
@@ -1590,14 +1565,6 @@ class Config private constructor(
 
     internal fun buttonBacklightKey(profile: DeviceProfile): String =
         "last_button_backlight.${profileStateSuffix(profile)}"
-
-    private fun migrateLegacyButtonBacklight(profile: DeviceProfile) {
-        if (!profile.hasButtonBacklight || !prefs.contains("last_button_backlight")) return
-        val target = buttonBacklightKey(profile)
-        val editor = prefs.edit()
-        if (!prefs.contains(target)) editor.putInt(target, prefs.getInt("last_button_backlight", -1))
-        editor.remove("last_button_backlight").apply()
-    }
 
     /** Raw user-set values (empty if unset) — for the Configure form's input value. */
     val manufacturerRaw: String get() = stringPref("manufacturer")

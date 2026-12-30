@@ -600,7 +600,6 @@ internal abstract class PanelRuntimeRig {
                 active = true; this.prior = prior; return true
             }
             override fun saveDisabledAndClearPrior(): Boolean { active = false; prior = null; return true }
-            override fun retireLegacyStreamState() = true
         }
         field("statePolicy", io.panelassistant.android.control.TouchSoundStatePolicy(store, hardware))
         return controller

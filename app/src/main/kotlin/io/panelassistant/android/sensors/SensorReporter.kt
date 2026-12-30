@@ -32,7 +32,6 @@ internal fun formatSensorValue(value: Float): String =
 internal data class ProximitySourcePolicy(
     val sparseLearning: Boolean,
     val onChangeHalLiveness: Boolean,
-    val legacySeedEligible: Boolean,
 )
 
 internal enum class ProximityAcquisition {
@@ -80,7 +79,7 @@ internal fun proximityAcquisitionTier(acquisition: ProximityAcquisition): Proxim
     ProximityAcquisition.ABSENT -> ProximityAcquisitionTier.ANDROID_BINARY
 }
 
-/** HAL delivery metadata selects liveness and legacy-seed safety, never sparse learning: vendor HALs
+/** HAL delivery metadata selects liveness, never sparse learning: vendor HALs
  * commonly claim on-change while emitting densely. Reporting sparsity is classified from live cadence. */
 internal fun proximitySourcePolicy(
     acquisition: ProximityAcquisition,
@@ -91,8 +90,6 @@ internal fun proximitySourcePolicy(
         acquisition == ProximityAcquisition.ANDROID_KEYS,
     onChangeHalLiveness = acquisition == ProximityAcquisition.ANDROID_HAL &&
         halReportingMode == Sensor.REPORTING_MODE_ON_CHANGE,
-    legacySeedEligible = acquisition == ProximityAcquisition.ANDROID_HAL &&
-        halReportingMode == Sensor.REPORTING_MODE_CONTINUOUS,
 )
 
 internal fun proximityReportingSparse(

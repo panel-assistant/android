@@ -33,10 +33,7 @@ import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.createDirectoriesDurably
 import io.panelassistant.android.util.guardDbSessionPresent
 
-internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED, PRESERVED_FRESH }
-
-/** What the config vault put back into a freshly created database. */
-internal data class ConfigRestore(val settings: Int, val profiles: Int)
+internal enum class SchemaReconcileAction { NONE, BACKED_UP, RESTORED }
 
 /** Result of [reconcilePreOpen]; surfaced via EntityCatalogStorePreOpen.lastSchemaReconcile for health. */
 internal data class SchemaReconcile(
@@ -302,15 +299,6 @@ internal object EntityCatalogStorePreOpen {
     /** Outcome of the most recent pre-open schema reconciliation, for health reporting. */
     @Volatile
     internal var lastSchemaReconcile: SchemaReconcile? = null
-
-    /**
-     * Set when configuration was recovered from the vault into a freshly created database. Read by
-     * health so the schema warning can say what actually happened: "settings may have reset" is
-     * untrue once they have been restored, and telling an owner to re-enter working configuration is
-     * its own kind of damage.
-     */
-    internal var lastConfigRestore: ConfigRestore? = null
-        private set
 
     /** Runs the authoritative pre-open decision; refusal must prevent SQLiteOpenHelper from opening. */
     internal fun reconcileSchema(context: Context): SchemaReconcile {
@@ -738,7 +726,7 @@ internal object EntityCatalogStorePreOpen {
             val export = settingsForNewDatabase(context.filesDir, copied) ?: return
             if (countRows(db, "app_state") != 0) return
 
-            val unrestored = restoreProfilesAroundRows(context.filesDir, export.profiles) {
+            restoreProfilesAroundRows(context.filesDir, export.profiles) {
                 db.beginTransaction()
                 try {
                     db.execSQL(
@@ -764,8 +752,6 @@ internal object EntityCatalogStorePreOpen {
                     db.endTransaction()
                 }
             }
-
-            lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure {
             if (copied || it is ConfigVault.NotReadableNow || it is ProfileRecoveryUnrecorded) throw it
             retainDatabaseFailure("database-vault-restore", it)

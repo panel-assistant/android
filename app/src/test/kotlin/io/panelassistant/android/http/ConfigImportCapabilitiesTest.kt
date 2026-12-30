@@ -276,7 +276,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
     }
 
     private fun backup(values: String) =
-        """{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{$values}}"""
+        backupArchive("""{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{$values}}""")
 
     @Test fun previewAndImportSkipUnsupportedKioskOnButRetainSupportedSettings() {
         for ((eligible, directSu) in listOf(false to false, true to false, false to true, true to true)) {

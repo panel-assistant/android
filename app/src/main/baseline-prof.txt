@@ -2975,7 +2975,6 @@ HSPLio/panelassistant/android/control/TouchSoundHardware;->enable()Lio/panelassi
 HSPLio/panelassistant/android/control/TouchSoundHardware;->restore(Lio/panelassistant/android/control/TouchSoundState;)Lio/panelassistant/android/control/ControlApplyOutcome;
 HSPLio/panelassistant/android/control/TouchSoundStateStore;->active()Ljava/lang/Boolean;
 HSPLio/panelassistant/android/control/TouchSoundStateStore;->prior()Lio/panelassistant/android/control/TouchSoundState;
-HSPLio/panelassistant/android/control/TouchSoundStateStore;->retireLegacyStreamState()Z
 HSPLio/panelassistant/android/control/TouchSoundStateStore;->saveDisabledAndClearPrior()Z
 HSPLio/panelassistant/android/control/TouchSoundStateStore;->saveEnabled(Lio/panelassistant/android/control/TouchSoundState;)Z
 HSPLio/panelassistant/android/control/VendorServiceStarter$Seams;->addCover()Z
@@ -5301,7 +5300,6 @@ HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry$SelectionRes
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry$SelectionResolution;-><init>(Lio/panelassistant/android/device/profile/StoredProfile;Ljava/util/List;)V
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->activationIssues(Lio/panelassistant/android/device/profile/StoredProfile;)Ljava/util/List;
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->autoResolve()Lio/panelassistant/android/device/profile/RuntimeProfileRegistry$SelectionResolution;
-HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->backfillLegacySelectionOrigin()V
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->bundledFallback()Lio/panelassistant/android/device/profile/RuntimeProfileRegistry$SelectionResolution;
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->currentBundledAsset(Lio/panelassistant/android/device/profile/ProfileSelection$Pinned;)Lio/panelassistant/android/device/profile/StoredProfile;
 HSPLio/panelassistant/android/device/profile/RuntimeProfileRegistry;->decode(Ljava/lang/String;)Lio/panelassistant/android/device/profile/ProfileSelection;

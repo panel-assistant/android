@@ -603,6 +603,12 @@ internal class PaneldServerHttpFixture(
     }
 }
 
+/** A backup file as a panel writes it: [manifest] and its [entries] in one archive. */
+internal fun backupArchive(manifest: String, vararg entries: Pair<String, ByteArray>): ByteArray =
+    java.io.ByteArrayOutputStream().also {
+        io.panelassistant.android.backup.PanelBackup.writeArchiveBytes(it, manifest, entries.toList())
+    }.toByteArray()
+
 /**
  * Make the process-wide catalogue loader, which the server's routes and the dashboard share, read the shipped
  * catalogues from disk instead of Android's AssetManager. A test that installed its own loader first keeps it.

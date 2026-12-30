@@ -444,21 +444,18 @@ class EntityLearningProtocolTest {
 
     @Test fun accessAndMetricBatchesAcceptOnlyEntityIds() {
         val access = EntityLearningProtocol.parseAccessBatch(
-            """{"accessed":["light.a","bad"],"missing":["sensor.b","Light.c"]}""",
+            """{"accessed":{"light.a":1,"bad":1},"missing":["sensor.b","Light.c"]}""",
         )
         assertEquals(mapOf("light.a" to 1L), access.first)
         assertEquals(setOf("sensor.b"), access.second)
         assertEquals(mapOf("sensor.b" to (3L to 120L)), EntityLearningProtocol.parseMetricEnvelope("""{"sensor.b":[3,120],"bad":[9,9]}""").metrics)
     }
 
-    @Test fun accessBatchPreservesLookupCountsAndAcceptsPrototypeArrays() {
+    @Test fun accessBatchPreservesLookupCounts() {
         val counted = EntityLearningProtocol.parseAccessBatch(
             """{"accessed":{"light.kitchen":17,"sensor.room":2},"missing":[]}""",
         )
         assertEquals(mapOf("light.kitchen" to 17L, "sensor.room" to 2L), counted.first)
-        assertEquals(mapOf("light.kitchen" to 1L), EntityLearningProtocol.parseAccessBatch(
-            """{"accessed":["light.kitchen"],"missing":[]}""",
-        ).first)
     }
 
     @Test fun dashboardUrlPathDistinguishesExplicitDefaultLovelace() {

@@ -31,7 +31,7 @@ async function realCatalogueProjection(locale, prefixes) {
 const samples = Object.freeze({
   owner: 'paneld', component: 'paneld', channel: 'stable', count: '2', package: 'io.example.app',
   version: '1.2.3', current: '1.0', latest: '1.2', cap: '1.1', current_engine: 'WebView 130',
-  target_chromium: '130', from_schema: '8', to_schema: '7',
+  target_chromium: '130',
   usable_bytes: '1024', total_bytes: '2048', used_percent: '50.0', database_bytes: '512', wal_bytes: '16',
   zone: 'Europe/London', ha_zone: 'Europe/Paris', minutes: '7', percent: '55', bound_ip: '192.0.2.1', lan_ip: '192.0.2.2',
   attempts: '2', reason_code: 'no-response',
@@ -337,7 +337,7 @@ for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes clos
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 121, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 119, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
     const { code, keys } = cases[index];

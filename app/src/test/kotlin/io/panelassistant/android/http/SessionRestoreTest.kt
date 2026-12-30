@@ -120,14 +120,9 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
         config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
         val held = requireNotNull(InstallProgress.start("active update"))
         try {
-            fun preview(vararg settings: Pair<String, String>): PanelAssistantManageReply {
-                val bytes = java.io.ByteArrayOutputStream()
-                io.panelassistant.android.backup.PanelBackup.writeArchiveBytes(
-                    bytes, String(backup(*settings), Charsets.UTF_8), emptyList(),
-                )
-                // The maintenance operation always previews, even when the caller asks to apply.
-                return restore(fixture, bytes.toByteArray(), dryRun = "0", operation = "backup_reclaim_preview")
-            }
+            // The maintenance operation always previews, even when the caller asks to apply.
+            fun preview(vararg settings: Pair<String, String>) =
+                restore(fixture, backup(*settings), dryRun = "0", operation = "backup_reclaim_preview")
             val accepted = preview("friendly_name" to "After")
             assertEquals(accepted.toString(), "applied", accepted.outcome)
             assertTrue((accepted.result as JSONObject).getBoolean("dry_run"))
@@ -415,9 +410,9 @@ internal class SessionRestoreTest : PanelRuntimeRig() {
             "ha_client_id" to "archived-client",
         )
 
-        fun backup(vararg config: Pair<String, String>): ByteArray = JSONObject()
+        fun backup(vararg config: Pair<String, String>): ByteArray = backupArchive(JSONObject()
             .put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
-            .put("config", JSONObject(config.toMap())).toString().toByteArray()
+            .put("config", JSONObject(config.toMap())).toString())
 
         fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }

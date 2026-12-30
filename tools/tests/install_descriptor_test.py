@@ -258,24 +258,12 @@ E: foreign-root (line=20)
                 descriptor.parse_database_compatibility(xmltree)
 
     def test_contracts_are_read_only_under_the_new_metadata_names(self):
-        # A 0.9.11 APK also carries both values under the pre-0.9.11 names for the installer it
-        # replaces. The release reads only the new names, so a build that lacks them cannot publish.
-        legacy_only = PROTOCOL_XMLTREE.replace("io.panelassistant.android.", "io.github.maxlyth.hapaneld.")
+        # An APK that names them otherwise cannot publish.
+        renamed = PROTOCOL_XMLTREE.replace("io.panelassistant.android.", "io.github.maxlyth.hapaneld.")
         with self.assertRaises(descriptor.DescriptorError):
-            descriptor.parse_database_compatibility(legacy_only)
+            descriptor.parse_database_compatibility(renamed)
         with self.assertRaises(descriptor.DescriptorError):
-            descriptor.parse_protocol_range(legacy_only)
-        legacy_nodes = """\
-    E: meta-data (line=14)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY" (Raw: "io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY")
-      A: android:value(0x01010024)="hapaneld-db:v1:ha-paneld.db:1:2" (Raw: "hapaneld-db:v1:ha-paneld.db:1:2")
-    E: meta-data (line=16)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL" (Raw: "io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL")
-      A: android:value(0x01010024)="hapaneld-native:v1:1:1" (Raw: "hapaneld-native:v1:1:1")
-"""
-        both = PROTOCOL_XMLTREE.replace("    E: activity", legacy_nodes + "    E: activity")
-        self.assertEqual("hapaneld-db:v1:ha-paneld.db:11:14", descriptor.parse_database_compatibility(both))
-        self.assertEqual((3, 3), descriptor.parse_protocol_range(both))
+            descriptor.parse_protocol_range(renamed)
 
     def test_numeric_fields_enforce_consumer_upper_bounds(self):
         upper_badging = BADGING.replace("versionCode='701'", "versionCode='2147483647'").replace(

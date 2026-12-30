@@ -33,29 +33,18 @@ class InstallHealthPresentationTest {
             webViewDisplay = "System WebView 107.0",
             hasRenderer = false,
             homeAssistantConfigured = true,
-            schemaRolledBack = true,
-            schemaRollbackDetail = "localized-hostile detail",
         )
 
         assertEquals(
-            "status-schema-rollback",
-            HealthAudit.presentation(findings[0], fromSchema = 13, toSchema = 11)?.code,
-        )
-        assertEquals(
-            mapOf("from_schema" to "13", "to_schema" to "11"),
-            HealthAudit.presentation(findings[0], fromSchema = 13, toSchema = 11)?.params,
-        )
-        assertNull(HealthAudit.presentation(findings[0]))
-        assertEquals(
             mapOf("current_engine" to "System WebView 107.0", "target_chromium" to "120"),
-            HealthAudit.presentation(findings[1], targetChromium = 120)?.params,
+            HealthAudit.presentation(findings[0], targetChromium = 120)?.params,
         )
-        assertEquals("status-webview-old", HealthAudit.presentation(findings[1], targetChromium = 120)?.code)
-        assertNull(HealthAudit.presentation(findings[1]))
-        assertEquals("status-no-renderer", HealthAudit.presentation(findings[2])?.code)
+        assertEquals("status-webview-old", HealthAudit.presentation(findings[0], targetChromium = 120)?.code)
+        assertNull(HealthAudit.presentation(findings[0]))
+        assertEquals("status-no-renderer", HealthAudit.presentation(findings[1])?.code)
         assertEquals(
             "status-dashboard-app-missing",
-            HealthAudit.presentation(findings[2], separateDashboardApp = true)?.code,
+            HealthAudit.presentation(findings[1], separateDashboardApp = true)?.code,
         )
     }
 

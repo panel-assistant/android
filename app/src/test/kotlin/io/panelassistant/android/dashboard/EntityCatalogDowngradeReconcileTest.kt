@@ -282,14 +282,14 @@ class EntityCatalogDowngradeReconcileTest {
     }
 
     @Test fun laterNoOpReconcileDoesNotEraseFirstMeaningfulOutcome() {
-        val preserved = SchemaReconcile(SchemaReconcileAction.PRESERVED_FRESH, 13, 11)
-        val first = retainFirstSchemaReconcile(null, preserved)
+        val restored = SchemaReconcile(SchemaReconcileAction.RESTORED, 13, 11)
+        val first = retainFirstSchemaReconcile(null, restored)
         val later = retainFirstSchemaReconcile(
             first,
             SchemaReconcile(SchemaReconcileAction.NONE, 11, 11),
         )
 
-        assertEquals(preserved, later)
+        assertEquals(restored, later)
     }
 
     @Test fun upgradeWritesPreMigrationBackupAndLeavesLiveDataForOnUpgrade() {

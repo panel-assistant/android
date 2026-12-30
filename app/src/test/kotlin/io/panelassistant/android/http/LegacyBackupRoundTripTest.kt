@@ -50,7 +50,6 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -65,7 +64,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Format conversion through the same restore transaction and exporter used by the Install page. */
+/** Backups through the same restore transaction and exporter used by the Install page. */
 class LegacyBackupRoundTripTest {
     @Test fun legacySettingsAndProfileSurviveRestoreExportAndFreshRestore() = roundTrip(false)
     @Test fun legacyCompanionBytesSurviveRestoreExportAndFreshRestore() = roundTrip(true)
@@ -150,7 +149,7 @@ class LegacyBackupRoundTripTest {
                 val backup = JSONObject().put("kind", "ha-paneld-backup")
                     .put("schema", SettingsRegistry.SCHEMA).put("config", settings)
                 val result = restore(
-                    fixture, registry(fixture, preferences), preferences, backup.toString().toByteArray(), mutableMapOf(),
+                    fixture, registry(fixture, preferences), preferences, backupArchive(backup.toString()), mutableMapOf(),
                     peerAddress = "192.168.50.20", expectPartialConfig = withCertificate,
                 )
                 assertEquals("Restored name", config.friendlyName)
@@ -416,30 +415,38 @@ class LegacyBackupRoundTripTest {
     }
 
     private fun roundTrip(includeCompanion: Boolean) {
-        // Legacy means the plain JSON container, not the settings schema. This uses the schema-15
-        // shape already exercised by the legacy route fixtures, with non-default durable values.
-        val legacy = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+        // A backup of a 1.0 pre-release, with non-default durable values.
+        val catalog = profileBackup.toJson().toString().toByteArray()
+        val filterIds = "light.kitchen".toByteArray()
+        val overrides = "+light.kitchen\n-switch.porch".toByteArray()
+        val older = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
             .put("panel_id", "source")
             .put("config", JSONObject().put("friendly_name", "Recovered kitchen").put("ha_url", "http://ha.test"))
-            .put("profiles", profileBackup.toJson())
+            .put("profiles", JSONObject().put("entry", PROFILE_BACKUP_ENTRY).put("size", catalog.size))
             .put("entity_state", JSONObject()
                 .put("instance_key", "ha-instance").put("instance_origin", "http://ha.test")
                 .put("instance_uuid", "instance-uuid").put("dashboard_path", "/lovelace/home")
-                .put("filter_ids", "light.kitchen").put("filter_enabled", true)
+                .put("filter_ids_entry", ENTITY_FILTER_BACKUP_ENTRY).put("filter_ids_size", filterIds.size)
+                .put("filter_enabled", true)
                 .put("filter_owner", "ha-instance|/lovelace/home").put("learning_applied", true)
                 .put("applied_owner", "ha-instance|/lovelace/home")
-                .put("overrides", "+light.kitchen\n-switch.porch")
+                .put("overrides_entry", ENTITY_OVERRIDES_BACKUP_ENTRY).put("overrides_size", overrides.size)
                 .put("override_owner", "ha-instance|/lovelace/home"))
-        if (includeCompanion) legacy.put("companion", JSONObject().put("pkg", companionPackage)
-            .put("files", JSONArray().put(JSONObject().put("rel", companionPath)
-                .put("b64", Base64.getEncoder().encodeToString(companionBytes)))))
+        val entries = mutableListOf(PROFILE_BACKUP_ENTRY to catalog, ENTITY_FILTER_BACKUP_ENTRY to filterIds,
+            ENTITY_OVERRIDES_BACKUP_ENTRY to overrides)
+        if (includeCompanion) {
+            older.put("companion", JSONObject().put("pkg", companionPackage)
+                .put("files", JSONArray().put(JSONObject().put("rel", companionPath)
+                    .put("entry", "companion/0").put("size", companionBytes.size))))
+            entries += "companion/0" to companionBytes
+        }
         PaneldServerHttpFixture().use { first ->
             val preferences = TransientProfilePreferences()
             val firstProfiles = registry(first, preferences)
             firstProfiles.resolveForStartup()
             assertTrue(firstProfiles.markResolvedStartupHealthy())
             val restoredBytes = mutableMapOf<String, ByteArray>()
-            restore(first, firstProfiles, preferences, legacy.toString().toByteArray(), restoredBytes)
+            restore(first, firstProfiles, preferences, backupArchive(older.toString(), *entries.toTypedArray()), restoredBytes)
             assertRecovered(first, registry(first, preferences), restoredBytes, includeCompanion)
             val builder = first.backupBuilder(
                 wakeWords = null, profileAdmin = registry(first, preferences), exportState = { emptyList() },
@@ -465,7 +472,6 @@ class LegacyBackupRoundTripTest {
                 if (includeCompanion) {
                     val file = manifest.getJSONObject("companion").getJSONArray("files").getJSONObject(0)
                     assertTrue(file.has("entry"))
-                    assertFalse(file.has("b64"))
                     assertEquals(companionBytes.size.toLong(), file.optLong("size"))
                 }
                 PaneldServerHttpFixture().use { second ->
@@ -627,13 +633,16 @@ class LegacyBackupRoundTripTest {
         facts = DeviceFacts(model, "device", "fw-1"), coreVersion = "1.0.0", clock = { 1000L },
     )
 
-    private fun handPicked(discoveryId: String?, yaml: String? = null) = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
-        .put("config", JSONObject().put("friendly_name", "Recovered kitchen"))
-        .put("profiles", (yaml?.let { ProfileRef("community.old-panel", ProfileYaml.sha256(it)) } ?: oldPanelRef).let { ref ->
-            ProfileBackup(revisions = listOfNotNull(yaml?.let { ProfileBackupRevision(ref, it) }),
-                selection = ProfileSelection.Pinned(ref), active = ref, lastKnownGood = null).toJson()
-        })
-        .apply { discoveryId?.let { put(BackupIdentity.DISCOVERY_ID_KEY, it) } }
+    private fun handPicked(discoveryId: String?, yaml: String? = null): ByteArray {
+        val ref = yaml?.let { ProfileRef("community.old-panel", ProfileYaml.sha256(it)) } ?: oldPanelRef
+        val catalog = ProfileBackup(revisions = listOfNotNull(yaml?.let { ProfileBackupRevision(ref, it) }),
+            selection = ProfileSelection.Pinned(ref), active = ref, lastKnownGood = null).toJson().toString().toByteArray()
+        val manifest = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+            .put("config", JSONObject().put("friendly_name", "Recovered kitchen"))
+            .put("profiles", JSONObject().put("entry", PROFILE_BACKUP_ENTRY).put("size", catalog.size))
+        discoveryId?.let { manifest.put(BackupIdentity.DISCOVERY_ID_KEY, it) }
+        return backupArchive(manifest.toString(), PROFILE_BACKUP_ENTRY to catalog)
+    }
 
     @Test fun anotherModelsHandPickedProfileRestoresAsAutomatic() {
         PaneldServerHttpFixture().use { fixture ->
@@ -641,7 +650,7 @@ class LegacyBackupRoundTripTest {
             val profiles = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
             assertEquals("vendor.new-panel", profiles.resolveForStartup().profile.id)
             assertTrue(profiles.markResolvedStartupHealthy())
-            restore(fixture, profiles, preferences, handPicked(null).toString().toByteArray(), mutableMapOf())
+            restore(fixture, profiles, preferences, handPicked(null), mutableMapOf())
             assertEquals("Recovered kitchen", fixture.config.friendlyName)
             assertEquals(ProfileSelection.Auto, profiles.status().selection)
             val next = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
@@ -673,7 +682,7 @@ class LegacyBackupRoundTripTest {
                         .apply { isAccessible = true }.set(fixture.server, profiles)
                 }
                 val response = client.post("/api/v1/restore?dry_run=1") {
-                    setBody(handPicked(if (samePanel) panelAssistantDiscoveryId(uid) else null, yaml).toString())
+                    setBody(handPicked(if (samePanel) panelAssistantDiscoveryId(uid) else null, yaml))
                 }
                 val body = response.bodyAsText()
                 assertEquals(body, HttpStatusCode.OK, response.status)

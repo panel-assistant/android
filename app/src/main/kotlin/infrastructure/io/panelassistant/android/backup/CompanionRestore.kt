@@ -1,15 +1,9 @@
 package io.panelassistant.android.backup
 
 import io.panelassistant.android.util.AndroidInput
-import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallPresentation
-import io.panelassistant.android.util.isStorageFull
-import io.panelassistant.android.util.nullIfInvalid
 import java.io.Closeable
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
-import java.util.Base64
 
 /** Pure validation and file-backed execution boundary for a destructive HA Companion data restore. */
 object CompanionRestore {
@@ -23,7 +17,6 @@ object CompanionRestore {
         "shared_prefs/session_0.xml",
         "shared_prefs/integration_0.xml",
     )
-    data class EncodedFile(val relativePath: String, val base64: String)
     data class FilePayload(val relativePath: String, val file: File, val deleteOnClose: Boolean = true) {
         val size: Long get() = file.length()
     }
@@ -40,44 +33,6 @@ object CompanionRestore {
             val reason: String,
             val presentation: InstallPresentation? = null,
         ) : PlanResult()
-    }
-
-    /** Validate and stream-decode a legacy base64 plan into private temporary files. */
-    fun plan(
-        packageName: String,
-        files: List<EncodedFile>,
-        installedPackages: Set<String>,
-        stagingDir: File,
-        openStaging: (File) -> OutputStream = { it.outputStream() },
-    ): PlanResult {
-        validateMetadata(packageName, files.map { it.relativePath }, installedPackages)?.let { return it }
-        val staged = ArrayList<FilePayload>(files.size)
-        return try {
-            for (encoded in files) {
-                val max = maxBytes(encoded.relativePath)
-                // Four base64 characters represent at most three decoded bytes. Reject implausible
-                // strings before creating a decoder or a staging file.
-                if (encoded.base64.length.toLong() > ((max + 2L) / 3L) * 4L + 4L) {
-                    return invalidAndDelete(staged, "Companion file is too large: ${encoded.relativePath}")
-                }
-                val target = File.createTempFile("companion-restore-", ".payload", stagingDir)
-                staged += FilePayload(encoded.relativePath, target)
-                val ok = nullIfInvalid {
-                    Base64.getDecoder().wrap(StringAsciiInputStream(encoded.base64)).use { decoded ->
-                        openStaging(target).use { output -> BoundedStreams.copy(decoded, output, max) }
-                    }
-                    target.length() in 1..max
-                } ?: false
-                if (!ok) {
-                    return invalidAndDelete(staged, "Invalid base64 for Companion file: ${encoded.relativePath}")
-                }
-            }
-            validateFiles(packageName, staged, installedPackages)
-        } catch (error: Exception) {
-            val invalid = invalidAndDelete(staged, "Could not stage Companion restore files")
-            if (error.isStorageFull()) throw error
-            invalid
-        }
     }
 
     /** Validate already file-backed payloads, taking ownership only when [FilePayload.deleteOnClose] is true. */
@@ -124,17 +79,6 @@ object CompanionRestore {
         return null
     }
 
-    private fun validateFiles(
-        packageName: String,
-        files: List<FilePayload>,
-        installedPackages: Set<String>,
-    ): PlanResult = planFiles(packageName, files, installedPackages)
-
-    private fun invalidAndDelete(files: List<FilePayload>, reason: String): PlanResult.Invalid {
-        files.filter { it.deleteOnClose }.forEach { it.file.delete() }
-        return invalidPayload(reason)
-    }
-
     private fun invalidPayload(reason: String) = PlanResult.Invalid(
         reason,
         InstallPresentation("companion-payload-invalid"),
@@ -155,26 +99,6 @@ object CompanionRestore {
             fun unchanged(plan: Plan) = Preparation(plan.files)
             fun withPreparedFiles(files: List<FilePayload>, repaired: Int, ownedFiles: List<File>) =
                 Preparation(files, repaired, ownedFiles)
-        }
-    }
-
-    /** ASCII view over a String, avoiding a second 43 MiB array for a 32 MiB legacy database. */
-    private class StringAsciiInputStream(private val value: String) : InputStream() {
-        private var index = 0
-        override fun read(): Int {
-            if (index >= value.length) return -1
-            val c = value[index++].code
-            return if (c <= 0x7f) c else 0xff // strict Base64 decoder rejects non-ASCII
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            if (index >= value.length) return -1
-            val count = minOf(length, value.length - index)
-            for (i in 0 until count) {
-                val c = value[index++].code
-                buffer[offset + i] = (if (c <= 0x7f) c else 0xff).toByte()
-            }
-            return count
         }
     }
 }

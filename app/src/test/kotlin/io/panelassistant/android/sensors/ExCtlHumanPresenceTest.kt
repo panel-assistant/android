@@ -119,7 +119,6 @@ class ExCtlHumanPresenceTest {
         val policy = proximitySourcePolicy(ProximityAcquisition.EX_CTL_HUMAN, halReportingMode = null)
         assertTrue(policy.sparseLearning)
         assertFalse(policy.onChangeHalLiveness)
-        assertFalse(policy.legacySeedEligible)
         assertEquals(0f, proximityDriftMargin(ProximityAcquisition.EX_CTL_HUMAN), 0f)
     }
 

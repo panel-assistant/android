@@ -36,7 +36,6 @@ internal fun installWarning(
         f, strings,
         action = if (canInstallCompanion) """<button class="pbtn" onclick="installComp('companion','update',this)">${esc(strings.get("install.warning.no_renderer.install_companion"))}</button> <span class="muted">${esc(strings.get("install.warning.no_renderer.progress"))}</span>""" else "",
     )
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK -> schemaRollbackNotice(f.detail, strings)
 }
 
 /** Visible "this needs root" notice for a root-gated card/control group — shown (never hidden) so a

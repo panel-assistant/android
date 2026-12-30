@@ -818,40 +818,6 @@ class PinnedBundledRevisionUpgradeTest {
         assertNotEquals(ProfileSelection.Pinned(newRef), install(releaseTwo).status().selection)
     }
 
-    @Test fun `a legacy pin without an origin record has one written durably at the first startup`() {
-        pinHealthyOnReleaseOne()
-        assertTrue(preferences.put("selection_origin" to null))
-
-        assertEquals(oldRef, install(releaseOne).resolveForStartup().summary.ref)
-
-        // Written once, from evidence that may not survive: the snapshot can be pruned later.
-        assertEquals("bundled", preferences.getString("selection_origin", ""))
-        assertTrue(rollbackFile(oldRef).delete())
-        val resolved = install(releaseTwo).resolveForStartup()
-        assertEquals(newRef, resolved.summary.ref)
-    }
-
-    @Test fun `a legacy imported pin has its origin recorded before the store can disappear`() {
-        val registry = install(releaseOne)
-        registry.resolveForStartup()
-        val override = ProfileYaml.serialize(
-            testProfileDocument(id = vendorId, version = "9.9.9", facts = unmatchedBoard)
-                .copy(identity = ProfileIdentity(manufacturer = "Vendor", model = "Panel X community")),
-        )
-        val imported = import(registry, override)
-        activateHealthy(registry, imported)
-        assertTrue(preferences.put("selection_origin" to null))
-
-        install(releaseOne).resolveForStartup()
-
-        assertEquals("imported", preferences.getString("selection_origin", ""))
-        assertTrue(importedFile(imported).delete())
-        assertTrue(importedFile(imported).parentFile.delete())
-        val recovered = install(releaseTwo).resolveForStartup()
-        assertEquals("generic", recovered.summary.ref.id)
-        assertTrue(recovered.issues.none { it.path == "selection" && it.severity == ProfileIssueSeverity.WARNING })
-    }
-
     @Test fun `aborting a staged activation restores the held selection with its hold`() {
         pinHealthyOnReleaseOne()
         val upgraded = install(releaseTwo)

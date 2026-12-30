@@ -222,14 +222,6 @@ internal fun noRendererNotice(finding: HealthAudit.Finding, strings: AppStrings,
     action = action,
 )
 
-internal fun schemaRollbackNotice(detail: String, strings: AppStrings): String = notice(
-    NoticeSeverity.ACTION_NEEDED, strings,
-    title = esc(strings.get("dashboard.banner.schema_rollback.title")),
-    detail = """(${esc(detail)}) ${esc(strings.get("dashboard.banner.schema_rollback.explanation"))} """ +
-        """${esc(strings.get("dashboard.banner.schema_rollback.or_restore"))} <a href="${localizedHref("install", strings)}">${esc(strings.get("shell.nav.install"))}</a>.""",
-    action = """<a href="${localizedHref("configure", strings)}">${esc(strings.get("dashboard.banner.schema_rollback.configure_action"))}</a>""",
-)
-
 /** One dashboard banner for a health finding. */
 internal fun bannerFor(
     f: HealthAudit.Finding,
@@ -241,5 +233,4 @@ internal fun bannerFor(
         f.detail, strings, manageInstall = true, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(f, strings)
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK -> schemaRollbackNotice(f.detail, strings)
 }

@@ -355,7 +355,6 @@ internal interface TouchSoundStateStore {
     fun prior(): TouchSoundState?
     fun saveEnabled(prior: TouchSoundState): Boolean
     fun saveDisabledAndClearPrior(): Boolean
-    fun retireLegacyStreamState(): Boolean
 }
 
 internal interface TouchSoundHardware {
@@ -370,12 +369,6 @@ internal class TouchSoundStatePolicy(
     private val store: TouchSoundStateStore,
     private val hardware: TouchSoundHardware,
 ) {
-    init {
-        // Older builds captured STREAM_SYSTEM even though restoring it could undo boot-chime muting.
-        // Retire that orphaned preference once; touch sound now owns only SOUND_EFFECTS_ENABLED.
-        store.retireLegacyStreamState()
-    }
-
     /** ha-paneld's own actuation record. Null means this panel has never been asserted either way, which
      *  is a question about migration state and never a value to report. */
     fun recordedState(): Boolean? = store.active()
@@ -448,18 +441,14 @@ private class AndroidTouchSoundStateStore(
     override fun saveDisabledAndClearPrior(): Boolean = preferences.edit()
         .putBoolean(KEY_ACTIVE, false)
         .remove(KEY_PRIOR_PRESENT)
-        .remove(KEY_EFFECTS).remove(KEY_EFFECTS_NULL).remove(KEY_STREAM)
+        .remove(KEY_EFFECTS).remove(KEY_EFFECTS_NULL)
         .commit()
-
-    override fun retireLegacyStreamState(): Boolean =
-        !preferences.contains(KEY_STREAM) || preferences.edit().remove(KEY_STREAM).commit()
 
     companion object {
         private const val KEY_ACTIVE = "touch_sound.active"
         private const val KEY_PRIOR_PRESENT = "touch_sound.prior.present"
         private const val KEY_EFFECTS = "touch_sound.prior.effects"
         private const val KEY_EFFECTS_NULL = "touch_sound.prior.effects_null"
-        private const val KEY_STREAM = "touch_sound.prior.system_stream"
     }
 }
 

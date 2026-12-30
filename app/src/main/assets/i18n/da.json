@@ -3373,26 +3373,6 @@
       "sourceHash": "f4b8f48d8735b8ee43a00f414a2bb344830892396c7442204e3b9b369aadd415",
       "state": "machine-cross-checked"
     },
-    "dashboard.banner.schema_rollback.configure_action": {
-      "text": "Se fanen Konfigurér →",
-      "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.explanation": {
-      "text": "Denne version åbnede et nyt datalager, fordi dens databaseskema er ældre. Nogle indstillinger kan være nulstillet. Den tidligere database er gemt på panelet, så den kan gendannes.",
-      "sourceHash": "046030ae07aa906959b9ee562f63453ce1906dfa2607da9e06d030d1dfa5fb94",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.or_restore": {
-      "text": "Eller gendan en sikkerhedskopi via",
-      "sourceHash": "2b2290df7a635839bac57df93c4ed886c38b5b7da37ee0e6b672d4c9f7be80e1",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.title": {
-      "text": "Nyere database bevaret efter nedgradering",
-      "sourceHash": "c6b434eb6d5f96ee9185ae968a89e7a1039ba9b2aad65bde00e6555a02b7fc78",
-      "state": "machine-cross-checked"
-    },
     "dashboard.banner.webview_old.explanation": {
       "text": "Betjeningspanelet i Home Assistant kan være tomt eller vises forkert",
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
@@ -8128,11 +8108,6 @@
       "sourceHash": "8f7fa6727e7616d91fcce1d2dcee127ee676d1b855c121c61c6a62899d9891b7",
       "state": "machine-cross-checked"
     },
-    "install.presentation.restore_legacy_too_large": {
-      "text": "Denne sikkerhedskopi er i et ældre format og er for stor til, at panelet kan gendanne den. Intet blev ændret. Opdatér Panel Assistant på det panel, sikkerhedskopien kommer fra, download en ny sikkerhedskopi derfra, og vælg den.",
-      "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
-      "state": "machine-cross-checked"
-    },
     "install.presentation.restore_not_panel_backup": {
       "text": "Filen kunne ikke læses som en sikkerhedskopi fra Panel Assistant. Intet blev ændret. Vælg den oprindelige .hpb- eller .zip-fil, der blev gemt med Hent sikkerhedskopi.",
       "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
@@ -8216,11 +8191,6 @@
     "install.presentation.status_power_unknown": {
       "text": "Panel Assistant kunne ikke kontrollere, om panelet forbliver tilgængeligt, når skærmen er slukket — Android oplyste ikke alle sine strømindstillinger.",
       "sourceHash": "3fc9460b70e267a6f620825fddf136ce26d2c2c950616857598ce712a625fc3d",
-      "state": "machine-cross-checked"
-    },
-    "install.presentation.status_schema_rollback": {
-      "text": "⚠ Den nyere database blev bevaret efter nedgraderingen ({from_schema} → {to_schema}). Denne version åbnede et nyt tilstandslager, fordi den bruger et ældre skema. Nogle indstillinger kan være nulstillet. Den tidligere database er gemt på panelet til gendannelse. Tjek Konfigurér, eller gendan en sikkerhedskopi.",
-      "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
       "state": "machine-cross-checked"
     },
     "install.presentation.status_storage_critical": {

@@ -94,26 +94,7 @@ internal class BackupArchiveReader(
         return planEntityBackup(decoded)
     }
 
-    /** Convert untrusted JSON to a completely validated and decoded plan before any config commit or app stop. */
-    fun planCompanionRestore(comp: org.json.JSONObject): CompanionRestore.PlanResult {
-        val files = comp.optJSONArray("files")
-            ?: return invalidCompanionPayload("Companion restore contains no files")
-        val encoded = ArrayList<CompanionRestore.EncodedFile>(files.length())
-        for (i in 0 until files.length()) {
-            val file = files.optJSONObject(i)
-                ?: return invalidCompanionPayload("Invalid Companion file entry at index $i")
-            encoded += CompanionRestore.EncodedFile(file.optString("rel"), file.optString("b64"))
-        }
-        return CompanionRestore.plan(
-            packageName = comp.optString("pkg"),
-            files = encoded,
-            installedPackages = installedCompanionPackages(),
-            stagingDir = cacheDir,
-            openStaging = openStaging,
-        )
-    }
-
-    /** Extract a v2 archive's raw Companion entries under per-file and aggregate decoded limits. */
+    /** Extract the archive's raw Companion entries under per-file and aggregate decoded limits. */
     fun planCompanionArchive(
         comp: org.json.JSONObject,
         archive: File,

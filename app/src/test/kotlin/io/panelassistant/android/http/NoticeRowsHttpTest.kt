@@ -212,7 +212,7 @@ class NoticeRowsHttpTest {
             managementStatusJson(
                 fixture.config, fixture.snapshot("disabled", densityBase = 160), io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY, power,
                 null, HealthAudit.storage(StorageHealthSnapshot.UNCHECKED),
-                StatusHealth(findings, { io.panelassistant.android.PanelStatus.DashboardRecoveryState.NONE }, { null to null }, { null }),
+                StatusHealth(findings, { io.panelassistant.android.PanelStatus.DashboardRecoveryState.NONE }, { null to null }),
                 renderer = { io.panelassistant.android.RendererAdmissionPresentation.of(io.panelassistant.android.RendererMode.NONE, "", "auto", null, 0, 0, null, 0) },
                 camera = { io.panelassistant.android.camera.CameraPresentation.absent() },
                 databaseObservationNonce = null,

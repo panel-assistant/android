@@ -2668,26 +2668,6 @@
       "sourceHash": "f4b8f48d8735b8ee43a00f414a2bb344830892396c7442204e3b9b369aadd415",
       "state": "machine-cross-checked"
     },
-    "dashboard.banner.schema_rollback.configure_action": {
-      "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
-      "state": "machine-cross-checked",
-      "text": "Comprueba Configurar →"
-    },
-    "dashboard.banner.schema_rollback.explanation": {
-      "sourceHash": "046030ae07aa906959b9ee562f63453ce1906dfa2607da9e06d030d1dfa5fb94",
-      "state": "machine-cross-checked",
-      "text": "esta compilación abrió un almacén de estado nuevo porque su esquema es más antiguo; es posible que se hayan restablecido algunos ajustes. La base de datos anterior se conserva en el panel para poder recuperarla."
-    },
-    "dashboard.banner.schema_rollback.or_restore": {
-      "text": "O restaura una copia de seguridad con",
-      "sourceHash": "2b2290df7a635839bac57df93c4ed886c38b5b7da37ee0e6b672d4c9f7be80e1",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.title": {
-      "sourceHash": "c6b434eb6d5f96ee9185ae968a89e7a1039ba9b2aad65bde00e6555a02b7fc78",
-      "state": "machine-cross-checked",
-      "text": "Base de datos más reciente conservada tras volver a una versión anterior"
-    },
     "dashboard.banner.webview_old.explanation": {
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
       "state": "machine-cross-checked",
@@ -7298,11 +7278,6 @@
       "state": "machine-cross-checked",
       "text": "Una restauración anterior no finalizó en este panel. Puede que falten algunos ajustes o parte del estado del panel incluidos en la copia de seguridad. Vuelve a restaurar la misma copia."
     },
-    "install.presentation.restore_legacy_too_large": {
-      "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
-      "state": "machine-cross-checked",
-      "text": "Esta copia de seguridad tiene un formato antiguo y es demasiado grande para que el panel pueda restaurarla. No se cambió nada. Actualiza Panel Assistant en el panel de origen, descarga allí una nueva copia de seguridad y selecciónala."
-    },
     "install.presentation.restore_not_panel_backup": {
       "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
       "state": "machine-cross-checked",
@@ -7387,11 +7362,6 @@
       "sourceHash": "3fc9460b70e267a6f620825fddf136ce26d2c2c950616857598ce712a625fc3d",
       "state": "machine-cross-checked",
       "text": "Panel Assistant no pudo comprobar si este panel sigue accesible con la pantalla apagada — Android no proporcionó todos sus ajustes de energía."
-    },
-    "install.presentation.status_schema_rollback": {
-      "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
-      "state": "machine-cross-checked",
-      "text": "⚠ Base de datos más reciente conservada tras cambiar a una versión anterior ({from_schema} → {to_schema}) — esta compilación abrió un almacén de estado nuevo porque su esquema es más antiguo; algunos ajustes pueden haberse restablecido. La base de datos anterior se conserva en el panel para su recuperación. Revisa Configurar o restaura una copia de seguridad."
     },
     "install.presentation.status_storage_critical": {
       "sourceHash": "3ae4ccdb34a6235545356c574a9ebd251971e86b4c07f2069e3debb53ad8496d",

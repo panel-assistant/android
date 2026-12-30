@@ -96,7 +96,6 @@ class HtmlUiCatalogueContractTest {
         val internalReferences = mapOf(
             "shell.nav.configure" to setOf(
                 "dashboard.banner.auth_rejected.action",
-                "dashboard.banner.schema_rollback.configure_action",
                 "dashboard.camera.configure_link",
                 "dashboard.camera.delivery.short_help",
                 "dashboard.link.edit_configure",

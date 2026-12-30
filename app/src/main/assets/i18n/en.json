@@ -9588,70 +9588,6 @@
       "softMaxChars": 54,
       "hardMaxChars": 77
     },
-    "dashboard.banner.schema_rollback.configure_action": {
-      "text": "Check Configure →",
-      "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
-      "surface": "dashboard",
-      "context": "Dashboard schema rollback banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.schema_rollback.explanation",
-        "dashboard.banner.schema_rollback.or_restore",
-        "dashboard.banner.schema_rollback.title"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 34
-    },
-    "dashboard.banner.schema_rollback.explanation": {
-      "text": "this build opened a fresh state store because its schema is older; some settings may have reset. The previous database is preserved on the panel for recovery.",
-      "sourceHash": "046030ae07aa906959b9ee562f63453ce1906dfa2607da9e06d030d1dfa5fb94",
-      "surface": "dashboard",
-      "context": "Dashboard schema rollback banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.schema_rollback.configure_action",
-        "dashboard.banner.schema_rollback.or_restore",
-        "dashboard.banner.schema_rollback.title"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 222,
-      "hardMaxChars": 316
-    },
-    "dashboard.banner.schema_rollback.or_restore": {
-      "text": "Or restore a backup using",
-      "sourceHash": "2b2290df7a635839bac57df93c4ed886c38b5b7da37ee0e6b672d4c9f7be80e1",
-      "surface": "dashboard",
-      "context": "Dashboard schema rollback banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.schema_rollback.configure_action",
-        "dashboard.banner.schema_rollback.explanation",
-        "dashboard.banner.schema_rollback.title"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 37,
-      "hardMaxChars": 52
-    },
-    "dashboard.banner.schema_rollback.title": {
-      "text": "Newer database preserved after a version downgrade",
-      "sourceHash": "c6b434eb6d5f96ee9185ae968a89e7a1039ba9b2aad65bde00e6555a02b7fc78",
-      "surface": "dashboard",
-      "context": "Dashboard schema rollback banner text; preserve the remediation meaning, runtime placeholders and link-boundary grammar, and render as text, not HTML.",
-      "risk": "consequential",
-      "siblings": [
-        "dashboard.banner.schema_rollback.configure_action",
-        "dashboard.banner.schema_rollback.explanation",
-        "dashboard.banner.schema_rollback.or_restore"
-      ],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 70,
-      "hardMaxChars": 100
-    },
     "dashboard.banner.webview_old.explanation": {
       "text": "the Home Assistant dashboard may render blank or broken.",
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
@@ -24296,20 +24232,6 @@
       "softMaxChars": 178,
       "hardMaxChars": 255
     },
-    "install.presentation.restore_legacy_too_large": {
-      "text": "This backup is in an older format and is too large for the panel to restore. Nothing was changed. Update Panel Assistant on the panel it came from, download a new backup there, then choose that one.",
-      "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
-      "surface": "install",
-      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "Panel Assistant"
-      ],
-      "softMaxChars": 252,
-      "hardMaxChars": 361
-    },
     "install.presentation.restore_not_panel_backup": {
       "text": "This file could not be read as a Panel Assistant backup. Nothing was changed. Choose the original .hpb or .zip file saved by Download backup.",
       "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
@@ -24532,21 +24454,6 @@
       ],
       "softMaxChars": 177,
       "hardMaxChars": 253
-    },
-    "install.presentation.status_schema_rollback": {
-      "text": "⚠ Newer database preserved after a version downgrade ({from_schema} → {to_schema}) — this build opened a fresh state store because its schema is older; some settings may have reset. The previous database is preserved on the panel for recovery. Check Configure or restore a backup.",
-      "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
-      "surface": "install",
-      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available.",
-      "risk": "consequential",
-      "siblings": [],
-      "placeholders": [
-        "{from_schema}",
-        "{to_schema}"
-      ],
-      "frozen": [],
-      "softMaxChars": 280,
-      "hardMaxChars": 504
     },
     "install.presentation.status_storage_critical": {
       "text": "Storage is almost full — settings changes and updates may fail. Remove apps you no longer need from the panel, then press Run health audit on the Install tab. Panel Assistant already clears its own temporary files once a day.",

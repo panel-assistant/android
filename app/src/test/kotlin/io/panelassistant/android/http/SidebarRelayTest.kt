@@ -591,7 +591,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 application { fixture.mount(this) }
                 startApplication()
                 val backup = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored from the sidebar"}}"""
-                val reply = relayedBodyRequest(fixture, "restore", backup.toByteArray(), "reader-token-restore1", repeated = true)
+                val reply = relayedBodyRequest(fixture, "restore", backupArchive(backup), "reader-token-restore1", repeated = true)
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))
                 assertTrue(LocalApprovalBroker.instance.pending().isEmpty())

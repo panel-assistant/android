@@ -20,7 +20,6 @@ import io.panelassistant.android.util.DISK_FULL_ERRNO
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.OTHER_ERRNO
 import io.panelassistant.android.util.failedWrite
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -44,7 +43,6 @@ class RestoreStorageFullTest {
             Triple("panel state", archive(""""state":{"entry":"$STATE_BACKUP_ENTRY","size":$ENTRY_SIZE,"rows":1}""", STATE_BACKUP_ENTRY), Regex("app-state-restore-.*")),
             Triple("profiles", archive(""""profiles":{"entry":"$PROFILE_BACKUP_ENTRY","size":$ENTRY_SIZE}""", PROFILE_BACKUP_ENTRY), Regex("profile-restore-.*")),
             Triple("Companion files", archive(companion(""""entry":"companion/0","size":$ENTRY_SIZE"""), "companion/0"), Regex("companion-restore-.*")),
-            Triple("legacy Companion files", manifest(companion(""""b64":"cGF5bG9hZA=="""")).toByteArray(), Regex("companion-restore-.*")),
             Triple("wake words", archive(""""wake_words":${WakeWordBackup.manifestFragment(ENTRY_SIZE, 1)}""", WakeWordBackup.ENTRY), Regex("wake-word-restore-.*")),
         ).associate { (step, bundle, stagedName) ->
             step to restore(bundle) { file ->
@@ -164,8 +162,7 @@ class RestoreStorageFullTest {
         fun manifest(section: String) = """{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},""" +
             """"config":{"friendly_name":"After"}${if (section.isEmpty()) "" else ",$section"}}"""
 
-        fun archive(section: String = "", vararg entries: String): ByteArray = ByteArrayOutputStream().also { output ->
-            PanelBackup.writeArchiveBytes(output, manifest(section), entries.map { it to ENTRY.toByteArray() })
-        }.toByteArray()
+        fun archive(section: String = "", vararg entries: String): ByteArray =
+            backupArchive(manifest(section), *entries.map { it to ENTRY.toByteArray() }.toTypedArray())
     }
 }

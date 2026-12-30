@@ -372,59 +372,9 @@ class ConfigTransactionTest {
         }
     }
 
-    @Test fun firstConfigReadRepairsLegacyAreaBeforeReportingOverride() = testApplication {
-        val stale = fakePreferences(initial = mapOf(
-            "ha_area" to "null",
-            "device_local_ha_area_user_override" to true,
-        ))
-        val config = Config(stale.instance)
-        val areaSpec = requireNotNull(SettingsRegistry.spec("ha_area"))
-        application {
-            routing {
-                route("/api/v1") {
-                    configReadRoutes(
-                        currentConfigJson = {
-                            JSONObject()
-                                .put("ha_area_user_override", config.haAreaUserOverride)
-                                .put("settings", JSONObject().put("ha_area", config.getRaw(areaSpec)))
-                                .toString()
-                        },
-                        localizedSchema = { LocalizedConfigSchema("{}", listOf("en")) },
-                    )
-                }
-            }
-        }
-
-        val first = JSONObject(client.get("/api/v1/config").bodyAsText())
-        assertEquals("", first.getJSONObject("settings").getString("ha_area"))
-        assertFalse(first.getBoolean("ha_area_user_override"))
-        assertEquals("", stale.values["ha_area"])
-        assertEquals(false, stale.values["device_local_ha_area_user_override"])
-
-        val rawOnly = fakePreferences(initial = mapOf("ha_area" to "null"))
-        assertEquals("", Config(rawOnly.instance).getRaw(areaSpec))
-        assertEquals("", rawOnly.values["ha_area"])
-
-        assertTrue(config.commitHaArea("Kitchen", userOverride = true))
-        val named = JSONObject(client.get("/api/v1/config").bodyAsText())
-        assertEquals("Kitchen", named.getJSONObject("settings").getString("ha_area"))
-        assertTrue(named.getBoolean("ha_area_user_override"))
-    }
-
-    @Test fun storedLiteralNullAreaIsClearedBeforeThePanelCanReportIt() {
-        val stale = fakePreferences(initial = mapOf(
-            "ha_area" to "null",
-            "device_local_ha_area_user_override" to true,
-        ))
-        val config = Config(stale.instance)
-        assertEquals("", config.haArea)
-        assertEquals("", stale.values["ha_area"])
-        assertFalse(config.haAreaUserOverride)
-        assertEquals("", Config(stale.instance).haArea)
-
+    @Test fun aLiteralNullAreaIsStoredAsNoArea() {
         val named = fakePreferences(initial = mapOf("ha_area" to "Office"))
         assertEquals("Office", Config(named.instance).haArea)
-        assertEquals("Office", named.values["ha_area"])
 
         val areaSpec = requireNotNull(SettingsRegistry.spec("ha_area"))
         assertTrue(Config(named.instance).commitRaw(areaSpec, "null"))
@@ -432,34 +382,6 @@ class ConfigTransactionTest {
         assertEquals(false, named.values["device_local_ha_area_user_override"])
         assertTrue(Config(named.instance).commitRaw(areaSpec, "Kitchen"))
         assertEquals("Kitchen", named.values["ha_area"])
-    }
-
-    @Test fun legacyAreaCleanupDoesNotEraseAnInterveningUserChoice() {
-        val writerStarted = CountDownLatch(1)
-        val writerFinished = CountDownLatch(1)
-        var config: Config? = null
-        var writer: Thread? = null
-        val prefs = fakePreferences(
-            initial = mapOf("ha_area" to "null", "device_local_ha_area_user_override" to true),
-            onGetString = { key, value ->
-                if (key == "ha_area" && value == "null" && writer == null) {
-                    writer = Thread {
-                        writerStarted.countDown()
-                        checkNotNull(config).commitHaArea("Kitchen", userOverride = true)
-                        writerFinished.countDown()
-                    }.also(Thread::start)
-                    assertTrue(writerStarted.await(2, TimeUnit.SECONDS))
-                    writerFinished.await(200, TimeUnit.MILLISECONDS)
-                }
-            },
-        )
-        config = Config(prefs.instance)
-
-        assertEquals("", config.haArea)
-        assertTrue(writerFinished.await(2, TimeUnit.SECONDS))
-        writer?.join(2_000)
-        assertEquals("Kitchen", config.haArea)
-        assertTrue(config.haAreaUserOverride)
     }
 
     @Test fun liveMigrationRemovesTheUpdateNoticeWithoutChangingOtherSettings() {
@@ -908,12 +830,10 @@ class ConfigTransactionTest {
         ).any { key == it || key.endsWith(".$it") }
 
     @Test fun buttonBacklightReplayIsScopedToARevisionThatDeclaresTheCapability() {
-        val prefs = fakePreferences(initial = mapOf("last_button_backlight" to 41))
+        val prefs = fakePreferences()
         val calibration = fakePreferences()
         val config = Config(prefs.instance, calibration.instance)
         config.attachProfile(profile("panel", "revision-a", hasButtonBacklight = true))
-        assertEquals(41, config.lastButtonBacklight)
-        assertFalse(prefs.values.containsKey("last_button_backlight"))
         config.lastButtonBacklight = 73
         assertEquals(73, config.lastButtonBacklight)
 

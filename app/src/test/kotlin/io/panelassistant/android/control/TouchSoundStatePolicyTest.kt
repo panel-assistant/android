@@ -18,7 +18,7 @@ class TouchSoundStatePolicyTest {
         assertEquals(ControlApplyOutcome.APPLIED, policy.disable())
 
         assertEquals(
-            listOf("retire-legacy-stream", "capture", "save:$prior", "enable", "restore:$prior", "disable-state"),
+            listOf("capture", "save:$prior", "enable", "restore:$prior", "disable-state"),
             events,
         )
         assertEquals(prior, hardware.restored)
@@ -33,7 +33,7 @@ class TouchSoundStatePolicyTest {
 
         assertEquals(ControlApplyOutcome.FAILED, TouchSoundStatePolicy(store, hardware).enable())
         assertEquals(
-            listOf("retire-legacy-stream", "capture", "save:TouchSoundState(effectsSetting=1)"),
+            listOf("capture", "save:TouchSoundState(effectsSetting=1)"),
             events,
         )
     }
@@ -45,7 +45,7 @@ class TouchSoundStatePolicyTest {
 
         assertEquals(ControlApplyOutcome.APPLIED, TouchSoundStatePolicy(store, hardware).disable())
 
-        assertEquals(listOf("retire-legacy-stream", "disable-conservative", "disable-state"), events)
+        assertEquals(listOf("disable-conservative", "disable-state"), events)
         assertNull(hardware.restored)
     }
 
@@ -81,18 +81,7 @@ class TouchSoundStatePolicyTest {
         assertEquals(ControlApplyOutcome.UNAVAILABLE, TouchSoundStatePolicy(store, hardware).assertDisabled())
 
         // Nothing was recorded as disabled, because nothing was disabled.
-        assertEquals(listOf("retire-legacy-stream", "disable-conservative"), events)
-    }
-
-    @Test fun constructingPolicyPerformsOneWayLegacyStreamCleanupWithoutAudioMutation() {
-        val events = mutableListOf<String>()
-        val store = FakeStore(events)
-        val hardware = FakeHardware(TouchSoundState(0), events)
-
-        TouchSoundStatePolicy(store, hardware)
-
-        assertEquals(listOf("retire-legacy-stream"), events)
-        assertNull(hardware.restored)
+        assertEquals(listOf("disable-conservative"), events)
     }
 
     // --- startup writes SOUND_EFFECTS_ENABLED only while the intent is first adopted ---
@@ -180,10 +169,6 @@ class TouchSoundStatePolicyTest {
             events += "disable-state"
             enabled = false
             prior = null
-            return true
-        }
-        override fun retireLegacyStreamState(): Boolean {
-            events += "retire-legacy-stream"
             return true
         }
     }

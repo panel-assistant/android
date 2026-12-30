@@ -3373,26 +3373,6 @@
       "sourceHash": "f4b8f48d8735b8ee43a00f414a2bb344830892396c7442204e3b9b369aadd415",
       "state": "machine-cross-checked"
     },
-    "dashboard.banner.schema_rollback.configure_action": {
-      "text": "前往「設定」分頁檢查 →",
-      "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.explanation": {
-      "text": "此組建版本的結構描述較舊，因此開啟了新的狀態資料庫。部分設定可能已重設。先前的資料庫仍保留在面板上，可供復原。",
-      "sourceHash": "046030ae07aa906959b9ee562f63453ce1906dfa2607da9e06d030d1dfa5fb94",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.or_restore": {
-      "text": "或使用下列方式還原備份：",
-      "sourceHash": "2b2290df7a635839bac57df93c4ed886c38b5b7da37ee0e6b672d4c9f7be80e1",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.banner.schema_rollback.title": {
-      "text": "降版後已保留較新版本的資料庫",
-      "sourceHash": "c6b434eb6d5f96ee9185ae968a89e7a1039ba9b2aad65bde00e6555a02b7fc78",
-      "state": "machine-cross-checked"
-    },
     "dashboard.banner.webview_old.explanation": {
       "text": "Home Assistant 儀表板可能顯示空白或無法正常顯示。",
       "sourceHash": "ff191e5d689ffb361fc76cbffb902c16185f7355b227ddccb705d42aed4b54f1",
@@ -8128,11 +8108,6 @@
       "sourceHash": "8f7fa6727e7616d91fcce1d2dcee127ee676d1b855c121c61c6a62899d9891b7",
       "state": "machine-cross-checked"
     },
-    "install.presentation.restore_legacy_too_large": {
-      "text": "此備份使用舊版格式，且檔案過大，面板無法還原。未做任何變更。請在原先建立備份的面板上更新 Panel Assistant，從該面板下載新備份，然後選擇新備份。",
-      "sourceHash": "bbefeef6df35095bebed9727159c9df9588c54ec10c9cfe10d20dcc8dde18cfc",
-      "state": "machine-cross-checked"
-    },
     "install.presentation.restore_not_panel_backup": {
       "text": "無法將此檔案讀取為 Panel Assistant 備份。未做任何變更。請選擇透過「下載備份」儲存的原始 .hpb 或 .zip 檔案。",
       "sourceHash": "d12a87f53c2d9d99fcd4f11bc1427df0a617ce6e57097247f2e370f6018dd8fe",
@@ -8216,11 +8191,6 @@
     "install.presentation.status_power_unknown": {
       "text": "Panel Assistant 無法確認此面板在螢幕關閉時是否仍可連線 — Android 未回報所有電源設定。",
       "sourceHash": "3fc9460b70e267a6f620825fddf136ce26d2c2c950616857598ce712a625fc3d",
-      "state": "machine-cross-checked"
-    },
-    "install.presentation.status_schema_rollback": {
-      "text": "⚠ 降級後保留了較新的資料庫（{from_schema} → {to_schema}）。此版本的結構定義較舊，因此開啟了新的狀態資料庫。部分設定可能已重設。先前的資料庫仍保留在面板上供復原。請檢查「設定」，或還原備份。",
-      "sourceHash": "ff545e82f7b3e9d88e6e9660d1be124df64ff521098d5cbfe7290f766b84be88",
       "state": "machine-cross-checked"
     },
     "install.presentation.status_storage_critical": {

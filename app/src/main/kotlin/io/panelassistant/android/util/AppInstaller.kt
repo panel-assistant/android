@@ -64,11 +64,6 @@ object AppInstaller {
     /** Android System WebView, which the uninstall route refuses and the removable-app list leaves out. */
     const val WEBVIEW_PKG = InstallPins.WEBVIEW_PACKAGE
 
-    /** Files a build before 0.9.11 kept to roll back an in-app WebView update; nothing reads them now. */
-    internal fun deleteRetiredWebViewRollback(filesDir: File) = listOf(
-        "webview-previous.apk", "webview-previous.json", "webview-rollback-attempted.json", "webview-rollback-diagnostic.txt",
-    ).forEach { File(filesDir, it).delete() }
-
     private const val TAG = "ha-paneld/install"
     private const val MAX_APK_DOWNLOAD_BYTES = 512L * 1024L * 1024L
     private const val SELF_REPLACE_STATE_FLUSH_MS = 10_000L

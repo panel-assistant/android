@@ -11,13 +11,11 @@ import io.panelassistant.android.panelAssistantDiscoveryId
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.device.profile.ProfileAdmin
-import io.panelassistant.android.device.profile.ProfileBackup
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.StateArchiveSection
 import io.panelassistant.android.persistence.BackupIdentity
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.StateBackupPolicy
-import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
@@ -44,6 +42,9 @@ internal class FetchedRestoreBody(
     val reclaimPreview: Boolean = false,
     val fetch: suspend (File) -> ControlPlaneAnswer?,
 )
+
+/** How every backup of versions up to 0.9.3 began: one JSON object instead of an archive. */
+private const val OLD_JSON_BACKUP_START = """{"kind":"ha-paneld-backup""""
 
 internal class RestoreRoutes(
     private val cacheDir: File,
@@ -133,14 +134,7 @@ internal class RestoreRoutes(
                     HttpStatusCode.RequestTimeout,
                 )
             }
-            if (receivedFile.length() <= 0L) return call.respondText(
-                withInstallPresentation(
-                    """{"ok":false,"error":"not a Panel Assistant backup"}""",
-                    InstallPresentation("restore-not-panel-backup"),
-                ),
-                ContentType.Application.Json,
-                HttpStatusCode.BadRequest,
-            )
+            if (receivedFile.length() <= 0L) return refuseNotABackup(call)
             // GCM decryption writes to a private temporary file and the tag must authenticate fully before
             // any JSON is parsed or a restore plan can be applied.
             val plainFile = if (PanelBackup.isSealed(receivedFile)) {
@@ -179,45 +173,14 @@ internal class RestoreRoutes(
                 decrypted
             } else receivedFile
             val archiveManifest = PanelBackup.readManifest(plainFile, MAX_BACKUP_MANIFEST_BYTES)
-            // Legacy v1 embeds Companion files as base64 inside one JSON object. JSONObject necessarily
-            // holds both the source text and parsed strings, so keep that compatibility path under a
-            // much smaller semantic ceiling. v2 archives carry large payloads as streamed ZIP entries.
-            if (archiveManifest == null && plainFile.length() > MAX_LEGACY_BACKUP_JSON_BYTES) {
-                // Only a JSON object can be the older format; any other large file is not a backup at all.
-                if (plainFile.inputStream().use { it.read() } != '{'.code) return call.respondText(
-                    withInstallPresentation(
-                        """{"ok":false,"error":"not a Panel Assistant backup"}""",
-                        InstallPresentation("restore-not-panel-backup"),
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.BadRequest,
-                )
-                return call.respondText(
-                    withInstallPresentation(
-                        """{"ok":false,"error":"legacy backup is too large; create a new backup before restoring"}""",
-                        InstallPresentation("restore-legacy-too-large"),
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.PayloadTooLarge,
-                )
+            if (archiveManifest == null) {
+                val oldJson = plainFile.inputStream().buffered().use { input ->
+                    OLD_JSON_BACKUP_START.all { input.read() == it.code }
+                }
+                return if (oldJson) refuseConfig(call, listOf(SettingsRegistry.BEFORE_VERSION_1_REFUSAL)) else refuseNotABackup(call)
             }
-            val obj = runCatching {
-                val json = archiveManifest ?: String(
-                    plainFile.inputStream().use { BoundedStreams.readBytes(it, MAX_LEGACY_BACKUP_JSON_BYTES) },
-                    Charsets.UTF_8,
-                )
-                org.json.JSONObject(json)
-            }.getOrNull()
-            if (obj == null || obj.optString("kind") != "ha-paneld-backup") {
-                return call.respondText(
-                    withInstallPresentation(
-                        """{"ok":false,"error":"not a Panel Assistant backup"}""",
-                        InstallPresentation("restore-not-panel-backup"),
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.BadRequest,
-                )
-            }
+            val obj = runCatching { org.json.JSONObject(archiveManifest) }.getOrNull()
+            if (obj == null || obj.optString("kind") != "ha-paneld-backup") return refuseNotABackup(call)
             val cfgObj = obj.optJSONObject("config")
                 ?: return call.respondText(
                     withInstallPresentation(
@@ -243,16 +206,7 @@ internal class RestoreRoutes(
                     plan.values, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { plan.copy(errors = plan.errors + it) } ?: plan
             }
-            if (plannedConfig.errors.isNotEmpty()) {
-                return call.respondText(
-                    withInstallPresentation(
-                        """{"ok":false,"error":"invalid backup config","errors":${jarr(plannedConfig.errors)}}""",
-                        InstallPresentation("restore-config-invalid"),
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.UnprocessableEntity,
-                )
-            }
+            if (plannedConfig.errors.isNotEmpty()) return refuseConfig(call, plannedConfig.errors)
             val entityObj = obj.optJSONObject("entity_state")
             if (obj.has("entity_state") && entityObj == null) return call.respondText(
                 withInstallPresentation(
@@ -304,9 +258,8 @@ internal class RestoreRoutes(
                     HttpStatusCode.BadRequest,
                 )
             val stateUnavailable = stateDisposition == StateArchiveSection.Disposition.INCOMPLETE
-            // Imported wake words exist only as archive entries; a section anywhere else is malformed.
             val wakeWordsObj = obj.optJSONObject("wake_words")
-            if (obj.has("wake_words") && (wakeWordsObj == null || archiveManifest == null)) return call.respondText(
+            if (obj.has("wake_words") && wakeWordsObj == null) return call.respondText(
                 withInstallPresentation(
                     """{"ok":false,"error":"invalid wake_words object"}""",
                     InstallPresentation("restore-archive-metadata-invalid"),
@@ -314,18 +267,17 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
-            val archiveEntries = if (archiveManifest != null) {
-                runCatching { declaredArchiveEntries(entityObj, profilesObj, comp, stateObj, wakeWordsObj) }.getOrNull()
-                    ?: return call.respondText(
-                        withInstallPresentation(
-                            """{"ok":false,"error":"invalid backup archive metadata"}""",
-                            InstallPresentation("restore-archive-metadata-invalid"),
-                        ),
-                        ContentType.Application.Json,
-                        HttpStatusCode.BadRequest,
-                    )
-            } else emptySet()
-            if (archiveManifest != null && !PanelBackup.extractArchive(plainFile, emptyList(), archiveEntries)) {
+            val archiveEntries = runCatching {
+                declaredArchiveEntries(entityObj, profilesObj, comp, stateObj, wakeWordsObj)
+            }.getOrNull() ?: return call.respondText(
+                withInstallPresentation(
+                    """{"ok":false,"error":"invalid backup archive metadata"}""",
+                    InstallPresentation("restore-archive-metadata-invalid"),
+                ),
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest,
+            )
+            if (!PanelBackup.extractArchive(plainFile, emptyList(), archiveEntries)) {
                 return call.respondText(
                     withInstallPresentation(
                         """{"ok":false,"error":"backup archive contains missing or unexpected files"}""",
@@ -336,13 +288,7 @@ internal class RestoreRoutes(
                 )
             }
             val entityState = entityObj?.let {
-                nullIfInvalid {
-                    if (archiveManifest != null && it.has("filter_ids_entry")) {
-                        reader.planEntityArchive(it, plainFile, archiveEntries)
-                    } else {
-                        planEntityBackup(it)
-                    }
-                }
+                nullIfInvalid { reader.planEntityArchive(it, plainFile, archiveEntries) }
             }
             if (entityObj != null && entityState == null) return call.respondText(
                 withInstallPresentation(
@@ -368,9 +314,7 @@ internal class RestoreRoutes(
             val archivedCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel = true)
             val restorableCalibrations = archivedCalibrations.takeIf { samePanel }.orEmpty()
             var archivedState = emptyList<ConfigVault.StateRow>()
-            val restorableState = if (
-                archiveManifest != null && stateDisposition == StateArchiveSection.Disposition.RESTORABLE
-            ) {
+            val restorableState = if (stateDisposition == StateArchiveSection.Disposition.RESTORABLE) {
                 nullIfInvalid {
                     val ref = archiveTextRef(
                         stateObj,
@@ -439,13 +383,7 @@ internal class RestoreRoutes(
                 ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
-            val profilePayload = profilesObj?.let {
-                if (archiveManifest != null && it.has("entry")) {
-                    reader.readProfileArchive(it, plainFile, archiveEntries)
-                } else {
-                    ProfileBackup.fromJson(it)
-                }
-            }?.let { decoded ->
+            val profilePayload = profilesObj?.let { reader.readProfileArchive(it, plainFile, archiveEntries) }?.let { decoded ->
                 val payload = decoded.payload
                 if (samePanel || payload == null || profileAdmin == null) decoded
                 else decoded.copy(payload = profileAdmin.backupFromAnotherPanel(payload))
@@ -480,11 +418,7 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.UnprocessableEntity,
             )
-            val plannedCompanion = when {
-                comp != null && archiveManifest != null -> reader.planCompanionArchive(comp, plainFile, archiveEntries)
-                comp != null -> reader.planCompanionRestore(comp)
-                else -> null
-            }
+            val plannedCompanion = comp?.let { reader.planCompanionArchive(it, plainFile, archiveEntries) }
             if (plannedCompanion is CompanionRestore.PlanResult.Invalid) {
                 return call.respondText(
                     withInstallPresentation(
@@ -608,6 +542,24 @@ internal class RestoreRoutes(
             }
         }
     }
+
+    private suspend fun refuseNotABackup(call: OpCall) = call.respondText(
+        withInstallPresentation(
+            """{"ok":false,"error":"not a Panel Assistant backup"}""",
+            InstallPresentation("restore-not-panel-backup"),
+        ),
+        ContentType.Application.Json,
+        HttpStatusCode.BadRequest,
+    )
+
+    private suspend fun refuseConfig(call: OpCall, errors: List<String>) = call.respondText(
+        withInstallPresentation(
+            """{"ok":false,"error":"invalid backup config","errors":${jarr(errors)}}""",
+            InstallPresentation("restore-config-invalid"),
+        ),
+        ContentType.Application.Json,
+        HttpStatusCode.UnprocessableEntity,
+    )
 
     private suspend fun refuseForStorage(call: OpCall) = call.respondText(
         """{"ok":false,"error":"insufficient-storage"}""",

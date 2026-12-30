@@ -720,15 +720,9 @@ object EntityLearningProtocol {
 
     fun parseAccessBatch(text: String): Pair<Map<String, Long>, Set<String>> {
         val obj = JSONObject(text)
-        val accessed = when (val value = obj.opt("accessed")) {
-            is JSONObject -> value.keys().asSequence().mapNotNull { id ->
-                id.takeIf(EntityFilterProtocol::isEntityId)?.let { it to value.optLong(id, 0).coerceIn(1, 1_000_000) }
-            }.toMap()
-            // Accept the legacy prototype format across an in-place WebView rebuild.
-            is JSONArray -> (0 until value.length()).mapNotNull { value.optString(it).takeIf(EntityFilterProtocol::isEntityId) }
-                .associateWith { 1L }
-            else -> emptyMap()
-        }
+        val counts = obj.optJSONObject("accessed") ?: JSONObject()
+        val accessed = counts.keys().asSequence().filter(EntityFilterProtocol::isEntityId)
+            .associateWith { counts.optLong(it, 0).coerceIn(1, 1_000_000) }
         val missingArray = obj.optJSONArray("missing") ?: JSONArray()
         val missing = (0 until missingArray.length()).mapNotNull {
             missingArray.optString(it).takeIf(EntityFilterProtocol::isEntityId)

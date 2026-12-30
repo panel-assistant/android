@@ -786,7 +786,6 @@ class PaneldService internal constructor(
             // create an overlay. Keep all of it behind the predecessor fence, not merely HTTP start.
             // Publish each holder before binding can announce its first state to a live renderer.
             haLinks.installRuntimeHolders()
-            scope.launch { AppInstaller.deleteRetiredWebViewRollback(filesDir) }
             camera.installPermissionPrompt()
             camera.admitPages()
             voiceAudio.start()

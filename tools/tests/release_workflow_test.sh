@@ -903,12 +903,6 @@ E: manifest (line=2)
     E: meta-data (line=12)
       A: android:name(0x01010003)="io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL" (Raw: "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL")
       A: android:value(0x01010024)="hapaneld-native:v1:3:3" (Raw: "hapaneld-native:v1:3:3")
-    E: meta-data (line=14)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY" (Raw: "io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY")
-      A: android:value(0x01010024)="hapaneld-db:v1:ha-paneld.db:1:2" (Raw: "hapaneld-db:v1:ha-paneld.db:1:2")
-    E: meta-data (line=16)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL" (Raw: "io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL")
-      A: android:value(0x01010024)="hapaneld-native:v1:1:1" (Raw: "hapaneld-native:v1:1:1")
     E: activity (line=20)
 XMLTREE
     ;;

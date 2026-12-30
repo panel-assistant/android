@@ -63,8 +63,8 @@ internal class NavigationRestoreMigrationTest : PanelRuntimeRig() {
                 val settings = JSONObject().put(KEY, "false")
                 if (injectPort) settings.put("http_port", "14727")
                 val restored = client.post("/api/v1/restore") {
-                    setBody(JSONObject().put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
-                        .put("config", settings).toString())
+                    setBody(backupArchive(JSONObject().put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
+                        .put("config", settings).toString()))
                 }
                 val text = restored.bodyAsText()
                 if (injectPort) {

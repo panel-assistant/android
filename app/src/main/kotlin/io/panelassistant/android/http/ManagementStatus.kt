@@ -83,7 +83,6 @@ internal data class StatusHealth(
     val findings: List<HealthAudit.Finding>,
     val recovery: () -> PanelStatus.DashboardRecoveryState,
     val mdns: () -> Pair<String?, InstallPresentation?>,
-    val rollback: () -> Pair<Int, Int>?,
 )
 
 internal fun managementStatusJson(
@@ -178,7 +177,6 @@ internal fun managementStatusJson(
     )
     val mdns = runCatching(health.mdns).getOrNull()
     addWarning(NoticeSeverity.WARNING, mdns?.first, mdns?.second)
-    val rollback = health.rollback()
     val separateDashboardApp = config.dashboardPackage.let { it.isNotBlank() && it != SystemController.BUILTIN_DASHBOARD }
     findings.forEach { observed ->
         val finding = if (observed.kind == HealthAudit.Kind.WEBVIEW_OLD && vendorMetadata != null) {
@@ -190,8 +188,6 @@ internal fun managementStatusJson(
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
-                fromSchema = rollback?.first,
-                toSchema = rollback?.second,
                 guideUrl = if (finding.kind == HealthAudit.Kind.WEBVIEW_OLD) {
                     webViewUpdateSteps(profileId(), webViewPolicy())
                 } else null,
@@ -299,7 +295,7 @@ internal fun homeUiProofJson(state: String, reason: String, evidence: String): S
 /** A health finding as a one-line HTML warning for GET /api/v1/status (the
  *  machine-readable audit, not the dashboard banner). */
 private fun statusWarningSeverity(f: HealthAudit.Finding): NoticeSeverity = when (f.kind) {
-    HealthAudit.Kind.WEBVIEW_OLD, HealthAudit.Kind.SCHEMA_ROLLED_BACK -> NoticeSeverity.ACTION_NEEDED
+    HealthAudit.Kind.WEBVIEW_OLD -> NoticeSeverity.ACTION_NEEDED
     HealthAudit.Kind.NO_RENDERER -> NoticeSeverity.NOTE
 }
 
@@ -326,8 +322,4 @@ private fun statusWarning(
             "<b>This panel has no dashboard to show yet</b> — it does not have your Home Assistant address. " +
                 "Set it in Configure → Home Assistant connection."
         }
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK ->
-        "⚠ <b>Newer database preserved after a version downgrade</b> (${esc(f.detail)}) — this build opened a " +
-            "fresh state store because its schema is older; some settings may have reset. The previous database " +
-            "is preserved on the panel for recovery. Check Configure or restore a backup."
 }

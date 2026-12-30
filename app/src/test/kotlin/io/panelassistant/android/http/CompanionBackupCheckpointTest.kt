@@ -7,9 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompanionBackupCheckpointTest {
-    @Test fun `legacy object materialization stays far below streamed archive payload ceiling`() {
+    @Test fun `manifest and text entry ceilings stay far below the archive ceiling`() {
         assertTrue(MAX_BACKUP_MANIFEST_BYTES < MAX_RESTORE_BYTES)
-        assertTrue(MAX_LEGACY_BACKUP_JSON_BYTES < MAX_RESTORE_BYTES / 2L)
         assertTrue(MAX_BACKUP_MANIFEST_BYTES <= 1L * 1024L * 1024L)
         assertTrue(MAX_PROFILE_BACKUP_ENTRY_BYTES >= 2L * 4L * 1024L * 1024L)
         assertEquals(13_000_000L, MAX_ENTITY_BACKUP_TEXT_BYTES)

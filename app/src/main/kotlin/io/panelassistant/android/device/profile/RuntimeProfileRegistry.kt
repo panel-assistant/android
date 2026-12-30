@@ -792,10 +792,6 @@ class RuntimeProfileRegistry internal constructor(
             }
             }.also { resolved ->
                 resolvedStartupRef = resolved.summary.ref.takeIf { it in entries }
-                // After the activation decision, so it cannot displace a write that decision makes or
-                // consume its failure; every path that does write a selection has already recorded the
-                // origin through selectionState, which leaves this to the steady-state legacy case.
-                backfillLegacySelectionOrigin()
             }
         } catch (error: Throwable) {
             cost.outcome(FeatureCostOutcome.FAILURE)
@@ -1253,31 +1249,12 @@ class RuntimeProfileRegistry internal constructor(
 
     /**
      * The origin of a pinned selection. The preference store records it whenever a selection is staged,
-     * proven healthy or rolled back, and that record wins in both directions. State written by an older
-     * build has no record: a stored entry then answers for itself (a retained rollback snapshot is
+     * proven healthy or rolled back, and that record wins in both directions. Without a
+     * readable record a stored entry answers for itself (a retained rollback snapshot is
      * bundled, an imported file is imported), and a revision stored nowhere counts as imported when an
      * imported store for its id exists, so a lost imported override of a bundled id is never mistaken
      * for a bundled pin.
      */
-    /**
-     * Writes the inferred origin of a pin carried over from a build that did not record one, once, at
-     * the first startup that can still see the evidence. The imported store or the retained snapshot the
-     * inference reads can disappear later, and an inference that changes answer between two starts would
-     * let a lost imported override become the stock profile. This is a deliberate one-time migration
-     * write on the startup path, not a read-path side effect: [pinnedOrigin] itself stays pure. A failed
-     * write is harmless and simply retried next start, because the inference still answers meanwhile.
-     *
-     * The already-recorded check saves a preference write on every subsequent boot; it is not a
-     * correctness barrier, because [pinnedOrigin] returns the record when there is one and rewriting it
-     * would store the same value. A mutation battery removing the check leaves every test green, which
-     * is the evidence for that claim rather than an untested assumption.
-     */
-    private fun backfillLegacySelectionOrigin() {
-        if (readSelectionOrigin() != null) return
-        val pinned = readSelection() as? ProfileSelection.Pinned ?: return
-        preferences.put(KEY_SELECTION_ORIGIN to encodeOrigin(pinnedOrigin(pinned)))
-    }
-
     private fun pinnedOrigin(pinned: ProfileSelection.Pinned): ProfileOrigin =
         readSelectionOrigin()
             ?: entries[pinned.ref]?.origin

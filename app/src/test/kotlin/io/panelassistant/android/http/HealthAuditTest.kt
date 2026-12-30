@@ -38,23 +38,6 @@ class HealthAuditTest {
         assertTrue(f.isEmpty())
     }
 
-    @Test fun schemaRollbackIsReportedFirstAndCarriesTheVersionDetail() {
-        val f = HealthAudit.evaluate(
-            webViewTooOld = true, webViewDisplay = "107", hasRenderer = false, homeAssistantConfigured = true,
-            schemaRolledBack = true, schemaRollbackDetail = "schema 13 → 11",
-        )
-        assertEquals(HealthAudit.Kind.SCHEMA_ROLLED_BACK, f.first().kind) // most severe -> first
-        assertEquals("schema 13 → 11", f.first().detail)
-        assertEquals(
-            listOf(
-                HealthAudit.Kind.SCHEMA_ROLLED_BACK,
-                HealthAudit.Kind.WEBVIEW_OLD,
-                HealthAudit.Kind.NO_RENDERER,
-            ),
-            f.map { it.kind },
-        )
-    }
-
 
     @Test fun aMissingAddressIsNotReportedAsAMissingDashboardApp() {
         val strings = packagedCatalogues().strings("en")

@@ -137,7 +137,6 @@ class InstallPresentation(
             "restore-schema-missing",
             "restore-config-missing",
             "restore-config-invalid",
-            "restore-legacy-too-large",
             "restore-companion-section-invalid",
             "restore-entity-object-invalid",
             "restore-profiles-object-invalid",
@@ -154,7 +153,6 @@ class InstallPresentation(
             "status-webview-old",
             "status-no-renderer",
             "status-dashboard-app-missing",
-            "status-schema-rollback",
             "status-builtin-renderer-retries-stopped",
             "status-external-renderer-crash-loop",
             "status-companion-url-missing",
@@ -212,7 +210,6 @@ class InstallPresentation(
             "install-retryable-failure" to setOf("component"),
             "companion-urls-repaired" to setOf("count"),
             "status-webview-old" to setOf("current_engine", "target_chromium"),
-            "status-schema-rollback" to setOf("from_schema", "to_schema"),
             "status-companion-url-missing" to setOf("count"),
             "status-ha-time-zone" to setOf("zone", "ha_zone"),
             "status-ha-time-clock" to setOf("minutes"),
@@ -278,7 +275,7 @@ class InstallPresentation(
             "component" -> value in COMPONENTS
             "install_reason" -> value in INSTALL_REASONS
             "channel" -> value in CHANNELS
-            "count", "from_schema", "to_schema", "attempts", "minutes", "percent" -> COUNT.matches(value)
+            "count", "attempts", "minutes", "percent" -> COUNT.matches(value)
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)

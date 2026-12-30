@@ -703,7 +703,7 @@ class PaneldServer internal constructor(
         val findings = pageHealth.healthFindings(h, h.webView.display)
         val health = StatusHealth(
             findings, pageHealth::dashboardRecoveryState,
-            mdnsWarningProjection, pageHealth::schemaRollbackVersions,
+            mdnsWarningProjection,
         )
         return managementStatusJson(
             config, management, companion, powerAdvisory, radio, storage, health,
