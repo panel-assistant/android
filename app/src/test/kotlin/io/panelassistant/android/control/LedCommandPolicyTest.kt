@@ -86,7 +86,6 @@ class LedCommandPolicyTest {
             brightnessCapable = false,
         )
         assertEquals(255, onOffRgb.brightness)
-        assertEquals(LedEffects.Frame.Rgb(255, 0, 128), LedCommandPolicy.restingFrame(onOffRgb, brightnessCapable = false))
         val onOffRgbJson = JSONObject(
             LedCommandPolicy.statePayload(onOffRgb, true, LedEffectController.Status.IDLE, colorCapable = true, brightnessCapable = false)!!,
         )
@@ -119,11 +118,9 @@ class LedCommandPolicyTest {
         // brightness is not attenuated by the stale RGB triplet.
         val replayedMono = LedCommandPolicy.stored("1,128,32,0,0", "", colorCapable = false, brightnessCapable = true)
         assertEquals(LedCommandPolicy.Desired(true, 128, 255, 255, 255), replayedMono)
-        assertEquals(LedEffects.Frame.Rgb(128, 128, 128), LedCommandPolicy.restingFrame(replayedMono, brightnessCapable = true))
 
         // Stored dim state replayed on an on/off RGB LED normalizes brightness to 255.
         val replayedOnOff = LedCommandPolicy.stored("1,40,255,0,0", "", colorCapable = true, brightnessCapable = false)
         assertEquals(LedCommandPolicy.Desired(true, 255, 255, 0, 0), replayedOnOff)
-        assertEquals(LedEffects.Frame.Rgb(255, 0, 0), LedCommandPolicy.restingFrame(replayedOnOff, brightnessCapable = false))
     }
 }

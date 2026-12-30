@@ -1,6 +1,5 @@
 package io.panelassistant.android.hardware
 
-import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.device.profile.ProfileLedSysfs
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -194,19 +193,6 @@ internal class SysfsLedControllerTest : PanelRuntimeRig() {
             assertEquals("brightness", json.getString("color_mode"))
             assertEquals(128, json.getInt("brightness"))
             assertFalse(json.has("color"))
-
-            // Terminal hold close must also restore 128, not 16.
-            assertEquals(LedEffects.Frame.Rgb(128, 128, 128), rig.core.storedLedFrame())
-            val holdEffect = LedEffectController(controller)
-            try {
-                val hold = requireNotNull(holdEffect.hold(rig.core::storedLedFrame))
-                assertTrue(hold.setSolid(255, 0, 0))
-                assertEquals("255\n", monoFile.readText())
-                hold.close()
-                assertEquals("128\n", monoFile.readText())
-            } finally {
-                holdEffect.close()
-            }
         } finally {
             rig.close()
         }

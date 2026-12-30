@@ -19,7 +19,6 @@ import io.panelassistant.android.NoticeForm
 import io.panelassistant.android.PanelTokens
 import io.panelassistant.android.R
 import io.panelassistant.android.statusPalette
-import io.panelassistant.android.hardware.LedEffects
 import io.panelassistant.android.platform.RootShell
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -160,8 +159,6 @@ internal class PanelIdentifier(
     ledEffect: LedEffectController,
     /** Re-derive the LED from persisted intent through the current runtime, never from a snapshot. */
     restoreLed: () -> Unit,
-    /** The persisted LED state as one frame, read without locks: written by the LED controller's own close. */
-    storedLedFrame: () -> LedEffects.Frame?,
     publishScreenOn: () -> Unit,
     publishScreenOff: () -> Unit,
     /** The card's footer lines: the model, then the address and Wi-Fi network someone looking for the panel needs. */
@@ -171,7 +168,7 @@ internal class PanelIdentifier(
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "panel-identify").apply { isDaemon = true }
     }
-    private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS, storedLedFrame)
+    private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS)
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
         overlay = IdentifyOverlayWindow(context, root, details, PanelIdentifySession.DURATION_MS),
@@ -187,14 +184,9 @@ internal class PanelIdentifier(
 
     fun identify(name: String): Boolean = session.identify(name)
 
-    /**
-     * Service teardown: end a running episode (overlay, LED and screen put back), wait a bounded time for the
-     * LED worker to hand its hold back and restore persisted intent (the service closes the LED controller
-     * after this), then retire the timer thread.
-     */
+    /** Service teardown: end a running episode, then retire the timer thread. */
     fun close() {
         session.close()
-        if (!led.drain(LED_DRAIN_MS)) Log.w("ha-paneld/identify", "identify LED worker still in a hardware call at teardown")
         executor.shutdownNow()
     }
 
@@ -358,8 +350,6 @@ internal class PanelIdentifier(
     companion object {
         private const val TAG = "ha-paneld/identify"
         internal const val BLINK_STEP_MS = 500L
-        /** Teardown waits for the LED worker at most two blink steps: one step's write and sleep, then its restore. */
-        internal const val LED_DRAIN_MS = 2 * BLINK_STEP_MS
         private const val MAIN_TIMEOUT_MS = 1_000L
         private const val TICK_MS = 250L
     }
@@ -413,8 +403,6 @@ internal class IdentifyLedBlink(
     private val ledEffect: LedEffectController,
     private val restoreLed: () -> Unit,
     private val stepMs: Long,
-    /** Persisted state as a frame, for a controller closed while the blink still holds the LED. */
-    private val storedFrame: (() -> LedEffects.Frame?)? = null,
 ) : PanelIdentifySession.Led {
     private val lock = Any()
     private var wanted = false
@@ -425,7 +413,7 @@ internal class IdentifyLedBlink(
             wanted = true
             if (worker != null) return
             // No LED, or another indication (the camera light) holds it: identify goes on without a blink.
-            val hold = ledEffect.hold(storedFrame) ?: return
+            val hold = ledEffect.hold() ?: return
             worker = Thread({ blink(hold) }, "panel-identify-led").apply { isDaemon = true; start() }
         }
     }
@@ -435,14 +423,6 @@ internal class IdentifyLedBlink(
             wanted = false
             worker?.interrupt()
         }
-    }
-
-    /** Stop and wait up to [timeoutMs] for the worker to release its hold and restore; true when it has. */
-    fun drain(timeoutMs: Long): Boolean {
-        stopAndRestore()
-        val running = synchronized(lock) { worker } ?: return true
-        runCatching { running.join(timeoutMs) }
-        return !running.isAlive
     }
 
     private fun blink(hold: LedEffectController.Hold) {

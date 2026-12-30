@@ -516,9 +516,6 @@ internal class PanelStateCore(
      * Persisted intent includes commands refused while the camera owned the output. */
     fun reapplyStoredLed() = actuateLed(::storedLed)
 
-    /** The persisted LED state as one frame, without taking the actuation lock (for the LED's terminal close). */
-    fun storedLedFrame() = LedCommandPolicy.restingFrame(storedLed(), led.brightnessCapable())
-
     /**
      * Drive the LED to [desired] and report it. Observation authority is cleared before [desired] runs, so
      * a value it persists is never reported as confirmed until this write succeeded.
