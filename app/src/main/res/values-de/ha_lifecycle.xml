@@ -18,10 +18,4 @@
     <string name="ha_restarted_in">Neu gestartet in %1$s</string>
     <string name="ha_exact_seconds">%1$d Sekunden</string>
     <string name="ha_exact_minutes_seconds">%1$d Min. %2$d s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>

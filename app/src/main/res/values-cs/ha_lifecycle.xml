@@ -18,10 +18,4 @@
     <string name="ha_step_starting">Spouštění</string>
     <string name="ha_step_stopping">Zastavování</string>
     <string name="ha_usually">%1$s · obvykle %2$s</string>
-    <!-- English fallback pending translation. -->
-    <string name="ha_step_ready">Ready</string>
-    <string name="ha_until_dashboard">until your dashboard is ready</string>
-    <string name="ha_dashboard_ready">Dashboard ready</string>
-    <string name="ha_still_starting">Still starting: %1$s</string>
-    <string name="ha_integrations_set_up">%1$d of %2$d integrations set up</string>
 </resources>
