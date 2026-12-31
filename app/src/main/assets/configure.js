@@ -198,6 +198,14 @@
 
   function refusal(reply, body) {
     if (onlyEffectFailed(body)) return cfg.i18nText("configure.save.partial", "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.");
+    if (body.status === "commit-failed") {
+      var lockReason =
+        body.error === "kiosk-root" ? cfg.i18nText("configure.kiosk.root", "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.") :
+        body.error === "kiosk-stopping" ? cfg.i18nText("configure.kiosk.stopping", "Panel Assistant is restarting. Try locking the dashboard again in a moment.") :
+        body.error === "kiosk-marker" ? cfg.i18nText("configure.kiosk.marker", "Panel Assistant could not save the recovery file needed to unlock Android safely.") :
+        body.error === "kiosk-policy" ? cfg.i18nText("configure.kiosk.policy", "Android did not accept the immersive mode command for the dashboard lock.") : "";
+      if (lockReason) return cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: lockReason });
+    }
     if (body.status === "commit-failed" || body.status === "saved-partial" || typeof reply.result === "string" && reply.result.trim() === "configuration commit failed") {
       return cfg.i18nText("configure.save.not_applied", "Not saved. The panel could not make this change. Try again; if it keeps failing, open an issue and attach the Diagnostics dump from the Dashboard tab.");
     }

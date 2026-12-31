@@ -338,7 +338,7 @@ internal fun applyAcknowledgedKioskSetting(
     reconcile: () -> Unit,
 ): Boolean {
     if (on) {
-        if (!runCatching { actuate(true) }.getOrDefault(false)) return false
+        if (!actuate(true)) return false
         if (!runCatching { persist(true) }.getOrDefault(false)) {
             // Actuation owns a durable recovery marker. Roll back local enforcement and retry
             // uncertain platform cleanup without ever acknowledging an ON that config did not commit.

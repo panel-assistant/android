@@ -365,6 +365,7 @@ internal class DirectConfigPost(
         val liveApplied = ArrayList<String>().apply { if (chosenArea != null) add("ha_area") }
         val livePending = ArrayList<String>()
         val liveRejected = ArrayList<String>()
+        var lockFailure: LiveSettingRequestOutcome? = null
         var directAdmissionStale = false
         var executionRefused = false
         var previous: ConfigBundle? = null
@@ -535,6 +536,7 @@ internal class DirectConfigPost(
                             !io.panelassistant.android.control.liveOwnerDoor(config, key, value) -> null
                             else -> applySetting(key, value)
                         }
+                        if (key == "kiosk_lock" && outcome?.reason != null) lockFailure = outcome
                         if (outcome == null) {
                             liveRejected += key
                             return@dispatchDirectConfigLiveSettings
@@ -625,9 +627,12 @@ internal class DirectConfigPost(
                 liveApplied,
                 livePending,
                 liveRejected,
-                failureMessage,
+                lockFailure?.reason?.let { reason ->
+                    if (nothingSaved && liveRejected.size == 1) reason else "$failureMessage $reason"
+                } ?: failureMessage,
                 HttpStatusCode.InternalServerError,
                 ignored,
+                error = lockFailure?.error,
             )
             return
         }
@@ -757,6 +762,7 @@ internal class DirectConfigPost(
         httpStatus: HttpStatusCode = HttpStatusCode.OK,
         /** Posted keys this save did not write, each refused by [HaTrustedCertificatesAdmission]. */
         ignored: List<String> = emptyList(),
+        error: String? = null,
     ) {
         val resolvedMessage = message ?: when (status) {
             "no-op" -> "No settings changed."
@@ -774,8 +780,12 @@ internal class DirectConfigPost(
         )
         if (jsonResponse) {
             val body = configJson(status, applied, pending, rejected, resolvedMessage)
+            val extra = buildString {
+                if (ignored.isNotEmpty()) append(ignoredJson(ignored)).append(',')
+                if (error != null) append("\"error\":").append(Json.str(error)).append(',')
+            }
             call.respondText(
-                if (ignored.isEmpty()) body else "{" + ignoredJson(ignored) + "," + body.removePrefix("{"),
+                if (extra.isEmpty()) body else "{" + extra + body.removePrefix("{"),
                 ContentType.Application.Json,
                 httpStatus,
             )

@@ -18,9 +18,9 @@ const SCRIPTS = ['configure-state.js', 'configure-view.js', 'configure-help.js',
   'configure-auto-sleep.js', 'configure-cards.js', 'configure-render.js', 'configure.js'];
 
 // The production shell's Configure markup (ConfigurePage.kt): no save bar; #cfg-msg is a live region.
-function page() {
+function page(strings) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
+    <link rel="stylesheet" href="/info.css">${i18nBridge({ strings })}</head><body>
     <div id="cfg-status" class="muted"></div><div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="cfg-all-cards"><div id="cfg-groups" class="cards"></div></div>
     <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
@@ -32,6 +32,7 @@ function page() {
 const field = (key, label, group, extra = {}) => ({ key, label, group, type: 'BOOL', tier: 'BASIC', available: true, ...extra });
 const SCHEMA = [
   field('dashboard_fullscreen', 'Fullscreen', 'Dashboard'),
+  field('kiosk_lock', 'Lock Android to dashboard', 'Behaviour', { tier: 'ADVANCED' }),
   field('dashboard_theme', 'Theme', 'Dashboard', { type: 'ENUM', options: ['auto', 'light', 'dark'] }),
   field('panel_id', 'Panel ID', 'Identity', { type: 'STRING', maxLength: 63 }),
   field('ha_url', 'Home Assistant address', 'Identity', { type: 'STRING', maxLength: 255 }),
@@ -42,9 +43,9 @@ const SCHEMA = [
 
 // A fake panel. `state` is what Home Assistant (or anyone) last left on it; the test changes it directly to
 // stand for a change made elsewhere. `onPost` decides each settings write; by default it applies.
-async function harness({ onPost, discovery = {} } = {}) {
+async function harness({ onPost, strings, discovery = {} } = {}) {
   const state = {
-    settings: { dashboard_fullscreen: false, dashboard_theme: 'auto', panel_id: 'office_panel', ha_url: '', ha_token: '', camera_fps: 15, camera_kbps: 2000 },
+    settings: { dashboard_fullscreen: false, kiosk_lock: false, dashboard_theme: 'auto', panel_id: 'office_panel', ha_url: '', ha_token: '', camera_fps: 15, camera_kbps: 2000 },
     ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
   };
   const posts = [];
@@ -59,7 +60,7 @@ async function harness({ onPost, discovery = {} } = {}) {
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://panel.test').pathname;
     const send = (body, type = 'application/json') => { response.setHeader('content-type', type); response.end(typeof body === 'string' ? body : JSON.stringify(body)); };
-    if (path === '/') { documents++; return send(page(), 'text/html'); }
+    if (path === '/') { documents++; return send(page(strings), 'text/html'); }
     if (SCRIPTS.includes(path.slice(1))) return send(await readFile(join(root, path.slice(1)), 'utf8'), 'application/javascript');
     if (path === '/info.css') return send(await readFile(join(root, 'info.css'), 'utf8'), 'text/css');
     if (path === '/api/v1/config/schema') return send(SCHEMA);
@@ -376,6 +377,36 @@ for (const engine of engines) {
     await until('the note on the row', async () => (await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').count()) === 1);
     assert.match(await h.p.locator('#cfg-dashboard_fullscreen .cfg-row-message').textContent(), /^Saved, but /);
     assert.equal(await checked(h.p, 'dashboard_fullscreen'), 'true', 'the stored value stays');
+  });
+
+  engineTest(`${engine.name}: a refused dashboard lock restores the switch and gives the translated reason`, async (t) => {
+    const strings = {
+      'configure.kiosk.root': 'Root access required',
+      'configure.kiosk.stopping': 'Restart underway',
+      'configure.kiosk.marker': 'Recovery file unavailable',
+      'configure.kiosk.policy': 'Android refused the lock',
+    };
+    let error;
+    const h = await open(engine, t, {
+      strings,
+      onPost: async () => ({ status: 500, body: { ok: false, status: 'commit-failed', error, message: 'Server fallback' } }),
+    });
+    await h.p.evaluate(() => window.cfgTab(true));
+    const row = h.p.locator('#cfg-kiosk_lock .cfg-row-message');
+    for (const code of ['root', 'stopping', 'marker', 'policy', 'other']) {
+      error = `kiosk-${code}`;
+      const count = h.posts.length;
+      await toggle(h.p, 'kiosk_lock').click();
+      await until('lock refusal', async () => h.posts.length > count && await checked(h.p, 'kiosk_lock') === 'false' && await row.isVisible());
+      assert.deepEqual(h.posts[count], { kiosk_lock: 'true' });
+      if (code === 'other') {
+        assert.match(await row.textContent(), /^Not saved\. The panel could not make this change/);
+      } else {
+        const message = `Not saved: ${strings['configure.kiosk.' + code]}`;
+        assert.equal(await row.textContent(), message);
+        await until('the refusal announced', async () => await h.p.locator('#cfg-msg').textContent() === message);
+      }
+    }
   });
 
   engineTest(`${engine.name}: a refused change puts the panel's value back and says why`, async (t) => {
