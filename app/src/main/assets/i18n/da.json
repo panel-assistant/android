@@ -1819,24 +1819,24 @@
       "state": "machine-cross-checked"
     },
     "configure.kiosk.marker": {
-      "text": "Panel Assistant could not save the recovery file needed to unlock Android safely.",
+      "text": "Panel Assistant kunne ikke gemme den gendannelsesfil, der kræves for at låse Android sikkert op.",
       "sourceHash": "9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.policy": {
-      "text": "Android did not accept the immersive mode command for the dashboard lock.",
+      "text": "Android afviste kommandoen til fuldskærmstilstand ved låsning til kontrolpanelet.",
       "sourceHash": "08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.root": {
-      "text": "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.",
+      "text": "Låsning til kontrolpanelet kræver direkte rootadgang. Tjek \"Root (su)\" under \"Funktioner\".",
       "sourceHash": "567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.stopping": {
-      "text": "Panel Assistant is restarting. Try locking the dashboard again in a moment.",
+      "text": "Panel Assistant genstarter. Prøv at låse enheden til kontrolpanelet igen om lidt.",
       "sourceHash": "0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.language.automatic": {
       "text": "Automatisk",
@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Ikke gemt: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "Panelet bekræftede ikke ændringen, så den er muligvis ikke gemt. Kontrollér, at panelet er tændt og har forbindelse. Kontrollér derefter indstillingen, og ret den igen, hvis det er nødvendigt.",

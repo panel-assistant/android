@@ -1819,24 +1819,24 @@
       "state": "machine-cross-checked"
     },
     "configure.kiosk.marker": {
-      "text": "Panel Assistant could not save the recovery file needed to unlock Android safely.",
+      "text": "A Panel Assistant nem tudta menteni az Android biztonságos feloldásához szükséges helyreállítási fájlt.",
       "sourceHash": "9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.policy": {
-      "text": "Android did not accept the immersive mode command for the dashboard lock.",
+      "text": "Az Android az irányítópulthoz való rögzítéskor elutasította az immerzív mód bekapcsolására szolgáló parancsot.",
       "sourceHash": "08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.root": {
-      "text": "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.",
+      "text": "Az eszköz irányítópulthoz rögzítéséhez közvetlen root-hozzáférés szükséges. Ellenőrizze a „Root (su)” beállítást a „Képességek” részben.",
       "sourceHash": "567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.stopping": {
-      "text": "Panel Assistant is restarting. Try locking the dashboard again in a moment.",
+      "text": "A Panel Assistant újraindul. Pár pillanat múlva próbálja újra az irányítópulthoz rögzíteni az eszközt.",
       "sourceHash": "0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.language.automatic": {
       "text": "Automatikus",
@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Nincs mentve: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "A panel nem erősítette meg a módosítást, így lehet, hogy nem mentette. Ellenőrizd, hogy a panel be van-e kapcsolva és csatlakozik-e a hálózathoz, majd ellenőrizd ezt a beállítást, és szükség esetén módosítsd újra.",

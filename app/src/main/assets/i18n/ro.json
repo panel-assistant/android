@@ -1819,24 +1819,24 @@
       "state": "machine-cross-checked"
     },
     "configure.kiosk.marker": {
-      "text": "Panel Assistant could not save the recovery file needed to unlock Android safely.",
+      "text": "Panel Assistant nu a putut salva fișierul de recuperare necesar pentru a debloca Android în siguranță.",
       "sourceHash": "9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.policy": {
-      "text": "Android did not accept the immersive mode command for the dashboard lock.",
+      "text": "Android a respins comanda de activare a modului imersiv pentru limitarea dispozitivului la tabloul de bord.",
       "sourceHash": "08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.root": {
-      "text": "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.",
+      "text": "Limitarea dispozitivului la tabloul de bord necesită acces root direct. Verifică „Root (su)” în secțiunea „Capabilități”.",
       "sourceHash": "567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.stopping": {
-      "text": "Panel Assistant is restarting. Try locking the dashboard again in a moment.",
+      "text": "Panel Assistant repornește. Peste câteva momente, încearcă din nou să limitezi dispozitivul la tabloul de bord.",
       "sourceHash": "0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.language.automatic": {
       "text": "Automat",
@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Nu s-a salvat: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "Panoul nu a confirmat această modificare, așa că este posibil să nu fi fost salvată. Verifică dacă panoul este pornit și conectat, apoi verifică această setare și modific-o din nou dacă este nevoie.",

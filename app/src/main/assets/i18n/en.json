@@ -4874,7 +4874,10 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android"
+      ],
       "softMaxChars": 125,
       "hardMaxChars": 200
     },
@@ -4886,7 +4889,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Android"
+      ],
       "softMaxChars": 125,
       "hardMaxChars": 200
     },
@@ -4898,7 +4903,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "su"
+      ],
       "softMaxChars": 125,
       "hardMaxChars": 200
     },
@@ -4910,7 +4917,9 @@
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
       "softMaxChars": 125,
       "hardMaxChars": 200
     },

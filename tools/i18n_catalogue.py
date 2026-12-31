@@ -464,6 +464,7 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.apk_status.invalid_url"): ("https://",),
     ("uk", "install.presentation.status_zigbee_legacy_watchdog"): ("LD_LIBRARY_PATH",),
     ("uk", "settings.kiosk_lock.help"): ("root",),
+    ("uk", "configure.kiosk.root"): ("root",),
     ("uk", "configure.oauth.enter_url"): ("URL",),
     ("uk", "configure.oauth.valid_url_first"): ("URL",),
     ("uk", "configure.proximity.setup.local"): ("Touch-to-wake",),
