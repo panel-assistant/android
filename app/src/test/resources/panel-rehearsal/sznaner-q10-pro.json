@@ -1,0 +1,86 @@
+{
+  "id": "sznaner-q10-pro",
+  "evidence": "owner",
+  "source": "Recorded owner diagnostics (Sznaner Q10 Pro / Allwinner A133)",
+  "facts": {
+    "model": "A133",
+    "device": "ceres-b3",
+    "productVersion": "",
+    "buildDisplay": "ceres_b3-userdebug 11 RP1A.201005.006 eng.and11.20241115.121124 test-keys",
+    "board": "exdroid",
+    "product": "ceres_b3",
+    "hardware": "sun50iw10p1"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": false,
+    "hasProximity": false,
+    "hasTemperature": false,
+    "hasHumidity": false
+  },
+  "inputs": {
+    "androidKeys": [
+      {
+        "deviceName": "sunxi-keyboard",
+        "scanCode": 59,
+        "eventType": "KEYCODE_F1"
+      },
+      {
+        "deviceName": "sunxi-keyboard",
+        "scanCode": 60,
+        "eventType": "KEYCODE_F2"
+      },
+      {
+        "deviceName": "sunxi-keyboard",
+        "scanCode": 61,
+        "eventType": "KEYCODE_F3"
+      }
+    ]
+  },
+  "expect": {
+    "screenOffRoute": "brightness-zero",
+    "screenOffMechanism": "brightness_zero",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 140,
+    "brightnessSettingWritten": 140,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": null,
+    "proximity": {
+      "present": false,
+      "kind": "absent"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

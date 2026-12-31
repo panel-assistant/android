@@ -1,0 +1,90 @@
+{
+  "id": "nspanel-pro",
+  "evidence": "measured",
+  "source": "Measured bench hardware, recorded owner reports, and firmware analysis (NSPanel Pro)",
+  "facts": {
+    "model": "px30_evb",
+    "device": "px30_evb",
+    "productVersion": "NSPanel86P_4.0.12",
+    "buildDisplay": "px30_evb-userdebug 8.1.0 OPM8.190605.003",
+    "board": "rk30sdk",
+    "product": "px30_evb",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": true,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/bus/i2c/devices/2-0046/name",
+      "initial": "ps_stk3a5x\n",
+      "access": "app_ro"
+    },
+    {
+      "path": "/sys/bus/i2c/devices/2-0046/driver",
+      "dir": true,
+      "access": "app_ro"
+    },
+    {
+      "path": "/sys/class/st_psensor/psensor_value",
+      "initial": "120\n",
+      "access": "app_ro"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 185.0,
+    "proximity": {
+      "kind": "stk_raw",
+      "clearRaw": 120,
+      "nearRaw": 950
+    }
+  },
+  "expect": {
+    "screenOffRoute": "su-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 128,
+    "brightnessSettingWritten": 64,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": true,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 185,
+    "proximity": {
+      "present": true,
+      "kind": "stk_raw",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

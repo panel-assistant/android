@@ -1,0 +1,107 @@
+{
+  "id": "tpa10",
+  "evidence": "measured",
+  "source": "Measured bench hardware, recorded owner report, and firmware analysis (Tuya TPA10)",
+  "facts": {
+    "model": "tpa10",
+    "device": "tpa10",
+    "productVersion": "2.6.8-beta.33",
+    "buildDisplay": "tpa10-userdebug 11 RD2A.211001.002 2.6.8-beta.33 release-keys",
+    "board": "rk30sdk",
+    "product": "tpa10",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "sysfs",
+    "helperButtonBacklight": true
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": true,
+    "hasHumidity": true,
+    "lightLux": 92.0,
+    "proximity": {
+      "kind": "hal_scalar",
+      "clearRaw": 85.0,
+      "nearRaw": 8.0
+    },
+    "climate": {
+      "kind": "cht8305_helper_with_android_fallback",
+      "helperTempCenti": 2380,
+      "helperHumidityCenti": 5400,
+      "androidTempC": 24.4,
+      "androidHumidityPct": 49.0
+    }
+  },
+  "inputs": {
+    "evdev": [
+      {
+        "node": "/dev/input/event8",
+        "code": 14,
+        "grab": false,
+        "sw": true,
+        "release": false,
+        "eventType": "KEYCODE_MUTE"
+      },
+      {
+        "node": "/dev/input/event8",
+        "code": 9,
+        "grab": false,
+        "sw": true,
+        "release": false,
+        "eventType": "KEYCODE_CAMERA_COVER"
+      }
+    ]
+  },
+  "expect": {
+    "screenOffRoute": "daemon-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 128,
+    "brightnessSettingWritten": 64,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": true,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "socket_daemon",
+      "backend": "HELPER_SYSFS",
+      "rgbWritten": "RGB 255 128 0"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": true,
+    "lightLuxReported": 92,
+    "proximity": {
+      "present": true,
+      "kind": "hal_scalar",
+      "halRegistered": true
+    },
+    "climate": {
+      "kind": "cht8305_helper_with_android_fallback",
+      "helperTempReported": "23.8",
+      "helperHumidityReported": "54",
+      "fallbackTempReported": "24.4",
+      "fallbackHumidityReported": "49"
+    }
+  }
+}

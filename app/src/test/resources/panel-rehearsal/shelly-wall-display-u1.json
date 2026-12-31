@@ -1,0 +1,95 @@
+{
+  "id": "shelly-wall-display-u1",
+  "evidence": "spec",
+  "source": "Firmware analysis (Shelly Wall Display U1 / Maverick SAWD-4A1XE10US0)",
+  "facts": {
+    "model": "Maverick",
+    "device": "Maverick",
+    "productVersion": "2.8.5",
+    "buildDisplay": "vMaverick.20aebe0",
+    "board": "rk30sdk",
+    "product": "Maverick",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": true,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/class/strelay/relay1",
+      "initial": "0\n",
+      "access": "app_rw"
+    },
+    {
+      "path": "/sys/class/strelay/relay2",
+      "initial": "1\n",
+      "access": "app_rw"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 310.0,
+    "proximity": {
+      "kind": "hal_binary",
+      "clearRaw": 0.0,
+      "nearRaw": 1.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "vendor-rpc",
+    "screenOffMechanism": "vendor_rpc",
+    "screenOffNoRootRoute": "vendor-rpc",
+    "screenOffNoRootDiagStatus": "ok",
+    "brightnessMin": 5,
+    "brightnessRequest": 140,
+    "brightnessSettingWritten": 140,
+    "brightnessMinSettingWritten": 5,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 2,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/class/strelay/relay1",
+        "/sys/class/strelay/relay2"
+      ],
+      "initialStates": [
+        false,
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 310,
+    "proximity": {
+      "present": true,
+      "kind": "hal_binary",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

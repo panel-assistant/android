@@ -1,0 +1,74 @@
+{
+  "id": "sznaner-px30",
+  "evidence": "spec",
+  "source": "Firmware analysis (Sznaner 86M/FX/F7 Android 8.1 PX30)",
+  "facts": {
+    "model": "px30_evb",
+    "device": "px30_evb",
+    "productVersion": "",
+    "buildDisplay": "px30_evb-userdebug 8.1.0",
+    "px30EvbVariant": "sznaner",
+    "board": "rk30sdk",
+    "product": "px30_evb",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": true,
+    "helper": false,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 88.0,
+    "proximity": {
+      "kind": "hal_scalar",
+      "clearRaw": 5.0,
+      "nearRaw": 0.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "su-blpower",
+    "screenOffMechanism": "su_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 135,
+    "brightnessSettingWritten": 135,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 88,
+    "proximity": {
+      "present": true,
+      "kind": "hal_scalar"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}
