@@ -425,7 +425,7 @@ class CameraChurnTest {
     }
 
     /** A caller waiting on its own thread for the open [during] settles; returns the attempt it started. */
-    private fun waitingCaller(owner: CameraSessionOwner, during: (Long) -> Unit): Long {
+    private fun waitingCaller(owner: CameraSessionOwner, during: Thread.(Long) -> Unit): Long {
         val state = owner.hidden<CameraSessionState>("state")
         now += 31_000 // past the hold the last failure earned
         val answer = CompletableFuture<SnapshotResult>()
@@ -434,7 +434,7 @@ class CameraChurnTest {
             synchronized(owner.hidden<Any>("lock")) { state.hidden<List<*>>("openWaiters").isNotEmpty() }
         }
         val attempt = checkNotNull(state.currentAttempt)
-        during(attempt)
+        caller.during(attempt)
         assertTrue("refused", answer.get(5, TimeUnit.SECONDS) is SnapshotResult.Refused)
         caller.join()
         return attempt
@@ -520,7 +520,7 @@ class CameraChurnTest {
     }
 
     @Test fun anEarlierServicesAttemptNeverSharesItsNumberWithTheNextOnes() {
-        val attempts = List(2) { newOwner().let { owner -> waitingCaller(owner, owner::open).also { owner.stop() } } }
+        val attempts = List(2) { newOwner().let { owner -> waitingCaller(owner) { owner.open(it) }.also { owner.stop() } } }
         assertEquals("a late release names one attempt only", 2, attempts.toSet().size)
     }
 
@@ -535,12 +535,12 @@ class CameraChurnTest {
             owner.openOverdue(attempt)
         }
         repeat(3) {
-            waitingCaller(owner, owner::open)
+            waitingCaller(owner) { owner.open(it) }
             assertEquals("open_still_blocked", owner.presentation().faultDetail)
         }
         answered.countDown()
         stuck.join()
-        waitingCaller(owner, owner::open)
+        waitingCaller(owner) { owner.open(it) }
         assertEquals("the next open goes ahead again", CameraFault.FOREGROUND, owner.presentation().fault)
         owner.stop()
     }
@@ -548,7 +548,7 @@ class CameraChurnTest {
     @Test fun anOpenOvertakenByItsDeadlineGoesNoFurther() {
         var overtake = {}
         val owner = newOwner(overlayHeld = { overtake(); true })
-        waitingCaller(owner, owner::open)
+        waitingCaller(owner) { owner.open(it) }
         assertEquals("an open in time asks for foreground standing", 1, promotions)
         waitingCaller(owner) { attempt ->
             overtake = { owner.openOverdue(attempt) }
@@ -661,7 +661,9 @@ class CameraChurnTest {
                 val stuck = StuckThread(owner)
                 promote = {
                     stopped = owner.end(attempt)
-                    // A caller still leaving would earn the session a reopen, which the clock below would fire.
+                    // A caller still leaving would earn the session a reopen, which the clock below would fire. One the
+                    // ending leaves unanswered waits out its own 8 s; an interrupt ends that wait the same way.
+                    interrupt()
                     until("the caller to have left") { owner.hidden<CameraSessionState>("state").clients == 0 }
                     SystemClock.advanceSensorTest(60_000) // the callers are answered, and any hold is long over
                     assertHeld("while the open blocks")
@@ -695,7 +697,7 @@ class CameraChurnTest {
         val owner = newOwner(overlayHeld = { true })
         var told: CameraIndication? = null
         promote = { told = owner.darkWhileBlocked(); false }
-        waitingCaller(owner, owner::open)
+        waitingCaller(owner) { owner.open(it) }
         assertEquals("the room is told where it can see it", CameraIndication.LED, told)
         owner.stop()
     }

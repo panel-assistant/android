@@ -11,6 +11,7 @@ import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -19,6 +20,8 @@ import org.junit.Test
  * reach the network.
  */
 class ServiceTeardownDeadlineTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun aRetiringMdnsResponderDoesNotHoldTheServiceStopPastItsDeadline() {
         val browser = JmDNS.create(InetAddress.getByName(LOOPBACK), "teardown-test-browser")
         val seen = CountDownLatch(1)

@@ -169,6 +169,8 @@ class OneAreaPerPanelTest {
     @Test fun `an earlier choice Home Assistant never had is sent once, and an owner who clears it keeps it cleared`() =
         rig(Home(null), before = { it.legacyOverride("Kitchen") }) {
             await("the choice in Home Assistant") { home.area == "kitchen" && config.haArea == "Kitchen" }
+            // This Home states the move from another thread: cleared sooner, that statement could arrive after the clearing.
+            await("one Area") { area().getJSONObject("device").getString("area_name") == "Kitchen" }
             home.area = null
             home.stateArea()
             await("the cleared Area") { config.haArea == "" }
