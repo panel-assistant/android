@@ -1583,6 +1583,11 @@ static int owner_init(int standalone) {
 }
 
 
+static void complete_owner_recovery(void) {
+    managed = 0; recovery_pending = 0; atomic_store(&lease->armed, 0);
+    if (guardian < 0) atomic_store(&lease->recovering, 0);
+}
+
 static void owner_tick(void) {
     (void)reap_capacity();
         if (atomic_load(&lease->recovered)) managed = 0;
@@ -1619,8 +1624,7 @@ static void owner_tick(void) {
             if (!set_network(1)) {
                 if (expiry_triggered_at) log_lease_reopen(expiry_renewed_at, expiry_triggered_at, getpid(), "owner");
                 expiry_triggered_at = 0;
-                managed = 0; recovery_pending = 0; atomic_store(&lease->armed, 0);
-                if (guardian < 0) atomic_store(&lease->recovering, 0);
+                complete_owner_recovery();
             }
             else if (absent) retirement_after_ms = now_ms() + 1000;
         }
@@ -1710,7 +1714,7 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
             {
                 memcpy(nonce, candidate, sizeof nonce); hold = 1;
                 note_recovery_cause(2);
-                if (!set_network(1)) { managed = 0; recovery_pending = 0; atomic_store(&lease->armed, 0); reply = "OK\n"; }
+                if (!set_network(1)) { complete_owner_recovery(); reply = "OK\n"; }
                 else { note_recovery_cause(2); recovery_pending = 1; }
             }
             (void)write_all(fd, reply, strlen(reply));

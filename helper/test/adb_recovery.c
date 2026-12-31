@@ -1919,6 +1919,43 @@ static void guardian_death_mid_recovery_clears_recovering_test(void) {
     CHECK(rearmed && network_is("stopped"),
           "owner direct recovery clears lease->recovering so ARM succeeds after guardian respawn");
     stop();
+
+    /* Also exercise RECOVER succeeding while guardian is dead and lease->recovering == 1. */
+    start();
+    arm();
+    put("fail-setprop", "yes");
+    shared = fixture_lease_region;
+    until = now_ms() + 3000;
+    while (!atomic_load(&shared->recovering) && now_ms() < until) usleep(10000);
+    CHECK(atomic_load(&shared->recovering) == 1,
+          "guardian sets lease->recovering before RECOVER dead-guardian check");
+    CHECK(fixture_guardian > 1 && !kill(fixture_guardian, SIGKILL),
+          "kill guardian while setprop fails for RECOVER dead-guardian check");
+    fixture_guardian = -1;
+    usleep(120000);
+    CHECK(atomic_load(&shared->recovering) == 1 && network_is("stopped"),
+          "lease->recovering stays 1 while owner_tick recovery retry fails");
+    int writes_before = line_count("props.writes");
+    until = now_ms() + 2000;
+    while (line_count("props.writes") <= writes_before && now_ms() < until) usleep(1000);
+    unlink(fixture_path("fail-setprop"));
+    static const char next_nonce[] = "2222222222222222222222222222222222222222222222222222222222222222";
+    char recover_cmd[96];
+    snprintf(recover_cmd, sizeof recover_cmd, "RECOVER %s\n", fixture_nonce);
+    CHECK(!request(recover_cmd, reply, sizeof reply) && !strcmp(reply, "OK"),
+          "RECOVER succeeds directly after dead-guardian retry failure");
+    CHECK(atomic_load(&shared->recovering) == 0,
+          "RECOVER clears lease->recovering when guardian is dead");
+    snprintf(arm_cmd, sizeof arm_cmd, "ARM %s\n", next_nonce);
+    rearmed = 0;
+    until = now_ms() + 2500;
+    while (now_ms() < until) {
+        if (!request(arm_cmd, reply, sizeof reply) && !strcmp(reply, "OK")) { rearmed = 1; break; }
+        usleep(20000);
+    }
+    CHECK(rearmed && network_is("stopped"),
+          "ARM with new session nonce succeeds after RECOVER clears lease->recovering");
+    stop();
     fixture_lease_ms = 600;
 }
 static void retiring_receipt_prior_boot_and_self_test(void) {
@@ -1995,7 +2032,7 @@ static void secondary_uninstall_retirement_and_backoff_test(void) {
 static void worker_loss_does_not_starve_supervisor_loop_test(void) {
     prepare();
     char guard_parent[640], guard_dir[700];
-    snprintf(guard_parent, sizeof guard_parent, "%s/guard-parent-exit", getenv("HAPANELD_ADB_FIXTURE"));
+    snprintf(guard_parent, sizeof guard_parent, "%s/guard-parent-worker-reset", getenv("HAPANELD_ADB_FIXTURE"));
     snprintf(guard_dir, sizeof guard_dir, "%s/%s", guard_parent, GUARD_DIR_NAME);
     if (mkdir(guard_parent, 0700) && errno != EEXIST) abort();
     if (setenv("HAPANELD_GUARD_TEST_PARENT", guard_parent, 1)) abort();
@@ -2008,7 +2045,7 @@ static void worker_loss_does_not_starve_supervisor_loop_test(void) {
         _exit(lifecycle_fixture_main(2, arguments));
     }
     CHECK(main_answers("STATUS\n", "READY 1 ", 3000) && main_answers("PING\n", "OK", 2000),
-          "supervised fixture starts with recovery custody");
+          "supervised fixture starts with recovery custody for worker-reset tick check");
 
     char children_path[128];
     snprintf(children_path, sizeof children_path, "/proc/%ld/task/%ld/children", (long)sup, (long)sup);
@@ -2023,7 +2060,7 @@ static void worker_loss_does_not_starve_supervisor_loop_test(void) {
         }
         usleep(10000);
     }
-    CHECK(sup_worker > 1, "located supervised socket worker");
+    CHECK(sup_worker > 1, "located supervised socket worker for worker-reset tick check");
 
     recovery_lease *shared = fixture_lease_region;
     atomic_store(&shared->actuator, 2);

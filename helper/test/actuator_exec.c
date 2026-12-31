@@ -726,7 +726,7 @@ static void reasoned_install_replies(void) {
     install_request(INSTALL_NO_SPACE, "INSTALLSTREAM2 4\n", NULL, "FAIL NO_SPACE\n", 0,
         "reasoned install identifies insufficient staging headroom before upload");
     {
-        /* Funnel 1b: a leftover hapaneld-install.apk must be unlinked before statvfs headroom check. */
+        /* A leftover hapaneld-install.apk must be unlinked before statvfs headroom check. */
         (void)mkdir(HAPANELD_TEST_TMP "/.hapaneld-helper-test", 0700);
         int sfd = open(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk",
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
