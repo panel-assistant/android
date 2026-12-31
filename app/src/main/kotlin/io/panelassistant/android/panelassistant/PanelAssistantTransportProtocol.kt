@@ -353,6 +353,9 @@ internal object PanelAssistantTransportProtocol {
 
     const val REASON_SUPERSEDED = "superseded"
 
+    /** The `session_closed` reasons that end this panel's account's right to connect; every other also ends a session that may return. */
+    val REASONS_UNBOUND = setOf("user_removed", "binding_changed")
+
     /** Hello feature code (not a capability): Panel Assistant may send the `panels` roster in the `ha` facts. */
     const val FEATURE_HA_FACTS_PANELS = "ha_facts_panels_v1"
 

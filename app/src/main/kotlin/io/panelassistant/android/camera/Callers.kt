@@ -18,6 +18,7 @@ internal class Callers(private val clockUs: () -> Long) {
     fun plays(voice: Int, from: Any): Boolean {
         val now = clockUs()
         heardAt.values.removeAll { now - it > QUIET_US }
+        if (voice !in heardAt && heardAt.size >= MAX_VOICES) return false
         val starts = heardAt.put(voice, now) == null
         if (starts || talker !in heardAt) talker = voice
         if (talker != voice) return false
@@ -40,5 +41,7 @@ internal class Callers(private val clockUs: () -> Long) {
 
     private companion object {
         const val QUIET_US = 1_000_000L
+        /** Far more than people who call at once; a connection that numbers every packet anew costs no more than this. */
+        const val MAX_VOICES = 16
     }
 }

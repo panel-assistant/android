@@ -258,7 +258,7 @@ class PaneldService internal constructor(
             }
             io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.buttonDescriptor(types)
         } else io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.describe(wire)
-    }, onDescribed = { if (PanelStateCore.INTERCOM_CHANNEL in it) camera.serveSound() })
+    }, onDescribed = { camera.setSoundServed(PanelStateCore.INTERCOM_CHANNEL in it) })
 
     // Native transport commands reach the current runtime generation's ordered command authority; the camera's
     // on-panel approval goes through the shared approval broker.

@@ -26,7 +26,7 @@ internal class PanelAssistantStateReporter(
     private val retryDelayMs: Long = 5_000L,
     private val resultTimeoutMs: Long = 15_000L,
     private val log: (String) -> Unit = { message -> Log.i(PanelAssistantTransportOwner.TAG, message) },
-    /** The wire channels that a Panel Assistant which accepted this panel has just been told it has. */
+    /** The wire channels that the Panel Assistant which accepts this panel was told it has; none once it no longer does. */
     private val onDescribed: (Set<String>) -> Unit = {},
 ) {
     /** Conflated wake-up for the session coroutine; a spare wake-up costs one loop iteration. */
@@ -169,6 +169,12 @@ internal class PanelAssistantStateReporter(
             retryPhaseAt = 0L
         }
         onDescribed(channels.mapTo(HashSet()) { it.channel })
+    }
+
+    /** No Panel Assistant accepts this panel any more. A session that merely ended says nothing here. */
+    fun withdrawn() {
+        val told = synchronized(lock) { described.isNotEmpty().also { described = emptyMap() } }
+        if (told) onDescribed(emptySet())
     }
 
     /** Stop reporting; late results for this session are ignored. */

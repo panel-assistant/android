@@ -369,7 +369,10 @@ internal class PanelAssistantTransportOwner(
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
             demand = next
-            if (!sameHomeAssistant) onLifecycleRetired()
+            if (!sameHomeAssistant) {
+                onLifecycleRetired()
+                reporter?.withdrawn()
+            }
             // Replacement cancels this session immediately, even while its socket teardown keeps the
             // next generation behind the run mutex. No retired hello may authorize an update meanwhile.
             status = PanelAssistantTransportStatus(
@@ -651,10 +654,13 @@ internal class PanelAssistantTransportOwner(
                                     wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
                                     requests?.open(outcome.session.token, presenceOffer, lightsOffer, outcome.session.areaCommand)
                                     bluetooth?.open(outcome.session.bluetooth)
-                                    reporting?.open(
-                                        described,
-                                        PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
-                                    )
+                                    // A retired session must not undo its own withdrawal.
+                                    lifecycleCurrent(run) {
+                                        reporting?.open(
+                                            described,
+                                            PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
+                                        )
+                                    }
                                     speaking?.open(
                                         opened, outcome.session.token, session.baseUrl, outcome.session.voiceRunPipeline,
                                         broadcastRoom = outcome.session.entryId.takeIf { outcome.session.broadcastAudio },
@@ -682,6 +688,7 @@ internal class PanelAssistantTransportOwner(
                                     warmUntil = monotonicMillis() + warmupWindowMs
                                 }
                                 log("native transport session closed: ${reason.ifEmpty { "unspecified" }}")
+                                if (reason in PanelAssistantTransportProtocol.REASONS_UNBOUND) lifecycleCurrent(run) { reporter?.withdrawn() }
                                 // Another connection took this panel's session. Coming straight back
                                 // would take it back, and two claimants would trade it every second.
                                 if (reason == PanelAssistantTransportProtocol.REASON_SUPERSEDED) {
@@ -786,6 +793,8 @@ internal class PanelAssistantTransportOwner(
                     slowRetryMs
                 }
             }
+            // Refused or signed out, as against out of reach for a while, which ends no call.
+            if (retry is Retry.Slow || retry.refusal in ENROLLMENT_REFUSALS) lifecycleCurrent(run) { reporter?.withdrawn() }
             // Surface the native failure even when the dashboard remains admitted.
             val certificateBinding = (retry as? Retry.Fast)?.certificateBinding?.takeIf(auth::isCurrent)
             publish(run, PanelAssistantTransportStatus(

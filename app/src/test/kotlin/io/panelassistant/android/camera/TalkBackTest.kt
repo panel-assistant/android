@@ -58,7 +58,7 @@ class TalkBackTest {
         this.cameraOn = cameraOn
         val server = CameraRtspServer(port = 0, source = { camera }, maxClients = places, clockUs = now::get, audio = room, sound = sound, talkBack = heard)
         servers += server
-        server.serveSound()
+        server.setSoundServed(true)
         server.setListening(cameraOn)
         if (cameraOn) server.onParameterSets(sets, attempt = 1L)
         return requireNotNull(server.boundPort)
@@ -100,6 +100,10 @@ class TalkBackTest {
     /** The one place at [address] is free a moment after whoever held it has gone. */
     private fun Client.awaitPlace(port: Int, address: String) =
         await("a place at $address") { request("DESCRIBE", "rtsp://127.0.0.1:$port/$address", ASKS_TO_TALK).status == 200 }
+
+    private fun Client.awaitEnd() = await("the call to end") {
+        runCatching { readFrame() }.exceptionOrNull().let { it != null && it !is java.net.SocketTimeoutException }
+    }
 
     private fun Client.say(vararg voice: Byte) = sendInterleaved(4, MuLaw.packet(voice, 1, 0L, 7))
 
@@ -382,9 +386,43 @@ class TalkBackTest {
         val port = cameraPanel()
         Client(port).use { early ->
             assertEquals(404, early.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).status)
-            servers.single().serveSound()
+            servers.single().setSoundServed(true)
             assertEquals(200, early.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).status)
         }
+    }
+
+    @Test fun aPanelThatIsNoLongerAcceptedEndsItsCallsAndClosesThePort() {
+        val port = calledPanel()
+        Client(port).use { caller ->
+            caller.open(port, 1, 2, address = "intercom")
+            servers.single().setSoundServed(false)
+            caller.awaitEnd()
+        }
+        assertTrue("nothing listens", runCatching { Client(port).close() }.exceptionOrNull() is java.io.IOException)
+        servers.single().setSoundServed(true)
+        val again = requireNotNull(servers.single().boundPort)
+        Client(again).use { it.open(again, 1, 2, address = "intercom") }
+    }
+
+    @Test fun theCameraKeepsItsViewersWhenThePanelIsNoLongerAccepted() {
+        val port = calledPanel(cameraOn = true)
+        Client(port).use { viewer ->
+            viewer.open(port, 0)
+            Client(port).use { caller ->
+                caller.open(port, 1, 2, address = "intercom")
+                servers.single().setSoundServed(false)
+                caller.awaitEnd()
+            }
+            assertEquals(200, viewer.request("OPTIONS", "*").status)
+            Client(port).use { assertEquals(404, it.request("DESCRIBE", "rtsp://127.0.0.1:$port/intercom", ASKS_TO_TALK).status) }
+        }
+    }
+
+    @Test fun aConnectionThatNumbersEveryPacketAnewIsHeardAsAFewVoices() {
+        val callers = Callers(now::get)
+        assertEquals(16, (1..5_000).count { callers.plays(it, this) })
+        now.addAndGet(1_000_001L)
+        assertTrue("a caller is heard once those are quiet", callers.plays(9_999, this))
     }
 
     private fun List<SoundUnit>.steps() = zipWithNext { a, b -> (b.timestamp - a.timestamp) and 0xFFFF_FFFFL }
