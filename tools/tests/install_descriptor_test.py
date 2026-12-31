@@ -30,7 +30,7 @@ ANDROID_PRODUCER_FIXTURE = json.loads(
         / "app/src/test/resources/panel-assistant-contract/android_producer_v1.json"
     ).read_text(encoding="utf-8")
 )
-ANDROID_PRODUCER_SOURCE_REVISION = "932eefeb50e9f93da91fce8f43c36d240026f215"
+ANDROID_PRODUCER_SOURCE_REVISION = "feb4b8d4457b722dc3a2b355f1d85f0bee066d81"
 BADGING = """\
 package: name='io.panelassistant.android' versionCode='701' versionName='1.2.3-rc1' \
 platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' \
