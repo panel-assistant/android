@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
  * under the unit tests; Android supplies nothing it needs.
  *
  * It answers at two addresses, each with its own places and its own room sound: the camera's, while the camera
- * switch is on, and sound without a picture from [serveSound] on.
+ * switch is on, and sound without a picture while [setSoundServed] says so.
  *
  * Ownership is the camera's, never the client's: a client's first describing request takes a stream lease from the
  * camera and its disconnect gives it back, so the camera and encoder open on the first client and
@@ -48,7 +48,7 @@ class CameraRtspServer(
      */
     private val afterAdoption: () -> Unit = {},
     audio: CameraAudioSource? = null,
-    /** What [serveSound] serves, with no picture and no say for the camera. */
+    /** What [setSoundServed] serves, with no picture and no say for the camera. */
     sound: CameraAudioSource? = null,
     /** Where a talking client is heard, or null on a panel that cannot play it: then no client is offered the track. */
     private val talkBack: TalkBack? = null,
@@ -175,11 +175,13 @@ class CameraRtspServer(
         }
 
     override fun setListening(on: Boolean) {
-        if (on) synchronized(lock) { cameraServed = true; listen() } else stopServing()
+        if (on) synchronized(lock) { cameraServed = true; listen() } else stopServing(camera)
     }
 
-    /** Serves [RtspSession.SOUND_PATH] until [stop], whatever the camera does meanwhile. */
-    fun serveSound() = synchronized(lock) { soundServed = true; listen() }
+    /** Serves [RtspSession.SOUND_PATH] or ends it, whatever the camera does meanwhile. */
+    fun setSoundServed(on: Boolean) {
+        if (on) synchronized(lock) { soundServed = true; listen() } else stopServing(soundOnly)
+    }
 
     /**
      * Under [lock]. Binding happens on the acceptor thread, never on the caller's: the owner flips the switch
@@ -190,14 +192,15 @@ class CameraRtspServer(
         listener = Listener().also { it.thread.start() }
     }
 
-    /** Ends the camera's address, and the port with it unless sound is still served there. */
-    private fun stopServing(joinMs: Long = 0L) {
+    /** Ends [address], and the port with it unless the other one is still served there. */
+    private fun stopServing(address: Address, joinMs: Long = 0L) {
         val current: Listener?
         val open: List<Client>
         synchronized(lock) {
-            cameraServed = false
-            current = if (soundServed) null else listener.also { listener = null }
-            open = clients.filter { !soundServed || it.address === camera }
+            if (address === camera) cameraServed = false else soundServed = false
+            val portStays = cameraServed || soundServed
+            current = if (portStays) null else listener.also { listener = null }
+            open = clients.filter { !portStays || it.address === address }
         }
         current?.close()
         open.forEach { it.close() }
@@ -206,7 +209,7 @@ class CameraRtspServer(
 
     override fun stop() {
         synchronized(lock) { stopped = true; soundServed = false }
-        stopServing(joinMs = JOIN_MS)
+        stopServing(camera, joinMs = JOIN_MS)
         camera.refreshAudio()
         soundOnly.refreshAudio()
     }
@@ -425,7 +428,7 @@ class CameraRtspServer(
                     is StreamAdmission.Granted -> {
                         val adopted = synchronized(lock) {
                             val ended = answeredLocked()
-                            if (closed || (ended != null && admission.session <= ended)) {
+                            if (closed || (address === soundOnly && !soundServed) || (ended != null && admission.session <= ended)) {
                                 false
                             } else {
                                 lease = admission.lease

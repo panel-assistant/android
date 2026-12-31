@@ -50,7 +50,7 @@ internal class ServiceCamera(
     lateinit var session: io.panelassistant.android.camera.CameraSessionOwner
         private set
     // The RTSP transport. It serves the camera only while the camera switch is on, and sound without a picture
-    // from [serveSound] on; it holds no thread until either, and is drained before the camera owner so no client
+    // while [setSoundServed] says so; it holds no thread until either, and is drained before the camera owner so no client
     // can reattach mid-stop.
     private lateinit var stream: io.panelassistant.android.camera.CameraRtspServer
 
@@ -92,8 +92,8 @@ internal class ServiceCamera(
     /** Whether this panel can be called with sound alone: it can play a caller. Its camera has no say. */
     fun offersSound(): Boolean = profile().hasSpeaker
 
-    /** Lets a panel that [offersSound] be called, through the Panel Assistant that accepted it and was told so. */
-    fun serveSound() = stream.serveSound()
+    /** Whether a panel that [offersSound] can be called: while the Panel Assistant that was told so accepts it. */
+    fun setSoundServed(on: Boolean) = stream.setSoundServed(on)
 
     private fun elapsedUs() = android.os.SystemClock.elapsedRealtimeNanos() / 1_000L
 
