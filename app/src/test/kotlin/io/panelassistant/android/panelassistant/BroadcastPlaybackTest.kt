@@ -5,6 +5,7 @@ import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.VoiceAssistantCoordinator
 import io.panelassistant.android.assist.VoiceAttention
 import io.panelassistant.android.assist.VoiceSettings
+import io.panelassistant.android.assist.VoiceState
 import io.panelassistant.android.assist.VoiceStateAuthority
 import io.panelassistant.android.assist.WakeWordEngineFactory
 import io.panelassistant.android.audio.FakeMicrophoneSource
@@ -42,13 +43,17 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
     private val shown = mutableListOf<String?>()
 
     @Before fun openDashboard() {
-        VoiceAttention.broadcastFrom = null
+        VoiceAttention.broadcast(false, null)
         VoiceAttention.broadcastShown = { shown += VoiceAttention.broadcastFrom }
     }
 
     @After fun closeDashboard() {
+        VoiceAttention.haloChanged = null
+        VoiceAttention.colors = emptyMap()
+        VoiceAttention.cue(null, chimeEnabled = false)
+        VoiceAttention.phase(VoiceState.OFF)
         VoiceAttention.broadcastShown = null
-        VoiceAttention.broadcastFrom = null
+        VoiceAttention.broadcast(false, null)
         SpeechGain.current = { 1f }
         SpeechGain.streamAdaptive = true
     }
@@ -77,10 +82,13 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
     /** One connected panel; [assistant]: with the voice assistant built, which plays announcements its own way. */
     private inner class Panel(private val scope: TestScope, receipt: Boolean, assistant: Boolean) {
         val player = Player()
-        private val stream = PanelAssistantVoiceStream(player, requireAcceptance = true, onSpeaker = { VoiceAttention.broadcastFrom = it })
+        private val stream = PanelAssistantVoiceStream(player, requireAcceptance = true, onBroadcast = VoiceAttention::broadcast)
         private val lane = AudioPlaybackCoordinator(
             AudioPlayer.factory(temporary.newFolder(), stream), StandardTestDispatcher(scope.testScheduler),
         )
+        private val state = VoiceStateAuthority().also { state ->
+            state.setChangeListener { id -> VoiceAttention.phase(state.current(), id != null && stream.isBroadcast(id)) }
+        }
         private val assist = if (!assistant) null else VoiceAssistantCoordinator(
             scope = scope.backgroundScope,
             settings = { VoiceSettings(enabled = true, wakeWords = emptyList(), pipelines = emptyMap()) },
@@ -88,9 +96,9 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             source = { FakeMicrophoneSource() },
             engineFactory = WakeWordEngineFactory.NONE,
             runnerFactory = { error("a broadcast opens no turn") },
-            playback = AnnouncementLanePlayback(lane),
+            playback = AnnouncementLanePlayback(lane, onStarted = { state.set(VoiceState.RESPONDING) }),
             foregroundMicrophone = { true },
-            state = VoiceStateAuthority(),
+            state = state,
         ).also { it.start() }
         private val media = PanelMediaPlayer(
             streams = { _, _, _ -> error("a broadcast opens no media") },
@@ -175,6 +183,35 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
         }
     }
 
+    private val person = VoiceAttention.Halo(0xFFFF8A00.toInt(), breathing = false)
+
+    @Test fun `a broadcast starts orange with or without a name even after another colour`() {
+        for (assistant in listOf(false, true)) for (sender in listOf("Alex", null)) onPanel(assistant = assistant) {
+            val edges = mutableListOf<VoiceAttention.Halo?>()
+            VoiceAttention.haloChanged = { edges += VoiceAttention.halo }
+            broadcast("s1", sender)
+            assertEquals(listOf(person), edges)
+            end("s1")
+            assertEquals(listOf(person, null), edges)
+            if (assistant) {
+                val blue = VoiceAttention.Halo(0xFF0066FF.toInt(), breathing = true)
+                VoiceAttention.colors = mapOf("blue" to blue.color)
+                VoiceAttention.cue("blue", chimeEnabled = false)
+                VoiceAttention.phase(VoiceState.LISTENING)
+                assertEquals(blue, edges.last())
+                VoiceAttention.phase(VoiceState.IDLE)
+                edges.clear()
+                broadcast("s2", sender)
+                end("s2")
+                assertEquals("no flash of the previous colour", listOf(person, null), edges)
+                announce("s3", "/api/tts_proxy/dinner.mp3")
+                assertEquals(blue, VoiceAttention.halo)
+                end("s3")
+                assertEquals(null, VoiceAttention.halo)
+            }
+        }
+    }
+
     @Test fun `a broadcast shows its sender until the speaker has played it out, with and without the voice assistant`() {
         for (assistant in listOf(false, true)) onPanel(assistant = assistant) {
             player.speakerReleased = CompletableDeferred()
@@ -182,8 +219,10 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             assertEquals(listOf<String?>("Alex"), shown)
             end("s1")
             assertEquals("the last words are still in the speaker", listOf<String?>("Alex"), shown)
+            assertEquals(person, VoiceAttention.halo)
             player.speakerReleased.complete(Unit)
             settle()
+            assertEquals(null, VoiceAttention.halo)
             assertEquals(listOf("Alex", null), shown)
         }
     }
@@ -191,7 +230,11 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
     @Test fun `every other way a broadcast ends removes its sender`() {
         val endings = mapOf<String, Panel.() -> Unit>(
             "stopped, before the speaker lets go" to { player.speakerReleased = CompletableDeferred(); stop() },
-            "replaced by a sound that names nobody" to { broadcast("s2") },
+            "replaced by a sound that names nobody" to {
+                broadcast("s2")
+                assertEquals(person, VoiceAttention.halo)
+                end("s2")
+            },
             "failed" to { end("s1", "failed") },
             "preempted" to { end("s1", "preempted") },
             "session closed" to { receive(Ha.sessionClosed("entry_unloaded")) },
@@ -202,6 +245,7 @@ class BroadcastPlaybackTest : PanelAssistantTransportOwnerFixtures() {
             assertEquals(name, listOf<String?>("Alex"), shown)
             ending()
             assertEquals("$name, voice assistant $assistant", listOf("Alex", null), shown)
+            assertEquals(name, null, VoiceAttention.halo)
         }
     }
 

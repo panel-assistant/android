@@ -10,9 +10,8 @@ import android.graphics.Path
 import android.view.View
 
 /**
- * A soft tint drawn in from every edge of the dashboard for as long as the voice assistant is listening,
- * thinking or answering, so the room can see the panel is still attending after the wake ripple has gone.
- * It never takes a touch.
+ * A soft tint at every edge of the dashboard. It breathes for the assistant and stays
+ * steady for a Broadcast or an incoming call. It never takes a touch.
  */
 class ListeningGlowView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -30,25 +29,35 @@ class ListeningGlowView(context: Context) : View(context) {
         setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
-    /** Tint in [value], the colour of the pipeline that is listening. */
-    fun setColor(value: Int) {
-        if (value == color) return
-        color = value
-        invalidate()
-    }
+    private var steady = false
 
-    /** Fade the tint in or out. */
-    fun setListening(active: Boolean) {
+    /** Only the assistant fades and breathes. A person's light starts and stops at once. */
+    internal fun show(halo: VoiceAttention.Halo?) {
+        animator?.removeAllListeners()
         animator?.cancel()
         pulse?.cancel()
         pulse = null
-        if (active) visibility = VISIBLE
+        val active = halo != null
+        if (halo != null) {
+            if (color != halo.color) {
+                color = halo.color
+                invalidate()
+            }
+            visibility = VISIBLE
+        }
+        val wasSteady = steady
+        steady = halo?.breathing == false
+        if (steady || wasSteady && !active) {
+            alpha = if (active) 1f else 0f
+            if (!active) visibility = GONE
+            return
+        }
         animator = ValueAnimator.ofFloat(alpha, if (active) 1f else 0f).apply {
             duration = if (active) 250L else 400L
             addUpdateListener { alpha = it.animatedValue as Float }
             if (active) addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (animation === animator) breathe()
+                    breathe()
                 }
             })
             if (!active) addListener(object : android.animation.AnimatorListenerAdapter() {

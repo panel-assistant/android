@@ -31,6 +31,17 @@ class VoiceSequenceTest {
         VoiceStep.HoldsTalk(), VoiceStep.Wait(1_160), VoiceStep.LetsGo, VoiceStep.Wait(2_000),
     )
 
+    @Test fun `the glow follows a Broadcast and an incoming ring but not an outgoing call`() {
+        val case = VoiceCase(listOf(
+            VoiceStep.BroadcastArrives, VoiceStep.Wait(3_000),
+            VoiceStep.CallArrives, VoiceStep.Wait(4_500), VoiceStep.Declines, VoiceStep.Wait(500),
+            VoiceStep.Calls, VoiceStep.Wait(500), VoiceStep.OtherHangsUp, VoiceStep.AllEnds,
+        ))
+        val run = VoiceSequenceRun(case)
+        assertNull(run.run()?.let { describe(case, 0) })
+        assertTrue("sound: BROADCAST" in run.reached && "sound: CHIME" in run.reached)
+    }
+
     @Test fun `no order of events breaks a rule`() {
         val count = sequenceCount(usual = SEQUENCES)
         val found = linkedMapOf<String, String>()

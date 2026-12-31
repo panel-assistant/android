@@ -4,6 +4,7 @@ import io.panelassistant.android.PanelTokens
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.Handler
 import android.util.Log
 import java.io.File
 
@@ -25,13 +26,47 @@ internal object VoiceAttention {
     @Volatile
     var ripple: (() -> Unit)? = null
 
-    /** Set by the dashboard while it is resumed: tint the edges while the assistant is attending. */
-    @Volatile
-    var listening: ((Boolean) -> Unit)? = null
+    data class Halo(val color: Int, val breathing: Boolean)
 
-    @Volatile
-    var attending = false
+    /** The resumed dashboard reads the latest halo on its UI thread. */
+    @set:Synchronized var haloChanged: (() -> Unit)? = null
+        set(value) {
+            // A retained page can still be ringing on resume. Hiding never renews the deadline.
+            val previous = field
+            field = value
+            updateHalo(value ?: previous)
+        }
+    @Volatile var halo: Halo? = null
         private set
+
+    private var attending = false
+    private var playingBroadcast = false
+    private var ringHandler: Handler? = null
+    private val ringExpired = Runnable { stopRinging() }
+
+    private fun updateHalo(changed: (() -> Unit)? = haloChanged) {
+        val next = when {
+            playingBroadcast || (ringHandler != null && haloChanged != null) -> Halo(PanelTokens.Overlay.PERSON_ATTENTION, breathing = false)
+            attending -> Halo(color, breathing = true)
+            else -> null
+        }
+        if (halo == next) return
+        halo = next
+        changed?.invoke()
+    }
+
+    /** The page repeats every three seconds. A lost page cannot leave the edges lit. */
+    @Synchronized fun ring(main: Handler) {
+        ringHandler?.removeCallbacks(ringExpired)
+        ringHandler = if (main.postDelayed(ringExpired, 4_000L)) main else null
+        updateHalo()
+    }
+
+    @Synchronized fun stopRinging() {
+        ringHandler?.removeCallbacks(ringExpired)
+        ringHandler = null
+        updateHalo()
+    }
 
     /** Home Assistant's colour for each wake word's pipeline; every panel is sent the same ones. */
     @Volatile
@@ -49,12 +84,13 @@ internal object VoiceAttention {
     val timers = VoiceTimers(android.os.SystemClock::elapsedRealtime)
 
     /** The assistant's phase changed; the dashboard shows whether it is still attending, and the step. */
-    fun phase(state: VoiceState) {
+    fun phase(state: VoiceState, broadcast: Boolean = false) {
         conversation.state(state)
-        val now = state.inTurn
-        if (now == attending) return
-        attending = now
-        listening?.invoke(now)
+        synchronized(this) {
+            // RESPONDING precedes the speaker. Only actual playback lights a Broadcast.
+            attending = state.inTurn && !broadcast
+            updateHalo()
+        }
     }
 
     /** Set by the dashboard while it is resumed: show or clear its mute chip, announcing a change. */
@@ -78,13 +114,17 @@ internal object VoiceAttention {
     @Volatile
     var broadcastShown: (() -> Unit)? = null
 
-    /** Who is speaking in the broadcast playing now, or null while none plays. */
-    @Volatile
-    var broadcastFrom: String? = null
-        set(value) {
-            field = value
-            broadcastShown?.invoke()
-        }
+    /** A Broadcast can play without a name. */
+    @Volatile var broadcastFrom: String? = null
+        private set
+
+    @Synchronized fun broadcast(playing: Boolean, from: String?) {
+        playingBroadcast = playing
+        updateHalo()
+        if (from == broadcastFrom) return
+        broadcastFrom = from
+        broadcastShown?.invoke()
+    }
 
     /** This panel's microphone is open for somebody else to hear: a broadcast spoken here, or a conversation. */
     @Volatile

@@ -841,7 +841,7 @@ class VoiceAssistantCoordinator internal constructor(
                     if (request != null) {
                         val accepted = request.announcement
                         accepted.text?.let { stop?.listener?.reply(it) }
-                        state.set(VoiceState.RESPONDING)
+                        state.set(VoiceState.RESPONDING, accepted.stream)
                         val played = runCatching {
                             coroutineContext.ensureActive()
                             val stream = accepted.stream

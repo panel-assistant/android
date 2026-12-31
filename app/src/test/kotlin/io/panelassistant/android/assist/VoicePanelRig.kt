@@ -91,7 +91,7 @@ internal abstract class VoicePanelRig {
         override suspend fun close() = Unit
         override suspend fun sendBinary(bytes: ByteArray) = sent(bytes)
     }
-    protected val stream by lazy { PanelAssistantVoiceStream(player, requireAcceptance = true) }
+    protected open val stream by lazy { PanelAssistantVoiceStream(player, requireAcceptance = true) }
     protected lateinit var coordinator: VoiceAssistantCoordinator
         private set
     protected val voice: PanelAssistantVoice = PanelAssistantVoice(

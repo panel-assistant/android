@@ -60,7 +60,7 @@ internal class ServiceVoiceAudio(
                 streamLevel(AudioManager.STREAM_MUSIC) > 0 && io.panelassistant.android.audio.SpeechGain.forStream() > 0
             },
             requireAcceptance = true,
-            onSpeaker = { io.panelassistant.android.assist.VoiceAttention.broadcastFrom = it },
+            onBroadcast = io.panelassistant.android.assist.VoiceAttention::broadcast,
             log = { Log.i(TAG, it) },
         )
     }
@@ -416,9 +416,9 @@ internal class ServiceVoiceAudio(
             stop = io.panelassistant.android.assist.VoiceAttention::stopThinking,
             onSounding = { playbackActivity.set("thinking", it) },
         )::waiting
-        voiceStateAuthority.setChangeListener {
+        voiceStateAuthority.setChangeListener { stream ->
             val state = voiceStateAuthority.current()
-            io.panelassistant.android.assist.VoiceAttention.phase(state)
+            io.panelassistant.android.assist.VoiceAttention.phase(state, stream != null && voiceStream.isBroadcast(stream))
             media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.VOICE, state.inTurn)
         }
         microphoneMute.start(scope)

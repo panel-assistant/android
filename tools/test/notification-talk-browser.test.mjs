@@ -23,7 +23,7 @@ function prepare() {
       if (m.type === 'talkQuery') queueMicrotask(() => window.say({ type: 'talkState', offered: window.offered }));
       if (m.type === 'talkStop') queueMicrotask(() => window.say({ type: 'talkEnded', reason: 'hung_up' }));
       if (m.type === 'notificationCallback') window.asked.push(`tap ${m.payload.action || 'dismiss'}`);
-      if (/^call(Ring|Answer)$/.test(m.type)) window.asked.push(m.type);
+      if (/^call(Ring|RingEnd|Answer)$/.test(m.type)) window.asked.push(m.type);
       if (/^talk(Start|Stop)$|^notificationLive$/.test(m.type)) window.asked.push(m.type === 'talkStart' ? `${m.type} ${m.payload.camera}` : m.type === 'talkStop' ? m.type : `live ${m.payload.live}`);
     },
   };
@@ -143,7 +143,7 @@ for (const engine of Object.keys(engines)) {
     await pass(p, 6000);
     assert.deepEqual((await words(p)).asked, ['callRing', 'callRing', 'callRing'], 'every 3 s');
     await press(p, 'notification-talk');
-    assert.deepEqual((await words(p)).asked.at(-1), 'callAnswer');
+    assert.deepEqual((await words(p)).asked.slice(-2), ['callRingEnd', 'callAnswer']);
     assert.equal(await p.evaluate(() => window.answers.length), 0, 'the panel opens its microphone first');
     await say(p, 'talkConnected');
     assert.deepEqual(await p.evaluate(() => window.answers), [['kitchen-1', { resubscribe: false }]]);
@@ -152,7 +152,7 @@ for (const engine of Object.keys(engines)) {
     await p.evaluate(() => window.call({ kind: 'talking', caller: 'Kitchen' }));
     await pass(p, 40000);
     const talking = await words(p);
-    assert.deepEqual([talking.talk, talking.title, talking.message, talking.asked.length], ['Hang up', 'Kitchen', 'In a call', 4], 'it no longer rings, and has no end of its own');
+    assert.deepEqual([talking.talk, talking.title, talking.message, talking.asked.length], ['Hang up', 'Kitchen', 'In a call', 5], 'it no longer rings, and has no end of its own');
     assert.equal((await look(p)).buttons.length, 1, 'Hang up alone');
     await press(p, 'notification-talk');
     assert.deepEqual([(await words(p)).card, (await words(p)).asked.at(-1), await p.evaluate(() => window.left)], [false, 'talkStop', 1]);
@@ -174,10 +174,28 @@ for (const engine of Object.keys(engines)) {
     await called(p);
     const buttons = await p.evaluate(() => Array.from(document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelectorAll('button')).filter((b) => b.offsetParent !== null).map((b) => b.querySelector('.lbl').textContent));
     assert.deepEqual(buttons, ['Answer', 'Decline']);
+    await p.evaluate(() => {
+      const hass = document.querySelector('home-assistant').hass, dismiss = hass.callService;
+      hass.callService = (...args) => { window.finish = () => dismiss(...args); };
+    });
     await press(p, 'notification-dismiss');
+    assert.deepEqual((await words(p)).asked, ['callRing', 'callRingEnd'], 'before Home Assistant removes the card');
     await pass(p, 5000);
+    await p.evaluate(() => window.finish());
     const after = await words(p);
-    assert.deepEqual([after.card, after.asked, await p.evaluate(() => window.removed)], [false, ['callRing'], 1]);
+    assert.deepEqual([after.card, after.asked, await p.evaluate(() => window.removed)], [false, ['callRing', 'callRingEnd'], 1]);
+  });
+
+  for (const [why, end] of [
+    ['Home Assistant taking the call back', takeBack],
+    ['removing the renderer', (p) => p.evaluate(() => window.__panelNotifications.teardown())],
+    ['leaving the dashboard', (p) => p.evaluate(() => window.dispatchEvent(new Event('pagehide')))],
+  ]) check(`${why} stops the ring immediately`, {}, async (p) => {
+    await called(p);
+    await end(p);
+    assert.deepEqual(await p.evaluate(() => window.asked), ['callRing', 'callRingEnd']);
+    await pass(p, 5000);
+    assert.equal(await p.evaluate(() => window.asked.length), 2);
   });
 
   check('a call taken elsewhere, or a microphone that is muted, opens nothing', {}, async (p) => {
@@ -187,6 +205,7 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await look(p)).talk, 'Microphone muted (off)');
     await pass(p, 3100);
     assert.equal((await look(p)).talk, 'Answer', 'it still rings');
+    assert.deepEqual((await words(p)).asked, ['callRing', 'callRingEnd', 'callAnswer', 'callRing']);
     await p.evaluate(() => { window.refuse = true; });
     await press(p, 'notification-talk'); await say(p, 'talkConnected');
     await takeBack(p);
