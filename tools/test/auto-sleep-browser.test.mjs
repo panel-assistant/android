@@ -1448,14 +1448,17 @@ function touchFallbackStatus() {
   return { enabled: true, available: true, phase: 'no_area', reason: 'no_presence_device', area_name: '', source_count: 1 };
 }
 
-// A panel holding Auto-sleep on, whose Area check, status and history each test answers.
+// Each test supplies the panel’s Area check, status and history.
 async function openAreaPage(t, answers, engine = 'Chromium') {
   const calls = { prerequisite: 0, status: 0, history: 0 };
-  const settings = { auto_sleep: 'true' };
+  const settings = answers.settings ?? { auto_sleep: 'true' };
   const schema = [{ key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true }];
+  if ('ha_area' in settings) schema.push({ key: 'ha_area', label: 'Area in Home Assistant', group: 'Identity', type: 'STRING', picker: 'ha_area', available: true });
   const harness = await startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config/ha-area') return json({ editable: true, queried: true, areas: [{ name: 'Kitchen' }, { name: 'Studio' }] });
     if (path === '/api/v1/config') {
+      if (request.method === 'POST' && answers.save) return answers.save(request);
       if (request.method === 'POST') for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = value;
       return json({ settings, ha_expose: {}, ha_auth: { configured: true } });
     }
@@ -1696,6 +1699,71 @@ browserTest('Auto-sleep keeps the reason on screen while the first Area check is
 });
 
 for (const engine of ['Chromium', 'WebKit']) {
+  browserTest(`Auto-sleep follows a saved Area confirmed after the first check in ${engine}`, async (t) => {
+    const settings = { auto_sleep: 'false', ha_area: '' };
+    let requested;
+    const { page, toggle } = await openAreaPage(t, {
+      settings,
+      save: async (request) => {
+        requested = new URLSearchParams(await requestBody(request)).get('ha_area');
+        return json({ status: 'saved', settings });
+      },
+      prerequisite: () => settings.ha_area ? assigned(settings.ha_area) : unassigned(),
+    }, engine);
+    const help = page.locator('#auto-sleep-prerequisite-status');
+    await help.getByText(/^Assign this panel/).waitFor();
+    const stale = page.waitForResponse((r) => r.url().endsWith('/auto-sleep/prerequisite'));
+    await page.locator('#cfg-ha_area select').selectOption('Kitchen');
+    assert.equal((await (await stale).json()).phase, 'unassigned');
+    assert.equal(await toggle.getAttribute('aria-disabled'), 'true');
+    // Home Assistant states the Area later through config/values. The picker already shows it.
+    assert.equal(requested, 'Kitchen');
+    settings.ha_area = requested;
+    await help.getByText('Home Assistant Area: Kitchen').waitFor();
+    assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+  });
+
+  for (const chosen of [false, true]) {
+    browserTest(`Auto-sleep follows saved Area changes with ${chosen ? 'chosen' : 'automatic'} sensors in ${engine}`, async (t) => {
+      const settings = { auto_sleep: 'false', ha_area: '' };
+      const firstSave = deferred();
+      const { page, toggle } = await openAreaPage(t, {
+        settings,
+        save: async (request) => {
+          const area = new URLSearchParams(await requestBody(request)).get('ha_area');
+          if (area === 'Studio') return json({ ok: false, error: 'ha-area-refused', message: 'Area move refused.' }, 409);
+          if (area === 'Kitchen') await firstSave.promise;
+          settings.ha_area = area;
+          return json({ status: 'saved' });
+        },
+        prerequisite: () => settings.ha_area || chosen ? assigned(settings.ha_area) : unassigned(),
+      }, engine);
+      const picker = page.locator('#cfg-ha_area select');
+      const help = page.locator('#auto-sleep-prerequisite-status');
+      const withoutArea = help.getByText(chosen ? 'Home Assistant Area: Assigned' : /^Assign this panel/);
+      await withoutArea.waitFor();
+      assert.equal(await toggle.getAttribute('aria-disabled'), String(!chosen));
+
+      // Try the refused move both while the first save is in flight and after it settles.
+      await picker.selectOption('Kitchen');
+      if (chosen) await picker.selectOption('Studio');
+      firstSave.resolve();
+      await help.getByText('Home Assistant Area: Kitchen').waitFor();
+      assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+
+      if (!chosen) await picker.selectOption('Studio');
+      await page.getByText(/Not saved: Area move refused/).first().waitFor();
+      assert.equal(await picker.inputValue(), 'Kitchen');
+      assert.equal(await help.textContent(), 'Home Assistant Area: Kitchen');
+      assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+
+      await picker.selectOption('');
+      await withoutArea.waitFor();
+      assert.equal(settings.ha_area, '');
+      assert.equal(await toggle.getAttribute('aria-disabled'), String(!chosen));
+    });
+  }
+
   // The panel can still answer for the old choice just after it is dropped, before and after the Area check.
   for (const lateReads of [0, 2]) {
     browserTest(`Auto-sleep follows sensors chosen without an Area, and going back to automatic ${lateReads ? 'after late live results' : 'at once'}, in ${engine}`, async (t) => {
