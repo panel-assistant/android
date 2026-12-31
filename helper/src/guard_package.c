@@ -321,7 +321,11 @@ static int settle_failed_capture_at(int dir, guard_capture *capture) {
 int guard_maintenance_supervisor_tick(void) {
     if (!guard_maintenance_supervisor_authoritative() || !guard_initialized) return -1;
     pthread_mutex_lock(&guard_lock);
-    int dir = open_guard_dir();
+    int dir = open_guard_dir_try();
+    if (dir < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
+        pthread_mutex_unlock(&guard_lock);
+        return GUARD_WORK_NONE;
+    }
     guard_plan plan;
     guard_journal journal;
     int retirement = dir >= 0 ? reconcile_terminal_retirement_mode(dir, 0) : -1;

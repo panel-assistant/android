@@ -58,7 +58,7 @@ void guard_empty_sync_clear_durable(void) {
     atomic_store(guard_empty_sync_slot(), 0);
 }
 
-int open_guard_dir(void) {
+static int open_guard_dir_mode(int nonblock) {
     const char *parent_path = GUARD_PARENT;
 #ifdef HAPANELD_TEST
     const char *test_parent = getenv("HAPANELD_GUARD_TEST_PARENT");
@@ -89,8 +89,10 @@ int open_guard_dir(void) {
         if (dir >= 0) close(dir);
         return -1;
     }
-    if (flock(dir, LOCK_EX) != 0) {
+    if (flock(dir, nonblock ? (LOCK_EX | LOCK_NB) : LOCK_EX) != 0) {
+        int err = errno;
         close(dir);
+        errno = err;
         return -1;
     }
     if (fstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
@@ -108,6 +110,10 @@ int open_guard_dir(void) {
     }
     return dir;
 }
+
+int open_guard_dir(void) { return open_guard_dir_mode(0); }
+
+int open_guard_dir_try(void) { return open_guard_dir_mode(1); }
 
 int remove_fixed_nondir(int dir, const char *name) {
     struct stat st;

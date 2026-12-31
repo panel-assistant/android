@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
 #include "adb_recovery.h"
+#include <poll.h>
 
 /* The socket worker owns one unsubmitted permit. The supervisor never inherits it. */
 static char replacement_ticket_nonce[65];
@@ -64,41 +65,72 @@ static int guard_admission_ready(conn_ctx *ctx) {
     return 0;
 }
 
+static uint64_t stream_wall_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static ssize_t read_stream_bounded(int fd, void *buf, size_t wanted, uint64_t deadline_ms) {
+    for (;;) {
+        uint64_t now = stream_wall_ms();
+        if (!now || now >= deadline_ms) return -1;
+        uint64_t rem = deadline_ms - now;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int ready = poll(&pfd, 1, rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return -1;
+        ssize_t count = read(fd, buf, wanted);
+        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        return count;
+    }
+}
+
+/* Releases *dir_fd (and therefore the custody directory flock) across the socket read loop so
+ * the supervisor lifecycle loop never blocks on a slow upload, then re-acquires *dir_fd and
+ * re-verifies the draft and staged upload inode before atomic rename. */
 static int stream_into_artifact(
-    conn_ctx *ctx, int dir, const char *upload, const char *final,
-    uint64_t bytes, const char *expected_sha
+    conn_ctx *ctx, int *dir_fd, const char *upload, const char *final,
+    uint64_t bytes, const char *expected_sha,
+    const char *session, uint64_t generation, guard_plan *plan
 ) {
+    int dir = *dir_fd;
     guard_empty_sync_mark_pending();
     if (check_space(bytes) != 0 || remove_fixed_nondir(dir, upload) != 0) return -1;
     int output = openat(dir, upload, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (output < 0) return -1;
-    struct stat st;
-    if (fstat(output, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) {
+    struct stat upload_st;
+    if (fstat(output, &upload_st) != 0 || !S_ISREG(upload_st.st_mode) ||
+        upload_st.st_uid != geteuid() || upload_st.st_nlink != 1) {
         close(output); (void)unlinkat(dir, upload, 0); return -1;
     }
-    if (reply(ctx->fd, "READY\n") != 0) {
-        close(output); (void)unlinkat(dir, upload, 0); return -1;
-    }
+    uint64_t started = stream_wall_ms();
+    if (!started) { close(output); (void)unlinkat(dir, upload, 0); return -1; }
+    uint64_t deadline_ms = started + GUARD_STREAM_TIMEOUT_MS;
+
+    close(dir);
+    *dir_fd = -1;
+
+    int copied = 1;
+    if (reply(ctx->fd, "READY\n") != 0) copied = 0;
     hapaneld_sha256 hash;
     hapaneld_sha256_init(&hash);
     uint64_t remaining = bytes;
     unsigned char buffer[65536];
-    int copied = 1;
-    while (remaining > 0) {
+    while (copied && remaining > 0) {
         size_t wanted = remaining < sizeof buffer ? (size_t)remaining : sizeof buffer;
-        ssize_t count = read(ctx->fd, buffer, wanted);
-        if (count < 0 && errno == EINTR) continue;
+        ssize_t count = read_stream_bounded(ctx->fd, buffer, wanted, deadline_ms);
         if (count <= 0) { copied = 0; break; }
         remaining -= (uint64_t)count;
-        if (write_complete(output, buffer, (size_t)count) != 0) { drain_stream_bounded(ctx->fd, remaining, HAPANELD_STREAM_DRAIN_TIMEOUT_MS); copied = 0; break; }
+        if (write_complete(output, buffer, (size_t)count) != 0) {
+            drain_stream_bounded(ctx->fd, remaining, HAPANELD_STREAM_DRAIN_TIMEOUT_MS);
+            copied = 0;
+            break;
+        }
         hapaneld_sha256_update(&hash, buffer, (size_t)count);
     }
     unsigned char extra;
-    if (copied) {
-        ssize_t count;
-        do count = read(ctx->fd, &extra, 1); while (count < 0 && errno == EINTR);
-        copied = count == 0;
-    }
+    if (copied) copied = read_stream_bounded(ctx->fd, &extra, 1, deadline_ms) == 0;
     unsigned char digest[32];
     char actual_sha[65];
     hapaneld_sha256_final(&hash, digest);
@@ -106,7 +138,23 @@ static int stream_into_artifact(
     int durable = copied && strcmp(actual_sha, expected_sha) == 0 && fchmod(output, 0400) == 0 &&
         !TEST_FAULT(GUARD_TEST_FAULT_ARTIFACT_FILE_SYNC) && fsync(output) == 0;
     if (close(output) != 0) durable = 0;
-    if (!durable) { (void)unlinkat(dir, upload, 0); return -1; }
+
+    dir = open_guard_dir();
+    *dir_fd = dir;
+    if (dir < 0) return -1;
+    struct stat after_st;
+    int upload_exact = fstatat(dir, upload, &after_st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISREG(after_st.st_mode) && after_st.st_uid == geteuid() && after_st.st_nlink == 1 &&
+        after_st.st_dev == upload_st.st_dev && after_st.st_ino == upload_st.st_ino;
+    if (!durable || !upload_exact) {
+        if (upload_exact) (void)unlinkat(dir, upload, 0);
+        return -1;
+    }
+    if (load_draft_reconciled(dir, plan) != 1 ||
+        strcmp(plan->session, session) != 0 || plan->generation != generation) {
+        (void)unlinkat(dir, upload, 0);
+        return -1;
+    }
     if (TEST_FAULT(GUARD_TEST_FAULT_ARTIFACT_RENAME) || renameat(dir, upload, dir, final) != 0)
         return -1;
     if (TEST_FAULT(GUARD_TEST_FAULT_ARTIFACT_DIR_SYNC) || fsync(dir) != 0)
@@ -310,7 +358,8 @@ void cmd_guardstream(conn_ctx *ctx, const char *args) {
         ok_reply(ctx, "GUARDSTREAM", plan.generation, GUARD_PHASE_STAGING); return;
     }
     if (settings) { name = GUARD_SETTINGS; upload = GUARD_SETTINGS_UPLOAD; }
-    int streamed = stream_into_artifact(ctx, dir, upload, name, bytes, tokens[4]);
+    int streamed = stream_into_artifact(ctx, &dir, upload, name, bytes, tokens[4],
+                                        tokens[0], generation, &plan);
     const char *publish_detail = "artifact";
     if (streamed == 0 && settings && validate_settings_authority_at(dir, &plan) != 0) {
         streamed = -1;
@@ -318,13 +367,21 @@ void cmd_guardstream(conn_ctx *ctx, const char *args) {
         (void)fsync(dir);
     }
     if (streamed == 0) {
-        if (settings) plan.settings_authority_staged = 1;
-        else artifact->staged = 1;
-        plan.generation++;
-        streamed = store_plan_at(dir, GUARD_DRAFT, GUARD_DRAFT_TMP, &plan);
-        publish_detail = "draft";
+        if (settings) {
+            plan.settings_authority_staged = 1;
+        } else if (plan_role(&plan, tokens[2], &artifact, &name, &upload) == 0) {
+            artifact->staged = 1;
+        } else {
+            streamed = -1;
+        }
+        if (streamed == 0) {
+            plan.generation++;
+            streamed = store_plan_at(dir, GUARD_DRAFT, GUARD_DRAFT_TMP, &plan);
+            publish_detail = "draft";
+        }
     }
-    close(dir); pthread_mutex_unlock(&guard_lock);
+    if (dir >= 0) close(dir);
+    pthread_mutex_unlock(&guard_lock);
     if (streamed == GUARD_PUBLISH_INDETERMINATE)
         error_reply(ctx, "INDETERMINATE", publish_detail);
     else if (streamed != 0) error_reply(ctx, "STREAM", "custody");

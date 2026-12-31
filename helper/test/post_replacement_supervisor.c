@@ -503,6 +503,55 @@ static void test_supervisor_still_exits_on_owner_lock_contention(void) {
         "contended --supervise does not bind @%s\n", SOCK_NAME);
 }
 
+static void test_guardstream_does_not_hold_custody_flock_during_upload(void) {
+    setup();
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    CHECK(wait_for_pong(2500) == 0, "supervisor starts for GUARDSTREAM flock check\n");
+
+    char cmd[512], reply[512], a_sha[65];
+    hash_bytes(A_PAYLOAD, sizeof A_PAYLOAD - 1, a_sha);
+    prepare_command(cmd);
+    CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+          strcmp(reply, "OK GUARDPREPARE 1 STAGING\n") == 0,
+        "GUARDPREPARE succeeds before GUARDSTREAM check (got %s)\n", reply);
+    snprintf(cmd, sizeof cmd, "GUARDDEFINE %s 1 A %zu %s 568 11 14 14",
+        SESSION, sizeof A_PAYLOAD - 1, a_sha);
+    CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+          strcmp(reply, "OK GUARDDEFINE 2 STAGING\n") == 0,
+        "GUARDDEFINE A succeeds before GUARDSTREAM check (got %s)\n", reply);
+
+    int sfd = connect_helper(1500);
+    CHECK(sfd >= 0, "connect for open GUARDSTREAM\n");
+    if (sfd >= 0) {
+        char line[512], ready[128] = {0};
+        snprintf(line, sizeof line, "GUARDSTREAM %s 2 A %zu %s\n",
+            SESSION, sizeof A_PAYLOAD - 1, a_sha);
+        CHECK(write_all(sfd, line, strlen(line)) == 0 &&
+              read_reply_timeout(sfd, ready, sizeof ready, 1500) == 0 &&
+              strcmp(ready, "READY\n") == 0,
+            "GUARDSTREAM replies READY before payload (got %s)\n", ready);
+        /* Send partial payload and keep the upload open: custody dir flock must NOT be held,
+         * so run_lifecycle's supervisor tick never freezes during a slow upload. */
+        CHECK(write_all(sfd, A_PAYLOAD, 4) == 0, "send partial GUARDSTREAM payload\n");
+        usleep(100000);
+        int dir = open(CUSTODY, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        int unlocked = dir >= 0 && flock(dir, LOCK_EX | LOCK_NB) == 0;
+        if (dir >= 0) close(dir);
+        CHECK(unlocked,
+            "open GUARDSTREAM upload does not hold custody directory flock across streaming\n");
+        /* Finish streaming the remaining bytes and confirm normal completion. */
+        CHECK(write_all(sfd, A_PAYLOAD + 4, (sizeof A_PAYLOAD - 1) - 4) == 0 &&
+              shutdown(sfd, SHUT_WR) == 0 &&
+              read_reply_timeout(sfd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "OK GUARDSTREAM 3 STAGING\n") == 0,
+            "GUARDSTREAM finishes cleanly after releasing custody dir flock (got %s)\n", reply);
+        close(sfd);
+    }
+    stop_supervisor(supervisor);
+}
+
 int main(void) {
     if (geteuid() != 0) {
         fprintf(stderr, "post-replacement-supervisor requires root\n");
@@ -515,6 +564,7 @@ int main(void) {
     test_supervisor_starts_in_guard_hold_after_reboot_with_draft();
     test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifest();
     test_supervisor_still_exits_on_owner_lock_contention();
+    test_guardstream_does_not_hold_custody_flock_during_upload();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     puts(failures ? "post replacement supervisor FAILED" : "post replacement supervisor PASS");
