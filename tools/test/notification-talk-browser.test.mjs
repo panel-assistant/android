@@ -42,6 +42,7 @@ function prepare() {
       subscribeMessage(cb, message, options) {
         if (message.type === 'panel_assistant/call/answer') {
           window.answers.push([message.call, options]); window.call = cb;
+          if (window.stuck) return new Promise((done) => { window.unstick = () => done(() => { window.left++; return Promise.resolve(); }); });
           return window.refuse ? Promise.reject(new Error('not_found')) : Promise.resolve(() => { window.left++; return Promise.resolve(); });
         }
         if (message.type !== 'camera/webrtc/offer') { window.q = cb; queueMicrotask(() => cb({ type: 'current', notifications: {} })); return Promise.resolve(() => {}); }
@@ -191,6 +192,26 @@ for (const engine of Object.keys(engines)) {
     assert.deepEqual([(await words(p)).card, (await words(p)).asked.at(-1)], [false, 'talkStop']);
     await pass(p, 5000);
     assert.equal((await words(p)).asked.at(-1), 'talkStop', 'and stays quiet');
+  });
+
+  check('a screen that goes dark as the microphone opens answers nothing', {}, async (p) => {
+    await called(p);
+    await press(p, 'notification-talk');
+    await p.evaluate(() => { window.__panelNotifications.screen(false); window.say({ type: 'talkConnected' }); });
+    assert.deepEqual([await p.evaluate(() => window.answers.length), (await words(p)).asked.at(-1)], [0, 'talkStop']);
+  });
+
+  check('an answer Home Assistant never takes gives the microphone back', {}, async (p) => {
+    await called(p);
+    await p.evaluate(() => { window.stuck = true; });
+    await press(p, 'notification-talk'); await say(p, 'talkConnected');
+    await pass(p, 9000);
+    assert.notEqual((await words(p)).asked.at(-1), 'talkStop');
+    await pass(p, 2000);
+    assert.equal((await words(p)).asked.filter((a) => a === 'talkStop').length, 1);
+    await p.evaluate(() => window.unstick());
+    await pass(p, 100);
+    assert.equal(await p.evaluate(() => window.left), 1, 'one that comes too late is let go');
   });
 
   check('a call shows its caller, goes on without the picture, and ends with the lit screen', {}, async (p) => {

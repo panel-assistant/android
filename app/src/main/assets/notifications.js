@@ -524,7 +524,7 @@
   // conversation no longer than its card is on screen, because Hang up is on it.
   var talk = null, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
   // A card for a call rings for as long as it is on screen and unanswered, and has Answer from the start.
-  var ringTimer = null, RING_EVERY_MS = 3000;
+  var ringTimer = null, RING_EVERY_MS = 3000, ANSWER_MS = 10000;
   var TALK_REFUSED = {muted: ['talk_muted', 'Microphone muted'], busy: ['talk_busy', 'Microphone in use'], hung_up: null, left: null, limit: null};
   function talking(hold) { return !!talk && !talk.ending && talk.hold === hold; }
   function ask(type, payload) {
@@ -535,7 +535,7 @@
     try { said = JSON.parse(event.data); } catch (e) { return; }
     if (!said) return;
     if (said.type === 'talkState' && said.offered === true && live) tryCamera(live);
-    else if (said.type === 'talkConnected' && talk) { if (talk.hold.call) answered(talk); else { talk.connected = true; repaintTalk(); } }
+    else if (said.type === 'talkConnected' && talk && !talk.ending) { if (talk.hold.call) answered(talk); else { talk.connected = true; repaintTalk(); } }
     else if (said.type === 'talkEnded' && talk) talkEnded(said.reason);
   }
   // Only go2rtc knows whether a camera takes sound, and it says so by refusing an offer that only sends. Nothing is
@@ -592,6 +592,8 @@
   // subscription is the call. Its end, from either side, hangs up, and hanging up ends it.
   function answered(mine) {
     var over = function () { if (talk === mine) hangUp(); };
+    // The microphone is open: it does not wait for an answer that never comes.
+    window.setTimeout(function () { if (!mine.connected) over(); }, ANSWER_MS);
     connection.subscribeMessage(function (event) {
       if (!event || talk !== mine) return;
       if (event.kind === 'end') over();
