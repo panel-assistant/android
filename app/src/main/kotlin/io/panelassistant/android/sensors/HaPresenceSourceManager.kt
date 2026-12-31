@@ -379,7 +379,7 @@ internal class HaPresenceSourceManager(
      * Whether this panel may enable Auto sleep on Home Assistant presence: its Area, from the facts Panel
      * Assistant states, and the signed-in account that answers for the save.
      */
-    suspend fun prerequisite(): HaPanelAreaPrerequisite {
+    suspend fun prerequisite(chosenArea: String? = null): HaPanelAreaPrerequisite {
         val session = withContext(workerDispatcher) { auth.resolve(false) }
         if (session.rejected) {
             return HaPanelAreaPrerequisite(
@@ -395,7 +395,7 @@ internal class HaPresenceSourceManager(
                 detail = "Home Assistant Area information is unavailable",
             )
         }
-        val name = area.deviceArea(null).areaName
+        val name = chosenArea ?: area.deviceArea(null).areaName
         // Owner-chosen sensors are named directly, so they need no panel Area.
         if (name.isNotBlank() || runCatching { chosenSources.chosen() }.getOrDefault(emptyList()).isNotEmpty()) {
             return HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, areaName = name, authOwner = owner)

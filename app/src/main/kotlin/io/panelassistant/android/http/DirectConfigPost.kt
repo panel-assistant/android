@@ -164,6 +164,15 @@ internal class DirectConfigPost(
         // The Area is never stored with the rest: Home Assistant moves the device ([chooseHaArea]) and states it back.
         val postedValues = (p.names() - "ha_area").associateWith { p[it].orEmpty() }
         val chosenArea = p["ha_area"]?.takeIf { it != config.haArea }
+        // The session is still the previous home's, so the move would reach the panel's device there.
+        if (chosenArea != null && haOriginChanges(currentHaUrl, p["ha_url"])) {
+            call.respondText(
+                """{"ok":false,"error":"ha-area-connection-change","message":"Save the Home Assistant connection first, then choose the area."}""",
+                ContentType.Application.Json,
+                HttpStatusCode.Conflict,
+            )
+            return
+        }
         val writesTrustBinding = "ha_url" in postedValues || "ha_url_handover" in postedValues ||
             HaTrustedCertificatesAdmission.KEY in postedValues
         SettingsRegistry.automaticBrightnessBoundsError(
@@ -195,7 +204,7 @@ internal class DirectConfigPost(
                 )
                 return
             }
-            val prerequisite = autoSleepHttpApi.prerequisite()
+            val prerequisite = autoSleepHttpApi.prerequisite(chosenArea)
             when (prerequisite.phase) {
                 HaPanelAreaPrerequisitePhase.ASSIGNED -> {
                     // A connection that changed during the check fails the admission baseline at commit.

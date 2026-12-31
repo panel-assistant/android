@@ -15,11 +15,15 @@ import io.ktor.server.testing.testApplication
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.autoSleep
 import io.panelassistant.android.bindAcceptedHello
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haUrl
 import io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
+import io.panelassistant.android.panelassistant.PanelAssistantPresenceStated
 import io.panelassistant.android.panelassistant.PanelAssistantSessionRequests
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnector
@@ -27,7 +31,13 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.panelassistant.PanelAssistantTransportOwner
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.sensors.HaExactEntityStreamOwner
+import io.panelassistant.android.sensors.HaExactEntityStreamTransport
+import io.panelassistant.android.sensors.HaPresenceChosenSources
+import io.panelassistant.android.sensors.HaPresenceSourceManager
+import io.panelassistant.android.presenceHaSources
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setPresenceHaSources
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.storeStatedPush
 import kotlinx.coroutines.CoroutineScope
@@ -105,6 +115,38 @@ class OneAreaPerPanelTest {
         await("the next session") { area().getBoolean("editable") }
         assertEquals("office", home.area)
         assertEquals(emptyList<String?>(), home.moves)
+    }
+
+    @Test fun `an Area beside another Home Assistant's address is refused, and moves no device`() = rig(Home("office")) {
+        val refused = choose("Kitchen", "ha_url" to "http://127.0.0.2:9")
+        assertEquals(refused.bodyAsText(), HttpStatusCode.Conflict, refused.status)
+        assertEquals("ha-area-connection-change", JSONObject(refused.bodyAsText()).getString("error"))
+        assertEquals(emptyList<String?>(), home.moves)
+        assertEquals("http://127.0.0.1:9", config.haUrl)
+
+        // The same Home Assistant spelled another way is no move.
+        assertEquals(HttpStatusCode.OK, choose("Kitchen", "ha_url" to "http://127.0.0.1:9/").status)
+        assertEquals("kitchen", home.area)
+    }
+
+    @Test fun `Auto-sleep is judged by the Area chosen beside it`() = rig(Home("office")) {
+        val autoSleep = arrayOf("auto_sleep" to "true", "presence_mode" to "home_assistant")
+        val refused = choose("", *autoSleep)
+        assertEquals(refused.bodyAsText(), HttpStatusCode.Conflict, refused.status)
+        assertEquals("auto-sleep-area-required", JSONObject(refused.bodyAsText()).getString("error"))
+        assertEquals("a refused save moves nothing", emptyList<String?>(), home.moves)
+        assertFalse(config.autoSleep)
+
+        assertTrue(config.setPresenceHaSources(listOf("binary_sensor.kitchen_motion")))
+        val saved = choose("", *autoSleep)
+        assertEquals("sensors chosen one by one need no Area", HttpStatusCode.OK, saved.status)
+        assertEquals(null, home.area)
+    }
+
+    @Test fun `a panel without an Area can take one and Auto-sleep in one save`() = rig(Home(null)) {
+        val saved = choose("Kitchen", "auto_sleep" to "true", "presence_mode" to "home_assistant")
+        assertEquals(saved.bodyAsText(), HttpStatusCode.OK, saved.status)
+        assertEquals("kitchen", home.area)
     }
 
     @Test fun `a Panel Assistant without the command is never sent one`() = rig(Home("office", supportsMove = false)) {
@@ -211,13 +253,31 @@ class OneAreaPerPanelTest {
             fixtureSetField(fixture.server, "haArea", runtime)
             fixtureSetField(fixture.server, "stopping", false)
             val credential = config.haAuthSnapshot().stableOwner()
+            val auth = object : HaApiSessionProvider {
+                override fun resolve(force: Boolean) =
+                    HaApiSession("http://127.0.0.1:9", "token", owner = credential, route = HaConnectionRoutes.current(config))
+                override fun isCurrent(route: HaConnectionRoute) = HaConnectionRoutes.isCurrent(config, route)
+            }
+            val presence = HaPresenceSourceManager(
+                HaExactEntityStreamOwner(scope, auth, object : HaExactEntityStreamTransport {
+                    override suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>) = error("no sensor is read")
+                    override suspend fun state(baseUrl: String, accessToken: String, entityId: String) = error("no sensor is read")
+                }),
+                offerAggregate = { true },
+                stated = { PanelAssistantPresenceStated.Pending },
+                auth = auth,
+                areaFacts = { PanelAssistantHaFactsStore.read(config)?.area },
+                chosenSources = object : HaPresenceChosenSources {
+                    override fun chosen() = config.presenceHaSources()
+                    override fun setChosen(entityIds: List<String>) = config.setPresenceHaSources(entityIds)
+                },
+            )
+            fixtureSetField(fixture.server, "autoSleepHttpApi", object : AutoSleepHttpApi by AutoSleepHttpApi.UNAVAILABLE {
+                override suspend fun prerequisite(chosenArea: String?) = presence.prerequisite(chosenArea)
+            })
             val owner = PanelAssistantTransportOwner(
                 scope = scope,
-                auth = object : HaApiSessionProvider {
-                    override fun resolve(force: Boolean) =
-                        HaApiSession("http://127.0.0.1:9", "token", owner = credential, route = HaConnectionRoutes.current(config))
-                    override fun isCurrent(route: HaConnectionRoute) = HaConnectionRoutes.isCurrent(config, route)
-                },
+                auth = auth,
                 connector = home,
                 monotonicMillis = { System.nanoTime() / 1_000_000L },
                 jitter = { 20L },

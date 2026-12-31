@@ -28,7 +28,7 @@ class AutoSleepRoutesTest {
         val api = object : AutoSleepHttpApi {
             override fun statusJson() = """{"phase":"live"}"""
             override suspend fun historyJson(hours: Int) = """{"hours":$hours}"""
-            override suspend fun prerequisite() = HaPanelAreaPrerequisite(
+            override suspend fun prerequisite(chosenArea: String?) = HaPanelAreaPrerequisite(
                 HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok",
             )
             override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate {
@@ -137,7 +137,7 @@ class AutoSleepRoutesTest {
         val api = object : AutoSleepHttpApi {
             override fun statusJson() = "{}"
             override suspend fun historyJson(hours: Int) = "{}"
-            override suspend fun prerequisite() = HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok")
+            override suspend fun prerequisite(chosenArea: String?) = HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok")
             override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) = HaPresenceSourceUpdate.UPDATED
             override fun noteAreaChanged() = Unit
             override suspend fun lightSourcesJson() = roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "on"), true,

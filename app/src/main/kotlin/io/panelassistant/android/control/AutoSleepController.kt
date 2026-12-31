@@ -53,7 +53,7 @@ internal data class AutoSleepManagerHandle(
     val setSourceIncluded: (String, String, Boolean) -> HaPresenceSourceUpdate = { _, _, _ ->
         HaPresenceSourceUpdate.UNAVAILABLE
     },
-    val prerequisite: suspend () -> HaPanelAreaPrerequisite = {
+    val prerequisite: suspend (String?) -> HaPanelAreaPrerequisite = {
         HaPanelAreaPrerequisite(
             HaPanelAreaPrerequisitePhase.UNAVAILABLE,
             detail = "Auto-sleep Area discovery is unavailable",
@@ -283,7 +283,7 @@ internal class AutoSleepController private constructor(
     fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate =
         manager.setSourceIncluded(areaKey, sourceKey, included)
 
-    suspend fun prerequisite(): HaPanelAreaPrerequisite = manager.prerequisite()
+    suspend fun prerequisite(chosenArea: String?): HaPanelAreaPrerequisite = manager.prerequisite(chosenArea)
 
     /** Counterfactual history using today's policy/lease and HA Area-source history only. */
     suspend fun historyJson(hours: Int): String {
