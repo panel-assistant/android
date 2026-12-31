@@ -551,6 +551,7 @@ internal class ServiceHaLinks(
                 config.synchronizedTransaction { config.managedReaddSetupProof().takeIf { sameBinding(config, route) } }
             },
             onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
+            operationRunning = { server().operationRunning() },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
                 if (route == null) false else {

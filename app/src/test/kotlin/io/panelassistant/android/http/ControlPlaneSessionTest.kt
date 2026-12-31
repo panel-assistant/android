@@ -39,6 +39,8 @@ import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -75,6 +77,7 @@ class ControlPlaneSessionTest {
     private val received = mutableMapOf<String, ByteArray>()
     private val requests = mutableListOf<String>()
     private var receiptOverride: String? = null
+    private var beforeTransfer: () -> Unit = {}
 
     @Before fun startHomeAssistant() {
         homeAssistant = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -86,6 +89,7 @@ class ControlPlaneSessionTest {
                     exchange.close()
                     return@createContext
                 }
+                beforeTransfer()
                 when (exchange.requestMethod) {
                     "GET" -> {
                         val bytes = served.remove(token)
@@ -124,10 +128,13 @@ class ControlPlaneSessionTest {
     private fun fixture() = fixture ?: PaneldServerHttpFixture().also { fixture = it }
 
     private val installed = mutableListOf<ByteArray>()
-    private val pending = PendingUploadStore { "upload-token" }.also { it.open() }
+    private var uploadClock = 0L
+    private val pending = PendingUploadStore(monotonicMs = { uploadClock }) { "upload-token" }.also { it.open() }
     private val apkCache by lazy { temporary.newFolder("apk-cache") }
     private var beforeApkInspection: (File) -> Unit = {}
     private var beforeApkInstall: () -> Unit = {}
+    private var runningInstall: InstallProgress.Ticket? = null
+    private var installKeepsRunning = false
     private var built: PanelBackup.Artifact? = null
     private val backupRequests = mutableListOf<Pair<CompanionBackupRequest, String>>()
 
@@ -171,7 +178,7 @@ class ControlPlaneSessionTest {
                 UploadedApkIdentity("own.panel", String(staged.readBytes()), null)
             },
             startInstall = { claimed, progress ->
-                try {
+                if (installKeepsRunning) runningInstall = progress else try {
                     beforeApkInstall()
                     installed += claimed.file.readBytes()
                 } finally {
@@ -677,10 +684,13 @@ class ControlPlaneSessionTest {
         private var command = 0
         var closed = false
             private set
+        var pings = 0
+            private set
 
         override suspend fun send(text: String) {
             val frame = JSONObject(text)
             val type = frame.getString("type")
+            if (type == "ping") pings++
             val response = JSONObject().put("type", "result").put("id", frame.getLong("id")).put("success", true)
             if (type == "panel_assistant/hello") {
                 response.put("result", JSONObject()
@@ -704,6 +714,155 @@ class ControlPlaneSessionTest {
                 .put("kind", "manage").put("command_id", "reclaim-${++command}").put("session", "reclaim-session")
                 .put("op", op).put("deadline_ms", 10_000).put("args", args)
             inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString()).getOrThrow()
+        }
+    }
+
+    /** The panel on its second address, with the preferred one answering again at every check. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private inner class ReturnToPreferred(scope: kotlinx.coroutines.CoroutineScope) : AutoCloseable {
+        private val scheduler = TestCoroutineScheduler()
+        private val demand = requireNotNull(reclaimConfig(authenticatedHa()).panelAssistantTransportDemand(reclaimIdentity))
+        private val replies = Channel<PanelAssistantManageReply>(Channel.UNLIMITED)
+        private val transferring = java.util.concurrent.Semaphore(0)
+        private val transferAllowed = java.util.concurrent.Semaphore(0)
+        val socket = ReclaimSocket()
+        var checks = 0
+            private set
+        private val owner = PanelAssistantTransportOwner(
+            scope = scope,
+            auth = { authenticatedHa().copy(owner = demand.credential) },
+            connector = { _, _ -> if (socket.closed) awaitCancellation() else socket },
+            management = PanelAssistantManagement.of(
+                read = { error("unexpected snapshot") },
+                write = { _, _ -> error("unexpected settings") },
+                serve = { op, args -> ControlPlaneSessionOps.request(op, args, routes(), blobs).also { replies.send(checkNotNull(it)) } },
+            ),
+            monotonicMillis = { scheduler.currentTime },
+            workerDispatcher = StandardTestDispatcher(scheduler),
+            log = {},
+            observeForHello = { true },
+            operationRunning = { ControlPlaneSessionOps.operationRunning(pending) },
+            checkPreferred = { checks++; true },
+        )
+
+        init {
+            beforeTransfer = {
+                transferring.release()
+                check(transferAllowed.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS)) { "the transfer was never let go" }
+            }
+            owner.replaceDemand(demand)
+            scheduler.runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
+        }
+
+        fun manage(op: String, args: JSONObject) {
+            socket.manage(op, args)
+            scheduler.runCurrent()
+        }
+
+        /** Until the stand-in Home Assistant holds the request's bytes. */
+        suspend fun awaitTransfer() = withTimeout(5_000) { while (!transferring.tryAcquire()) delay(5) }
+
+        suspend fun finishTransfer(): PanelAssistantManageReply {
+            transferAllowed.release()
+            return reply()
+        }
+
+        suspend fun reply(): PanelAssistantManageReply = withTimeout(5_000) { replies.receive() }
+
+        /** The panel's next look at the preferred address, with its ping. */
+        fun nextCheck() {
+            scheduler.advanceTimeBy(30_000)
+            scheduler.runCurrent()
+        }
+
+        /** Several checks pass, and the session answers pings on its present address. */
+        fun assertStays(during: String) {
+            repeat(3) {
+                val pings = socket.pings
+                nextCheck()
+                assertFalse("$during: the session stays", socket.closed)
+                assertEquals("$during: the session is still used", pings + 1, socket.pings)
+            }
+            assertEquals("$during: checking commits the move, so it waits too", 0, checks)
+        }
+
+        fun assertMoves(after: String) {
+            nextCheck()
+            assertEquals(after, 1, checks)
+            assertTrue("$after: the panel moves back", socket.closed)
+        }
+
+        override fun close() {
+            transferAllowed.release()
+            runningInstall?.let { InstallProgress.finish(it, "ended") }
+            owner.close()
+            scheduler.runCurrent()
+        }
+    }
+
+    @Test fun theReturnToThePreferredAddressWaitsForABackup() = runBlocking {
+        streamable = { PanelBackupBuilder.Streamable("a".repeat(64), false) { out -> out.use { it.write(BACKUP) } } }
+        ReturnToPreferred(this).use { panel ->
+            panel.manage(
+                "backup",
+                JSONObject().put("allow_plaintext", "1").put("include_companion", "false").put("blob_token", "upload-token-00001"),
+            )
+            panel.awaitTransfer()
+            panel.assertStays("backup")
+            assertEquals("applied", panel.finishTransfer().outcome)
+            assertArrayEquals(BACKUP, received.getValue("upload-token-00001"))
+            panel.assertMoves("after the backup")
+        }
+    }
+
+    @Test fun theReturnToThePreferredAddressWaitsForAStagedInstall() = runBlocking {
+        installKeepsRunning = true
+        ReturnToPreferred(this).use { panel ->
+            panel.manage("install.apk", offer("1.0.1".toByteArray()))
+            panel.awaitTransfer()
+            panel.assertStays("upload arriving")
+            assertEquals("applied", panel.finishTransfer().outcome)
+            panel.assertStays("upload staged")
+            panel.manage("install.apk.commit", JSONObject().put("token", "upload-token"))
+            assertEquals("applied", panel.reply().outcome)
+            panel.assertStays("install running")
+            InstallProgress.finish(requireNotNull(runningInstall), "failed")
+            panel.assertMoves("after the install")
+        }
+    }
+
+    @Test fun thePanelStillReturnsAfterAFailedTransferOrAnInstallNobodyStarts() = runBlocking {
+        ReturnToPreferred(this).use { panel ->
+            panel.manage("install.apk", offer("1.0.1".toByteArray(), sha = "0".repeat(64)))
+            panel.awaitTransfer()
+            panel.assertStays("upload arriving")
+            assertEquals("blob-mismatch", panel.finishTransfer().body?.getString("error"))
+            panel.assertMoves("after the failed upload")
+        }
+        ReturnToPreferred(this).use { panel ->
+            panel.manage("install.apk", offer("1.0.1".toByteArray()))
+            panel.awaitTransfer()
+            assertEquals("applied", panel.finishTransfer().outcome)
+            panel.assertStays("upload staged")
+            uploadClock = 10 * 60_000L
+            panel.assertMoves("after the staged upload expired")
+        }
+    }
+
+    @Test fun theReturnToThePreferredAddressWaitsForAnUploadThroughTheSidebar() = runBlocking {
+        ReturnToPreferred(this).use { panel ->
+            // The sidebar's own route takes the slot this way, outside Panel Assistant's named requests.
+            val arriving = pending.begin() as PendingUploadStore.BeginResult.Granted
+            panel.assertStays("sidebar upload arriving")
+            pending.abort(arriving.lease)
+            panel.assertMoves("after the sidebar upload ended")
+        }
+    }
+
+    @Test fun aBrowserThatStallsItsBackupDownloadDoesNotKeepThePanelOnItsSecondAddress() = runBlocking {
+        ReturnToPreferred(this).use { panel ->
+            requireNotNull(BackupDeliveryGate.acquire()).use { panel.assertMoves("beside a browser's download") }
         }
     }
 

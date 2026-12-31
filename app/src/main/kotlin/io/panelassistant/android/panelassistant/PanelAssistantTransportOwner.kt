@@ -244,6 +244,9 @@ internal class PanelAssistantTransportOwner(
     private val screenAccess: (builtinDashboard: Boolean) -> JSONObject? = { null },
     private val onConnection: suspend (HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Boolean =
         { _, _, _ -> true },
+    /** An update, backup or restore is part way: moving to another address would break it off. */
+    private val operationRunning: () -> Boolean = { false },
+    /** Whether the preferred address is back; a yes has already recorded the move to it. */
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
     private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
@@ -1106,7 +1109,7 @@ internal class PanelAssistantTransportOwner(
                     throw PanelAssistantProtocolException("Home Assistant stopped answering pings")
                 }
                 if (awaiting == null && now >= nextPingAt) {
-                    if (checkPreferred()) return "preferred_route"
+                    if (!operationRunning() && checkPreferred()) return "preferred_route"
                     send(PanelAssistantTransportProtocol.ping(nextMessageId++))
                     pongDeadline = monotonicMillis() + pongTimeoutMs
                     nextPingAt = monotonicMillis() + pingIntervalMs
