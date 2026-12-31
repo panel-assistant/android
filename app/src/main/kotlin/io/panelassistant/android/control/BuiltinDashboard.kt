@@ -240,24 +240,18 @@ object BuiltinDashboard {
     internal fun previousPageSteps(urls: List<String>, current: Int): Int? =
         (current - 1 downTo 0).firstOrNull { urls[it] != urls.getOrNull(current) }?.let { current - it }
 
-    // --- foreground state + change fan-out (navbar overlay-strip suppression) ---
+    // --- foreground state + change fan-out ---
     //
-    // While the built-in renderer is foreground, [NavbarController] must NOT arm its full-width bottom
-    // overlay strip (which consumes every touch in its 48dp band) — the renderer detects the
-    // swipe-reveal gesture in-activity instead (zero-latency taps, no root). The controller registers
-    // here to learn foreground changes; the fan-out fires on CHANGE only (all writers are main-thread
-    // lifecycle callbacks, so the read-modify-write is safe without extra locking).
-    @Volatile private var foregroundListener: ((Boolean) -> Unit)? = null
-
-    /** [NavbarController] registers its strip suppress/re-arm handler here. */
-    fun setForegroundListener(l: ((Boolean) -> Unit)?) { foregroundListener = l }
+    // [foreground] stays strictly about DashboardActivity (watchdog, kiosk return loop, pacer, snapshot,
+    // in-page Back). Changes fan out to [OwnScreenForeground] so [NavbarController] withdraws the overlay
+    // strip whenever any of this app's own screen activities is in front.
 
     /** True while DashboardActivity is resumed (foreground). Set from its onResume/onPause. */
     @Volatile var foreground = false
         private set(value) {
             val changed = field != value
             field = value
-            if (changed) foregroundListener?.invoke(value)
+            if (changed) OwnScreenForeground.setDashboardInFront(value)
             if (changed) shownListener?.invoke()
             if (changed && value) foregroundGainedListener?.invoke()
         }

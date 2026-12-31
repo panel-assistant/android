@@ -275,7 +275,7 @@ internal class DashboardStatusScreens(
         val appeared = !statusSurfaceAlreadyInstalled(page.root, surface.root)
         if (appeared) {
             page.root = surface.root
-            activity.setContentView(surface.root)
+            activity.setSwipeContentView(surface.root)
         }
         if (spoken || appeared) surface.notice.announce(appeared)
     }

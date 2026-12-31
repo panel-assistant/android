@@ -85,7 +85,12 @@ class SettingsBeforeVersion1Activity : AppCompatActivity() {
                 runCatching { startActivity(page) }.onFailure { Log.w("ha-paneld", "could not open Android's app settings", it) }
             }
         })
-        setContentView(ScrollView(this).apply { addView(content) })
+        setSwipeContentView(ScrollView(this).apply { addView(content) })
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(this, isTopResumedActivity)
     }
 }
 
@@ -127,7 +132,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
             }
             addView(approvals)
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        setSwipeContentView(ScrollView(this).apply { addView(content) })
     }
 
     override fun onResume() {
@@ -138,6 +143,11 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     override fun onPause() {
         main.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(this, isTopResumedActivity)
     }
 
     override fun onDestroy() {

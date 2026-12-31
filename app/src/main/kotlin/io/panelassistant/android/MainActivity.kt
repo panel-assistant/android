@@ -286,7 +286,7 @@ class MainActivity : AppCompatActivity() {
         // Install the recovery/config surface before acknowledging it. A failed durable commit simply
         // shows the intro again next time, which is safer than hiding the only visible recovery route.
         val intro = buildUi()
-        setContentView(intro)
+        setSwipeContentView(intro)
         presentedIntro = intro
         updateKioskAdminVisibility()
         introExplicitAdminEntry = plan.explicitAdminEntry
@@ -519,7 +519,7 @@ class MainActivity : AppCompatActivity() {
         statusSurface = null
         val refreshed = buildUi()
         statusSurface?.notice?.announced = said
-        setContentView(refreshed)
+        setSwipeContentView(refreshed)
         presentedIntro = refreshed
         // The rebuilt views are blank until the next poll, and the poll returns early while the
         // journey key is unchanged — so at `ha_credentials` the stage stayed hidden, the generic
@@ -532,6 +532,14 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         KioskAdminUi.setVisible(this, false)
         super.onStop()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
     }
 
     private fun updateKioskAdminVisibility() {

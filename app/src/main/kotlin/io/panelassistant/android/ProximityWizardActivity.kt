@@ -162,7 +162,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         if (maintenanceFence.stop(this)) return
         sessionId = savedInstanceState?.getString(SESSION)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(TextView(this).apply {
+        setSwipeContentView(TextView(this).apply {
             text = getString(applicationInfo.labelRes)
             gravity = Gravity.CENTER
         })
@@ -354,7 +354,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         actions.addView(cancel, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(primary, LinearLayout.LayoutParams(0, -2, 1.8f).apply { leftMargin = dp(12) })
         root.addView(actions)
-        setContentView(root)
+        setSwipeContentView(root)
     }
 
     override fun onStart() {
@@ -392,6 +392,14 @@ class ProximityWizardActivity : AppCompatActivity() {
         }
         KioskAdminUi.setVisible(this, false)
         super.onStop()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
     }
 
     override fun onDestroy() {

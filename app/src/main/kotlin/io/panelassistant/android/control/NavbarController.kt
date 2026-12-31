@@ -176,11 +176,12 @@ class NavbarController(
     @Volatile private var appliedMode: String = MODE_OFF
 
     init {
-        // While the built-in renderer is foreground it detects the reveal swipe in-activity, so the
-        // touch-consuming overlay strip must not sit over it (see [BuiltinDashboard]); re-arm when a
-        // foreign surface returns to the foreground. Single-slot: a service restart's new controller
-        // overwrites this cleanly even if the old one's cleanup() didn't run.
-        BuiltinDashboard.setForegroundListener { fg -> onBuiltinForeground(fg) }
+        // While any of this app's own screen activities is in front, it detects the reveal swipe inside its
+        // own view hierarchy, so the touch-consuming overlay strip must not sit over it (see
+        // [OwnScreenForeground]); re-arm when another app, Android dialog, or file picker returns to the
+        // front. Single-slot: a service restart's new controller overwrites this cleanly even if the old
+        // one's cleanup() didn't run.
+        OwnScreenForeground.setListener { onOwnScreenForeground() }
     }
 
     /**
@@ -328,6 +329,7 @@ class NavbarController(
                 appliedMode = target
                 true
             }
+            if (committed && target == MODE_SWIPE) onOwnScreenForeground()
             if (!committed) {
                 val rolledBack = restorePhysicalMode(previous)
                 runCatching { updateModeBindings(previous) }
@@ -366,7 +368,7 @@ class NavbarController(
         removeBar(); removeStrip()
         when (target) {
             MODE_ALWAYS -> addBar(autoHide = false)
-            MODE_SWIPE -> BuiltinDashboard.foreground || addStrip()
+            MODE_SWIPE -> OwnScreenForeground.inFront || addStrip()
             else -> true
         }
     }
@@ -446,7 +448,7 @@ class NavbarController(
     private fun performCleanup() {
         synchronized(lifecycleLock) {
             BuiltinDashboard.setNavbarRevealHandler(null)
-            BuiltinDashboard.setForegroundListener(null)
+            OwnScreenForeground.setListener(null)
             unregisterVolumeReceiverLocked()
         }
         main.post { tearDownViews() }
@@ -504,13 +506,14 @@ class NavbarController(
         FeatureCosts.registry.setBacklog(operation, backlog)
     }
 
-    /** The built-in renderer took ([fg]=true) or left the foreground. In Swipe-reveal mode, suppress the
-     *  touch-consuming strip while it's foreground (it detects the reveal itself) and re-arm otherwise.
-     *  No-op in Off / Always-on. addStrip/removeStrip are idempotent + canDraw()-gated. */
-    private fun onBuiltinForeground(fg: Boolean) {
+    /** One of this app's own screen activities took or left the front. In Swipe-reveal mode, suppress the
+     *  touch-consuming strip while any own screen is in front (each detects the reveal inside the screen)
+     *  and re-arm otherwise. Re-reads [OwnScreenForeground.inFront] on main so rapid transitions converge
+     *  to the live state. No-op in Off / Always-on / Native. */
+    private fun onOwnScreenForeground() {
         main.post {
             if (isClosed() || appliedMode != MODE_SWIPE) return@post
-            if (fg) removeStrip() else addStrip()
+            if (OwnScreenForeground.inFront) removeStrip() else addStrip()
         }
     }
 
@@ -1116,7 +1119,7 @@ class NavbarController(
             navGeneration += 1
             mode = MODE_OFF
             BuiltinDashboard.setNavbarRevealHandler(null)
-            BuiltinDashboard.setForegroundListener(null)
+            OwnScreenForeground.setListener(null)
             unregisterVolumeReceiverLocked()
             navDispatcher.close()
         }
