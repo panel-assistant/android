@@ -502,15 +502,107 @@ static void run_zigbee_contain_fixture(uint8_t flags, const uint8_t *data, size_
     close(sv[0]); close(sv[1]);
 }
 
+static void run_installstream_fixture(uint8_t flags, const uint8_t *data, size_t size) {
+    static const uint8_t fallback[] = "PK\x03\x04apk";
+    static const char *const verbs[] = {
+        "INSTALLSTREAM", "INSTALLSTREAMUPGRADE", "INSTALLSTREAM2", "INSTALLSTREAMUPGRADE2"
+    };
+    const char *verb = verbs[flags & 3u];
+    uint8_t verdict_sel = (flags >> 2) & 3u;
+    int pm_fail = (flags & 16u) != 0;
+    int trunc = (flags & 32u) != 0;
+    int extra = (flags & 64u) != 0;
+
+    size_t pos = 0;
+    size_t pm_len = 0;
+    const uint8_t *pm_bytes = NULL;
+    if (pm_fail && pos < size) {
+        pm_len = data[pos++];
+        if (pm_len > size - pos) pm_len = size - pos;
+        pm_bytes = data + pos;
+        pos += pm_len;
+    }
+    const uint8_t *payload = pos < size ? data + pos : fallback;
+    size_t plen = pos < size ? size - pos : sizeof fallback - 1;
+    if (plen == 0) { payload = fallback; plen = sizeof fallback - 1; }
+    if (plen > 4096) plen = 4096;
+    size_t deliver_len = trunc && plen > 0 ? plen - 1 : plen;
+
+    reset_state();
+    fuzz_sandbox_leave();
+    if (verdict_sel == 0) {
+        sysexec_stub_add_popen("VerifyApk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
+    } else if (verdict_sel == 1) {
+        sysexec_stub_add_popen("VerifyApk", "HAPANELD_APK_VERIFIED COMPANION\n", 11 << 8);
+    } else if (verdict_sel == 2) {
+        sysexec_stub_add_popen("VerifyApk", "HAPANELD_APK_REJECTED\n", 10 << 8);
+    } else {
+        sysexec_stub_add_popen("VerifyApk", "unexpected", 1 << 8);
+    }
+    if (pm_fail && pm_bytes && pm_len > 0) {
+        sysexec_stub_add_popen_bytes("pm install", pm_bytes, pm_len, 1 << 8);
+    } else if (pm_fail) {
+        sysexec_stub_add_popen("pm install", "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n", 1 << 8);
+    } else {
+        sysexec_stub_add_popen("pm install", "Success\n", 0);
+    }
+
+    char header[128];
+    snprintf(header, sizeof header, "%s %zu\n", verb, plen);
+    serve_interactive(header, payload, deliver_len, extra);
+}
+
+static void run_zigbee_crashes_fixture(uint8_t flags, const uint8_t *data, size_t size) {
+    reset_state();
+    fuzz_sandbox_leave();
+    ensure_sandbox_dir(".hapaneld-zigbee-test");
+    ensure_sandbox_dir(".hapaneld-zigbee-test/tombstones");
+
+    size_t pos = 0;
+    if ((flags & 1u) && pos < size) {
+        size_t tlen = data[pos++];
+        if (tlen > size - pos) tlen = size - pos;
+        write_sandbox_file(".hapaneld-zigbee-test/tombstones/tombstone_00", data + pos, tlen);
+        pos += tlen;
+    }
+    if (flags & 2u) {
+        char link[4096];
+        snprintf(link, sizeof link, "%s/.hapaneld-zigbee-test/tombstones/tombstone_01", fuzz_sandbox_root());
+        if (symlink("/tmp/dangling", link) != 0) abort();
+    } else if ((flags & 4u) && pos < size) {
+        size_t tlen = data[pos++];
+        if (tlen > size - pos) tlen = size - pos;
+        write_sandbox_file(".hapaneld-zigbee-test/tombstones/tombstone_02", data + pos, tlen);
+        pos += tlen;
+    }
+    if (pos < size) {
+        sysexec_stub_add_popen_bytes("dumpsys dropbox", data + pos, size - pos,
+                                     (flags & 8u) ? (1 << 8) : 0);
+    }
+
+    static const char cmd[] = "ZIGBEECRASHES\n";
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) abort();
+    if (fcntl(sv[0], F_SETFL, O_NONBLOCK) || fcntl(sv[1], F_SETFL, O_NONBLOCK)) abort();
+    write_all(sv[1], (const uint8_t *)cmd, sizeof cmd - 1);
+    shutdown(sv[1], SHUT_WR);
+    fuzz_sandbox_enter();
+    server_serve(sv[0], HELPER_CALLER_SUCCESSOR);
+    fuzz_sandbox_leave();
+    close(sv[0]); close(sv[1]);
+}
+
 static void run_interactive_fixtures(const uint8_t *data, size_t size) {
     if (size < 3u) return;
-    uint8_t kind = data[1] % 3u;
+    uint8_t kind = data[1] % 5u;
     uint8_t flags = data[2];
     const uint8_t *rest = data + 3u;
     size_t rlen = size - 3u;
     if (kind == 0) run_guardstream_fixture(flags, rest, rlen);
     else if (kind == 1) run_companion_fixture(flags, rest, rlen);
-    else run_zigbee_contain_fixture(flags, rest, rlen);
+    else if (kind == 2) run_zigbee_contain_fixture(flags, rest, rlen);
+    else if (kind == 3) run_installstream_fixture(flags, rest, rlen);
+    else run_zigbee_crashes_fixture(flags, rest, rlen);
 }
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
