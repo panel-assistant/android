@@ -228,20 +228,27 @@ test('on-panel /wifi scans, joins, protects passwords across scan/SSID edits, re
     });
 
     // A refused legacy update and a pending Android 10 suggestion need different owner actions.
-    for (const mode of ['saved', 'saved-open', 'suggestion']) {
-      const suggestion = mode === 'suggestion';
+    for (const mode of ['saved', 'saved-open', 'suggestion', 'suggestion-removed', 'suggestion-retained']) {
+      const suggestion = mode.startsWith('suggestion');
+      const disconnected = mode === 'suggestion-removed' || mode === 'suggestion-retained';
       const security = mode === 'saved-open' ? 'open' : 'wpa2';
       const forgotten = [];
       await withServer((method, path, body, send) => {
         if (path.startsWith('/api/v1/wifi/status')) return send({
           supported: true, sdk: suggestion ? 29 : 28, securities: ['open', 'wpa2'], wifi_enabled: true,
-          connected: true, connected_ssid: 'Old', connected_net_id: 1, supplicant_state: 'COMPLETED',
+          connected: !disconnected, connected_ssid: disconnected ? null : 'Old', connected_net_id: disconnected ? null : 1,
+          supplicant_state: disconnected ? 'DISCONNECTED' : 'COMPLETED',
         });
         if (path.endsWith('/scan')) return send({ ok: true, networks: [{ ssid: 'Home', security, rssi: -55 }] });
         if (path.endsWith('/join')) return suggestion
           ? send({ ok: true, mode: 'suggestion', added: true })
           : send({ ok: false, error: 'saved_in_android' }, 'application/json', 502);
-        if (path.endsWith('/forget')) forgotten.push(body);
+        if (path.endsWith('/forget')) {
+          forgotten.push(body);
+          return mode === 'suggestion-removed'
+            ? send({ ok: true, removed: true })
+            : send({ error: 'forget_failed' }, 'application/json', 502);
+        }
         return send({}, 'application/json', 404);
       }, async (url) => {
         const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
@@ -255,16 +262,20 @@ test('on-panel /wifi scans, joins, protects passwords across scan/SSID edits, re
         await page.click('#wifi-join');
         await page.waitForFunction(() => !document.querySelector('#wifi-join').disabled && !document.querySelector('#wifi-notice').hidden);
         const notice = await page.textContent('#wifi-notice');
-        assert.match(notice, /Wi-Fi settings/);
-        if (suggestion) {
+        if (mode === 'suggestion-removed') {
+          assert.match(notice, /Timed out/);
+          assert.doesNotMatch(notice, /notification/);
+        } else if (suggestion) {
+          assert.match(notice, /Wi-Fi settings/);
           assert.match(notice, /notification/);
           assert.match(notice, /current network/);
         } else {
           assert.match(notice, /saved in Android/);
+          assert.match(notice, /Wi-Fi settings/);
           assert.equal(notice.includes('password changed'), security === 'wpa2');
         }
         assert.equal(await page.inputValue('#wifi-password'), '');
-        assert.deepEqual(forgotten, []);
+        assert.deepEqual(forgotten, disconnected ? [{}] : []);
         await page.close();
       });
     }

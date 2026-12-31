@@ -223,10 +223,11 @@
 
   function pollJoin(token, ssid, isSuggestion, netId, added) {
     var deadline = Date.now() + JOIN_TIMEOUT_MS;
-    var timeoutText = isSuggestion
+    var timeoutText = i18nText("configure.wifi.error.timeout", "Timed out waiting for Wi-Fi to connect.");
+    var pendingText = isSuggestion
       ? i18nText("configure.wifi.suggestion", "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.")
-      : i18nText("configure.wifi.error.timeout", "Timed out waiting for Wi-Fi to connect.");
-    if (isSuggestion) statusEl.textContent = timeoutText;
+      : timeoutText;
+    if (isSuggestion) statusEl.textContent = pendingText;
     function step() {
       if (token !== runToken) return Promise.resolve();
       return ask("wifi.status", { net_id: netId }).then(function (st) {
@@ -260,15 +261,16 @@
             if (f && f.connected === true) {
               // Still connected (e.g. previous network A or redacted SSID during slow DHCP):
               // preserve live Wi-Fi without calling /forget, and warn instead of falsely reporting success.
-              showNotice("warning", timeoutText);
+              showNotice("warning", pendingText);
               return;
             }
             var explicitlyDisconnected = f && f.connected === false &&
               typeof f.supplicant_state === "string" && f.supplicant_state && f.supplicant_state !== "UNKNOWN";
             var cleanup = explicitlyDisconnected ? forgetAdded(isSuggestion, netId, added) : Promise.resolve();
-            return cleanup.then(function () {
+            return cleanup.then(function (reply) {
               if (token !== runToken) return;
-              showNotice("warning", timeoutText);
+              var removed = reply && reply.outcome === "applied" && reply.result && reply.result.removed === true;
+              showNotice("warning", removed ? timeoutText : pendingText);
             });
           });
         }
