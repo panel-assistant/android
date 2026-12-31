@@ -253,6 +253,7 @@ class EntityLearningContextReadsTest {
           get(id){return this.#states.get(id)}
           subscribe(listener){this.#listeners.add(listener);return ()=>this.#listeners.delete(listener)}
           subscribeEntities(ids,callback){return this.subscribe((_,change)=>{if([...ids].some(id=>change.changed.has(id)))callback()})}
+          listeners(){return [...this.#listeners]}
           change(id,state){this.#states.set(id,state);for(const listener of [...this.#listeners])listener(this.#states,{replace:false,changed:new Map([[id,state]])})}
         }
         const hub=new Hub();
@@ -338,11 +339,17 @@ class EntityLearningContextReadsTest {
             seen.get('light.a');seen.get('sensor.another');
             assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.another']},'a card that asks for one of them in the same task still counts');
             for(const state of seen.states.values()){assert.equal(state,value);break}
-            seen.states.has('light.b');
-            assert.deepEqual(reads(),{accessed:{'light.b':1},missing:[]});
+            seen.states.has('light.a');
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a look that stopped early is no look at every entity');
             seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id);now.get('light.a')});
             hub.change('light.b',{state:'on'});
             assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a listener is recorded for what it asks for by name');
+            seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id)});
+            hub.change('light.a',value);
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'also when that is the only one that changed, whatever other listeners read');
+            seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id);now.get('light.b')});
+            for(const listener of hub.listeners())listener(hub.states,{replace:false,changed:new Map(hub.states)});
+            assert.deepEqual(reads(),{accessed:{'light.a':1,'light.b':1},missing:[]},'and when all of them changed at once');
         """.trimIndent())
         assertEquals(output, 0, code)
     }
