@@ -179,7 +179,7 @@ internal class HaOAuthFlow(
     }
 
     init {
-        require(ttlMillis in 1..(60 * 60 * 1_000L))
+        require(ttlMillis in 1..MAX_TTL_MS)
     }
 
     @Synchronized
@@ -189,6 +189,7 @@ internal class HaOAuthFlow(
         authority: HaOAuthAttemptAuthority,
         startContext: HaOAuthStartContext = HaOAuthStartContext.LEGACY_ENGLISH_CONFIGURE,
         haBindingOwnerAuthorized: Boolean = false,
+        onPanel: Boolean = false,
     ): HaOAuthStart {
         purgeExpired()
         // Only the most recently requested login remains usable. The config-owned epoch also blocks
@@ -209,7 +210,8 @@ internal class HaOAuthFlow(
             startContext,
             haBindingOwnerAuthorized,
         )
-        pending[state] = Pending(attempt, nowMillis() + ttlMillis)
+        val lifetime = if (onPanel) MAX_TTL_MS else ttlMillis
+        pending[state] = Pending(attempt, nowMillis() + lifetime)
         android.util.Log.i(TAG, "Home Assistant sign-in started; superseded $superseded pending")
         val authorizationUrl = "$haUrl/auth/authorize?" + listOf(
             "client_id" to clientId,
@@ -253,6 +255,7 @@ internal class HaOAuthFlow(
 
     private companion object {
         const val TAG = "HaOAuth"
+        const val MAX_TTL_MS = 60 * 60 * 1_000L
         const val RETIRED_LIMIT = 8
     }
 

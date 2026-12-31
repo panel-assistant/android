@@ -24,6 +24,9 @@ internal enum class RendererPhase {
     /** A dashboard load is in flight, or the frontend dropped its connection and has not reported back. */
     LOADING,
 
+    /** A page from Home Assistant's www directory has no dashboard handshake. */
+    LOCAL_PAGE,
+
     /** Home Assistant's frontend reported itself connected over the external bus. */
     CONNECTED,
 
@@ -42,6 +45,7 @@ internal enum class RendererPhase {
         RendererEvent.SIGN_IN_SHOWN -> SIGN_IN
         // Only consent replaces a refused login; a load that starts without it stays latched.
         RendererEvent.LOAD_STARTED -> if (this == AUTH_LATCHED || this == SIGN_IN) this else LOADING
+        RendererEvent.LOCAL_PAGE_SHOWN -> if (this == LOADING) LOCAL_PAGE else this
         RendererEvent.CONNECTED -> CONNECTED
         RendererEvent.DISCONNECTED -> if (this == CONNECTED) LOADING else this
         RendererEvent.MAIN_FRAME_FAILED -> if (this == LOADING || this == CONNECTED) RECONNECTING else this
@@ -59,6 +63,7 @@ internal enum class RendererEvent {
     TORN_DOWN,
     SIGN_IN_SHOWN,
     LOAD_STARTED,
+    LOCAL_PAGE_SHOWN,
     CONNECTED,
     DISCONNECTED,
     MAIN_FRAME_FAILED,

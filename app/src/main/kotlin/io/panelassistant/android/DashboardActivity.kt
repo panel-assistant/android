@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.dashboard.InjectionScript
@@ -912,9 +913,17 @@ class DashboardActivity private constructor(
             buildCompatibleAndLoad(config, rendererCreateHomePath!!)
             return
         }
+        // Home Assistant can change Auto without a panel setting changing. Use the known home
+        // immediately, then let the usual live correction follow a changed default.
+        fun refreshAutoHome() {
+            if (reloadTake == true && nav == null && !home.asking &&
+                DashboardPath.followsAccountDefault(config.homeDashboard) && home.demote(config)
+            ) home.resolve(config)
+        }
         if (busTarget != null) {
             Log.i(TAG, "dashboard button -> /$busTarget (bus)")
             home.navigate(busTarget, replace = false)
+            refreshAutoHome()
             return
         }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do
@@ -959,10 +968,11 @@ class DashboardActivity private constructor(
             // to the JS thread), and a loadUrl issued right after can tear the page down first, losing
             // the write. The result callback runs after evaluation, on the UI thread.
             w.evaluate(ExternalAuthProtocol.selectedThemeJs(activityConfig.darkMode, onlyIfAbsent = false)) {
-                if (page.current(generation, w)) loader.open(w, config, url)
+                if (page.current(generation, w) && loader.open(w, config, url)) refreshAutoHome()
             }
         } else {
             if (!loader.open(w, config, url)) return
+            refreshAutoHome()
         }
         pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
     }

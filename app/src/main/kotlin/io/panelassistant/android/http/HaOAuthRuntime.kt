@@ -41,6 +41,9 @@ internal class HaOAuthRuntime(
             start = { haUrl, panelOrigin, ownerAuthorized ->
                 startHaOAuth(haUrl, panelOrigin, haBindingOwnerAuthorized = ownerAuthorized)
             },
+            startOnPanel = { haUrl, panelOrigin, ownerAuthorized ->
+                startHaOAuth(haUrl, panelOrigin, haBindingOwnerAuthorized = ownerAuthorized, onPanel = true)
+            },
             relayedPanelOrigin = {
                 LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort)?.removeSuffix("/")
             },
@@ -78,12 +81,13 @@ internal class HaOAuthRuntime(
         panelOrigin: String,
         context: HaOAuthStartContext = HaOAuthStartContext.ENGLISH_CONFIGURE,
         haBindingOwnerAuthorized: Boolean,
+        onPanel: Boolean = false,
     ): HaOAuthStart? = synchronized(haOAuthStartLock) {
         val authority = config.synchronizedTransaction {
             if (haBindingOwnerAuthorized || !config.restApiAuthorization().off) config.beginHaOAuthAttempt()
             else null
         } ?: return@synchronized null
-        haOAuthFlow.start(haUrl, panelOrigin, authority, context, haBindingOwnerAuthorized)
+        haOAuthFlow.start(haUrl, panelOrigin, authority, context, haBindingOwnerAuthorized, onPanel)
     }
 
     private fun haOAuthCallbackCopy(strings: AppStrings): HaOAuthCallbackCopy = HaOAuthCallbackCopy(
