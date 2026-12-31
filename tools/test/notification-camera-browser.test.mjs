@@ -70,9 +70,10 @@ function prepare() {
 }
 async function page(browser, { width = 480, height = 480, setup, lit = true } = {}) {
   const p = await (await browser.newContext({ viewport: { width, height } })).newPage();
-  await p.clock.install();
+  await p.clock.install({ time: 0 });
   await p.route('http://ha.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"><home-assistant></home-assistant>' }));
   await p.goto('http://ha.test/');
+  await p.clock.pauseAt(60000);   // from here only the test moves the page's time
   await p.evaluate(prepare);
   if (setup) await p.evaluate(setup);
   await p.addScriptTag({ content: asset });
