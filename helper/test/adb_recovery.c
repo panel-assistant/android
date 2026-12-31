@@ -1835,6 +1835,52 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
     unlink(fixture_path("reconciled-ticket"));
     prepare();
 }
+static void shell_client_io_no_recovery_test(void) {
+    fixture_lease_ms = 60000;
+    start(); arm();
+    unlink(fixture_path("restart.calls"));
+    char reply[160];
+
+    int fd = connect_owner();
+    CHECK(fd >= 0, "truncated SHELL client connects");
+    if (fd >= 0) {
+        (void)write_all(fd, "SHELL 1000 10\nabc", 17);
+        close(fd);
+    }
+    usleep(200000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "truncated SHELL body does not trigger ADB recovery");
+
+    fd = connect_owner();
+    CHECK(fd >= 0, "NUL SHELL client connects");
+    if (fd >= 0) {
+        static const unsigned char bad[] = "SHELL 1000 4\na\0bc";
+        (void)write_all(fd, bad, sizeof bad - 1);
+        close(fd);
+    }
+    usleep(200000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "NUL byte in SHELL body does not trigger ADB recovery");
+
+    fd = connect_owner();
+    CHECK(fd >= 0, "disconnecting SHELL client connects");
+    if (fd >= 0) {
+        const char *program = "sleep 0.1; printf out";
+        char frame[128];
+        int len = snprintf(frame, sizeof frame, "SHELL 1000 %zu\n%s", strlen(program), program);
+        (void)write_all(fd, frame, (size_t)len);
+        close(fd);
+    }
+    usleep(350000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "client disconnect before SHELL RESULT does not trigger ADB recovery");
+
+    stop();
+    fixture_lease_ms = 600;
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1990,7 +2036,9 @@ int main(int argc,char **argv) {
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); failed_uninstall_drain_clears_draining_test(); preserving_drain_after_guardian_recovery_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
-    start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
+    start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();
+    shell_client_io_no_recovery_test();
+    start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);
     char rearm[100],rearm_reply[160];int rearmed=0;

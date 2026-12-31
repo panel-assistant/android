@@ -361,13 +361,14 @@ static int nonce_valid(const char *nonce) {
 }
 /* SHELL runs the caller's bytes as a root shell program. It is the one place in the helper where
  * request bytes reach a shell: admission is only the kernel peer uid (root or the app), not a fixed
- * command grammar. */
+ * command grammar. Returns 0 on success, 2 on client framing/socket I/O failure (not an executor
+ * fault), and 1 on internal failure. */
 static int execute_shell(int fd, unsigned timeout, size_t bytes, const unsigned char *prefix, size_t prefix_len) {
     char *command = malloc(bytes + 1);
-    if (!command) return -1;
+    if (!command) return 1;
     if (prefix_len > bytes) prefix_len = bytes;
     if (prefix_len) memcpy(command, prefix, prefix_len);
-    if (exact_read(fd, command + prefix_len, bytes - prefix_len) || memchr(command, 0, bytes)) { free(command); return -1; }
+    if (exact_read(fd, command + prefix_len, bytes - prefix_len) || memchr(command, 0, bytes)) { free(command); return 2; }
     command[bytes] = 0;
     unsigned char output[OUTPUT_LIMIT]; size_t used; int timed_out, truncated;
     char *const argv[] = { (char *)ADB_RECOVERY_SHELL, "-c", command, NULL };
@@ -375,7 +376,8 @@ static int execute_shell(int fd, unsigned timeout, size_t bytes, const unsigned 
     free(command);
     char header[128];
     int n = snprintf(header, sizeof header, "RESULT %d %d %d %zu\n", exit_code, timed_out, truncated, used);
-    return n > 0 && !write_all(fd, header, (size_t)n) && !write_all(fd, output, used) ? 0 : -1;
+    if (n <= 0 || (size_t)n >= sizeof header) return 1;
+    return !write_all(fd, header, (size_t)n) && !write_all(fd, output, used) ? 0 : 2;
 }
 static void close_child_descriptors(int keep) {
     DIR *directory = opendir("/proc/self/fd");
@@ -1430,7 +1432,9 @@ static void owner_tick(void) {
                 workers[i] = 0;
                 int group = atomic_exchange(&lease->groups[i], 0);
                 if (group > 1) (void)kill(-group, SIGKILL);
-                if (done < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) { note_recovery_cause(2); recovery_pending = 1; }
+                if (done < 0 || !WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 2)) {
+                    note_recovery_cause(2); recovery_pending = 1;
+                }
             }
         }
         int absent = helper_app_data_absent();
@@ -1550,7 +1554,7 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
                 if (!worker) {
                     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner_pid) _exit(1);
                     close_child_descriptors(fd); executing_slot = slot;
-                    _exit(execute_shell(fd, timeout, bytes, prefix, prefix_len) ? 1 : 0);
+                    _exit(execute_shell(fd, timeout, bytes, prefix, prefix_len));
                 }
                 if (worker > 0) workers[slot] = worker;
                 else (void)write_all(fd, "ERR\n", 4);
