@@ -563,6 +563,54 @@ for (const engine of engines) {
     assert.deepEqual(errors, []);
   });
 
+  test(`${engine.name}: only the wizard can start a test while the first level is pending`, async t => {
+    const { p, h } = await open(t);
+    h.replies.holdNext.push('level');
+    await p.click('#voice-tuning-start');
+    await eventually('first level held', async () => h.holding('level') || JSON.stringify(sent(h)));
+    const offered = await p.$$eval('#voice-level-toggle, #voice-wake-test, #voice-tuning-start, #voice-tuning-cancel',
+      buttons => buttons.filter(button => button.checkVisibility()).map(button => button.id));
+    h.answer('level');
+    assert.deepEqual(offered, ['voice-tuning-cancel']);
+  });
+
+  test(`${engine.name}: the previous Stop cannot supply the new wizard with three wakes`, async t => {
+    const { p, h } = await open(t);
+    const next = p.locator('#voice-tuning-next');
+    const begin = async () => {
+      await p.click('#voice-tuning-start');
+      await eventually('wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+      assert.equal(await next.isDisabled(), true);
+    };
+    const wake = async () => {
+      h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+      await eventually('three live wakes enable Next', async () => !(await next.isDisabled()));
+    };
+    await begin();
+    await wake();
+    await next.click();
+    h.replies.holdNext.push('stop');
+    await p.click('#voice-tuning-skip');
+    await eventually('Skip held', async () => h.holding('stop') || JSON.stringify(sent(h)));
+    await p.click('#voice-tuning-cancel');
+    await eventually('wizard cancelled', async () => p.locator('#voice-tuning-wizard').isHidden());
+    await begin();
+    await next.evaluate(button => {
+      window.prematureNext = false;
+      new MutationObserver(() => { if (!button.disabled) window.prematureNext = true; })
+        .observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    });
+    const stopped = p.waitForResponse(response => response.url().endsWith('/voice/diagnostics') &&
+      response.request().method() === 'POST' && response.request().postData()?.includes('action=stop'));
+    h.answer('stop');
+    await (await stopped).finished();
+    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await p.evaluate(() => window.prematureNext), false, 'the old Stop enabled Next');
+    assert.equal(await next.isDisabled(), true);
+    await wake();
+    assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
+  });
+
   test(`${engine.name}: a setting can be tried after an earlier try was cancelled, and again once that try has ended`, async (t) => {
     const { p, h } = await open(t);
     const tryButton = p.locator('#voice-tuning-try');
