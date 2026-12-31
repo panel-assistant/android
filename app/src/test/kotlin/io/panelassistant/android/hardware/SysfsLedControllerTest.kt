@@ -2,7 +2,10 @@ package io.panelassistant.android.hardware
 
 import io.panelassistant.android.device.profile.ProfileLedSysfs
 import io.panelassistant.android.panelassistant.CommandValue
+import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
+import io.panelassistant.android.panelassistant.PanelAssistantValueTranslation
+import io.panelassistant.android.panelassistant.PanelAssistantWireValue
 import io.panelassistant.android.state.StateConverger
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import org.json.JSONObject
@@ -88,6 +91,53 @@ internal class SysfsLedControllerTest : PanelRuntimeRig() {
         }
     }
 
+    /** Panel Assistant offers a colour picker once a colour arrives, so an LED that never lit must send one too. */
+    @Test fun `an RGB LED reports its colour while off and keeps it through off and on`() {
+        val root = ledRoot()
+        listOf("led_r", "led_g", "led_b").forEach { ledFile(root, it) }
+        val rig = rig(
+            led = SysfsLedController(
+                ProfileLedSysfs(
+                    red = "/sys/class/leds/led_r/brightness",
+                    green = "/sys/class/leds/led_g/brightness",
+                    blue = "/sys/class/leds/led_b/brightness",
+                ),
+                ledClassRoot = root,
+                allowRealSysDevices = false,
+            ),
+        )
+        val states = CopyOnWriteArrayList<StateConverger.Observation>()
+        fun assertSent(expected: String) {
+            val sent = PanelAssistantValueTranslation.translate(
+                PanelAssistantChannelCatalog.describe("led")!!,
+                states.last() as StateConverger.Observation.Reportable,
+            ) as PanelAssistantWireValue.Known
+            assertEquals(JSONObject(expected).toString(), sent.value.toString())
+        }
+        try {
+            rig.config.lastLed = "0,0,0,0,0" // what an earlier version stored for off, with no colour in it
+            rig.core.addStateSink { channel, obs -> if (channel == "led") states += obs }
+            rig.start()
+            assertSent("""{"on":false,"color":{"r":255,"g":255,"b":255}}""")
+
+            submitNative(rig, "led", CommandValue.Light(on = true, rgb = Triple(10, 20, 30)))
+            submitNative(rig, "led", CommandValue.Light(on = false))
+            assertSent("""{"on":false,"color":{"r":10,"g":20,"b":30}}""")
+
+            submitNative(rig, "led", CommandValue.Light(on = true))
+            assertSent("""{"on":true,"brightness":255,"color":{"r":10,"g":20,"b":30},"effect":"none"}""")
+
+            // Black is a colour too: it must not come back as the white of a panel that never chose one.
+            submitNative(rig, "led", CommandValue.Light(on = true, rgb = Triple(0, 0, 0)))
+            submitNative(rig, "led", CommandValue.Light(on = false))
+            assertSent("""{"on":false,"color":{"r":0,"g":0,"b":0}}""")
+            submitNative(rig, "led", CommandValue.Light(on = true))
+            assertSent("""{"on":true,"brightness":255,"color":{"r":0,"g":0,"b":0},"effect":"none"}""")
+        } finally {
+            rig.close()
+        }
+    }
+
     @Test fun `numeric RGB sysfs LED scales with max and transfer curve`() {
         val root = ledRoot()
         val r = ledFile(root, "led_r")
@@ -141,6 +191,9 @@ internal class SysfsLedControllerTest : PanelRuntimeRig() {
             assertEquals("brightness", json.getString("color_mode"))
             assertEquals(128, json.getInt("brightness"))
             assertFalse("monochrome LED must omit color: $json", json.has("color"))
+
+            submitNative(numRig, "led", CommandValue.Light(on = false))
+            assertEquals("""{"state":"OFF"}""", (numStates.last() as StateConverger.Observation.Known).payload)
         } finally {
             numRig.close()
         }

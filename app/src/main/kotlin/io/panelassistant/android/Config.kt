@@ -1667,7 +1667,7 @@ class Config private constructor(
         get() = prefs.getBoolean("camera_permission_declined", false)
         set(v) { prefs.edit().putBoolean("camera_permission_declined", v).apply() }
 
-    /** Last LED state packed as "on,br,r,g,b" (e.g. "1,255,255,0,0"); empty if never set. */
+    /** Last LED state packed as "on,br,r,g,b" (e.g. "1,255,255,0,0"), with the last colour while off; empty if never set. */
     var lastLed: String
         get() = prefs.getString("last_led", "")!!
         set(v) { prefs.edit().putString("last_led", v).apply() }
