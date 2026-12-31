@@ -216,7 +216,7 @@ button{background:var(--primary);border-color:var(--primary);color:var(--primary
 .prox-learning-evidence{font-size:.78rem;margin:.45rem 0}
 .prox-learning-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .prox-learning-actions .pbtn{min-height:44px}
-.prox-learning-actions .pbtn[hidden]{display:none}
+.prox-learning-actions[hidden],.prox-learning-actions .pbtn[hidden]{display:none}
 /* component:begin */
 /* Self-contained so it looks identical on <button> AND <a> (the "Open in HA" link) — anchors don't
    inherit the button{} border/radius/colour, so spell them out + kill the link underline. */

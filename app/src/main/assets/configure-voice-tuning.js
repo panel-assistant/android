@@ -264,6 +264,9 @@
     COMPARED.forEach(function (key) { if (field(key)) wizard.start[key] = setting(key); });
     var w = wizard;
     status.textContent = "";
+    // Until the panel answers and the first step begins, only Cancel applies: nothing an earlier run left counts.
+    stepTitle.textContent = stepText.textContent = stepProgress.textContent = "";
+    sourceRow.hidden = nextButton.hidden = skipButton.hidden = saveButton.hidden = true;
     wizardBox.hidden = false;
     // Cancel can come while either reply is outstanding. Its Stop is then already on its way, so a late reply
     // must start nothing more: no wake-word test after Stop, and no step for a wizard that has closed.
@@ -410,7 +413,11 @@
     if (w.stopped || w.writing) return;
     var run = applyTrial(w, value);
     w.writing = run;
-    try { await run; } finally { if (w.writing === run) w.writing = null; }
+    sourceTry.disabled = true;
+    try { await run; } finally {
+      if (w.writing === run) w.writing = null;
+      sourceTry.disabled = false;
+    }
   }
 
   // Stops the pending trial after the write in hand and waits for it, so cfg.values holds what the panel holds.
@@ -422,7 +429,6 @@
 
   async function applyTrial(w, value) {
     recordSource();
-    sourceTry.disabled = true;
     // The panel reopens its microphone on another route only once nothing holds the old one.
     await stopAll();
     if (w.stopped) return;
@@ -449,7 +455,6 @@
     await new Promise(function (done) { setTimeout(done, SOURCE_SETTLE_MS); });
     if (wizard !== w || w.stopped) return;
     w.trying = value;
-    sourceTry.disabled = false;
     if (await act("level", w)) await act("wake_test", w);
     if (wizard !== w || w.stopped) return;
     nextButton.hidden = false;
@@ -497,6 +502,7 @@
     if (wizard !== w) return;
     if (wizard.step === "source") recordSource();
     await stopAll();
+    if (wizard !== w) return;
     var gain = suggestGain(parseInt(wizard.start.voice_mic_gain_db, 10) || 0);
     var sensitivity = suggestSensitivity(wizard.start.voice_sensitivity);
     var best = bestSource();

@@ -306,6 +306,60 @@ for (const engine of engines) {
     assert.deepEqual(errors, []);
   });
 
+  test(`${engine.name}: a setting can be tried after an earlier try was cancelled, and again once that try has ended`, async (t) => {
+    const { p, h } = await open(t);
+    const tryButton = p.locator('#voice-tuning-try');
+    const offered = () => p.$$eval('#voice-tuning-wizard select, #voice-tuning-wizard button', (all) => all.filter((e) => e.checkVisibility()).map((e) => e.id));
+    // No step has begun until the panel answers the first request, so the wizard offers nothing but Cancel.
+    const startHeld = async (which, meanwhile = async () => {}) => {
+      h.replies.holdNext.push('level');
+      await p.click('#voice-tuning-start');
+      await eventually(`the ${which} start is held`, async () => h.holding('level') || JSON.stringify(sent(h)));
+      await meanwhile();
+      assert.deepEqual(await offered(), ['voice-tuning-cancel'], `the ${which} start offers only Cancel`);
+      assert.equal(await text(p, 'voice-tuning-step'), '', `the ${which} start names no step`);
+      h.answer('level');
+      await eventually(`the ${which} quiet step`, async () => (await text(p, 'voice-tuning-step')) === 'Step 1 of 4: the room' || await text(p, 'voice-tuning-step'));
+      assert.deepEqual(await offered(), ['voice-tuning-cancel'], `the ${which} quiet step offers only Cancel`);
+    };
+    const compare = async () => {
+      await eventually('the wake word step', async () => (await text(p, 'voice-tuning-step')) === 'Step 3 of 4: the wake word' || await text(p, 'voice-tuning-step'), 12000);
+      h.voice.test.peak = 0.99; h.voice.test.cutoff = 0.97; h.voice.test.fired = 3;
+      await eventually('heard three times', async () => !(await p.locator('#voice-tuning-next').isDisabled()));
+      await p.click('#voice-tuning-next');
+      await eventually('the source step', async () => (await text(p, 'voice-tuning-step')) === 'Step 4 of 4: compare settings (optional)' || await text(p, 'voice-tuning-step'));
+      await p.selectOption('#voice-tuning-source', 'voice_audio_source=mic');
+    };
+    await startHeld('first');
+    await compare();
+    h.held.write = 'voice_audio_source=mic';
+    await tryButton.click();
+    await eventually('the tried write is pending', async () => h.held.waiting || JSON.stringify(h.writes), 6000);
+    await p.click('#voice-tuning-cancel');
+    h.held.release();
+    await eventually('the wizard is cancelled', async () => (await text(p, 'voice-tuning-status')) === 'Cancelled. The settings are as they were.' || await text(p, 'voice-tuning-status'));
+
+    await startHeld('second');
+    await compare();
+    assert.equal(await tryButton.isDisabled(), false, 'the cancelled try left the button usable');
+    // The try's last step: until its reply lands a second press would be ignored, so the button stays disabled.
+    h.replies.holdNext.push('wake_test');
+    await tryButton.click();
+    await eventually('the try is starting its wake word test', async () => h.holding('wake_test'), 6000);
+    assert.equal(await tryButton.isDisabled(), true, 'the try has not ended yet');
+    h.answer('wake_test');
+    await eventually('the next setting can be tried', async () => !(await tryButton.isDisabled()));
+
+    // Skip's Stop answers only once this wizard was cancelled and another started: its suggestions are not the new one's.
+    h.replies.holdNext.push('stop');
+    await p.click('#voice-tuning-skip');
+    await eventually('the Stop Skip sent is held', async () => h.holding('stop') || JSON.stringify(sent(h)));
+    await p.click('#voice-tuning-cancel');
+    await eventually('the skipped wizard is cancelled', async () => (await p.locator('#voice-tuning-wizard').isHidden()) || await text(p, 'voice-tuning-status'));
+    await startHeld('third', async () => { h.answer('stop'); await new Promise((resolve) => setTimeout(resolve, 500)); });
+    assert.deepEqual(await p.evaluate(() => window.__uncaught), []);
+  });
+
   test(`${engine.name}: skipping to the suggestions while a tried setting is still being written saves over it`, async (t) => {
     const { p, h } = await open(t);
     const errors = [];
