@@ -41,6 +41,8 @@ internal class ServiceVoiceAudio(
     private val volume: () -> io.panelassistant.android.control.VolumeController,
     private val mainHandler: () -> android.os.Handler,
     private val reconfigure: (Set<String>) -> Unit,
+    /** What the panel sends without a picture, for a call answered here. */
+    private val ownSound: () -> io.panelassistant.android.audio.PcmConsumer,
 ) {
     // Voice-assistant phase authority, driven by the coordinator. Home Assistant sees the phase as its
     // satellite entity's state; on the panel it drives the listening indicator.
@@ -388,9 +390,11 @@ internal class ServiceVoiceAudio(
             openPage = { heard -> SoundLinkPage(service, heard) },
             connect = { io.panelassistant.android.assist.AssistPipelineClient(config()).socket() },
             speaker = talkBack,
+            ownSound = ownSound(),
             address = { io.panelassistant.android.util.localIpv4() },
             carries = { SoundLinkPage.NEEDS.all { webViewFeatureSupported(it) } },
             appTapping = { io.panelassistant.android.control.InteractiveController.tapping },
+            silence = voice::stopAssist,
             log = { Log.i(TAG, it) },
         )
         // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
@@ -423,6 +427,11 @@ internal class ServiceVoiceAudio(
     fun submitNotificationAudio(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long? {
         if (!::audio.isInitialized || standingDown() || teardownBoundary.isStopping) return null
         return audio.submitNotification(owner, url, critical, fresh, eligible)
+    }
+
+    /** The chime of a notification, for a call that rings on this panel's screen; a ring that waits behind another is one too late. */
+    fun ring() {
+        submitNotificationAudio(this, null, critical = false, fresh = { true }) { true }
     }
 
     fun cancelNotificationAudio(owner: Any) {

@@ -95,7 +95,7 @@ internal class NativeMediaChannelTest : PanelRuntimeRig() {
             config = { error("not read") }, profile = { error("not read") },
             standingDown = { false }, silentBootChime = { false },
             runtime = { runtime },
-            volume = { error("not read") }, mainHandler = { error("not read") }, reconfigure = {},
+            volume = { error("not read") }, mainHandler = { error("not read") }, reconfigure = {}, ownSound = { error("not read") },
         )
         val receiver = io.panelassistant.android.ServiceVoiceAudio::class.java.getDeclaredField("volumeChangeReceiver")
             .apply { isAccessible = true }.get(audio) as android.content.BroadcastReceiver

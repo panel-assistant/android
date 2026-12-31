@@ -75,8 +75,11 @@
     countTimer = null;
     stopTheme();
     dropImage(presentation);
+    if (presentation && talking(presentation.hold)) hangUp();
     closeLive();
     presentation = null;
+    if (ringTimer !== null) window.clearInterval(ringTimer);
+    ringTimer = null;
     reportActions();
     if (shadow) {
       var img = shadow.getElementById('notification-image');
@@ -135,7 +138,7 @@
     var off = presentation.dismissing || stale(presentation.hold);
     shadow.getElementById('notification-dismiss').disabled = off;
     shadow.getElementById('notification-dismiss').hidden = presentation.hold.local;
-    shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local;
+    shadow.getElementById('notification-pill').parentNode.hidden = presentation.hold.local || !!presentation.hold.call; // Its title says it all
     shadow.getElementById('notification-close').hidden = !presentation.hold.local;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = off || presentation.hold.busy;
@@ -316,7 +319,7 @@
       // Recorded, so a rebuilt dashboard knows this card was seen.
       keep(stored().map(function (entry) { return entry && entry.id === next.id ? Object.assign({}, entry, {shown: true}) : entry; }));
     }
-    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next};
+    presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next, since: performance.now()};
     paintActions(next);
     render();
     if (next.camera) openLive();
@@ -340,14 +343,14 @@
     var alerts = Array.from(held.values()).filter(function (other) { return !other.local; });
     while (!intent.local && alerts.length >= MAX_HELD) expire(alerts.shift());
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
-    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown, local: !!intent.local,
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, call: intent.call, note: null, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown, local: !!intent.local,
       deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
     if (!intent.restored && !owned.local) {
       keep(stored().filter(function (entry) { return entry && entry.id !== owned.id; }).concat([{id: owned.id, prominence: owned.prominence,
-        actions: owned.actions, image: owned.image, camera: owned.camera, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
+        actions: owned.actions, image: owned.image, camera: owned.camera, call: owned.call, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
         message: owned.record.message, title: owned.record.title}]));
     }
     if (owned.deadline !== null) {
@@ -485,6 +488,7 @@
   // while the player connects, and again when it never starts or cannot keep up with the camera.
   var live = null, LIVE_MS = 120000, LIVE_START_MS = 30000, LIVE_CHECK_MS = 5000, LIVE_MIN_FRAMES = 10, STILL_MS = 3000, STILL_MAX_SIDE = 2560;
   function validCamera(id) { return typeof id === 'string' && /^camera\.[a-z0-9_]{1,248}$/.test(id); }
+  function validCall(token) { return typeof token === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(token); }
   function tellLive(l, value) {
     if (l.told === value || !window.haPaneldV2 || typeof window.haPaneldV2.postMessage !== 'function') return;
     l.told = value;
@@ -493,8 +497,9 @@
   // A page loaded in the dark is not hidden until it has settled, so the app says whether the screen is lit.
   function screen(on) { lit = on === true; visibility(); }
   function visibility() {
-    if (lit && !document.hidden) openLive();
-    else if (live) { closeLive(); arrange(); }
+    if (lit && !document.hidden) { openLive(); return; }
+    if (talk) hangUp();
+    if (live) { closeLive(); arrange(); }
   }
   function openLive() {
     if (live || !attached() || !presentation || !presentation.hold.camera || !lit || document.hidden) return;
@@ -507,6 +512,7 @@
     l.start = window.setTimeout(function () { if (!l.playing) settle(l); }, LIVE_START_MS);
     still(l);
     play(l);
+    if (l.owner.hold.call) return; // Answer is on its card already
     if (takesSound[l.camera]) { l.takes = performance.now(); repaintTalk(); }
     else ask('talkQuery');
   }
@@ -517,6 +523,8 @@
   // shows what the app says. The card, its picture and the lit screen last as long as the conversation, and the
   // conversation no longer than its card is on screen, because Hang up is on it.
   var talk = null, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
+  // A card for a call rings for as long as it is on screen and unanswered, and has Answer from the start.
+  var ringTimer = null, RING_EVERY_MS = 3000, ANSWER_MS = 10000;
   var TALK_REFUSED = {muted: ['talk_muted', 'Microphone muted'], busy: ['talk_busy', 'Microphone in use'], hung_up: null, left: null, limit: null};
   function talking(hold) { return !!talk && !talk.ending && talk.hold === hold; }
   function ask(type, payload) {
@@ -527,7 +535,7 @@
     try { said = JSON.parse(event.data); } catch (e) { return; }
     if (!said) return;
     if (said.type === 'talkState' && said.offered === true && live) tryCamera(live);
-    else if (said.type === 'talkConnected' && talk) { talk.connected = true; repaintTalk(); }
+    else if (said.type === 'talkConnected' && talk && !talk.ending) { if (talk.hold.call) answered(talk); else { talk.connected = true; repaintTalk(); } }
     else if (said.type === 'talkEnded' && talk) talkEnded(said.reason);
   }
   // Only go2rtc knows whether a camera takes sound, and it says so by refusing an offer that only sends. Nothing is
@@ -550,48 +558,77 @@
   }
   function repaintTalk() { if (attached() && presentation) { paintTalk(); arrange(); reportActions(); } }
   function paintTalk() {
-    var button = shadow.getElementById('notification-talk'), mine = talk && talk.hold === presentation.hold;
-    button.hidden = !live || !live.takes;
-    button.disabled = presentation.dismissing || !!talk && (!mine || talk.ending) || !!(live && live.note);
-    button.classList.toggle('hang', !!mine && talk.connected);
-    button.firstChild.textContent = live && live.note ? live.note : !mine ? label('talk', 'Talk') : talk.connected ? label('hang_up', 'Hang up') : label('connecting', 'Connecting…');
+    var button = shadow.getElementById('notification-talk'), owned = presentation.hold, mine = !!talk && talk.hold === owned;
+    button.hidden = !owned.call && !(live && live.takes);
+    button.disabled = presentation.dismissing || !!talk && (!mine || talk.ending) || !!owned.note || !!owned.call && !mine && stale(owned);
+    button.classList.toggle('hang', mine && talk.connected);
+    button.classList.toggle('primary', !!owned.call && !mine);
+    button.firstChild.textContent = owned.note ? owned.note : mine ? talk.connected ? label('hang_up', 'Hang up') : label('connecting', 'Connecting…')
+      : owned.call ? label('answer', 'Answer') : label('talk', 'Talk');
+    if (!owned.call) return;
+    var decline = shadow.getElementById('notification-dismiss');
+    decline.hidden = mine;
+    decline.firstChild.textContent = label('decline', 'Decline');
+    if (mine && talk.connected) {
+      if (talk.caller) shadow.getElementById('notification-title').textContent = talk.caller;
+      shadow.getElementById('notification-message').textContent = label('in_call', 'In a call');
+    }
+    if (!mine && ringTimer === null && !stale(owned)) { ask('callRing'); ringTimer = window.setInterval(function () { if (!talk) ask('callRing'); }, RING_EVERY_MS); }
   }
   function pressTalk() {
+    var owned = presentation && presentation.hold, since = owned && (owned.call ? presentation.since : live && live.takes);
     // A button that has just moved under a finger was not what it aimed for.
-    if (!live || !live.takes || performance.now() - live.takes < TALK_SETTLE_MS || presentation.dismissing) return;
-    if (talk) { if (talking(presentation.hold)) hangUp(); return; }
-    if (live.ended) { closeLive(); openLive(); if (!live) return; }
-    var owned = presentation.hold;
-    talk = {hold: owned, left: owned.deadline === null ? null : Math.max(0, owned.deadline - performance.now()), connected: false, ending: false};
+    if (!since || performance.now() - since < TALK_SETTLE_MS || presentation.dismissing) return;
+    if (talk) { if (talking(owned)) hangUp(); return; }
+    if (live && live.ended) { closeLive(); openLive(); if (!live) return; }
+    talk = {hold: owned, left: owned.deadline === null ? null : Math.max(0, owned.deadline - performance.now()), connected: false, ending: false, remove: null, caller: ''};
     if (owned.timer !== null) window.clearTimeout(owned.timer);
     owned.timer = owned.deadline = null;
-    window.clearTimeout(live.end);
-    ask('talkStart', {camera: live.camera});
+    if (live) window.clearTimeout(live.end);
+    if (owned.call) ask('callAnswer'); else ask('talkStart', {camera: live.camera});
     render();
+  }
+  // The app has opened the microphone, for nobody yet: Panel Assistant is told, and connects the caller. This
+  // subscription is the call. Its end, from either side, hangs up, and hanging up ends it.
+  function answered(mine) {
+    var over = function () { if (talk === mine) hangUp(); };
+    // The microphone is open: it does not wait for an answer that never comes.
+    window.setTimeout(function () { if (!mine.connected) over(); }, ANSWER_MS);
+    connection.subscribeMessage(function (event) {
+      if (!event || talk !== mine) return;
+      if (event.kind === 'end') over();
+      else if (event.kind === 'talking' && typeof event.caller === 'string') { mine.caller = event.caller.slice(0, 1024); repaintTalk(); }
+    },
+      {type: 'panel_assistant/call/answer', call: mine.hold.call}, {resubscribe: false}).then(function (remove) {
+      if (talk !== mine || mine.ending) { Promise.resolve(remove()).catch(function () {}); return; }
+      mine.remove = remove; mine.connected = true; repaintTalk();
+    }).catch(over);
   }
   // The app's word that it has ended ends it here, so an answer to this one can never be taken for the next.
   function hangUp() {
     if (!talk || talk.ending) return;
     talk.ending = true;
+    if (talk.remove) Promise.resolve(talk.remove()).catch(function () {});
     ask('talkStop');
     if (presentation) paintTalk();
   }
   function talkEnded(reason) {
     var owned = talk.hold, left = talk.left, note = reason in TALK_REFUSED ? TALK_REFUSED[reason] : talk.connected ? ['talk_lost', 'Connection lost'] : ['talk_failed', 'Could not connect'];
+    // The app closed the microphone itself: the caller is told.
+    if (talk.remove && !talk.ending) Promise.resolve(talk.remove()).catch(function () {});
+    var over = owned.call && talk.connected;
     talk = null;
+    if (over) { release(owned.id); showHeld(); return; }
     if (held.get(owned.id) === owned && left !== null) {
       owned.deadline = performance.now() + left;
       owned.timer = window.setTimeout(function () { owned.timer = null; expire(owned); }, left);
     }
-    if (held.get(owned.id) === owned) reconcile(owned);
-    if (live && live.owner.hold === owned) {
-      var l = live;
-      l.told = false; tellLive(l, true); endInTime(l);
-      if (note) {
-        l.note = label(note[0], note[1]);
-        window.setTimeout(function () { l.note = null; if (live === l) repaintTalk(); }, TALK_NOTE_MS);
-      }
+    if (note) {
+      owned.note = label(note[0], note[1]);
+      window.setTimeout(function () { owned.note = null; if (presentation && presentation.hold === owned) repaintTalk(); }, TALK_NOTE_MS);
     }
+    if (held.get(owned.id) === owned) reconcile(owned);
+    if (live && live.owner.hold === owned) { live.told = false; tellLive(live, true); endInTime(live); }
     render(); showHeld();
   }
   // A gesture shows a camera on the same card, with no notification behind it: it can only be closed, and it goes
@@ -607,7 +644,8 @@
   function closeLive() {
     var l = live;
     if (!l) return;
-    if (talking(l.owner.hold)) hangUp();
+    // A call goes on without its caller's picture.
+    if (talking(l.owner.hold) && !l.owner.hold.call) hangUp();
     if (l.trying) l.trying();
     live = null;
     [l.end, l.start, l.next, l.deadline].forEach(function (timer) { window.clearTimeout(timer); });
@@ -768,7 +806,7 @@
         }
         if (held.has(entry.id) || !Object.prototype.hasOwnProperty.call(levels, entry.prominence)) return;
         remember(entry.id);
-        hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image, camera: validCamera(entry.camera) ? entry.camera : undefined,
+        hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image, camera: validCamera(entry.camera) ? entry.camera : undefined, call: validCall(entry.call) ? entry.call : undefined,
           deadlineWall: entry.deadlineWall || null, shown: entry.shown === true, restored: true, receivedAt: performance.now()});
       });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
@@ -803,11 +841,12 @@
     var now = performance.now();
     if (value.image !== undefined && !sameHaPath(value.image)) return Promise.resolve(false);
     if (value.camera !== undefined && !validCamera(value.camera)) return Promise.resolve(false);
+    if (value.call !== undefined && !validCall(value.call)) return Promise.resolve(false);
     var actions = value.actions === undefined ? null : validActions(value.actions);
     if (actions === false) return Promise.resolve(false);
     var timeout = value.timeout;
     if (timeout !== undefined && (typeof timeout !== 'number' || Math.floor(timeout) !== timeout || timeout < 1 || timeout > 86400)) return Promise.resolve(false);
-    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image, camera: value.camera,
+    var intent = {id: value.id, prominence: prominence, receivedAt: now, waitUntil: now + 2000, admit: admit, image: value.image, camera: value.camera, call: value.call,
       actions: actions, timeout: timeout};
     if (records[value.id]) {
       remember(value.id);

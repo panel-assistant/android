@@ -29,6 +29,8 @@ internal data class PanelNotification(
     val actions: List<Action> = emptyList(),
     /** Seconds the card is held, when the sender bounded it. */
     val timeout: Int? = null,
+    /** Somebody is calling this panel: what the card names to Panel Assistant when Answer is pressed. */
+    val call: String? = null,
 ) {
     data class Action(val action: String, val title: String, val uri: String? = null)
 
@@ -41,10 +43,12 @@ internal data class PanelNotification(
             JSONObject().put("action", action.action).put("title", action.title).apply { action.uri?.let { put("uri", it) } }
         }))
         timeout?.let { put("timeout", it) }
+        call?.let { put("call", it) }
     }
 
     companion object {
         val CAMERA = Regex("camera\\.[a-z0-9_]{1,248}")
+        private val CALL = Regex("[A-Za-z0-9_-]{1,64}")
 
         /** Same rule as Panel Assistant: one leading slash, no authority, backslash, space or control. */
         fun sameHaPath(path: String): Boolean =
@@ -77,7 +81,7 @@ internal data class PanelNotification(
         fun parse(value: JSONObject?, commandId: String): PanelNotification? {
             value ?: return null
             if (value.toString().toByteArray(Charsets.UTF_8).size > 16 * 1024 ||
-                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image", "camera", "actions", "timeout") }) return null
+                value.keys().asSequence().any { it !in setOf("id", "message", "title", "prominence", "image", "camera", "actions", "timeout", "call") }) return null
             if (commandId.isEmpty() || commandId.length > 128 || value.opt("id") != commandId) return null
             fun boundedText(key: String, maxBytes: Int): String? = (value.opt(key) as? String)?.takeIf {
                 it.toByteArray(Charsets.UTF_8).size <= maxBytes &&
@@ -91,7 +95,8 @@ internal data class PanelNotification(
             val camera = if (value.has("camera")) (value.opt("camera") as? String)?.takeIf(CAMERA::matches) ?: return null else null
             val actions = if (value.has("actions")) actions(value.opt("actions")) ?: return null else emptyList()
             val timeout = if (value.has("timeout")) (value.opt("timeout") as? Int)?.takeIf { it in 1..86_400 } ?: return null else null
-            return PanelNotification(commandId, message, title, prominence, image, camera, actions, timeout)
+            val call = if (value.has("call")) (value.opt("call") as? String)?.takeIf(CALL::matches) ?: return null else null
+            return PanelNotification(commandId, message, title, prominence, image, camera, actions, timeout, call)
         }
     }
 }
@@ -157,8 +162,9 @@ internal class PanelAssistantNotifications(
         val received = monotonicMillis()
         val arrival = generation
         val enabledAtReceipt = enabled()
-        fun allowed() = enabledAtReceipt && arrival === generation
-        val notification: PanelNotification?
+        val notification = PanelNotification.parse(event.notification, event.commandId)
+        // Like a Broadcast, a call reaches a panel whose Panel notifications is off, as it is from the start.
+        fun allowed() = notification?.call != null || enabledAtReceipt && arrival === generation
         val audio: AudioReceipt?
         val deadline = event.deadlineMs
         synchronized(lock) {
@@ -174,7 +180,6 @@ internal class PanelAssistantNotifications(
                 return
             }
             answers[event.commandId] = null
-            notification = PanelNotification.parse(event.notification, event.commandId)
             audio = if (notification != null && deadline != null && allowed() && !event.relayed && session.notificationAudio &&
                 audioSink != null && monotonicMillis() - received < deadline
             ) {

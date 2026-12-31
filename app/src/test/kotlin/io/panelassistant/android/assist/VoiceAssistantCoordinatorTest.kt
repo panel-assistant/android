@@ -524,6 +524,7 @@ class VoiceAssistantCoordinatorTest {
             volume = { error("no volume is read for an announcement") },
             mainHandler = { error("no handler is read for an announcement") },
             reconfigure = {},
+            ownSound = { error("no call is answered by an announcement") },
         )
         io.panelassistant.android.ServiceVoiceAudio::class.java.getDeclaredField("voice").apply { isAccessible = true }.set(service, c)
         service.buildAnnouncements()

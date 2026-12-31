@@ -147,7 +147,8 @@
           "notification_camera_v1",
           "voice_timers_v1",
           "wake_claim_v1",
-          "talk_back_v1"
+          "talk_back_v1",
+          "calls_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {
@@ -184,7 +185,7 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "340226d3feb2f62b235389e444a4d98504090bf350022b5c710f01915bbac859",
+        "contract_digest": "c5cc66b6e7ed130853c09d534921bdc25ae38b40388d70220463ba79c81df62d",
         "managed_profiles": {"version": 1},
         "bluetooth_central": 1,
         "id": 1,
@@ -257,7 +258,7 @@
       }
     }
   ],
-  "sourceRevision": "a0c618e2cc3673444539d2a00136b2cf203216fc",
+  "sourceRevision": "dc9d1653d0f145b3c98e0515b48f25ea87360cc5",
   "channelDescriptors": [
     {
       "entity_category": "config",

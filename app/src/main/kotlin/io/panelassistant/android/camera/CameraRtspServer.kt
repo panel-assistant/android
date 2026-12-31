@@ -118,7 +118,12 @@ class CameraRtspServer(
                     val targets = synchronized(lock) {
                         if (audioEpoch.get() == epoch) clients.filter { it.address === this && it.playing && it.session.audioRtpChannel != null } else emptyList()
                     }
-                    targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
+                    if (this !== soundOnly) targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
+                    else {
+                        val caller = callerAmong(targets)
+                        val silence = ByteArray(unit.size) { MuLaw.SILENCE }
+                        targets.forEach { it.sendAudio(if (it === caller) unit else silence, ptsUs, epoch) }
+                    }
                 }, {
                     retired.set(true)
                     if (delivered.get() || keptByDemand.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
@@ -137,6 +142,15 @@ class CameraRtspServer(
             audioKeptByDemand?.set(true)
             return audioLease == null || audioRetired?.get() == true
         }
+    }
+
+    /**
+     * In a call the room goes to whoever is talking to it, and to nobody else on this port. go2rtc may bring a
+     * caller's voice over a second connection that takes no sound, so then its latest that does hears the room.
+     */
+    private fun callerAmong(listening: List<Client>): Client? {
+        val talker = callers.connection() as Client? ?: return null
+        return talker.takeIf { it in listening } ?: listening.lastOrNull { it.host == talker.host }
     }
 
     private val camera = Address(source, audio)
@@ -316,6 +330,7 @@ class CameraRtspServer(
 
     /** One connection: its RTSP session, its lease on the camera, and its two threads. */
     private inner class Client(private val socket: Socket, id: Int) : StreamDescriber {
+        val host: java.net.InetAddress = socket.inetAddress
         val session = RtspSession(sessionId(), this) {
             listOfNotNull(RtspSession.MOUNT_PATH, RtspSession.SOUND_PATH.takeIf { soundServed })
         }

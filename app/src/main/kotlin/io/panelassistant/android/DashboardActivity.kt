@@ -269,6 +269,7 @@ class DashboardActivity private constructor(
             cameraWatched = watched
             applyRendererScreenPolicy()
         }
+        override fun onConversing() = home.touched()
         override fun screenAwake() = pacer.screenAwake
         override fun openConfigScreen() = openConfigure("/configure")
         override fun hasVoiceSettings() = io.panelassistant.android.assist.DashboardAssist.hasMicrophone()
