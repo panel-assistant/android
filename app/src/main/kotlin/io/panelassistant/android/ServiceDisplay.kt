@@ -194,9 +194,20 @@ internal class ServiceDisplay(
                 ),
             )
         }
-        vendorScreen = profile().vendorService
-            ?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
-            ?: io.panelassistant.android.platform.NoVendorScreen
+        vendorScreen = profile().vendorService?.let {
+            io.panelassistant.android.platform.LocalRpcVendorScreen(
+                it.port,
+                config().vendorBrightnessCustody(),
+                isLockedFirmware = {
+                    io.panelassistant.android.platform.stargateConfirmedHomeLockdown(
+                        io.panelassistant.android.platform.installedPackageVersionName(
+                            service,
+                            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                        ),
+                    )
+                },
+            )
+        } ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
             AndroidScreenPower(service),

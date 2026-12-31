@@ -236,16 +236,23 @@ class VendorBrightnessRemovalTest {
     }
 
     @Test fun `profile without vendor route cannot discard existing custody`() {
-        val storage = fakePreferences(mapOf("device_local_vendor_brightness_custody" to "active:true"))
-        val dependencies = handBackHomeDependencies(
-            config = Config(storage.instance),
-            tameController = { error("restoration does not need the HOME controller") },
-            profileKnownPackages = { emptySet() },
-            setHome = { true },
-            ownPackage = { "io.panelassistant.android" },
-        )
-        assertEquals("unrestored", dependencies.restoreVendorBrightness())
-        assertEquals("active:true", storage.instance.getString("device_local_vendor_brightness_custody", null))
+        for (key in listOf(
+            "device_local_vendor_brightness_custody",
+            "device_local_vendor_auto_dim_custody",
+            "device_local_vendor_screen_saver_custody",
+            "device_local_vendor_auto_off_custody",
+        )) {
+            val storage = fakePreferences(mapOf(key to "active:true"))
+            val dependencies = handBackHomeDependencies(
+                config = Config(storage.instance),
+                tameController = { error("restoration does not need the HOME controller") },
+                profileKnownPackages = { emptySet() },
+                setHome = { true },
+                ownPackage = { "io.panelassistant.android" },
+            )
+            assertEquals("must refuse discarding $key", "unrestored", dependencies.restoreVendorBrightness())
+            assertEquals("active:true", storage.instance.getString(key, null))
+        }
     }
 
     @Test fun `existing non vendor configuration can still be removed without inventing a baseline`() {

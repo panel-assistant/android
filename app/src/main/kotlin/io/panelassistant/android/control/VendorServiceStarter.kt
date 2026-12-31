@@ -46,6 +46,8 @@ class VendorServiceStarter(
     private val onUp: () -> Unit = {},
     /** Live policy check evaluated at every launch boundary; false blocks launch and sets [State.NONE]. */
     private val allowLaunch: (VendorService) -> Boolean = { true },
+    /** Whether a blocked service-start check should wait for the vendor port and open the dashboard. */
+    private val openDashboardOnLockedHome: (VendorService) -> Boolean = { false },
 ) {
     /** The platform edges, injected so the behaviour runs on the JVM. Cover calls block until done. */
     interface Seams {
@@ -77,12 +79,13 @@ class VendorServiceStarter(
     @Volatile var state: State = if (service == null) State.NONE else State.PENDING
         private set
     private val running = AtomicBoolean(false)
+    private val lockedHomeOpened = AtomicBoolean(false)
     @Volatile private var lastAttemptAt: Long? = null
 
     /** Ask for a check, and a start if nothing listens: at service start and on every screen-on. */
-    fun request() {
+    fun request(atServiceStart: Boolean = false) {
         if (service == null) return
-        runCatching { executor.execute { run() } }.onFailure { Log.w(TAG, "vendor service check could not be queued", it) }
+        runCatching { executor.execute { run(atServiceStart) } }.onFailure { Log.w(TAG, "vendor service check could not be queued", it) }
     }
 
     fun diagnosticLine(): String =
@@ -94,13 +97,17 @@ class VendorServiceStarter(
         if (!allowLaunch(svc)) state = State.NONE
     }
 
-    private fun run() {
+    private fun run(atServiceStart: Boolean) {
         val service = service ?: return
         if (!running.compareAndSet(false, true)) return
         try {
             if (seams.stopping()) return
             if (!allowLaunch(service)) {
-                state = State.NONE
+                if (atServiceStart && openDashboardOnLockedHome(service) && lockedHomeOpened.compareAndSet(false, true)) {
+                    openAboveLockedHome(service)
+                } else if (!lockedHomeOpened.get() || state != State.UP) {
+                    state = State.NONE
+                }
                 return
             }
             if (seams.listening(service.port)) {
@@ -134,6 +141,29 @@ class VendorServiceStarter(
             Log.w(TAG, "vendor service start failed", t)
         } finally {
             running.set(false)
+        }
+    }
+
+    private fun openAboveLockedHome(service: VendorService) {
+        val portUp = listensWithin(service.port, LATE_LISTEN_MS)
+        if (seams.stopping()) return
+        if (!openDashboardOnLockedHome(service)) {
+            state = State.NONE
+            return
+        }
+        state = if (portUp) State.UP else State.NONE
+        if (portUp) {
+            runCatching(onUp).onFailure { Log.w(TAG, "vendor service follow-up failed", it) }
+        }
+        if (seams.stopping()) return
+        if (!openDashboardOnLockedHome(service)) {
+            state = State.NONE
+            return
+        }
+        runCatching { seams.bringDashboardBack() }.onFailure { Log.w(TAG, "dashboard could not be brought back", it) }
+        runCatching {
+            val back = seams.now() + RETURN_TIMEOUT_MS
+            while (!seams.stopping() && !seams.dashboardInFront() && seams.now() < back) seams.sleep(POLL_MS)
         }
     }
 
@@ -207,8 +237,9 @@ class VendorServiceStarter(
             stopping: () -> Boolean,
             onUp: () -> Unit = {},
             allowLaunch: (VendorService) -> Boolean = { true },
+            openDashboardOnLockedHome: (VendorService) -> Boolean = { false },
         ): VendorServiceStarter =
-            VendorServiceStarter(service, AndroidSeams(context.applicationContext, returnSurface, stopping), WORKER, PROCESS_ATTEMPTS, onUp, allowLaunch)
+            VendorServiceStarter(service, AndroidSeams(context.applicationContext, returnSurface, stopping), WORKER, PROCESS_ATTEMPTS, onUp, allowLaunch, openDashboardOnLockedHome)
                 .also { installed = it }
     }
 

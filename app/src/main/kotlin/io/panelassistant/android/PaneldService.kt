@@ -837,6 +837,7 @@ class PaneldService internal constructor(
                                                 controls.system.applyLauncherHomePolicy(config.launcherPackage, pkg, ready)
                                             },
                                             launchHome = controls.system::launchHome,
+                                            shouldLaunch = { controls.startupDashboardLaunch() == StartupDashboardLaunch.IMMEDIATE },
                                         )
                                     }.onFailure {
                                         Log.w(TAG, "Companion-safe startup renderer retry failed", it)
@@ -866,7 +867,11 @@ class PaneldService internal constructor(
                         ensureHome = { pkg, ready ->
                             controls.system.applyLauncherHomePolicy(config.launcherPackage, pkg, ready)
                         },
-                        launchHome = { pkg -> controls.system.launchHome(pkg) },
+                        launchHome = { pkg ->
+                            controls.noteStartupDashboardLaunched()
+                            controls.system.launchHome(pkg)
+                        },
+                        shouldLaunch = { controls.startupDashboardLaunch() == StartupDashboardLaunch.IMMEDIATE },
                     )
                 },
                 // Initialization touches SQLite; the service scope already owns background work.

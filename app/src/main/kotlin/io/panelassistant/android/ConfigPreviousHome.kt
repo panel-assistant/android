@@ -19,9 +19,19 @@ internal val Config.homeTakeoverPending: Boolean
     get() = prefs.getBoolean("device_local_home_takeover_pending", false)
 
 /** The owner handed HOME back: neither a restart nor an update may take it again. Set aside while Panel
- *  launcher is chosen; cleared by a new installation request or a changed dashboard app. */
+ *  launcher is chosen; cleared by a new installation request or a changed dashboard app.
+ *  Builds predating [HOME_HANDED_BACK_PREF] recorded brightness custody restoration on `/hand-back-home`;
+ *  treat a fenced custody value as handed back when the explicit flag is absent. */
 internal val Config.homeHandedBack: Boolean
-    get() = prefs.getBoolean(HOME_HANDED_BACK_PREF, false) && !AppIdentity.isPanelApp(launcherPackage)
+    get() {
+        if (AppIdentity.isPanelApp(launcherPackage)) return false
+        if (prefs.contains(HOME_HANDED_BACK_PREF)) {
+            return prefs.getBoolean(HOME_HANDED_BACK_PREF, false)
+        }
+        val brightness = prefs.getString("device_local_vendor_brightness_custody", null)
+        return brightness?.startsWith("restored:") == true ||
+            brightness?.startsWith("restoring:") == true
+    }
 
 internal const val HOME_HANDED_BACK_PREF = "device_local_home_handed_back"
 
@@ -64,9 +74,14 @@ internal fun Config.preservePreviousHome(
                 } else if (brightness == "restoring:unknown") {
                     putString("device_local_vendor_brightness_custody", "unknown")
                 }
-                val autoDim = prefs.getString("device_local_vendor_auto_dim_custody", null)
-                if (autoDim?.startsWith("restored:") == true) {
-                    putString("device_local_vendor_auto_dim_custody", "pending")
+                for (key in listOf(
+                    "device_local_vendor_auto_dim_custody",
+                    "device_local_vendor_screen_saver_custody",
+                    "device_local_vendor_auto_off_custody",
+                )) {
+                    if (prefs.getString(key, null)?.startsWith("restored:") == true) {
+                        putString(key, "pending")
+                    }
                 }
             }
         }

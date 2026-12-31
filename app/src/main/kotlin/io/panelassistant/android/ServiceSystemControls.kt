@@ -541,6 +541,25 @@ internal class ServiceSystemControls(
         runCatching { adb.reassert() }
     }
 
+    private val startupDashboardLaunched = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun stargateVersionName(): String? =
+        io.panelassistant.android.platform.installedPackageVersionName(
+            service,
+            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+        )
+
+    fun startupDashboardLaunch(): StartupDashboardLaunch = startupDashboardLaunchPolicy(
+        service = profile().vendorService,
+        stargateVersionName = stargateVersionName(),
+        defaultHomePackage = io.panelassistant.android.platform.AndroidSystemEnv(service).defaultHome()?.pkg,
+        homeHandedBack = config().homeHandedBack,
+    )
+
+    fun noteStartupDashboardLaunched() {
+        startupDashboardLaunched.set(true)
+    }
+
     fun startVendorService() {
         // After the screen-on receiver exists: a check deferred by a dark boot is retried by it.
         // Re-evaluate Stargate's installed version at every launch boundary so a live 2.8.5 -> 2.8.6
@@ -553,15 +572,18 @@ internal class ServiceSystemControls(
                 stopping = { teardownBoundary.isStopping },
                 onUp = { vendorUp() },
                 allowLaunch = { candidate ->
-                    effectiveVendorServiceForStartup(
-                        candidate,
-                        io.panelassistant.android.platform.installedPackageVersionName(
-                            service,
-                            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
-                        ),
-                    ) != null
+                    effectiveVendorServiceForStartup(candidate, stargateVersionName()) != null
                 },
-            ).also { it.request() }
+                openDashboardOnLockedHome = { candidate ->
+                    !startupDashboardLaunched.get() &&
+                        shouldOpenDashboardAboveLockedVendorHome(
+                            service = candidate,
+                            stargateVersionName = stargateVersionName(),
+                            defaultHomePackage = io.panelassistant.android.platform.AndroidSystemEnv(service).defaultHome()?.pkg,
+                            homeHandedBack = config().homeHandedBack,
+                        )
+                },
+            ).also { it.request(atServiceStart = true) }
     }
 
     private fun returnToConfiguredSurface(): () -> Boolean =
@@ -760,3 +782,40 @@ internal fun effectiveVendorServiceForStartup(
         it.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
             io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName)
     }
+
+internal enum class StartupDashboardLaunch {
+    IMMEDIATE,
+    DEFER_TO_LOCKED_VENDOR_HOME,
+    SKIP,
+}
+
+internal fun startupDashboardLaunchPolicy(
+    service: io.panelassistant.android.device.VendorService?,
+    stargateVersionName: String?,
+    defaultHomePackage: String?,
+    homeHandedBack: Boolean,
+): StartupDashboardLaunch {
+    if (homeHandedBack) return StartupDashboardLaunch.SKIP
+    val stargateHome = service?.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
+        defaultHomePackage == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
+    if (!stargateHome) return StartupDashboardLaunch.IMMEDIATE
+    return when {
+        io.panelassistant.android.platform.stargateConfirmedHomeLockdown(stargateVersionName) ->
+            StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME
+        io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName) ->
+            StartupDashboardLaunch.SKIP
+        else -> StartupDashboardLaunch.IMMEDIATE
+    }
+}
+
+internal fun shouldOpenDashboardAboveLockedVendorHome(
+    service: io.panelassistant.android.device.VendorService?,
+    stargateVersionName: String?,
+    defaultHomePackage: String?,
+    homeHandedBack: Boolean,
+): Boolean = startupDashboardLaunchPolicy(
+    service = service,
+    stargateVersionName = stargateVersionName,
+    defaultHomePackage = defaultHomePackage,
+    homeHandedBack = homeHandedBack,
+) == StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME
