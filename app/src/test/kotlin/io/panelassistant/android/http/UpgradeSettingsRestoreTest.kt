@@ -34,7 +34,7 @@ class UpgradeSettingsRestoreTest {
                     warn = { error(it) },
                 )?.close()
                 val revisions = store.list()
-                assertEquals("$profile: one pre-update revision", 1, revisions.size)
+                assertEquals(1, revisions.size, "$profile: one pre-update revision")
                 val (id, revision) = revisions.single()
                 if (profile == "meta-portal-10-gen2") {
                     assertEquals("85", before["dashboard_zoom"])
