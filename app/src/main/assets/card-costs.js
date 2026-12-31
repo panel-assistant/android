@@ -2,8 +2,10 @@
 // asks on the panel's own page, and leaves nothing behind.
 //
 // Each card is handed fresh state for every entity, as a change in Home Assistant hands it, and timed until its
-// script has run and the page is laid out again. It takes the lower quartile of many rounds, because anything
-// else the panel does meanwhile can only add time. Decoding and painting a camera picture is not in it.
+// script has run and the page is laid out again. From Home Assistant 2027.1 built-in cards follow single entities
+// and do not redraw for that, so there every card is also asked to draw itself, and what it holds, again.
+// It takes the lower quartile of many rounds, because anything else the panel does meanwhile can only add time.
+// Decoding and painting a camera picture is not in it.
 // The panel calls this function with the number of its request, which comes back with the answer. A later request
 // stops an earlier one that is still at work.
 (async function (run) {
@@ -12,10 +14,15 @@
   function answer(payload) { payload.run = run; window.haPaneldV2.postMessage(JSON.stringify({ type: 'cardCosts', payload: payload })); }
   // A card that throws keeps the time it took to do so, and does not stop the others.
   function hand(card, hass) { try { card.element.hass = hass; } catch (e) {} }
+  function redraw(at) {
+    if (at.requestUpdate) try { at.requestUpdate(); } catch (e) {}
+    [at, at.shadowRoot].forEach(function (parent) { if (parent) Array.prototype.forEach.call(parent.children, redraw); });
+  }
   window.haPaneldCardCosts = run;
   try {
     var root = document.querySelector('home-assistant');
     if (document.hidden || !root || !root.hass || !root.shadowRoot) return answer({ error: 'not_shown' });
+    var live = !!(Object.getOwnPropertyDescriptor(root.hass, 'states') || {}).get;
 
     var found = [];
     (function walk(at) {
@@ -62,7 +69,7 @@
       for (var card of cards) {
         check();
         var hass = fresh();
-        card.times.push(await time(function () { hand(card, hass); }));
+        card.times.push(await time(function () { hand(card, hass); if (live) redraw(card.element); }));
       }
     }
     check();
@@ -70,13 +77,15 @@
     function quartile(times) { return times.sort(function (a, b) { return a - b; })[times.length >> 2]; }
     var own = quartile(idle);
     answer({ cards: cards.map(function (card) {
-      var c = card.config, name = [c.title, c.name, c.entity].find(function (value) { return typeof value === 'string' && value; });
+      var c = card.config, name = [c.title, c.name, c.primary, c.entity].find(function (value) { return typeof value === 'string' && value; });
       return { type: String(c.type).slice(0, 80), name: (name || '').slice(0, 80), ms: Math.round(Math.max(0, quartile(card.times) - own) * 10) / 10 };
     }).sort(function (a, b) { return b.ms - a.ms; }).slice(0, SHOWN) });
   } catch (e) {
     answer({ error: 'failed' });
   } finally {
-    cards.forEach(function (card) { hand(card, root.hass); });
+    // Live states never differ from themselves, so a card keeping them would miss the next change: it gets today's.
+    var last = root && root.hass && live ? Object.assign({}, root.hass) : root && root.hass;
+    cards.forEach(function (card) { hand(card, last); });
     if (channel) channel.port1.close();
     if (window.haPaneldCardCosts === run) delete window.haPaneldCardCosts;
   }

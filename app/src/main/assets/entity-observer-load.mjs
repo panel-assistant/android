@@ -133,6 +133,8 @@ export function installEntityObserverLoad(options) {
     return clean(load);
   }
   const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
+  // From Home Assistant 2027.1 a card sits in a loading overlay inside its hui-card.
+  const cardWrapper = card => card?.parentElement?.localName === 'ha-skeleton-overlay' ? card.parentElement.parentElement : card?.parentElement;
   function activeView(card, load) {
     if (!card.isConnected || !load?.published || !clean(load)) return null;
     let view = composedParent(card);
@@ -180,7 +182,7 @@ export function installEntityObserverLoad(options) {
       deviceSelector(producer._config) === load.device;
   }
   function selectedView(producer, load) {
-    const wrapper = producer.parentElement;
+    const wrapper = cardWrapper(producer);
     if (wrapper?.localName !== 'hui-card' || wrapper.preview || wrapper._element !== producer ||
         wrapper.config !== load.directSlot || wrapper._elementConfig !== load.directSlot) return null;
     const view = activeView(producer, load);
@@ -208,7 +210,7 @@ export function installEntityObserverLoad(options) {
     return root?.children[index] === wrapper && wrapper?.localName === 'hui-card' && wrapper.isConnected &&
       wrapper.parentElement === root && !wrapper.preview && wrapper.config === generation.output[index] &&
       wrapper._elementConfig === wrapper.config && wrapper._element === card && card?.isConnected &&
-      card.localName === 'hui-entity-card' && card.parentElement === wrapper &&
+      card.localName === 'hui-entity-card' && cardWrapper(card) === wrapper &&
       card._config?.entity === generation.ids[index] && card.hass?.connection === generation.producer.hass.connection &&
       grid._cards[index] === wrapper;
   }
@@ -249,7 +251,7 @@ export function installEntityObserverLoad(options) {
     const generation = candidate.generation;
     if (!generation || !currentGeneration(load, generation)) return;
     const grid = gridFor(generation), index = generation.ids.indexOf(id);
-    if (!grid || index < 0 || generation.producer.hass.states !== candidate.states || !matchesGridChild(card, card.parentElement, grid,
+    if (!grid || index < 0 || generation.producer.hass.states !== candidate.states || !matchesGridChild(card, cardWrapper(card), grid,
         grid.shadowRoot?.getElementById('root'), generation, index)) return;
     generation.grid = grid;
     generation.cards[index] = {card, states: candidate.states};

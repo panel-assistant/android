@@ -158,7 +158,7 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
   const stockRoot = {children: []};
   const grid = Object.assign(new Grid(), {localName: 'hui-grid-card', isConnected: false, parentElement: producer,
     shadowRoot: {getElementById: id => id === 'root' ? stockRoot : null}});
-  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}, beforeMount} = {}) => {
+  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}, beforeMount, overlay = false} = {}) => {
     Object.assign(config.views[0].cards[0], configure);
     f.config = config;
     await f.panel._fetchConfig();
@@ -177,12 +177,14 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
       _elementConfig: recipe, config: recipe};
     f.view._config = f.panel.lovelace.config.views[0];
     f.view._cards = masonry.cards = [wrapper];
-    producer.parentElement = wrapper;
+    // From Home Assistant 2027.1 every card sits in a loading overlay inside its hui-card.
+    const holder = wrapper => overlay ? {localName: 'ha-skeleton-overlay', parentElement: wrapper} : wrapper;
+    producer.parentElement = holder(wrapper);
     producer.card = grid;
     grid._config = {type: 'grid', cards: selected};
     grid._cards = stockRoot.children = selected.map(descriptor => {
       const wrapper = {localName: 'hui-card', isConnected: false, parentElement: stockRoot, config: descriptor, _elementConfig: descriptor};
-      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: false, parentElement: wrapper,
+      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: false, parentElement: holder(wrapper),
         _config: {entity: descriptor.entity}, hass: producer.hass});
       return wrapper;
     });
@@ -199,6 +201,16 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
   return {...f, config, ids, producer, grid, cohorts, attach, refresh, originalSelect, originalApply,
     resolve: () => pending.resolve(), reject: error => pending.reject(error)};
 }
+
+test('a grid whose cards sit in Home Assistant 2027.1 loading overlays declares its generation too', async () => {
+  const f = gridFixture({device: 'Workshop multisensor'});
+  const {result, cards} = await f.attach({overlay: true});
+  for (const card of cards) card.render();
+  f.resolve();
+  await result;
+  await tick(); await tick();
+  assert.deepEqual(f.cohorts.map(({ids}) => ids), [f.ids]);
+});
 
 test('the settled direct saved grid declares its complete mounted generation after original raw admission', async () => {
   const rawAcknowledgement = deferred(), callbacks = [];
