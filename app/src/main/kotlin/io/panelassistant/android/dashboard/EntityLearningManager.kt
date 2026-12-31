@@ -1223,9 +1223,13 @@ class EntityLearningManager(
             commitActiveFilter = {
                 val desired = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
                 active = if (applied && store.snapshot(targetInstance, targetPath).blockingIssueCount > 0) {
-                    // A blocked scan may inform the edited rows only. Keep every unrelated subscription.
+                    // Incomplete evidence cannot justify removing a card, even on a return to Auto.
                     val edited = ids.toSet()
-                    (previousFilter.filterNot(edited::contains) + desired.filter(edited::contains)).sorted()
+                    when (override) {
+                        "forced_exclude" -> previousFilter.filterNot(edited::contains)
+                        "pinned" -> (previousFilter + desired.filter(edited::contains)).distinct().sorted()
+                        else -> previousFilter
+                    }
                 } else desired
                 !applied || config.commitDashboardEntitySubscription(true, active, applied = true)
             },
@@ -1309,12 +1313,14 @@ class EntityLearningManager(
         requireLocalFilterAuthority()
         ensureInitialized()
         val applied = config.dashboardEntityLearningApplied
-        val active = desiredIds(
+        // Save the choices now. Only a complete scan can replace the installed list.
+        val blocked = applied && store.snapshot(instance(), dashboardPath()).blockingIssueCount > 0
+        val active = if (blocked) config.dashboardEntityFilterIds else desiredIds(
             System.currentTimeMillis(),
             includeStatic = staticRefs,
             includeRuntime = runtimeRefs,
         )
-        val changed = applied && (active != config.dashboardEntityFilterIds || !config.dashboardEntityFilterEnabled)
+        val changed = applied && !blocked && (active != config.dashboardEntityFilterIds || !config.dashboardEntityFilterEnabled)
         check(config.commitDashboardEntityPromotionPolicy(
             staticRefs = staticRefs,
             runtimeRefs = runtimeRefs,

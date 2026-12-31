@@ -107,6 +107,14 @@ class EntityBlockedScanTest {
             assertTrue(settle().getBoolean("automatic_activation_blocked"))
             assertEquals(original, config.dashboardEntityFilterIds)
             assertTrue(runCatching { manager.activate(true) }.exceptionOrNull() is IllegalArgumentException)
+            manager.setOverrides(original, false, "auto", false)
+            assertEquals("bulk Auto must keep the last complete selection", original, config.dashboardEntityFilterIds)
+            manager.setOverrides(listOf("light.new"), false, "auto", false)
+            assertEquals("bulk Auto must not install a blocked fragment", original, config.dashboardEntityFilterIds)
+            manager.setPromotionPolicy(staticRefs = true, runtimeRefs = false)
+            assertEquals("policy edit must not install a blocked fragment", original, config.dashboardEntityFilterIds)
+            manager.setPromotionPolicy(staticRefs = true, runtimeRefs = true)
+            assertEquals(original, config.dashboardEntityFilterIds)
             assertTrue(JSONObject(manager.setOverride("sensor.extra", "pinned", false)).getBoolean("ok"))
             assertTrue(config.dashboardEntityFilterEnabled)
             assertEquals(listOf("light.old", "sensor.extra"), config.dashboardEntityFilterIds)
@@ -118,6 +126,7 @@ class EntityBlockedScanTest {
             cards = """{"type":"entity","entity":"light.new"}"""
             assertTrue(manager.syncNow())
             assertFalse(settle().getBoolean("automatic_activation_blocked"))
+            assertEquals("clean scan reapplies Auto", listOf("light.new", "sensor.extra"), config.dashboardEntityFilterIds)
             assertTrue(JSONObject(manager.activate(true)).getBoolean("ok"))
             assertEquals(listOf("light.new", "sensor.extra"), config.dashboardEntityFilterIds)
         }
