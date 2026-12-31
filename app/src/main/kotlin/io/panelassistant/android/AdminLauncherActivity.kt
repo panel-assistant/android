@@ -78,7 +78,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         if (maintenanceFence.stop(this)) return
         KioskAdminUi.setVisible(this, true)
         supportActionBar?.hide()
-        setContentView(TextView(this).apply {
+        setSwipeContentView(TextView(this).apply {
             setText(R.string.panel_admin)
             gravity = Gravity.CENTER
         })
@@ -118,7 +118,7 @@ class AdminLauncherActivity : AppCompatActivity() {
             if (!isActive) return@launch
             NativeLocale.apply(language)
             val isPortal = MetaPortalSupport.isPortalPanel(PaneldService.activeProfileId, Build.DEVICE)
-            setContentView(buildUi(config, isPortal))
+            setSwipeContentView(buildUi(config, isPortal))
         }
     }
 
@@ -126,6 +126,14 @@ class AdminLauncherActivity : AppCompatActivity() {
         if (foregroundActivity === this) foregroundActivity = null
         refreshJob?.cancel()
         super.onPause()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
     }
 
     private fun buildUi(config: Config, isPortal: Boolean): View {

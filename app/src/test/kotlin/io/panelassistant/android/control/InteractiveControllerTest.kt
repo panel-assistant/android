@@ -1,6 +1,7 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.AccessibilityTapResult
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DashboardSnapshotCapture
@@ -27,9 +28,14 @@ class InteractiveControllerTest {
 
         override fun available() = false
         override fun observedUsable() = usable
+        var singleAttemptCalls = 0
         override fun run(cmd: String): Boolean {
             calls += "su:$cmd"
             return if (runs.isEmpty()) false else runs.removeAt(0)
+        }
+        override fun runSingleAttempt(cmd: String, timeoutMs: Long): Boolean {
+            singleAttemptCalls++
+            return run(cmd)
         }
         override fun runOutput(cmd: String): String? = null
         override fun runBytes(cmd: String): ByteArray? {
@@ -59,6 +65,7 @@ class InteractiveControllerTest {
         results: List<Boolean> = emptyList(),
         private val capture: ByteArray? = null,
         private val isConnected: Boolean = false,
+        private val tapOutcomes: MutableList<AccessibilityTapResult> = mutableListOf(),
     ) : AccessibilityActions {
         private val remaining = results.toMutableList()
 
@@ -66,6 +73,11 @@ class InteractiveControllerTest {
         override fun back() = result("a11y:back")
         override fun recents() = result("a11y:recents")
         override fun tap(x: Int, y: Int) = result("a11y:tap:$x:$y")
+        override fun tapDispatch(x: Int, y: Int): AccessibilityTapResult {
+            if (tapOutcomes.isEmpty()) return super.tapDispatch(x, y)
+            calls += "a11y:tapDispatch:$x:$y"
+            return tapOutcomes.removeAt(0)
+        }
         override fun canScreenshot() = capture != null
         override fun screenshot(timeoutMs: Long): ByteArray? {
             calls += "a11y:screenshot"
@@ -522,5 +534,121 @@ class InteractiveControllerTest {
         assertEquals(PrivilegeRoute.ACCESSIBILITY, shot?.route)
         assertArrayEquals(png, shot?.value)
         assertTrue("su-free policy must never dispatch su: $calls", calls.none { it.startsWith("su") })
+    }
+
+    @Test fun stripReplayUsesAccessibilityFirstWhenConnectedAndNeverSendsTwice() {
+        // Connected accessibility on a rooted panel: uses accessibility first and never touches su.
+        val connectedCalls = mutableListOf<String>()
+        var observedTapping = false
+        val connectedController = InteractiveController(
+            canSu = true,
+            root = Root(connectedCalls, runResults = listOf(true), usable = true),
+            daemon = Helper(connectedCalls),
+            accessibility = object : AccessibilityActions {
+                override fun connected() = true
+                override fun back() = false
+                override fun recents() = false
+                override fun tap(x: Int, y: Int) = false
+                override fun tapDispatch(x: Int, y: Int): AccessibilityTapResult {
+                    observedTapping = InteractiveController.tapping
+                    connectedCalls += "a11y:tapDispatch:$x:$y"
+                    return AccessibilityTapResult.COMPLETED
+                }
+            },
+            dashboardSnapshot = Snapshot(connectedCalls),
+        )
+        assertEquals(PrivilegeRoute.ACCESSIBILITY, connectedController.replayStripTapWithRoute(240f, 460f))
+        assertTrue("InteractiveController.tapping must be true while strip tap is in flight", observedTapping)
+        assertFalse("InteractiveController.tapping clears after strip tap finishes", InteractiveController.tapping)
+        assertEquals(listOf("a11y:tapDispatch:240:460"), connectedCalls)
+
+        // Accepted-but-unconfirmed accessibility gesture (timed out or cancelled): MUST NOT fall back to root.
+        val unconfirmedCalls = mutableListOf<String>()
+        val unconfirmedController = InteractiveController(
+            canSu = true,
+            root = Root(unconfirmedCalls, runResults = listOf(true), usable = true),
+            daemon = Helper(unconfirmedCalls),
+            accessibility = Accessibility(
+                unconfirmedCalls,
+                isConnected = true,
+                tapOutcomes = mutableListOf(AccessibilityTapResult.SUBMITTED_UNCONFIRMED),
+            ),
+            dashboardSnapshot = Snapshot(unconfirmedCalls),
+        )
+        assertNull(unconfirmedController.replayStripTapWithRoute(240f, 460f))
+        assertEquals(
+            "accepted accessibility gesture must never fall back to root (prevents double tap)",
+            listOf("a11y:tapDispatch:240:460"),
+            unconfirmedCalls,
+        )
+
+        // Synchronous pre-dispatch refusal (NOT_DISPATCHED): safe to fall back to a single root attempt.
+        val refusedCalls = mutableListOf<String>()
+        val refusedRoot = Root(refusedCalls, runResults = listOf(true), usable = true)
+        val refusedController = InteractiveController(
+            canSu = true,
+            root = refusedRoot,
+            daemon = Helper(refusedCalls),
+            accessibility = Accessibility(
+                refusedCalls,
+                isConnected = true,
+                tapOutcomes = mutableListOf(AccessibilityTapResult.NOT_DISPATCHED),
+            ),
+            dashboardSnapshot = Snapshot(refusedCalls),
+        )
+        assertEquals(PrivilegeRoute.SU, refusedController.replayStripTapWithRoute(240f, 460f))
+        assertEquals(1, refusedRoot.singleAttemptCalls)
+        assertEquals(listOf("a11y:tapDispatch:240:460", "su:input tap 240 460"), refusedCalls)
+
+        // Disconnected accessibility: skips accessibility and runs a single root attempt.
+        val disconnectedCalls = mutableListOf<String>()
+        val disconnectedRoot = Root(disconnectedCalls, runResults = listOf(true), usable = true)
+        val disconnectedController = InteractiveController(
+            canSu = true,
+            root = disconnectedRoot,
+            daemon = Helper(disconnectedCalls),
+            accessibility = Accessibility(disconnectedCalls, isConnected = false, results = listOf(true)),
+            dashboardSnapshot = Snapshot(disconnectedCalls),
+        )
+        assertEquals(PrivilegeRoute.SU, disconnectedController.replayStripTapWithRoute(100f, 450f))
+        assertEquals(1, disconnectedRoot.singleAttemptCalls)
+        assertEquals(listOf("su:input tap 100 450"), disconnectedCalls)
+
+        // Disconnected accessibility with su fallback disallowed: runs neither.
+        val suFreeCalls = mutableListOf<String>()
+        val suFreeController = InteractiveController(
+            canSu = false,
+            allowSuFallback = false,
+            root = Root(suFreeCalls, runResults = listOf(true), usable = true),
+            daemon = Helper(suFreeCalls),
+            accessibility = Accessibility(suFreeCalls, isConnected = false),
+            dashboardSnapshot = Snapshot(suFreeCalls),
+        )
+        assertNull(suFreeController.replayStripTapWithRoute(100f, 450f))
+        assertTrue(suFreeCalls.isEmpty())
+    }
+
+    @Test fun stripReplayLeavesBackRecentsAndHomeAssistantTapRoutesUnchanged() {
+        val calls = mutableListOf<String>()
+        val controller = InteractiveController(
+            canSu = true,
+            root = Root(calls, runResults = listOf(true, true, true, true), usable = true),
+            daemon = Helper(calls),
+            accessibility = Accessibility(calls, results = listOf(true, true, true, true), isConnected = true),
+            dashboardSnapshot = Snapshot(calls),
+        )
+        assertTrue(controller.back())
+        assertTrue(controller.recents())
+        assertEquals(PrivilegeRoute.SU, controller.tapWithRoute(50f, 60f))
+        assertEquals(PrivilegeRoute.SU, controller.tapOnceWithRoute(70f, 80f))
+        assertEquals(
+            listOf(
+                "su:input keyevent 4",
+                "su:input keyevent 187",
+                "su:input tap 50 60",
+                "su:input tap 70 80",
+            ),
+            calls,
+        )
     }
 }

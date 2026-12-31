@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.KeyEvent
 import io.panelassistant.android.input.PanelAccessibilityService
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.AccessibilityTapResult
 import io.panelassistant.android.platform.BuiltinDashboardSnapshot
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DashboardSnapshotCapture
@@ -203,6 +204,28 @@ internal class InteractiveController(
             EffectAttempt(PrivilegeRoute.ACCESSIBILITY) { accessibility.tap(xi, yi) }
         }
         return issuingTap { ShortOperationRouter.effect(attempt) }
+    }
+
+    /**
+     * Replay one tap from the bottom overlay strip over another app. Uses the accessibility service
+     * first whenever it is connected, falling back to a single root attempt only when accessibility is
+     * disconnected or refused the gesture before dispatch. An accepted-but-unconfirmed accessibility
+     * gesture never falls through to root, so a replayed tap can never be sent twice.
+     */
+    fun replayStripTapWithRoute(x: Float, y: Float): PrivilegeRoute? {
+        if (!validCoordinates(x, y)) return null
+        val xi = x.toInt()
+        val yi = y.toInt()
+        return issuingTap {
+            if (accessibility.connected()) {
+                when (accessibility.tapDispatch(xi, yi)) {
+                    AccessibilityTapResult.COMPLETED -> return@issuingTap PrivilegeRoute.ACCESSIBILITY
+                    AccessibilityTapResult.SUBMITTED_UNCONFIRMED -> return@issuingTap null
+                    AccessibilityTapResult.NOT_DISPATCHED -> Unit
+                }
+            }
+            if (suAllowed() && root.runSingleAttempt("input tap $xi $yi")) PrivilegeRoute.SU else null
+        }
     }
 
     private inline fun <T> issuingTap(tap: () -> T): T {

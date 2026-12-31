@@ -105,6 +105,14 @@ class ConfigActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
+    }
+
     override fun onStart() {
         super.onStart()
         if (maintenanceFence.stop(this)) return
@@ -216,7 +224,7 @@ class ConfigActivity : AppCompatActivity() {
             addView(readinessPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
-        setContentView(root)
+        setSwipeContentView(root)
         // Optional path (e.g. the sidebar "App Configuration" tap opens /configure); default = the info page.
         val path = intent?.getStringExtra("path")?.takeIf { it.startsWith("/") } ?: "/"
         setupWizard = path == SETUP_WIZARD_PATH

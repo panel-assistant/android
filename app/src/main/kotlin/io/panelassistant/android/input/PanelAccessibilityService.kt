@@ -27,6 +27,7 @@ import io.panelassistant.android.R
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.AccessibilityTapResult
 import io.panelassistant.android.platform.accessibilityLockScreenSupported
 import io.panelassistant.android.platform.dreamInFront
 import io.panelassistant.android.platform.accessibilityScreenshotGranted
@@ -584,9 +585,12 @@ class PanelAccessibilityService : AccessibilityService() {
          * Dispatch a short accessibility gesture and wait for its completion when called off-main, as
          * all production callers are. Completion matters to the navbar overlay: it stays non-touchable
          * until the injected tap has landed, avoiding a feedback loop into its own edge strip.
+         * Distinguishes a synchronous refusal before dispatch ([AccessibilityTapResult.NOT_DISPATCHED])
+         * from an accepted gesture that timed out or cancelled ([AccessibilityTapResult.SUBMITTED_UNCONFIRMED])
+         * so callers never inject a second tap after Android already accepted the first.
          */
-        override fun tap(x: Int, y: Int): Boolean {
-            val service = instance ?: return false
+        override fun tapDispatch(x: Int, y: Int): AccessibilityTapResult {
+            val service = instance ?: return AccessibilityTapResult.NOT_DISPATCHED
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
@@ -606,11 +610,18 @@ class PanelAccessibilityService : AccessibilityService() {
             val handler = Handler(Looper.getMainLooper())
             val accepted = runCatching { service.dispatchGesture(gesture, callback, handler) }
                 .getOrDefault(false)
-            if (!accepted) return false
-            if (Looper.myLooper() == Looper.getMainLooper()) return true
-            return runCatching { done.await(GESTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS) && completed.get() }
-                .getOrDefault(false)
+            if (!accepted) return AccessibilityTapResult.NOT_DISPATCHED
+            if (Looper.myLooper() == Looper.getMainLooper()) return AccessibilityTapResult.COMPLETED
+            val finished = try {
+                done.await(GESTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS) && completed.get()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            return if (finished) AccessibilityTapResult.COMPLETED else AccessibilityTapResult.SUBMITTED_UNCONFIRMED
         }
+
+        override fun tap(x: Int, y: Int): Boolean = tapDispatch(x, y) == AccessibilityTapResult.COMPLETED
 
         override fun canScreenshot(): Boolean =
             accessibilityScreenshotGranted(Build.VERSION.SDK_INT, instance?.serviceInfo?.capabilities)

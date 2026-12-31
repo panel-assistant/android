@@ -103,6 +103,11 @@ class ApprovalPromptActivity : Activity() {
         super.onPause()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(this, isTopResumedActivity)
+    }
+
     private fun show() {
         val next = broker.pending().firstOrNull()
         if (next == null) {
@@ -132,7 +137,7 @@ class ApprovalPromptActivity : Activity() {
         card.addView(notice.view, FrameLayout.LayoutParams(notice.widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         // A card taller than the screen, as larger text makes it on a small panel, scrolls down to its buttons. Each
         // request has its own scroller, so the next one starts at its details, not at the last one's Approve.
-        setContentView(ScrollView(this).apply { isFillViewport = true; addView(card) })
+        setSwipeContentView(ScrollView(this).apply { isFillViewport = true; addView(card) })
         notice.announce()
     }
 

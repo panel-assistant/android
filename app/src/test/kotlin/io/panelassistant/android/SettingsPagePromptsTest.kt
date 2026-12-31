@@ -170,6 +170,7 @@ class SettingsPagePromptsTest {
                     protected void onCreate(android.os.Bundle state) {}
                     protected void onStop() {}
                     protected void onDestroy() {}
+                    public void onTopResumedActivityChanged(boolean isTopResumedActivity) {}
                 }
             """.trimIndent(),
             "android.content.Intent" to """
@@ -200,6 +201,7 @@ class SettingsPagePromptsTest {
                     @Override public android.content.res.Resources getResources() {
                         return new android.content.res.Resources(null, null, null) {
                             @Override public android.content.res.Configuration getConfiguration() { return configuration; }
+                            @Override public android.util.DisplayMetrics getDisplayMetrics() { return new android.util.DisplayMetrics(); }
                         };
                     }
                 }
@@ -300,6 +302,9 @@ class SettingsPagePromptsTest {
         val ISOLATED = ANDROID.map { it.first } +
             listOf("io.panelassistant.android.GuardDbActivityMaintenanceFence",
                 "io.panelassistant.android.GuardDbMaintenanceActivityKt", "io.panelassistant.android.ConfigActivity",
-                "io.panelassistant.android.SettingsPageClient")
+                "io.panelassistant.android.SettingsPageClient",
+                "io.panelassistant.android.StatusSurfaceKt",
+                "io.panelassistant.android.NavbarSwipeFrame",
+                "io.panelassistant.android.DashboardGestureFrame")
     }
 }

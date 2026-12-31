@@ -552,7 +552,7 @@ class DashboardActivity private constructor(
         if (config.builtInRendererReady()) {
             val launch = DashboardLoadingScreen(this, config)
             page.root = launch
-            setContentView(launch)
+            setSwipeContentView(launch)
         }
         var filterEpoch = entityGate.filterPreparationEpoch
         var prepared = entityGate.prepareEntityFilter(config)
@@ -1684,7 +1684,7 @@ class DashboardActivity private constructor(
             webViewClient = signIn
         }
         page.surface = view
-        val content = FrameLayout(this).apply {
+        val content = NavbarSwipeFrame(this).apply {
             setBackgroundColor(BG_DARK)
             addView(view.view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1696,7 +1696,7 @@ class DashboardActivity private constructor(
         // could strand the panel, because the transition that produced that screen will not repeat.
         statusScreens.clearRerender()
         page.root = content
-        setContentView(content)
+        setSwipeContentView(content)
         // The sign-in starts no dashboard load, so it must unfreeze timers an activity it replaced froze itself.
         pacer.resumeTimersIfOwner(view)
         Log.i(TAG, "on-panel sign-in opened on ${if (panelHost == PANEL_SIGN_IN_LOOPBACK_HOST) "loopback" else "the LAN address"}")
@@ -1881,7 +1881,7 @@ class DashboardActivity private constructor(
             addView(refresh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         covers.carryTo(container)
-        setContentView(container)
+        setSwipeContentView(container)
         statusScreens.clearRerender()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come

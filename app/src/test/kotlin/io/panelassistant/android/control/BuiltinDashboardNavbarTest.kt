@@ -13,7 +13,7 @@ class BuiltinDashboardNavbarTest {
     private var owner = 0L
 
     @Before fun reset() {
-        BuiltinDashboard.setForegroundListener(null)
+        OwnScreenForeground.reset()
         BuiltinDashboard.setNavbarRevealHandler(null)
         BuiltinDashboard.setScreenListener(null)
         BuiltinDashboard.onScreenAwake(true)
@@ -23,14 +23,14 @@ class BuiltinDashboardNavbarTest {
 
     @After fun cleanUp() {
         BuiltinDashboard.releaseActivityOwner(owner)
-        BuiltinDashboard.setForegroundListener(null)
+        OwnScreenForeground.reset()
         BuiltinDashboard.setNavbarRevealHandler(null)
         BuiltinDashboard.setScreenListener(null)
     }
 
     @Test fun foregroundListenerFiresOnChangeOnly() {
         val events = mutableListOf<Boolean>()
-        BuiltinDashboard.setForegroundListener { events.add(it) }
+        OwnScreenForeground.setListener { events.add(it) }
         BuiltinDashboard.setActivityForeground(owner, true) // change → fire
         BuiltinDashboard.setActivityForeground(owner, true) // no change → silent (redundant onResume+onTopResumed)
         BuiltinDashboard.setActivityForeground(owner, false) // change → fire
@@ -39,16 +39,16 @@ class BuiltinDashboardNavbarTest {
 
     @Test fun foregroundSetToSameValueIsSilent() {
         val events = mutableListOf<Boolean>()
-        BuiltinDashboard.setForegroundListener { events.add(it) }
+        OwnScreenForeground.setListener { events.add(it) }
         BuiltinDashboard.setActivityForeground(owner, false) // already false from reset → no change
         assertTrue(events.isEmpty())
     }
 
     @Test fun clearedForegroundListenerGetsNoCallbacks() {
         val events = mutableListOf<Boolean>()
-        BuiltinDashboard.setForegroundListener { events.add(it) }
+        OwnScreenForeground.setListener { events.add(it) }
         BuiltinDashboard.setActivityForeground(owner, true)
-        BuiltinDashboard.setForegroundListener(null)
+        OwnScreenForeground.setListener(null)
         BuiltinDashboard.setActivityForeground(owner, false) // no listener → nothing recorded
         assertEquals(listOf(true), events)
     }

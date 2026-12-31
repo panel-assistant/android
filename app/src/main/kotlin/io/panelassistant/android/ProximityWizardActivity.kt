@@ -162,7 +162,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         if (maintenanceFence.stop(this)) return
         sessionId = savedInstanceState?.getString(SESSION)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(TextView(this).apply {
+        setSwipeContentView(TextView(this).apply {
             text = getString(applicationInfo.labelRes)
             gravity = Gravity.CENTER
         })
@@ -192,7 +192,8 @@ class ProximityWizardActivity : AppCompatActivity() {
         val compact = compactSquare || resources.configuration.screenHeightDp < 520
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(if (compact) 16 else 28), dp(24), dp(20))
+            // The 20 dp bottom space lives on the action row below so touches in that gap reach the button above it.
+            setPadding(dp(24), dp(if (compact) 16 else 28), dp(24), 0)
             setBackgroundColor(backgroundColor)
         }
         fun label(size: Float, bold: Boolean = false) = TextView(this).apply {
@@ -312,9 +313,9 @@ class ProximityWizardActivity : AppCompatActivity() {
             addView(content)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(indicator, LinearLayout.LayoutParams(-1, dp(4)))
-        val actions = LinearLayout(this).apply {
+        val actions = BottomGapActionRow(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(16), 0, 0)
+            setPadding(0, dp(16), 0, dp(20))
         }
         fun button(filled: Boolean) = Button(this).apply {
             isAllCaps = false
@@ -354,7 +355,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         actions.addView(cancel, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(primary, LinearLayout.LayoutParams(0, -2, 1.8f).apply { leftMargin = dp(12) })
         root.addView(actions)
-        setContentView(root)
+        setSwipeContentView(root)
     }
 
     override fun onStart() {
@@ -392,6 +393,14 @@ class ProximityWizardActivity : AppCompatActivity() {
         }
         KioskAdminUi.setVisible(this, false)
         super.onStop()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
     }
 
     override fun onDestroy() {
@@ -594,3 +603,53 @@ class ProximityWizardActivity : AppCompatActivity() {
 internal fun proximityWizardShowsRawValue(stage: String): Boolean = stage in setOf(
     "intro", "clear", "near", "return_clear", "wave_baseline", "wave_capture", "waves", "review",
 )
+
+/**
+ * Action-button row whose bottom padding forwards presses to the visible, enabled button directly above
+ * the touch. Keeps the visual layout unchanged while eliminating the dead band under the wizard buttons.
+ */
+private class BottomGapActionRow(context: android.content.Context) : LinearLayout(context) {
+    private var delegatedTarget: View? = null
+
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val target = when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                delegatedTarget = findButtonAboveGap(ev.x, ev.y)
+                delegatedTarget
+            }
+            else -> delegatedTarget
+        } ?: return super.onTouchEvent(ev)
+
+        val targetY = (ev.y - target.top).coerceAtMost((target.height - 1).coerceAtLeast(0).toFloat())
+        val dx = -target.left.toFloat()
+        val dy = targetY - ev.y
+        ev.offsetLocation(dx, dy)
+        val handled = try {
+            target.dispatchTouchEvent(ev)
+        } finally {
+            ev.offsetLocation(-dx, -dy)
+        }
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+            ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL ||
+            (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && !handled)
+        ) {
+            delegatedTarget = null
+        }
+        return handled
+    }
+
+    private fun findButtonAboveGap(x: Float, y: Float): View? {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) ?: continue
+            if (child.visibility == View.VISIBLE &&
+                child.isEnabled &&
+                y >= child.bottom &&
+                x >= child.left &&
+                x < child.right
+            ) {
+                return child
+            }
+        }
+        return null
+    }
+}
