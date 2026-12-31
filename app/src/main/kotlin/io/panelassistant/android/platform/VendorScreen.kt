@@ -142,7 +142,7 @@ class LocalRpcVendorScreen(
             return@synchronized false
         }
         var manageAutoDim = autoDimStateBefore in listOf("active:true", "active:false")
-        if (!manageAutoDim && (autoDimStateBefore == null || autoDimStateBefore == "pending") && uiConfig?.has("auto_dim") == true) {
+        if (!manageAutoDim && (autoDimStateBefore == null || autoDimStateBefore == "pending") && uiConfig?.optJSONObject("brightness")?.has("auto_dim") == true) {
             val origAutoDim = parseAutoDim(uiConfig) ?: return@synchronized false
             if (!custody.writeAutoDim("active:$origAutoDim")) return@synchronized false
             manageAutoDim = true
@@ -241,17 +241,17 @@ class LocalRpcVendorScreen(
     }.getOrNull()
 
     private fun parseAutoDim(config: JSONObject): Boolean? = runCatching {
-        config.optJSONObject("auto_dim")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
+        config.optJSONObject("brightness")?.optJSONObject("auto_dim")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
     }.getOrNull()
 
     private fun setAutoBrightness(auto: Boolean): Boolean =
         call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto":$auto}}""", "UTF-8"))
 
     private fun setAutoDim(enable: Boolean): Boolean =
-        call("Ui.SetConfig?config=" + URLEncoder.encode("""{"auto_dim":{"enable":$enable}}""", "UTF-8"))
+        call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto_dim":{"enable":$enable}}}""", "UTF-8"))
 
     private fun setVendorDimmersOff(includeAutoDim: Boolean): Boolean {
-        val payload = if (includeAutoDim) """{"brightness":{"auto":false},"auto_dim":{"enable":false}}"""
+        val payload = if (includeAutoDim) """{"brightness":{"auto":false,"auto_dim":{"enable":false}}}"""
         else """{"brightness":{"auto":false}}"""
         return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
     }

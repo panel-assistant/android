@@ -188,7 +188,8 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 val brightnessPayload = stargate.setConfigPayloads.single().getJSONObject("brightness")
                 assertEquals(80, brightnessPayload.getInt("level"))
                 assertFalse("explicit brightness RPC must not touch auto", brightnessPayload.has("auto"))
-                assertFalse("explicit brightness RPC must not touch auto_dim", stargate.setConfigPayloads.single().has("auto_dim"))
+                assertFalse("explicit brightness RPC must not touch brightness.auto_dim", brightnessPayload.has("auto_dim"))
+                assertFalse("explicit brightness RPC must not touch top-level auto_dim", stargate.setConfigPayloads.single().has("auto_dim"))
                 assertTrue("already-lit change must not call Ui.Screen.Set", stargate.rpcCalls.none { it.startsWith("Ui.Screen.Set") })
 
                 rig.core.requestLocalObservation { true }

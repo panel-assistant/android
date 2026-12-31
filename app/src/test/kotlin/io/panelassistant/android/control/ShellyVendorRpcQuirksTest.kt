@@ -29,18 +29,25 @@ import java.util.concurrent.Executors
  */
 class ShellyVendorRpcQuirksTest {
 
-    /** Fake Stargate 2.8.5 loopback RPC + sysfs backlight + Android setting state machine. */
+    /** Fake Stargate loopback RPC + sysfs backlight + Android setting state machine,
+     *  shaped like real 2.5.4 / 2.8.5 `Ui.GetConfig` replies (`auto_dim` and `auto_off` nested
+     *  inside `brightness`, `screen_saver` at top level). */
     private class FakeStargateRpc(
         initialSysfs: Int = 128,
         initialSetting: Int = 128,
         initialAuto: Boolean = false,
         initialAutoDim: Boolean? = null,
+        initialAutoOff: Boolean? = false,
+        initialScreenSaver: Boolean? = false,
     ) : AutoCloseable {
         @Volatile var sysfs: Int = initialSysfs
         @Volatile var androidSetting: Int = initialSetting
         @Volatile var overlayVisible: Boolean = false
         @Volatile var autoBrightness: Boolean = initialAuto
         @Volatile var autoDimEnable: Boolean? = initialAutoDim
+        @Volatile var autoOffEnable: Boolean? = initialAutoOff
+        @Volatile var screenSaverEnable: Boolean? = initialScreenSaver
+        @Volatile var legacyTopLevelAutoDimEnable: Boolean? = null
         @Volatile var configuredLevelPct: Int = ((initialSysfs * 100 + 127) / 255).coerceIn(1, 100)
         @Volatile var refuseScreenSetOn: Boolean = false
         @Volatile var refuseScreenSetOff: Boolean = false
@@ -82,8 +89,11 @@ class ShellyVendorRpcQuirksTest {
 
         private fun handleRpc(method: String, rawQuery: String): Pair<Int, String> = when (method) {
             "Ui.GetConfig" -> {
+                val autoOffPart = autoOffEnable?.let { ""","auto_off":{"enable":$it,"by_lux":false,"timeout":0}""" }.orEmpty()
                 val autoDimPart = autoDimEnable?.let { ""","auto_dim":{"enable":$it,"timeout":5}""" }.orEmpty()
-                200 to """{"brightness":{"auto":$autoBrightness,"level":$configuredLevelPct}$autoDimPart}"""
+                val screenSaverPart = screenSaverEnable?.let { ""","screen_saver":{"enable":$it,"timeout":20,"priority_element":"CLOCK"}""" }.orEmpty()
+                val legacyTopLevelPart = legacyTopLevelAutoDimEnable?.let { ""","auto_dim":{"enable":$it,"timeout":5}""" }.orEmpty()
+                200 to """{"brightness":{"auto":$autoBrightness,"level":$configuredLevelPct,"min_level":3$autoOffPart$autoDimPart},"lock_type":"none","disable_gestures_when_locked":false,"use_F":false$screenSaverPart,"relay_state_overlay":{"enable":true,"always_visible":false}$legacyTopLevelPart}"""
             }
             "Ui.Screen.Set" -> {
                 val on = rawQuery.contains("on=true")
@@ -113,7 +123,8 @@ class ShellyVendorRpcQuirksTest {
             "Ui.SetConfig" -> {
                 val decoded = URLDecoder.decode(rawQuery.substringAfter("config=", ""), "UTF-8")
                 val json = JSONObject(decoded)
-                if (refuseSetConfig || (refuseAutoDimSetConfig && json.has("auto_dim"))) {
+                val nestedAutoDim = json.optJSONObject("brightness")?.has("auto_dim") == true
+                if (refuseSetConfig || (refuseAutoDimSetConfig && nestedAutoDim)) {
                     200 to """{"code":-1,"message":"refused"}"""
                 } else {
                     onSetConfig(json)
@@ -125,9 +136,15 @@ class ShellyVendorRpcQuirksTest {
                             // Quirk 1: Ui.SetConfig writes sysfs unconditionally regardless of overlayVisible.
                             sysfs = ((configuredLevelPct * 255 + 50) / 100).coerceIn(1, 255)
                         }
+                        b.optJSONObject("auto_dim")?.let { ad ->
+                            if (ad.has("enable")) autoDimEnable = ad.getBoolean("enable")
+                        }
+                        b.optJSONObject("auto_off")?.let { ao ->
+                            if (ao.has("enable")) autoOffEnable = ao.getBoolean("enable")
+                        }
                     }
-                    json.optJSONObject("auto_dim")?.let { ad ->
-                        if (ad.has("enable")) autoDimEnable = ad.getBoolean("enable")
+                    json.optJSONObject("screen_saver")?.let { ss ->
+                        if (ss.has("enable")) screenSaverEnable = ss.getBoolean("enable")
                     }
                     200 to "{}"
                 }
@@ -423,10 +440,15 @@ class ShellyVendorRpcQuirksTest {
                     ScreenOff.VENDOR_RPC, nap = {}, vendor = vendor,
                 )
 
-                // Initial takeover disables auto_dim alongside brightness.auto.
+                // Initial takeover disables brightness.auto_dim alongside brightness.auto, never top-level.
                 assertTrue(vendor.holdBrightness())
                 assertEquals(false, stargate.autoDimEnable)
                 assertFalse(stargate.autoBrightness)
+                assertTrue("must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
+                assertTrue(
+                    "must send auto_dim inside brightness",
+                    stargate.setConfigPayloads.any { it.optJSONObject("brightness")?.optJSONObject("auto_dim")?.optBoolean("enable") == false },
+                )
 
                 // Launcher restarts / resets auto_dim back to true while brightness.auto stays false and level matches.
                 stargate.autoDimEnable = true
@@ -438,12 +460,39 @@ class ShellyVendorRpcQuirksTest {
                 assertTrue(vendor.holdBrightness { sc.restoreLevelOverVendor() })
                 assertEquals("launcher restart hold re-asserts auto_dim off", false, stargate.autoDimEnable)
 
-                // Removal restores the owner's original auto_dim value and fences future runtime holds.
+                // Removal restores the owner's original brightness.auto_dim value and fences future runtime holds.
                 val rpc = LocalRpcVendorScreen(stargate.port, Config(storage.instance).vendorBrightnessCustody())
                 assertEquals("restored", rpc.restoreBrightness())
                 assertEquals("owner's original auto_dim restored", originalAutoDim, stargate.autoDimEnable)
+                assertTrue("restore must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
                 assertFalse("removal fences subsequent holdBrightness", vendor.holdBrightness())
             }
+        }
+    }
+
+    /** Top-level `auto_dim` is not a real Shelly key and must neither be read nor written; 2.5.4 omits `brightness.auto_dim`. */
+    @Test fun topLevelAutoDimIsIgnoredAnd254ShapeWithoutAutoDimLeavesItAbsent() {
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = true,
+            initialAutoDim = null,
+            initialAutoOff = false,
+            initialScreenSaver = false,
+        ).use { stargate ->
+            stargate.legacyTopLevelAutoDimEnable = true
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody())
+
+            assertEquals("top-level auto_dim must not be parsed", null, rpc.autoDim())
+            assertTrue(rpc.holdBrightness())
+            assertFalse(stargate.autoBrightness)
+            assertEquals("custody must not record absent brightness.auto_dim", null, config.vendorBrightnessCustody().readAutoDim())
+            assertTrue("must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
+            assertTrue("must not send brightness.auto_dim when absent", stargate.setConfigPayloads.none { it.optJSONObject("brightness")?.has("auto_dim") == true })
+            assertEquals("restored", rpc.restoreBrightness())
+            assertTrue(stargate.autoBrightness)
         }
     }
 
@@ -651,7 +700,8 @@ class ShellyVendorRpcQuirksTest {
             assertTrue(rpc.relight(128))
             assertEquals(1, stargate.setConfigPayloads.size)
             val payload = stargate.setConfigPayloads.single()
-            assertFalse("relight must never send auto_dim", payload.has("auto_dim"))
+            assertFalse("relight must never send top-level auto_dim", payload.has("auto_dim"))
+            assertFalse("relight must never send brightness.auto_dim", payload.getJSONObject("brightness").has("auto_dim"))
             assertFalse("relight must never send brightness.auto", payload.getJSONObject("brightness").has("auto"))
             assertEquals(50, payload.getJSONObject("brightness").getInt("level"))
         }
