@@ -779,6 +779,38 @@ int main(int argc, char **argv) {
         CHECK(!child_pending(), "a missing actuator leaves no child behind\n");
     }
 
+    // sysexec_run_argv_deadline sets PR_SET_PDEATHSIG so SIGKILLing a socket worker
+    // terminates its in-flight actuator child instead of leaving it orphaned.
+    {
+        pid_t worker = fork();
+        if (worker == 0) {
+            const char *const argv[] = { "sleep", "30", NULL };
+            (void)sysexec_run_argv_deadline(sleep_path, argv, 1, 10000u, NULL);
+            _exit(0);
+        }
+        CHECK(worker > 1, "fork worker for parent-death check\n");
+        pid_t grandchild = -1;
+        if (worker > 1) {
+            char cpath[128];
+            snprintf(cpath, sizeof cpath, "/proc/%ld/task/%ld/children", (long)worker, (long)worker);
+            for (int waited = 0; waited < 2000 && grandchild <= 1; waited += 20) {
+                FILE *fp = fopen(cpath, "r");
+                long child = -1;
+                if (fp) {
+                    if (fscanf(fp, "%ld", &child) == 1) grandchild = (pid_t)child;
+                    fclose(fp);
+                }
+                if (grandchild <= 1) sysexec_sleep_ms(20);
+            }
+            CHECK(grandchild > 1, "observed live sleep child of sysexec_run_argv_deadline\n");
+            (void)kill(worker, SIGKILL);
+            while (waitpid(worker, NULL, 0) < 0 && errno == EINTR) {}
+            int died = grandchild > 1 && eventually_not_acting(grandchild);
+            if (grandchild > 1 && !died) (void)kill(grandchild, SIGKILL);
+            CHECK(died, "killing worker terminates sysexec_run_argv_deadline child via PDEATHSIG\n");
+        }
+    }
+
     printf(failures ? "bounded-exec FAILED (%d)\n" : "bounded-exec ok (%d)\n", failures);
     return failures ? 1 : 0;
 }
