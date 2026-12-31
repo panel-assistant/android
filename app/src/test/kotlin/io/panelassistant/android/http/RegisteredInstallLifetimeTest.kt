@@ -35,7 +35,10 @@ class RegisteredInstallLifetimeTest {
 
     @Test fun anAdmittedInstallCompletesAfterItsManagementSessionEnds() = probe(close = false, sessionClose = true, started = true)
 
-    private fun probe(close: Boolean, shared: Boolean = false, sessionClose: Boolean = false, started: Boolean = false) = testApplication {
+    @Test fun anAdmittedInstallCompletesWhenShutdownRacesWithCallbackRemoval() =
+        probe(close = false, sessionClose = true, started = true, removeDuringStop = true)
+
+    private fun probe(close: Boolean, shared: Boolean = false, sessionClose: Boolean = false, started: Boolean = false, removeDuringStop: Boolean = false) = testApplication {
         val table = ManageTable()
         val broker = ApprovalBroker(monotonicMs = { System.nanoTime() / 1_000_000 })
         val effects = AtomicInteger()
@@ -132,6 +135,7 @@ class RegisteredInstallLifetimeTest {
                 assertTrue(broker.approve(approval.id))
                 if (started) {
                     assertTrue(entered.await(5, TimeUnit.SECONDS))
+                    if (removeDuringStop) stopWithConcurrentCallbackRemoval(operations, requests::close)
                     requests.close()
                     release.countDown()
                     assertTrue(finished.await(5, TimeUnit.SECONDS))
