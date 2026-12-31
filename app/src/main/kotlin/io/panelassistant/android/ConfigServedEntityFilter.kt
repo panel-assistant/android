@@ -50,7 +50,6 @@ internal data class ServedEntityFilterState(
     val embodiedIds: List<String>,
 ) {
     val wantedHash: String get() = EntityFilterProtocol.hash(wantedIds)
-    val embodiedHash: String get() = EntityFilterProtocol.hash(embodiedIds)
     val pending: Boolean get() = wantedIds != embodiedIds
 }
 
