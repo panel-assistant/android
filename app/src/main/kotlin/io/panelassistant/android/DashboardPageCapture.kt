@@ -25,6 +25,8 @@ internal class DashboardPageCapture(
     audio: AudioManager,
     /** Asked again before a request is granted: the owner may have muted a page the mute cannot reach since. */
     microphoneAdmitted: () -> Boolean,
+    /** The page is using the camera, or its turn has ended. */
+    private val cameraWatched: (Boolean) -> Unit,
     /** End the page's capture: a grant cannot be withdrawn, so this reloads the page. */
     private val endPage: (reason: String) -> Unit,
 ) {
@@ -52,6 +54,7 @@ internal class DashboardPageCapture(
             return hold != null
         }
         override fun resumeAfterPage() {
+            cameraWatched(false)
             hold?.release()
             hold = null
         }
@@ -60,7 +63,11 @@ internal class DashboardPageCapture(
         listening = { cameraTurn },
         yieldable = { true },
         idle = { hold?.lit == true },
-        recording = { hold?.inUse == true },
+        recording = {
+            val inUse = hold?.inUse == true
+            if (cameraGiven && inUse) cameraWatched(true)
+            inUse
+        },
         nowMs = SystemClock::elapsedRealtime,
         idleWaitMs = LIGHT_WAIT_MS,
     ))

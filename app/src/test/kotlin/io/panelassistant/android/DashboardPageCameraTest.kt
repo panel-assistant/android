@@ -24,10 +24,34 @@ import io.panelassistant.android.camera.CameraSessionOwner
 import io.panelassistant.android.camera.PageCameraAdmission
 import io.panelassistant.android.camera.StreamAdmission
 import io.panelassistant.android.camera.StreamRequest
+import io.panelassistant.android.control.AutoSleepController
+import io.panelassistant.android.control.AutoSleepLearnedLease
+import io.panelassistant.android.control.AutoSleepLearning
+import io.panelassistant.android.control.AutoSleepLocalEvidence
+import io.panelassistant.android.control.AutoSleepManagerHandle
+import io.panelassistant.android.control.AutoSleepRoomLightsHandle
+import io.panelassistant.android.control.AutoSleepRuntimeConfig
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.FakeBacklight
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeScreenPower
+import io.panelassistant.android.control.FakeWakeTap
 import io.panelassistant.android.control.LedEffectController
+import io.panelassistant.android.control.PanelTouchObserver
+import io.panelassistant.android.control.ScreenController
+import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.NoOpLedController
 import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -42,6 +66,7 @@ import org.junit.Test
  * The activity's own WebChromeClient answers the page, over the panel's own camera owner and camera light. The
  * tests play Android: they say when the page's camera opens and closes.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class DashboardPageCameraTest {
     private val cameras = CameraManager {}
     private val listening = Listening()
@@ -50,8 +75,12 @@ class DashboardPageCameraTest {
     private var cameraOwnLight = false
     private var windowAdds = 0
     private var dark = false
+    /** The panel's screen and Auto-sleep, for the tests that let it run; the others hold the screen as [dark] says. */
+    private var sleeping: Sleeping? = null
+    private var statusLight = false
+    private val ledRestored = CountDownLatch(1)
     private val led = object : LedController by NoOpLedController() {
-        override fun setRgb(r: Int, g: Int, b: Int) = false
+        override fun setRgb(r: Int, g: Int, b: Int) = statusLight
         override fun off() = true
     }
     private lateinit var owner: CameraSessionOwner
@@ -75,6 +104,7 @@ class DashboardPageCameraTest {
     }
 
     @After fun release() {
+        sleeping?.close()
         PageCameraAdmission.source = null
         MicrophoneAdmission.reset()
         rig.close()
@@ -314,6 +344,60 @@ class DashboardPageCameraTest {
         PageCameraAdmission.source = owner
     }
 
+    /** Auto-sleep by the touch delay, 30 s, on a panel with no status light: a person on a call looks, and need not touch. */
+    @Test fun aCallNobodyTouchesKeepsTheScreenOnAndGoesOn() {
+        val panel = Sleeping(autoSleep = true)
+        inACall()
+        panel.wait(seconds = 20)
+        assertEquals("fixture: inside the touch delay", CALL_GOES_ON, panel.seen())
+
+        panel.wait(seconds = 160)
+        assertEquals("past the camera card limit", CALL_GOES_ON, panel.seen())
+        cameras.setInUse(false)
+        panel.wait(seconds = 40)
+        assertEquals("after hang-up", "screen off, page reloaded 0 times", panel.seen())
+    }
+
+    @Test fun aPanelWithAStatusLightSleepsOnlyAfterTheCallPageGoesAway() {
+        statusLight = true
+        val panel = Sleeping(autoSleep = true)
+        inACall()
+        panel.wait(seconds = 180)
+        assertEquals("the caller can still see the picture", CALL_GOES_ON, panel.seen())
+
+        rig.call("teardownWeb")
+        panel.wait(seconds = 40)
+        assertTrue("the page is gone", panel.screen.isIntendedOff())
+        assertEquals("the camera is still closing", CameraIndication.LED, light)
+        cameras.setInUse(false)
+        panel.wait(seconds = 5)
+        assertTrue("the panel got its light back", ledRestored.await(5, TimeUnit.SECONDS))
+        assertEquals(CameraIndication.NONE, light)
+    }
+
+    /** A touch now and then keeps the call visible too. Auto-sleep still works afterwards. */
+    @Test fun aCallSomebodyTouchesKeepsTheScreenOnAndTheScreenSleepsAfterIt() {
+        val panel = Sleeping(autoSleep = true)
+        inACall()
+        repeat(3) {
+            panel.wait(seconds = 20)
+            panel.touch()
+        }
+        assertEquals("a minute into the call", CALL_GOES_ON, panel.seen())
+
+        cameras.setInUse(false)
+        panel.wait(seconds = 60)
+        assertEquals("nobody there after the call", "screen off, page reloaded 0 times", panel.seen())
+    }
+
+    /** The same call with Auto-sleep off. */
+    @Test fun aCallNobodyTouchesGoesOnWithAutoSleepOff() {
+        val panel = Sleeping(autoSleep = false)
+        inACall()
+        panel.wait(seconds = 60)
+        assertEquals("a minute into the call", CALL_GOES_ON, panel.seen())
+    }
+
     /** A page with the camera open, on a call it was granted. */
     private fun inACall() {
         val call = asks(VIDEO)
@@ -326,7 +410,10 @@ class DashboardPageCameraTest {
 
     private fun asks(vararg resources: String) = Request(*resources).also(client::onPermissionRequest)
 
-    private fun pass(ms: Long) = SystemClock.advanceSensorTest(ms)
+    private fun pass(ms: Long) {
+        SystemClock.advanceSensorTest(ms)
+        sleeping?.keepUp(ms)
+    }
 
     private fun isLoad(call: String) = call == "reload" || call.startsWith("loadUrl ")
 
@@ -368,7 +455,8 @@ class DashboardPageCameraTest {
             context = context, hasCamera = { true }, enabled = { cameraOn }, permissionGranted = { true },
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
-                context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
+                context, LedEffectController(led), restoreLed = ledRestored::countDown,
+                screenOff = { sleeping?.screen?.isIntendedOff() ?: dark },
                 cameraOwnLight = cameraOwnLight, overlayHeld = { overlayHeld },
             ),
             foreground = object : CameraForegroundGate {
@@ -378,6 +466,83 @@ class DashboardPageCameraTest {
             },
             localAddress = { null },
         )
+    }
+
+    /**
+     * The service's screen, Auto-sleep and display owner, joined as the service and the dashboard join them, on the
+     * test's clock. The screen goes off by Android's own timeout, as on the camera panel that has no status light.
+     */
+    private inner class Sleeping(autoSleep: Boolean) {
+        private val clock = TestCoroutineScheduler()
+        private val dispatcher = StandardTestDispatcher(clock)
+        private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        private var onTouch: (() -> Unit)? = null
+        val screen = ScreenController(
+            FakeBacklight(), FakeScreenPower().apply { canWrite = true }, FakeRootShell(), FakeDaemon(available = false),
+            FakeWakeTap(), ScreenOff.SCREEN_TIMEOUT,
+        )
+        private val controller = AutoSleepController(
+            scope = scope,
+            screen = screen,
+            configuration = { AutoSleepRuntimeConfig(autoSleep, "https://ha", source = "touch", touchDelaySeconds = 30) },
+            learning = NothingLearned,
+            subscribeToTouches = { heard ->
+                onTouch = heard
+                object : PanelTouchObserver.Subscription { override fun close() { onTouch = null } }
+            },
+            elapsedRealtime = SystemClock::elapsedRealtime,
+            epochMillis = { 0L },
+            workerDispatcher = dispatcher,
+            sourceManagerFactory = { AutoSleepManagerHandle(configure = {}, close = {}) },
+            roomLightsFactory = { AutoSleepRoomLightsHandle.NONE },
+        )
+        private val display = ServiceDisplay(
+            service = ContextWrapper(null), scope = scope,
+            teardownBoundary = ServiceTeardownBoundary(), config = { error("unused") },
+            profile = { error("unused") }, runtime = { error("unused") }, runtimeInstalled = { false },
+            liveSettingAuthority = { error("unused") }, haLinks = { error("unused") },
+            sensors = { error("unused") }, sensorsReady = { false }, controls = { error("unused") },
+        )
+
+        init {
+            for ((name, owner) in listOf("screen" to screen, "autoSleep" to controller))
+                ServiceDisplay::class.java.getDeclaredField(name).apply { isAccessible = true }.set(display, owner)
+            screen.onWakeCompleted = controller::noteScreenWoken
+            PanelNotificationRuntime.watched = display::noteWatched
+            BuiltinDashboard.setScreenListener { awake -> rig.pacer.onScreenChanged(awake) }
+            sleeping = this
+            assertTrue(controller.start())
+            clock.runCurrent()
+        }
+
+        fun touch() {
+            checkNotNull(onTouch) { "Auto-sleep hears no touches" }()
+            clock.runCurrent()
+        }
+
+        fun wait(seconds: Int) = repeat(seconds) { pass(SECOND) }
+
+        fun keepUp(ms: Long) {
+            clock.advanceTimeBy(ms)
+            clock.runCurrent()
+        }
+
+        fun seen() = "screen ${if (screen.isIntendedOff()) "off" else "on"}, page reloaded ${page.calls.count(::isLoad)} times"
+
+        fun close() {
+            PanelNotificationRuntime.watched = {}
+            BuiltinDashboard.setScreenListener(null)
+            scope.cancel()
+            clock.runCurrent()
+            BuiltinDashboard.onScreenAwake(true)
+        }
+    }
+
+    private object NothingLearned : AutoSleepLearning {
+        override fun learnedLease(partition: String, baseLeaseMs: Long) = AutoSleepLearnedLease(baseLeaseMs, 0, 0, baseLeaseMs)
+        override fun recordGap(partition: String, evidence: AutoSleepLocalEvidence, gapMs: Long) = Unit
+        override fun recordCorrection(partition: String, floorMs: Long) = Unit
+        override fun flush() = Unit
     }
 
     /** The panel's wake word: how often it stepped aside and listened again, and whether it is busy with a person. */
@@ -400,6 +565,7 @@ class DashboardPageCameraTest {
     private companion object {
         const val HOME_ASSISTANT = "https://ha.example"
         const val SECOND = 1_000L
+        const val CALL_GOES_ON = "screen on, page reloaded 0 times"
         val AUDIO: String = PermissionRequest.RESOURCE_AUDIO_CAPTURE
         val VIDEO: String = PermissionRequest.RESOURCE_VIDEO_CAPTURE
     }
