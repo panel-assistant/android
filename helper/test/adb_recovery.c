@@ -244,6 +244,7 @@ int fixture_props_set(const char *name, const char *value) {
 #define ADB_RECOVERY_FENCE_PARENT fixture_path("no_backup")
 #define ADB_RECOVERY_SOCKET fixture_socket
 #define ADB_RECOVERY_DIRECTORY fixture_path("helper")
+#define ADB_RECOVERY_BOOT_ID fixture_path("boot_id")
 #define ADB_RECOVERY_MAIN_SOCKET fixture_main_socket
 static unsigned fixture_lease_ms=600;
 #define ADB_RECOVERY_LEASE_MS fixture_lease_ms
@@ -1919,6 +1920,34 @@ static void guardian_death_mid_recovery_clears_recovering_test(void) {
     stop();
     fixture_lease_ms = 600;
 }
+static void retiring_receipt_prior_boot_and_self_test(void) {
+    prepare();
+    struct stat self_exe;
+    CHECK(stat("/proc/self/exe", &self_exe) == 0, "stat self executable for retiring check");
+    CHECK(stale_processes(&self_exe) == 0, "stale_processes excludes getpid()");
+
+    char receipt[160];
+    int len = snprintf(receipt, sizeof receipt,
+        "RETIRING 2 999e4567-e89b-12d3-a456-426614174000 %ju %ju\n",
+        (uintmax_t)self_exe.st_dev, (uintmax_t)self_exe.st_ino);
+    int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (rfd < 0 || write(rfd, receipt, (size_t)len) != len || close(rfd)) abort();
+
+    pid_t child = fork();
+    if (!child) {
+        int rc = adb_recovery_owner_init();
+        if (guardian > 0) (void)kill(guardian, SIGKILL);
+        _exit(rc == 0 ? 0 : 1);
+    }
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+          access(fixture_path("helper/.replacement-retiring"), F_OK) != 0,
+          "prior-boot RETIRING 2 receipt is retired instead of blocking owner_init");
+    unlink(fixture_path("helper/.replacement-retiring"));
+    reap_all_children();
+    prepare();
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2020,6 +2049,7 @@ int main(int argc,char **argv) {
     if(fixture_lease_region==MAP_FAILED)abort();
     if (mkdir(fixture_path("no_backup"),0700)) abort();
     if (mkdir(APP_DATA,0700) || mkdir(APP_USER_DATA,0700)) abort();
+    put("boot_id", "123e4567-e89b-12d3-a456-426614174000\n");
     if (serve) {
         fixture_lease_ms = 60000;
         /* Serve as an owner already in the root cgroup, as after a panel's migration, so the
@@ -2077,6 +2107,7 @@ int main(int argc,char **argv) {
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();
     shell_client_io_no_recovery_test();
     guardian_death_mid_recovery_clears_recovering_test();
+    retiring_receipt_prior_boot_and_self_test();
     start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);

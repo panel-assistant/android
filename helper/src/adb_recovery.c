@@ -588,13 +588,14 @@ static int process_state(int process, char *state, unsigned long long *started) 
 static int stale_processes(const struct stat *old) {
     DIR *proc = opendir("/proc");
     if (!proc) return -1;
+    pid_t self = getpid();
     struct dirent *entry; int found = 0;
     for (;;) {
         errno = 0;
         entry = readdir(proc);
         if (!entry) { if (errno) found = -1; break; }
         uint64_t pid = 0;
-        if (parse_u64(entry->d_name, 1, INT_MAX, &pid) != 0) continue;
+        if (parse_u64(entry->d_name, 1, INT_MAX, &pid) != 0 || (pid_t)pid == self) continue;
         int process = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (process < 0) {
             if (errno == ENOENT || errno == ESRCH || errno == ENOTDIR) continue;
@@ -621,6 +622,33 @@ static int stale_processes(const struct stat *old) {
 }
 #define REPLACEMENT_RETIRING ".replacement-retiring"
 #define REPLACEMENT_RETIRING_TMP ".replacement-retiring.tmp"
+#ifndef ADB_RECOVERY_BOOT_ID
+#define ADB_RECOVERY_BOOT_ID "/proc/sys/kernel/random/boot_id"
+#endif
+static int valid_boot_uuid(const char *s, size_t len) {
+    if (len != 36) return 0;
+    for (size_t i = 0; i < 36; i++) {
+        int hyphen = i == 8 || i == 13 || i == 18 || i == 23;
+        if (hyphen ? s[i] != '-'
+                   : !((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+            return 0;
+    }
+    return 1;
+}
+static int current_recovery_boot_id(char out[37]) {
+    int fd = open(ADB_RECOVERY_BOOT_ID, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    char raw[64];
+    ssize_t n;
+    do n = read(fd, raw, sizeof raw); while (n < 0 && errno == EINTR);
+    close(fd);
+    if (n <= 0 || n == (ssize_t)sizeof raw) return -1;
+    while (n > 0 && (raw[n - 1] == '\n' || raw[n - 1] == '\r')) n--;
+    if (!valid_boot_uuid(raw, (size_t)n)) return -1;
+    memcpy(out, raw, 36);
+    out[36] = '\0';
+    return 0;
+}
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE 1U
 #endif
@@ -684,13 +712,31 @@ static int retiring_inode(int directory, struct stat *old, struct stat *receipt)
     close(fd);
     if (n <= 0 || metadata.st_size != n) return -1;
     text[n] = 0;
-    if (sscanf(text, "RETIRING 1 %ju %ju%c", &device, &inode, &extra) != 3 || extra != '\n' || !inode) return -1;
-    int count = snprintf(expected, sizeof expected, "RETIRING 1 %ju %ju\n", device, inode);
-    if (count != n || memcmp(text, expected, (size_t)n) ||
-        (uintmax_t)(dev_t)device != device || (uintmax_t)(ino_t)inode != inode) return -1;
-    struct stat named;
-    if (fstatat(directory, REPLACEMENT_RETIRING, &named, AT_SYMLINK_NOFOLLOW) ||
-        named.st_dev != metadata.st_dev || named.st_ino != metadata.st_ino) return -1;
+    char boot[37];
+    int v2 = sscanf(text, "RETIRING 2 %36s %ju %ju%c", boot, &device, &inode, &extra) == 4 &&
+             extra == '\n' && valid_boot_uuid(boot, strlen(boot)) && inode != 0;
+    if (v2) {
+        int count = snprintf(expected, sizeof expected, "RETIRING 2 %s %ju %ju\n", boot, device, inode);
+        if (count != n || memcmp(text, expected, (size_t)n) ||
+            (uintmax_t)(dev_t)device != device || (uintmax_t)(ino_t)inode != inode) return -1;
+        char cur_boot[37];
+        if (current_recovery_boot_id(cur_boot) != 0) return -1;
+        struct stat named;
+        if (fstatat(directory, REPLACEMENT_RETIRING, &named, AT_SYMLINK_NOFOLLOW) ||
+            named.st_dev != metadata.st_dev || named.st_ino != metadata.st_ino) return -1;
+        if (strcmp(boot, cur_boot) != 0) {
+            if (unlinkat(directory, REPLACEMENT_RETIRING, 0) || fsync(directory)) return -1;
+            return 0;
+        }
+    } else {
+        if (sscanf(text, "RETIRING 1 %ju %ju%c", &device, &inode, &extra) != 3 || extra != '\n' || !inode) return -1;
+        int count = snprintf(expected, sizeof expected, "RETIRING 1 %ju %ju\n", device, inode);
+        if (count != n || memcmp(text, expected, (size_t)n) ||
+            (uintmax_t)(dev_t)device != device || (uintmax_t)(ino_t)inode != inode) return -1;
+        struct stat named;
+        if (fstatat(directory, REPLACEMENT_RETIRING, &named, AT_SYMLINK_NOFOLLOW) ||
+            named.st_dev != metadata.st_dev || named.st_ino != metadata.st_ino) return -1;
+    }
     memset(old, 0, sizeof *old); old->st_dev = (dev_t)device; old->st_ino = (ino_t)inode;
     if (receipt) *receipt = metadata;
     return 1;
@@ -707,6 +753,8 @@ static int record_retiring_inode(int directory, const struct stat *old) {
         if (fd >= 0 && close(fd)) failed = 1;
         return failed || fsync(directory) ? -1 : 0;
     }
+    char cur_boot[37];
+    if (current_recovery_boot_id(cur_boot) != 0) return -1;
     char tmp[64];
     snprintf(tmp, sizeof tmp, REPLACEMENT_RETIRING_TMP ".%ld", (long)getpid());
     (void)unlinkat(directory, tmp, 0);
@@ -714,7 +762,7 @@ static int record_retiring_inode(int directory, const struct stat *old) {
     if (fd < 0) return -1;
     struct stat metadata;
     char text[128];
-    int count = snprintf(text, sizeof text, "RETIRING 1 %ju %ju\n", (uintmax_t)old->st_dev, (uintmax_t)old->st_ino);
+    int count = snprintf(text, sizeof text, "RETIRING 2 %s %ju %ju\n", cur_boot, (uintmax_t)old->st_dev, (uintmax_t)old->st_ino);
     int failed = count <= 0 || (size_t)count >= sizeof text ||
         fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
         metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600 ||
