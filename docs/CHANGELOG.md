@@ -2,6 +2,12 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
+## v1.0.13 - 2026-12-31
+
+On a panel that’s on all day, I’d rather it didn’t keep writing to storage when it had nothing to do. I’ve fixed that in the helper and made the dashboard loading screen steadier. The app also keeps learning which entities your dashboard needs on Home Assistant 2027.1.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.13&component=panel-app)
+
 ## v1.0.11 - 2026-12-20
 
 The app now checks what brightness a Shelly Wall Display actually reached when it woke up. You can save **Lock Android to dashboard** on a rooted ZX-SMT156, and both relays are available across ZX-SMT156 firmware versions. Restoring the volume after a spoken reply no longer leaves it one step quieter. On panels without root, an unanswered Android update prompt gives way to your usual screen when the update times out.
