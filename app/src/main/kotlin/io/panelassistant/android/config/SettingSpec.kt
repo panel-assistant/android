@@ -122,6 +122,7 @@ data class Capabilities(
     // The profile declares a speaker, so Panel Assistant shows the volume on the panel's media player and
     // has no separate volume entity whose exposure a pip could choose.
     val hasSpeaker: Boolean = false,
+    val volumeFixed: Boolean = false,
     // Runtime-only privilege routes. These describe what the panel can do now; they are never config
     // switches and therefore cannot be imported or changed through Home Assistant or HTTP.
     val canCaptureAndInput: Boolean = false,

@@ -133,8 +133,8 @@
     "wifi.status": ["GET wifi/status", { d: 1 }], "wifi.scan": ["POST wifi/scan", { b: "json", d: 1 }],
     "wifi.join": ["POST wifi/join", { b: "json", d: 1 }], "wifi.forget": ["POST wifi/forget", { b: "json", d: 1 }],
   };
-  // Channel commands the HTTP implementation can carry: action channels post to /action; every other
-  // channel is a setting key and posts to /config.
+  // Channel commands the HTTP implementation can carry: action channels post to /action,
+  // setting keys to /config. Live volume is only available over the socket or relay.
   var ACTION_CHANNELS = { reload: 1, reboot: 1 };
 
   // ---- Subscription families (20.4), exactly as the panel defines them (ManageFamilies in
@@ -295,6 +295,7 @@
         });
       });
     }
+    if (channel === "volume") return Promise.resolve({ outcome: "refused", code: "not_commandable" });
     var settings = {}; settings[channel] = value;
     return this.request("settings", settings);
   };

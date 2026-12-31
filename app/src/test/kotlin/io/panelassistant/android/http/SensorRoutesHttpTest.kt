@@ -51,13 +51,22 @@ class SensorRoutesHttpTest {
                 val body = JSONObject(response.bodyAsText())
                 assertEquals(123, body.getInt("brightness"))
                 assertEquals(-1, body.getInt("volume_pct"))
+                assertEquals(-1, body.getInt("volume_steps"))
+                val audio = android.media.ScriptedAudioManager().apply { percent = 53 }
+                val audioContext = object : ContextWrapper(context) {
+                    override fun getApplicationContext(): Context = this
+                    override fun getSystemService(name: String): Any? = if (name == Context.AUDIO_SERVICE) audio else null
+                }
+                PaneldServer::class.java.getDeclaredField("volume").apply { isAccessible = true }
+                    .set(fixture.server, io.panelassistant.android.control.VolumeController(audioContext))
                 for (key in listOf("light", "proximity", "temperature", "humidity", "colour_temperature")) {
                     assertFalse(body.getJSONObject(key).getBoolean("present"))
                 }
                 brightness = -1
-                val unavailable = client.get("/api/v1/sensors")
-                assertEquals(HttpStatusCode.OK, unavailable.status)
-                assertEquals(-1, JSONObject(unavailable.bodyAsText()).getInt("brightness"))
+                val live = JSONObject(client.get("/api/v1/sensors").bodyAsText())
+                assertEquals(-1, live.getInt("brightness"))
+                assertEquals(53, live.getInt("volume_pct"))
+                assertEquals(100, live.getInt("volume_steps"))
                 val refused = client.get("/api/v1/sensors") { header(HttpHeaders.Host, "elsewhere.example") }
                 assertEquals(HttpStatusCode.Forbidden, refused.status)
                 assertEquals("host not allowed\n", refused.bodyAsText())

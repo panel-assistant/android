@@ -58,3 +58,10 @@ test('a hide and show during a poll in flight leaves one polling loop', async ()
   await settle(); await settle();
   assert.equal(timers.filter((timer) => timer.ms === 2000 && !timer.cleared).length, 1);
 });
+
+test('HTTP-only transport refuses live volume without posting config', async () => {
+  const posts = [];
+  const { transport } = load(url => { posts.push(url); return reply(200, '{}'); });
+  assert.equal((await transport.command('volume', 53)).outcome, 'refused');
+  assert.deepEqual(posts, []);
+});

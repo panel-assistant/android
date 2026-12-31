@@ -221,8 +221,75 @@
     return [];
   }
 
+  // Android owns this value. Keep the same range across card redraws, including
+  // a redraw between releasing the thumb and the panel answering the command.
+  var volumeWatch, volumeReading, volumeInput, volumeText, sending, dragging;
+  function volumePercent() {
+    return Math.round(volumeInput.valueAsNumber * 100 / volumeInput.max);
+  }
+  function showVolume() {
+    var text = volumeInput.disabled ? "—" : volumePercent() + "%";
+    volumeText.textContent = text;
+    volumeInput.setAttribute("aria-valuetext", text);
+  }
+  function followVolume() {
+    if (dragging || sending) return;
+    var steps = volumeReading && volumeReading.volume_steps;
+    var pct = volumeReading && volumeReading.volume_pct;
+    volumeInput.disabled = !(Number.isInteger(steps) && steps > 0 && Number.isFinite(pct) && pct >= 0 && pct <= 100);
+    if (!volumeInput.disabled) {
+      volumeInput.max = steps;
+      volumeInput.value = Math.round(pct * steps / 100);
+    }
+    showVolume();
+  }
+  cfg.watchVolume = function () {
+    if (!volumeInput || !volumeInput.isConnected) {
+      if (volumeWatch) volumeWatch.close();
+      volumeWatch = volumeReading = null;
+    } else if (!volumeWatch) {
+      followVolume();
+      volumeWatch = window.PaneldTransport.subscribe("sensors", function (value) {
+        volumeReading = value;
+        followVolume();
+      });
+    }
+  };
+  function volumeControl(f) {
+    if (!volumeInput) {
+      volumeInput = cfg.el("input", { type: "range", min: 0, step: 1, disabled: "" });
+      volumeText = cfg.el("span", { "aria-hidden": "true" });
+      volumeInput.oninput = showVolume;
+      volumeInput.onpointerdown = function () {
+        dragging = cfg.heldByPress(function () { dragging = false; followVolume(); });
+      };
+      volumeInput.onchange = async function () {
+        var command = window.PaneldTransport.command("volume", volumePercent());
+        sending = command;
+        cfg.showRowMessage(f.key, "");
+        var error;
+        try {
+          var reply = await command;
+          if (reply.outcome !== "applied") error = reply.code || reply.outcome;
+        } catch (e) { error = e.message || String(e); }
+        var read = await window.PaneldTransport.request("sensors").catch(function () { return null; });
+        if (sending !== command) return;
+        sending = null;
+        if (read && read.outcome === "applied") volumeReading = read.result;
+        followVolume();
+        if (error) {
+          cfg.showRowMessage(f.key, cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }));
+          cfg.renderWhenIdle();
+        }
+      };
+    }
+    volumeInput.setAttribute("aria-label", f.label);
+    return cfg.el("div", { class: "media-volume" }, [volumeInput, volumeText]);
+  }
+
   // One input control bound to values[f.key]; each finished change is sent at once (configure.js).
   function control(f) {
+    if (f.picker === "media_volume") return volumeControl(f);
     var v = cfg.values[f.key];
     if (f.type === "BOOL") {
       var prerequisites = blockingPrerequisites(f);

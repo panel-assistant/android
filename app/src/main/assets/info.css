@@ -488,6 +488,9 @@ body.hdr-hide-logo .hdr .logo,body.hdr-hide-logo .hdr .sep{display:none}
 .frow{flex-wrap:wrap}
 .frow .flabel{flex:1;min-width:min-content;max-width:100%}
 .frow .fctl{margin-left:auto}
+.media-volume{display:flex;align-items:center;gap:8px;min-width:0}
+.media-volume input{min-width:0;min-height:32px;margin:0}
+.media-volume span{min-width:4ch;text-align:end;font-variant-numeric:tabular-nums}
 .frow .flabel small,.frow>small{display:block;color:var(--dim);font-weight:400;font-size:.8em;margin-top:2px;overflow-wrap:anywhere}
 .frow>small{flex:1 1 100%;order:1;margin-top:-8px}
 .frow p.flabel,.frow .flabel p{margin:0}

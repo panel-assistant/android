@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import android.content.Context
+import io.panelassistant.android.control.VolumeController
 import io.panelassistant.android.sensors.SensorReporter
 import io.ktor.http.ContentType
 import io.ktor.server.routing.Route
@@ -8,7 +9,7 @@ import io.ktor.server.routing.Route
 internal fun Route.sensorValuesRoute(
     appContext: Context,
     sensors: SensorReporter,
-    volumePercent: () -> Int,
+    volume: () -> VolumeController,
     effectiveBrightness: () -> Int,
 ) = ops {
     // Live Sensors card: last-published values + live extras. Volume is the current
@@ -18,8 +19,10 @@ internal fun Route.sensorValuesRoute(
         val bright = effectiveBrightness().takeIf { it >= 0 } ?: runCatching {
             android.provider.Settings.System.getInt(appContext.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
         }.getOrDefault(-1)
+        val percent = runCatching { volume().getPercent() }.getOrDefault(-1)
+        val steps = runCatching { volume().steps }.getOrDefault(-1)
         call.respondText(
-            """{${sensors.valuesJson()},"volume_pct":${runCatching { volumePercent() }.getOrDefault(-1)},"brightness":$bright}""",
+            """{${sensors.valuesJson()},"volume_pct":$percent,"volume_steps":$steps,"brightness":$bright}""",
             ContentType.Application.Json,
         )
     }

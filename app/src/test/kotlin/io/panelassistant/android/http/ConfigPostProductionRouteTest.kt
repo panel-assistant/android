@@ -284,10 +284,10 @@ class ConfigPostProductionRouteTest {
             }
         }
 
-    @Test fun `configure schema offers only system bars, native navigation and the volume pip the panel provides`() {
+    @Test fun `configure schema offers only system bars, native navigation and the volume slider the panel provides`() {
         for (caps in listOf(
             Capabilities(), Capabilities(hasNativeNavbar = true), Capabilities(hasAndroidStatusBar = true),
-            Capabilities(hasSpeaker = true),
+            Capabilities(hasSpeaker = true), Capabilities(hasSpeaker = true, volumeFixed = true),
         )) {
             withFullReadServer { _, fixture ->
                 val observations = PaneldServer::class.java.getDeclaredField("managementObservations").run {
@@ -311,8 +311,10 @@ class ConfigPostProductionRouteTest {
                     assertEquals(caps.hasNativeNavbar, (0 until options.length()).any { options.getString(it) == "Native" })
                     assertFalse(byKey.getValue("screen").getBoolean("ha"), "screen is commandable")
                     assertFalse(byKey.getValue("volume").getBoolean("ha"), "volume is commandable")
-                    // With a speaker the volume is the media player's, so there is no number to expose.
-                    assertEquals(!caps.hasSpeaker, byKey.getValue("volume").getBoolean("available"))
+                    val volume = byKey.getValue("volume")
+                    assertEquals(caps.hasSpeaker && !caps.volumeFixed, volume.getBoolean("available"))
+                    assertTrue(volume.getBoolean("readOnly"))
+                    assertEquals("media_volume", volume.getString("picker"))
                 }
             }
         }
@@ -650,6 +652,19 @@ class ConfigPostProductionRouteTest {
             }
         }
 
+    @Test fun `volume cannot be saved with settings`() = withRouteConfig { config, _, server, live ->
+        testApplication {
+            application { routing { route("/api/v1") {
+                with(server) { installDirectConfigPostRoute { Capabilities(hasSpeaker = true) } }
+            } } }
+            val response = client.submitForm("/api/v1/config", Parameters.build { append("volume", "53") })
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals("volume: read-only", response.bodyAsText().trim())
+        }
+        assertFalse(config.prefs.contains("volume"))
+        assertTrue(live.isEmpty())
+    }
+
     @Test fun `production bundle import exports redacted values and revision restore undoes the commit`() =
         withRouteConfig { config, _, server, _ ->
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
@@ -669,6 +684,7 @@ class ConfigPostProductionRouteTest {
                 val bundle = requireNotNull(ConfigBundle.parse(exported.bodyAsText()))
                 assertEquals("Contract panel", bundle.values["friendly_name"])
                 assertTrue("ha_token" !in bundle.values)
+                assertFalse("volume" in bundle.values)
                 assertEquals("true", bundle.values["ha_expose_touch_sound"])
                 val imported = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -688,6 +704,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
                 assertEquals("Contract panel", config.friendlyName)
                 assertEquals(true, config.haExposed("touch_sound"))
+                assertFalse(config.prefs.contains("volume"))
                 assertEquals("private-test-value", config.haToken)
                 assertEquals(2, JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).length())
             }
@@ -892,6 +909,7 @@ class ConfigPostProductionRouteTest {
             val builder = fixture.backupBuilder(null, config) { spec, live -> effectiveSettingValue(config, spec, live) }
             builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
                 val manifest = JSONObject(io.panelassistant.android.backup.PanelBackup.readManifest(artifact.file, 1024 * 1024)!!)
+                assertFalse(manifest.getJSONObject("config").has("volume"))
                 assertEquals("false", manifest.getJSONObject("config").getString("ha_expose_touch_sound"))
                 config.setHaExposed("touch_sound", true)
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Changed panel")
@@ -910,6 +928,7 @@ class ConfigPostProductionRouteTest {
                     assertEquals("succeeded", configResult.getString("status"))
                     assertEquals("", configResult.optString("detail"))
                     assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
+                    assertFalse(config.prefs.contains("volume"))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)
                 }

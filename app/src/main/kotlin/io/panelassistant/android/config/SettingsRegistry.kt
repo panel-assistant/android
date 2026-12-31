@@ -491,6 +491,19 @@ object SettingsRegistry {
             liveApply = true,
         ),
         SettingSpec(
+            key = "volume", type = SettingType.INT, group = "Behaviour",
+            tier = Tier.BASIC, summary = "Panel media volume.",
+            label = "Panel volume", default = "",
+            help = "Current panel media volume reported on its native 0–100 percent scale.",
+            haExposedByDefault = true,
+            picker = "media_volume",
+            availableWhen = { it.hasSpeaker && !it.volumeFixed },
+            ha = haEntity("number", "volume", readOnly = true) {
+                range(0, 100, 1)
+                unit("%")
+            },
+        ),
+        SettingSpec(
             key = "touch_sound", type = SettingType.BOOL, group = "Behaviour",
             tier = Tier.BASIC, summary = "Play the system tap sound.",
             label = "Touch sound", default = "true", scope = Scope.PORTABLE,
@@ -1172,9 +1185,7 @@ object SettingsRegistry {
         ),
         // ---- Sensors -----------------------------------------------------------------------------
         // Live panel readings. These rows carry no editable value; the Configure pip controls whether
-        // each reading's existing entity is reported to Home Assistant. Screen and volume deliberately
-        // keep their historical commandable entity types/identities rather than creating duplicate
-        // numeric sensors: HA natively presents light brightness as a percentage and volume is 0..100%.
+        // each reading's existing entity is reported to Home Assistant. Screen keeps its light entity.
         SettingSpec(
             key = "screen", type = SettingType.INT, group = "Sensors",
             tier = Tier.BASIC, summary = "Screen state and brightness.",
@@ -1182,19 +1193,6 @@ object SettingsRegistry {
             help = "Current screen state and brightness. Home Assistant presents the light's native 0–255 brightness as a percentage.",
             haExposedByDefault = true,
             ha = haEntity("light", "screen", readOnly = true) {
-            },
-        ),
-        SettingSpec(
-            key = "volume", type = SettingType.INT, group = "Sensors",
-            tier = Tier.ADVANCED, summary = "Panel media volume.",
-            label = "Panel volume", default = "",
-            help = "Current panel media volume reported on its native 0–100 percent scale.",
-            haExposedByDefault = true,
-            // With a speaker, the volume is the media player's and always reported (PanelStateCore).
-            availableWhen = { !it.hasSpeaker },
-            ha = haEntity("number", "volume", readOnly = true) {
-                range(0, 100, 1)
-                unit("%")
             },
         ),
         SettingSpec(

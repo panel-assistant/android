@@ -94,13 +94,16 @@ class SettingsRegistryPresentationTest {
         val groups = SettingsRegistry.SPECS.map { it.group }.distinct()
         assertTrue(groups.indexOf("Sensors") < groups.indexOf("Diagnostics"))
         assertEquals(
-            listOf("screen", "volume", "illuminance", "room_noise_level", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
+            listOf("screen", "illuminance", "room_noise_level", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
             SettingsRegistry.SPECS.filter { it.group == "Sensors" }.map { it.key },
         )
         val screen = SettingsRegistry.spec("screen")!!
         val volume = SettingsRegistry.spec("volume")!!
         assertTrue(screen.readOnly)
         assertTrue(volume.readOnly)
+        assertEquals(Tier.BASIC, volume.tier)
+        val behaviour = SettingsRegistry.SPECS.filter { it.group == "Behaviour" }.map { it.key }
+        assertEquals("volume", behaviour[behaviour.indexOf("touch_sound") - 1])
         assertTrue(screen.haExposedByDefault)
         assertTrue(volume.haExposedByDefault)
         assertEquals("light", screen.ha!!.component)
@@ -122,13 +125,14 @@ class SettingsRegistryPresentationTest {
         assertTrue(SettingsRegistry.spec("auto_sleep_activity")!!.ha!!.readOnly)
     }
 
-    @Test fun onlySensorsCardEntitiesAndTheMicrophoneMuteSyncToHomeAssistantByDefault() {
+    @Test fun onlySensorReadingsVolumeAndTheMicrophoneMuteSyncToHomeAssistantByDefault() {
         SettingsRegistry.SPECS.filter { it.ha != null }.forEach { spec ->
             assertEquals(
                 "unexpected HA sync default for ${spec.key}",
                 // The owner's microphone mute is the one control enabled by default: a privacy switch an
                 // automation should find without first enabling a hidden entity.
-                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity") || spec.key == "microphone_mute",
+                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity") ||
+                    spec.key in setOf("volume", "microphone_mute"),
                 spec.haExposedByDefault,
             )
         }

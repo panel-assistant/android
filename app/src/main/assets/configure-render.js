@@ -67,8 +67,8 @@
       cfg.rowMessages[f.key] ? cfg.el("small", { class: "cfg-row-message", text: cfg.rowMessages[f.key] }) : null,
       centralLine(f),
     ]);
-    // Read-only rows (diagnostic sensors) have no editable value — just the expose-to-HA pip.
-    var valueControl = f.readOnly ? null : cfg.control(f);
+    // Media volume sends a command even though it is read-only in config.
+    var valueControl = !f.readOnly || f.picker === "media_volume" ? cfg.control(f) : null;
     if (valueControl) {
       if (!valueControl.getAttribute("aria-label")) valueControl.setAttribute("aria-label", f.label);
       // A picker's wrapper may carry the label and the notes below only with a role; its controls name themselves.
@@ -81,7 +81,7 @@
         if ("disabled" in valueControl) valueControl.disabled = true;   // a switch is locked where it is built
       }
     }
-    var ctl = cfg.el("div", { class: "fctl" }, f.readOnly ? [cfg.pip(f)] : [cfg.pip(f), valueControl]);
+    var ctl = cfg.el("div", { class: "fctl" }, [cfg.pip(f), valueControl]);
     // Anchor id so dashboard "edit" icons can deep-link straight to this setting.
     // A switch or a lone exposure icon fits beside the label even on a phone.
     var compact = !valueControl || valueControl.classList.contains("toggle");
@@ -488,6 +488,7 @@
     // never leaves the rendered tree while Home-dashboard and adaptive-brightness requests finish,
     // so low-end WebViews do not discard and repaint the large Auto-sleep chart raster.
     reconcileConfigCards(root, desiredCards);
+    cfg.watchVolume();
     if (retainedAutoSleepPanel && retainedAutoSleepPanel.isConnected && !retainedAutoSleepCard) {
       cfg.updateAutoSleepSummary();
       cfg.updateAutoSleepHistory();

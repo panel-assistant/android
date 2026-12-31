@@ -559,7 +559,7 @@ class PaneldServer internal constructor(
                         }
                     }.mount(this)
                     proximityRoutes(sensors::hasProximity, sensors::proximityJson, onProximityCalibration)
-                    sensorValuesRoute(appContext, sensors, { volume.getPercent() }, { effectiveBrightness() })
+                    sensorValuesRoute(appContext, sensors, { volume }, { effectiveBrightness() })
                     voiceRoutes(
                         hasMicrophone = ::microphoneOffered,
                         microphone = {

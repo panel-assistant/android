@@ -320,6 +320,7 @@ internal class ServiceStatusProjection(
                 hasAppExitInfo = Build.VERSION.SDK_INT >= 30,
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting
                 hasSpeaker = profile().hasSpeaker,
+                volumeFixed = controls().volume.isFixed,
                 canInstallVerifiedApps = typedShellControlReady,
                 canCaptureAndInput = typedShellControlReady,
                 canSetDisplay = typedShellControlReady,

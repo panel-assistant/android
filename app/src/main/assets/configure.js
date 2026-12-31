@@ -29,7 +29,7 @@
   }
   function textEntry(node) {
     return !!node && (node.tagName === "TEXTAREA" ||
-      (node.tagName === "INPUT" && !/^(checkbox|radio|button|submit)$/.test(node.type)));
+      (node.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range)$/.test(node.type)));
   }
   function exposeId(key) { return "ha_expose_" + key; }
 
@@ -184,6 +184,8 @@
     if (old) old.remove();
     if (message) cfg.announce(message);
   }
+
+  cfg.showRowMessage = showRowMessage;
 
   function unconfirmedText() {
     return cfg.i18nText("configure.save.unconfirmed", "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.");
@@ -510,7 +512,7 @@
       if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
     });
     document.addEventListener("pointerdown", function (event) {
-      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,[role=button],[role=option]") ? event : null;
+      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,input[type=range],[role=button],[role=option]") ? event : null;
     }, true);
     // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
     document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
