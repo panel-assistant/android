@@ -9219,7 +9219,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Routerul Zigbee a fost dezactivat, dar este posibil ca gateway-ul său să ruleze în continuare — acest lucru poate încetini panoul. Repornește panoul folosind „Reboot” din fila „Dashboard”. La pornire, Panel Assistant încearcă din nou să oprească gateway-ul.",
+      "text": "Routerul Zigbee a fost dezactivat, dar este posibil ca gateway-ul său să ruleze în continuare — acest lucru poate încetini panoul. Repornește panoul folosind „Repornește” din fila „Tablou de bord”. La pornire, Panel Assistant încearcă din nou să oprească gateway-ul.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },

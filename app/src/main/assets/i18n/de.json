@@ -8344,7 +8344,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch — das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neu starten“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
+      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch — das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neustart“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
