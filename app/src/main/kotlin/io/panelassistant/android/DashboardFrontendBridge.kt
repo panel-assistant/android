@@ -109,7 +109,7 @@ internal class DashboardFrontendBridge(
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
-        /** A notification card or a camera's dialog is showing its camera, so the screen stays on. */
+        /** Someone is watching a camera or on a call, so the screen stays on. */
         fun onCameraWatched(watched: Boolean) {}
         /** The screen is lit, as the renderer last saw it. */
         fun screenAwake(): Boolean = true
@@ -799,9 +799,10 @@ internal class DashboardFrontendBridge(
         host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.screen(${host.screenAwake()})", null)
     }
 
-    /** Where a camera is on screen: a notification card, or the more-info dialog someone opened; and a conversation from either. */
-    private enum class WatchedCamera(val limitMs: Long) {
-        CARD(CAMERA_WATCH_LIMIT_MS), DIALOG(CAMERA_WATCH_LIMIT_MS), CONVERSATION(SoundLink.LIMIT_MS + CAMERA_WATCH_LIMIT_MS)
+    /** A camera on a card, in a dialog, in a conversation or in use by the page itself. */
+    private enum class WatchedCamera(val limitMs: Long?) {
+        CARD(CAMERA_WATCH_LIMIT_MS), DIALOG(CAMERA_WATCH_LIMIT_MS), CONVERSATION(SoundLink.LIMIT_MS + CAMERA_WATCH_LIMIT_MS),
+        PAGE(null)
     }
     private val watched = mutableSetOf<WatchedCamera>()
     private val endWatched = WatchedCamera.entries.associateWith { Runnable { setWatched(it, false) } }
@@ -813,11 +814,16 @@ internal class DashboardFrontendBridge(
         }
     }
 
+    /** Android reports when the page stops capturing, so a call needs no card timeout. */
+    fun watchPageCamera(on: Boolean) = setWatched(WatchedCamera.PAGE, on)
+
     /** The card ends its own live time and a dialog may stay open for good, so each is held for the limit at most. */
     private fun setWatched(camera: WatchedCamera, on: Boolean) {
-        val end = endWatched.getValue(camera)
-        main.removeCallbacks(end)
-        if (on) main.postDelayed(end, camera.limitMs)
+        camera.limitMs?.let { limit ->
+            val end = endWatched.getValue(camera)
+            main.removeCallbacks(end)
+            if (on) main.postDelayed(end, limit)
+        }
         val before = watched.isNotEmpty()
         if (on) watched += camera else watched -= camera
         val now = watched.isNotEmpty()
