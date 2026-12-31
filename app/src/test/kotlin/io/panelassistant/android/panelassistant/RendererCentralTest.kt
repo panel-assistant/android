@@ -80,8 +80,9 @@ class RendererCentralTest {
     @Test fun `a later record keeps the own set and plans the followed keys only`() {
         val config = config(navbar = true)
         config.setRaw(theme, "Dark")
-        apply(config, 1, renderer(theme = "Light"))
+        apply(config, 1, renderer(theme = "Light", fullscreen = false))
         assertEquals(setOf(RendererCentral.THEME), own(config))
+        assertEquals(mapOf(RendererCentral.FULLSCREEN to "false"), RendererCentral.plan(config))
         apply(config, 2, renderer(theme = "Ambient", idle = 15, fullscreen = false))
         assertEquals(setOf(RendererCentral.THEME), own(config))
         assertEquals(mapOf(RendererCentral.IDLE_RETURN to "15", RendererCentral.FULLSCREEN to "false"), RendererCentral.plan(config))
@@ -209,6 +210,7 @@ class RendererCentralTest {
     @Test fun `the status block reports fleet values typed, own keys and ambient`() {
         val config = config(navbar = true)
         config.setRaw(theme, "Dark")
+        config.setRaw(idle, "0")
         apply(config, 1, renderer(theme = "Light", idle = 10, fullscreen = true, kiosk = false))
         val status = RendererCentral.statusJson(config)
         val fleet = status.getJSONObject("fleet")

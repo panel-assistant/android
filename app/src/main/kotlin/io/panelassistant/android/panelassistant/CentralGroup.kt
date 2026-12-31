@@ -53,11 +53,6 @@ internal open class CentralGroup(
     val reconcileOnWorker: Set<String> = emptySet(),
     /** Whether a section naming a key outside [KEYS] is refused whole, rather than the extra key ignored. */
     private val strict: Boolean = false,
-    /**
-     * Whether a setting nobody ever stored here follows All panels from the first record on, so a new panel takes
-     * them. Otherwise the default it shows is kept as its own when All panels differs.
-     */
-    private val followUnset: Boolean = false,
 ) {
     private fun spec(key: String): SettingSpec = requireNotNull(SettingsRegistry.spec(key)) { "unknown central key $key" }
 
@@ -128,9 +123,9 @@ internal open class CentralGroup(
      */
     fun offered(config: Config, key: String): Boolean = available(config, key, ASSUMED_PRESENT)
 
-    /** Whether the first record may keep [key] as this panel's own: [offered], and chosen here if the group asks. */
+    /** Whether the first record may keep [key] as this panel's own: [offered], and chosen here. */
     fun ownAtFirst(config: Config, key: String): Boolean =
-        offered(config, key) && (!followUnset || chosen(config, key))
+        offered(config, key) && chosen(config, key)
 
     /** Whether somebody set [key] on this panel, rather than nobody having stored it. */
     protected open fun chosen(config: Config, key: String): Boolean = config.prefs.contains(key)
@@ -138,10 +133,7 @@ internal open class CentralGroup(
     /** The current stored value of [key], as the registry reports it. */
     fun current(config: Config, key: String): String = config.getRaw(spec(key))
 
-    /**
-     * The own set the first fleet record starts with: every available key whose value differs from [fleet], so
-     * nothing a panel shows changes when it first follows Panel Assistant.
-     */
+    /** Keep local choices that differ from the first household record. */
     fun firstOwn(
         fleet: Map<String, String>,
         current: (String) -> String,
@@ -315,6 +307,10 @@ internal object SystemCentral : CentralGroup(
     const val NOTIFICATIONS = SettingsRegistry.PANEL_NOTIFICATIONS_KEY
     const val NETWORK_WARNING = "dashboard_network_warning"
     const val ADB_KEEP_OFF = "adb_keep_off"
+
+    // Turning Network ADB on can leave Keep ADB off at its unwritten default.
+    override fun chosen(config: Config, key: String): Boolean =
+        super.chosen(config, key) || (key == ADB_KEEP_OFF && config.networkAdbEnabled)
 }
 
 /**
@@ -331,7 +327,6 @@ internal object BluetoothCentral : CentralGroup(
     OWN_PREF = "device_local_bluetooth_own",
     CLEAR_OWN = "bluetooth_own_clear",
     STATUS = "bluetooth_central",
-    followUnset = true,
 ) {
     const val PROXY = "bluetooth_proxy"
 }
@@ -344,7 +339,6 @@ internal object AssistCentral : CentralGroup(
     OWN_PREF = "device_local_assist_own",
     CLEAR_OWN = "assist_own_clear",
     STATUS = "assist_central",
-    followUnset = true,
 )
 
 /**
@@ -361,7 +355,6 @@ internal object BehaviourCentral : CentralGroup(
     CLEAR_OWN = "behaviour_own_clear",
     STATUS = "behaviour_central",
     reconcileOnWorker = setOf("touch_sound", "silence_boot_chime", "kiosk_lock"),
-    followUnset = true,
 ) {
     const val DARK_MODE = "dark_mode"
     const val TOUCH_SOUND = "touch_sound"

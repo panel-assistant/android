@@ -159,6 +159,7 @@ class SystemCentralTest {
 
     @Test fun `before the panel is observed a local Keep ADB off write still keeps its value as own`() {
         val config = config(networkAdb = null)
+        assertTrue(config.setAdbKeepOff(false))
         apply(config, 1, system(keepOff = true))
         // The stored Off differs from All panels On and the capability is not known to be missing.
         assertEquals(setOf(SystemCentral.ADB_KEEP_OFF), own(config))
