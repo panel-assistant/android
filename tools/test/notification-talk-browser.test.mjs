@@ -100,7 +100,8 @@ const press = (p, id) => p.evaluate((id) => document.querySelector('home-assista
 const pressAll = (p) => p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.querySelectorAll('button').forEach((b) => { if (b.offsetParent !== null && b.id !== 'notification-talk') { b.disabled = false; b.click(); } }));
 /** A live card with Talk on it, settled. */
 const ready = async (p, value) => { await ring(p, 'door', value); await until(p, (s) => s.live && s.talk === 'Talk', 'Talk'); await pass(p, 700); };
-const talking = async (p, value) => { await ready(p, value); await press(p, 'notification-talk'); await say(p, 'talkConnected'); };
+/** In a conversation for longer than a double tap takes. */
+const talking = async (p, value) => { await ready(p, value); await press(p, 'notification-talk'); await say(p, 'talkConnected'); await pass(p, 700); };
 
 for (const engine of Object.keys(engines)) {
   const check = (name, options, run) => test(`${engine}: ${name}`, async (t) => {
@@ -117,7 +118,7 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await look(p)).talk, 'Connecting…');
     await say(p, 'talkConnected');
     assert.equal((await look(p)).talk, 'Hang up');
-    await press(p, 'notification-talk');
+    await pass(p, 700); await press(p, 'notification-talk');
     const after = await look(p);
     assert.deepEqual([after.talk, after.card, after.asked], ['Talk', true, ['live true', 'talkStart camera.door', 'talkStop', 'live true']]);
   });

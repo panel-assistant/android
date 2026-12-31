@@ -135,8 +135,8 @@ function household(source) {
       for (const [name, b] of [['talk', get('notification-talk')], ['dismiss', get('notification-dismiss')], ['close', close], ...Array.from(get('notification-buttons').children, (b, i) => [`action${i}`, b])]) {
         if (!b.hidden) buttons[name] = { b, on: !b.disabled, label: b.firstChild.textContent };
       }
-      const box = get('notification-live');
-      return { id, title, message: get('notification-message').textContent, buttons, live: !box.hidden && get('notification-arrival').hasAttribute('data-layout') && get('notification-arrival').getAttribute('data-live') === 'true' && get('notification-badge').textContent === 'Live' };
+      const box = get('notification-live'), framed = !box.hidden && get('notification-arrival').hasAttribute('data-layout');
+      return { id, title, empty: framed && !world.players.size && !get('notification-still').hasAttribute('src'), message: get('notification-message').textContent, buttons, live: framed && get('notification-arrival').getAttribute('data-live') === 'true' && get('notification-badge').textContent === 'Live' };
     }
   }
 
@@ -148,9 +148,8 @@ function household(source) {
     up = true; upSince = 0; epoch = 0; records = new Map(); callbacks = new Map(); call = null;
     camera = { still: 'ok', stream: 'ok', sound: true, lost: Infinity }; cameraSince = 0;
     // What the owner was promised: every card the panel accepted, by the number in its title.
-    cards = new Map(); changes = new Set(); order = 0; shown = null; shownSince = 0; litSince = 0; pressing = null; talkButton = { id: null, since: 0 };
-    constructor(strict) {
-      this.strict = strict;
+    cards = new Map(); changes = new Set(); order = 0; shown = null; shownSince = 0; litSince = 0; pressing = null; tapped = -Infinity; talkButton = { id: null, since: 0 };
+    constructor() {
       const kept = new Map();
       this.storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); for (const { id, shown } of JSON.parse(v)) { const c = this.cards.get(Number(id.slice(1))); if (shown && c) c.claimed ??= this.clock.now; } }, removeItem: (k) => kept.delete(k), kept };
       this.lag = 20;
@@ -208,7 +207,7 @@ function household(source) {
     }
     close(reason) { if (!this.talk) return; this.talk = null; this.say({ type: 'talkEnded', reason }); }
     /** The page has heard that the conversation is over: its card has the time it had left. */
-    resume() { const c = this.paused; this.paused = null; this.talkOver = this.clock.now; if (c && c.left !== null) c.deadline = this.clock.now + c.left; }
+    resume(c = this.paused) { this.paused = null; this.talkOver = this.clock.now; if (c && c.left !== null) c.deadline = this.clock.now + c.left; }
     light() { if (this.lit) return; this.lit = true; this.litSince = this.clock.now; this.run((cards) => cards.screen(true)); }
 
     // --- Home Assistant and Panel Assistant ----------------------------------------------------------------------
@@ -216,8 +215,8 @@ function household(source) {
     create(n, record) { this.records.set(`n${n}`, record); this.tell({ type: 'added', notifications: { [`n${n}`]: record } }); }
     remove(id) {
       if (!this.records.delete(id)) return;
-      const card = this.cards.get(Number(id.slice(1))); if (card) this.retire(card, 'taken back');
-      this.callbacks.delete(id); this.tell({ type: 'removed', notifications: { [id]: null } });
+      const n = Number(id.slice(1)), card = this.cards.get(n); if (card && !card.over) { this.retire(card, 'taken back'); card.untold = true; }
+      this.callbacks.delete(id); this.tell({ type: 'removed', notifications: { [id]: null } }); this.wire(() => { if (this.up && this.cards.has(n)) this.cards.get(n).untold = false; });
       if (this.call?.id === id && !this.call.answered) this.endCall(); // declined
     }
     serve(sub) {
@@ -235,7 +234,9 @@ function household(source) {
         }
         sub.served = true; this.wire(() => sub.resolve());
         if (type === 'camera/webrtc/offer') { event({ type: 'session', session_id: 's' }); event(this.camera.sound && this.clock.now < this.camera.lost ? { type: 'answer', answer: 'v=0' } : { type: 'error', code: 'webrtc_offer_failed' }); }
-        else event({ type: 'current', notifications: Object.fromEntries(this.records) });
+        else this.wire(() => { if (sub.page.dead || !sub.page.subs.has(sub)) return; this.resume(this.cutOff); this.cutOff = null; this.between = false;
+          // What ran out before the new dashboard had its list and is not on it, no dashboard can know of.
+          this.cards.forEach((c) => { c.untold = false; if (c.between && !this.records.has(`n${c.n}`)) c.over = 'taken back'; c.between = false; }); sub.heard({ type: 'current', notifications: Object.fromEntries(this.records) }); });
       };
       if (lag) this.clock.set(take, lag, { page: sub.page }); else this.wire(take);
     }
@@ -275,16 +276,19 @@ function household(source) {
       const { page } = this;
       this.send('app', () => {
         if (page.dead || !page.ready || !page.cards) { this.note('arrived at no page'); return; }
-        const at = this.clock.now;
+        const at = this.clock.now; let talking, kept;
         if (LEVEL[value.prominence] > 1) this.light();
-        page.cards.show(value, () => true).then((ok) => {
+        // Asked just before the card takes its place, which can be when its text arrives, and can end the conversation.
+        page.cards.show(value, () => { talking = this.talk?.card; kept = [...this.storage.kept.values()].join().includes(`"n${this.paused?.n}"`) ? this.paused : null; return true; }).then((ok) => {
           if (page.dead || !ok) { this.note('arrival refused'); return; }
-          const alerts = [...this.cards.values()].filter((c) => c.id !== LOCAL && this.owed(c)); // the oldest first
-          if (this.strict) alerts.sort((a, b) => this.rank(a, b)); // KNOWN
-          if (alerts.length >= 8 && alerts[0] !== this.talk?.card) { this.retire(alerts[0], 'pushed out'); this.note('pushed out'); }
           const deadline = value.timeout ? at + value.timeout * 1000 : null;
-          this.cards.set(n, { ...value, id: n, n, level: LEVEL[value.prominence], order: ++this.order, deadline, sent: deadline, left: null, since: at, page });
-          if (!this.records.has(value.id)) this.retire(this.cards.get(n), 'taken back');
+          this.cards.set(n, { ...value, id: n, n, level: LEVEL[value.prominence], order: ++this.order, deadline, left: null, since: at, page, untold: !this.records.has(value.id) });
+          // Eight at most: the least important goes, the oldest among equals, but not one somebody is talking on. One that
+          // was taken back, or whose conversation is over, counts until the panel
+          // has heard so and let it go.
+          const card = this.cards.get(n), alerts = [...this.cards.values()].filter((c) => c.id !== LOCAL && (this.owed(c) || c === kept || (c.untold && (c.deadline === null || this.clock.now < c.deadline))));
+          if (alerts.length > 8) { const last = alerts.filter((c) => c !== talking).sort((a, b) => this.rank(a, b))[0]; this.retire(last, 'pushed out'); last.untold = false; this.note(last === card ? 'arrival pushed out' : 'pushed out'); }
+          if (!this.records.has(value.id)) this.retire(card, 'taken back');
           this.note(`card: ${value.call ? 'call' : value.camera ? 'doorbell' : value.prominence}`);
         });
       });
@@ -294,9 +298,6 @@ function household(source) {
     rank(a, b) { return a.level - b.level || a.order - b.order; }
     /** The owner still needs this card. */
     owed(card) { return !card.over && (card.id === LOCAL || this.records.has(`n${card.n}`)) && (card.deadline === null || this.clock.now < card.deadline); }
-
-    /** What KNOWN says goes wrong today: such a card may be there or not. A strict order excuses nothing. */
-    excused(card) { return !this.strict && !!card && (card.cut || (card.renewed && this.clock.now >= card.sent)); }
 
     /** After every instant: what is on the screen now, and for how long. */
     observe() {
@@ -309,8 +310,7 @@ function household(source) {
         const { kind, since, call } = this.stopped, now = this.clock.now; this.stopped = null;
         if (this.cards.get(key)?.level === 3) this.note('critical alert over a conversation');
         const why = this.ended === now || this.cards.get(key)?.level === 3 || (call && (call.over || now - since >= 10_000));
-        const blind = kind === 'door' && !this.strict && (this.camera.still !== 'ok' || this.camera.lost <= now); // KNOWN
-        if (!why && !blind) throw new Broken('a conversation goes on until somebody ends it', `${kind}, ${now - since} ms in`);
+        if (!why) throw new Broken('a conversation goes on until somebody ends it', `${kind}, ${now - since} ms in`);
       }
       if (this.talk?.kind === 'call' && !this.talk.confirmed && this.clock.now - this.talk.since > 11_500) throw new Broken('a microphone nobody confirmed is closed after 10 s');
       if (this.players.size > 1) throw new Broken('one live picture at a time');
@@ -320,7 +320,7 @@ function household(source) {
         if (this.shown !== null && card === undefined && this.call && key === this.call.n) return; // accepted this instant
         if (!card?.call || this.talk || this.clock.now > this.call.overAt + 700) throw new Broken('it rings only for an unanswered call on the screen', `#${key}`);
       }
-      for (const card of this.cards.values()) if (!card.over && card.deadline !== null && this.clock.now >= card.deadline) { this.retire(card, 'time'); this.note(card.seen ? 'timed out' : 'timed out unseen'); }
+      for (const card of this.cards.values()) if (!card.over && card.deadline !== null && this.clock.now >= card.deadline) { this.retire(card, 'time'); card.between = this.between; this.note(card.seen ? 'timed out' : 'timed out unseen'); }
     }
 
     press({ name, twice, cuts }) {
@@ -331,8 +331,13 @@ function household(source) {
         const pressed = this.pressing = { name, label: button.label, asked: 0, cuts };
         try { button.b.click(); } finally { this.pressing = null; }
         this.trace.push(`      pressed "${button.label}" on ${seen.title}`);
-        if (/^(Talk|Answer)$/.test(button.label) && steady >= 700 && !pressed.asked) throw new Broken('a press on Talk or Answer does something', `#${this.shown}, there for ${steady} ms`);
-        if (/^(Hang up|Connecting…)$/.test(button.label)) { this.note('hung up'); if (talk && this.talk === talk && steady >= 700) throw new Broken('Hang up closes the microphone at once'); }
+        // A press that did something makes another one within 600 ms the second tap of a double tap, on any card.
+        const now = this.clock.now, second = now - this.tapped < 600, closed = talk && this.talk !== talk && /^(Hang up|Connecting…)$/.test(button.label);
+        if (second && name === 'talk' && (pressed.asked || closed)) throw new Broken('the second tap of a double tap does nothing', `${button.label}, ${now - this.tapped} ms after the first`);
+        if (name === 'talk' && (pressed.asked || closed)) this.tapped = now;
+        if (second && name === 'talk') this.note(`second tap on ${button.label}`);
+        if (/^(Talk|Answer)$/.test(button.label) && steady >= 700 && !second && !pressed.asked) throw new Broken('a press on Talk or Answer does something', `#${this.shown}, there for ${steady} ms`);
+        if (/^(Hang up|Connecting…)$/.test(button.label)) { this.note('hung up'); if (talk && !closed && steady >= 700 && !second) throw new Broken('Hang up closes the microphone at once'); }
         if (name.startsWith('action') && pressed.asked !== 1) throw new Broken('a card reports each press on its buttons once', 'nothing was reported');
         if (name === 'close' && card) this.retire(card, 'closed');
         if (name === 'dismiss' && card) { card.dismissed = this.clock.now; this.note(card.call ? 'call: declined' : 'dismissed'); if (this.talk) throw new Broken('Dismiss closes the microphone'); }
@@ -350,7 +355,7 @@ function household(source) {
       page.requests.forEach((r) => r.reject(new Error('Connection lost'))); page.requests.clear();
       page.subs.forEach((sub) => { sub.served = false; if (!sub.again) page.subs.delete(sub); });
       const local = this.cards.get(LOCAL); if (local) this.retire(local, 'connection lost');
-      if (this.talk?.kind === 'door' || this.paused) { this.note('connection lost while talking'); (this.talk?.card || this.paused).cut = true; }
+      if (this.talk?.kind === 'door' || this.paused) this.note('connection lost while talking');
       if (!page.dead) page.cut.forEach((f) => f());
     }
     back() { if (this.up) return; this.up = true; this.upSince = this.clock.now; this.epoch++; this.page.subs.forEach((sub) => this.serve(sub)); }
@@ -383,17 +388,20 @@ function household(source) {
         case 'unhide': if (!page.hidden) break; page.hidden = false; this.litSince = this.clock.now; page.changed.forEach((f) => f()); break;
         case 'lose': this.lose(); break;
         case 'back': this.back(); break;
-        case 'rebuild': if (this.talk) this.note('rebuilt while talking'); this.renewed(); this.upSince = this.clock.now; page.build(); break;
+        case 'rebuild': if (this.talk) this.note('rebuilt while talking'); this.renewed(); this.upSince = this.clock.now; this.between = true; page.build(); break;
         case 'reload': await this.reload(step.away); break;
         case 'off': this.run((cards) => { this.ended = this.clock.now; cards.clear(); this.cards.forEach((c) => this.retire(c, 'switched off')); this.note('switched off'); }); break;
       }
       await flush(); this.observe();
     }
     /** A new document, or a new dashboard in the old one: the gesture's camera was only ever on the old one. */
-    renewed() { const local = this.cards.get(LOCAL); if (local) this.retire(local, 'reloaded'); if (this.shown !== null) this.note('reloaded under a card'); this.cards.forEach((c) => { c.tap = null; if (c.timeout && c.deadline !== c.sent) c.renewed = true; }); }
+    renewed() { const local = this.cards.get(LOCAL); if (local) this.retire(local, 'reloaded'); if (this.shown !== null) this.note('reloaded under a card'); this.cards.forEach((c) => { c.tap = null; });
+      // Cut off in the middle of a talk, a card has the time it had left from when it is back.
+      if (this.paused) { this.cutOff = this.paused; this.paused = null; }
+    }
     async reload(away = 0) {
       this.renewed(); if (this.talk) this.note('reloaded while talking');
-      this.page.dead = true; this.page.body.remove(); this.resume(); this.live = false; this.players.clear();
+      this.page.dead = true; this.page.body.remove(); this.live = false; this.players.clear();
       this.leave(); this.lose(); this.shown = null;
       this.clock.set(() => { this.up = true; this.upSince = this.clock.now; this.epoch++; this.page = new Page(); this.page.load(); }, away, { soon: true });
     }
@@ -417,13 +425,12 @@ function household(source) {
       }
       if (this.up && page.ready) {
         // The card.
-        const owed = [...this.cards.values()].filter((c) => this.owed(c) && !this.excused(c)).sort((a, b) => this.rank(b, a)), top = owed[0] || null;
-        const spared = this.excused(shown) && this.owed(shown) ? shown : null;
+        const owed = [...this.cards.values()].filter((c) => this.owed(c)).sort((a, b) => this.rank(b, a)), top = owed[0] || null;
         if (talk) {
           const urgent = owed.find((c) => c !== talk.card && c.level === 3 && this.rank(c, talk.card) > 0);
           if (urgent) throw new Broken('a critical alert is shown over a conversation', `#${urgent.id}`);
         } else if (shown && !this.owed(shown)) throw new Broken('no card outlives its cause', `#${shown.id} ${shown.over || 'was taken back'}`);
-        else if (top && shown !== top && !(spared && this.rank(spared, top) > 0)) throw new Broken('the most urgent card that is still needed is shown', `#${top.id}, on the screen: #${this.shown}`);
+        else if (top && shown !== top) throw new Broken('the most urgent card that is still needed is shown', `#${top.id}, on the screen: #${this.shown}`);
         // The way out.
         if (shown && !talk && !Object.entries(seen.buttons).some(([name, b]) => (name === 'dismiss' || name === 'close') && b.on) && !(now - shown.dismissed < 4000)) throw new Broken('a card can always be put away', `#${shown.id}`);
         for (const c of this.cards.values()) if (c.dismissed > this.upSince && now - c.dismissed > 4000 && this.records.has(`n${c.n}`)) throw new Broken('a dismissed card leaves the list in Home Assistant', `#${c.n}`);
@@ -436,6 +443,7 @@ function household(source) {
       const watching = shown?.camera && this.lit && !page.hidden && this.up;
       if ((this.live || this.players.size) && !watching) throw new Broken('the camera closes with its card, the page and the lit screen', `#${this.shown}`);
       if (this.live && !talk && now - this.liveSince > 121_000) throw new Broken('the camera plays for two minutes at most');
+      if (seen?.empty) throw new Broken('no empty box stands where a picture would be');
       if (seen?.live && !this.players.size) throw new Broken('only a playing picture is called live');
       const since = Math.max(this.shownSince, this.litSince, this.cameraSince, this.upSince);
       if (watching && now - this.shownSince < 110_000 && now - since > 3000 && this.cameraSince <= this.shownSince && this.camera.stream === 'ok' && this.camera.lost > now && !seen.live) throw new Broken('a card with a working camera plays it', `#${this.shown}`);
@@ -475,8 +483,7 @@ function household(source) {
       const subs = [...page.subs].filter((s) => s.message.type !== 'persistent_notification/subscribe'); if (subs.length) left.push(`subscription ${subs[0].message.type}`);
       if (page.subs.size - subs.length !== 1) left.push('not one subscription to notifications');
       if (this.storage.kept.size) left.push(`stored ${[...this.storage.kept.values()]}`);
-      const timers = [...this.clock.timers.values()].filter((t) => t.page === page && (this.strict || !/l\.ended = true/.test(t.run))); // KNOWN
-      if (timers.length) left.push(`${timers.length} timers, ${String(timers[0].run).slice(0, 90)}`);
+      const timers = [...this.clock.timers.values()].filter((t) => t.page === page); if (timers.length) left.push(`${timers.length} timers, ${String(timers[0].run).slice(0, 90)}`);
       if (left.length) throw new Broken(`nothing is left ${when}`, left.join('; '));
     }
   }
@@ -487,7 +494,7 @@ function household(source) {
     const any = (...of) => of[Math.floor(r() * of.length)], chance = (p) => r() < p, w = world, seen = w.page.dead ? null : w.page.look(), options = [];
     const may = (weight, step) => { if (weight > 0) options.push([weight, step]); };
     const n = w.next = (w.next || 0) + 1, talking = !!w.talk, listed = [...w.cards.values()].filter((c) => c.id !== LOCAL && w.records.has(`n${c.n}`));
-    const kind = () => any('doorbell', 'doorbell', 'reminder', 'picture'), full = w.records.size >= 7;
+    const kind = () => any('doorbell', 'doorbell', 'reminder', 'picture'), full = w.records.size >= 11, few = w.records.size < 5;
     const message = () => { const k = kind(); return { kind: k, prominence: any('passive', 'active', 'time-sensitive'), timeout: any(undefined, undefined, 3, 20, 60), actions: any(0, 0, 1, 3), sticky: chance(0.2), n }; };
     if (!full) {
       may(seen ? 8 : 22, () => ({ do: 'arrive', ...message() }));
@@ -496,8 +503,8 @@ function household(source) {
     }
     if (listed.length) { may(6, () => ({ do: 'clear', n: any(...listed).n })); may(4, () => ({ do: 'replace', old: any(...listed).n, ...message() })); if (talking) may(4, () => ({ do: 'clear', n: w.talk.card.n })); }
     may(3, () => ({ do: 'gesture' }));
-    if (!full && !talking) may(1.5, () => ({ do: 'flood', prominence: any('passive', 'time-sensitive'), count: any(4, 8), n: n * 100 }));
-    if (seen) for (const [name, b] of Object.entries(seen.buttons)) may(name === 'talk' ? (/^(Talk|Answer)$/.test(b.label) ? 40 : 8) : name === 'dismiss' ? 8 : 4, () => ({ do: 'press', name, ...(chance(0.15) ? { twice: any(0, 120, 400) } : {}), ...(b.label === 'Answer' && chance(0.3) ? { cuts: any(100, 800) } : {}) }));
+    if (few && !talking) may(2, () => ({ do: 'flood', prominence: any('passive', 'time-sensitive', 'critical'), count: any(4, 8), n: n * 100 }));
+    if (seen) for (const [name, b] of Object.entries(seen.buttons)) may(name === 'talk' ? (/^(Talk|Answer)$/.test(b.label) ? 40 : 8) : name === 'dismiss' ? 8 : 4, () => ({ do: 'press', name, ...(chance(0.15) ? { twice: any(0, 120, 400, 900) } : {}), ...(b.label === 'Answer' && chance(0.3) ? { cuts: any(100, 800) } : {}) }));
     may(3, () => ({ do: 'camera', is: any({ still: 'ok', stream: 'ok' }, { still: 'ok', stream: 'ok' }, { still: 'slow', stream: 'never' }, { still: 'none', stream: 'ok' }, { still: 'none', stream: 'never' }, { still: 'never', stream: 'choppy' }, { lost: true }, { sound: chance(0.7) }) }));
     may(2, () => ({ do: 'mic', is: any('ok', 'ok', 'muted', 'busy') })); if (w.mic !== 'ok') may(8, () => ({ do: 'mic', is: 'ok' }));
     may(talking ? 4 : 2, () => ({ do: 'link', is: any('ok', 'ok', 'refused', 'timeout'), now: talking && chance(0.7) })); if (w.link !== 'ok') may(6, () => ({ do: 'link', is: 'ok' }));
@@ -519,9 +526,9 @@ function household(source) {
   }
 
   /** Plays the order given, or draws one. Returns the rule it broke, if any. */
-  async function play({ steps, seed, strict = false }) {
+  async function play({ steps, seed }) {
     if (world?.page) world.page.body.remove();
-    world = new World(strict); const r = steps ? null : random(seed), done = [], length = steps ? steps.length : 15 + Math.floor(r() * 11);
+    world = new World(); const r = steps ? null : random(seed), done = [], length = steps ? steps.length : 15 + Math.floor(r() * 11);
     try {
       world.page = new Page(); world.page.load();
       await flush(); await world.clock.to(world.clock.now + 1000); world.observe(); world.check();
@@ -568,22 +575,37 @@ async function home(t) {
   await page.evaluate(`(${household})(${JSON.stringify(asset)})`);
   return page;
 }
-/** What goes wrong today, by its shortest order. The search excuses these cards alone; whoever repairs one takes its excuse out too. */
-const KNOWN = {
-  'a connection lost while talking to the doorbell leaves its card': [
-    { do: 'arrive', kind: 'doorbell', n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 3000 }, { do: 'lose', gap: 1000 }, { do: 'back', gap: 1000 }],
+/** Orders with a rule of their own to keep, whatever the search draws. */
+const talks = [{ do: 'arrive', kind: 'doorbell', n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 3000 }];
+const NAMED = {
+  'a connection lost while talking to the doorbell leaves its card': [...talks, { do: 'lose', gap: 1000 }, { do: 'back', gap: 1000 }],
+  'a doorbell taken back while the connection was lost is gone after it': [...talks, { do: 'lose', gap: 1000 }, { do: 'clear', n: 1, gap: 100 }, { do: 'back', gap: 1000 }],
   'a dashboard loaded anew gives a doorbell card the time that talking left it': [
-    { do: 'arrive', kind: 'doorbell', timeout: 20, n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 25_000 }, { do: 'press', name: 'talk', gap: 1000 }, { do: 'reload', away: 300, gap: 2000 }],
+    { do: 'arrive', kind: 'doorbell', timeout: 20, n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 25_000 }, { do: 'press', name: 'talk', gap: 10_000 }, { do: 'reload', away: 300, gap: 2000 }, { do: 'lit', gap: 8000 }],
+  'so does one loaded in the middle of the talk, once': [
+    { do: 'arrive', kind: 'doorbell', timeout: 20, n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 25_000 }, { do: 'reload', away: 300, gap: 10_000 }, { do: 'reload', away: 300, gap: 5000 }, { do: 'lit', gap: 5000 }],
   'a conversation goes on without the picture of a camera that gives none': [
-    { do: 'camera', is: { still: 'none', stream: 'choppy' }, gap: 100 }, { do: 'arrive', kind: 'doorbell', n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 20_000 }],
+    { do: 'camera', is: { still: 'none', stream: 'choppy' }, gap: 100 }, { do: 'arrive', kind: 'doorbell', n: 1, gap: 3000 }, { do: 'press', name: 'talk', gap: 20_000 }, { do: 'press', name: 'talk', gap: 20_000 }],
   'a picture that comes back as a conversation ends leaves no timer behind': [
     { do: 'gesture', gap: 2036, lag: 2 }, { do: 'arrive', kind: 'call', prominence: 'time-sensitive', n: 1, gap: 0, lag: 60 }, { do: 'press', name: 'talk', gap: 59 }, { do: 'dark', gap: 4108 }],
   'eight reminders do not push out a critical alert nobody has dealt with': [
     { do: 'arrive', kind: 'alarm', prominence: 'critical', n: 1, gap: 1000 }, { do: 'flood', prominence: 'active', count: 8, n: 2, gap: 1000 }],
+  'a reminder that arrives behind eight critical alerts is reported as not seen': [
+    { do: 'flood', prominence: 'critical', count: 8, n: 2, gap: 1000 }, { do: 'arrive', kind: 'reminder', n: 1, gap: 1000 }, { do: 'press', name: 'dismiss', gap: 1000 }, { do: 'reload', away: 300, gap: 1000 }],
+  'a reminder whose time runs out unseen while the dashboard is rebuilt is reported': [
+    { do: 'arrive', kind: 'alarm', prominence: 'critical', n: 1, gap: 1000 }, { do: 'arrive', kind: 'reminder', timeout: 3, n: 2, gap: 3010 }, { do: 'rebuild', gap: 2000 }],
+  'eight more important cards do not push out the one somebody is talking on': [
+    ...talks, { do: 'flood', prominence: 'time-sensitive', count: 8, n: 10, gap: 1000 }, { do: 'press', name: 'talk', gap: 1000 }, { do: 'reload', away: 300, gap: 1000 },
+    ...[11, 12, 13, 14, 15, 16, 17].map((n) => ({ do: 'clear', n, gap: 200 })), { do: 'lit', gap: 1000 }],
+  'a double tap on Answer answers': [{ do: 'arrive', kind: 'call', prominence: 'time-sensitive', n: 1, gap: 3000 }, { do: 'press', name: 'talk', twice: 150, gap: 3000 }],
+  'a double tap on Talk talks': [talks[0], { ...talks[1], twice: 150 }],
+  'a double tap on Hang up hangs up': [...talks, { do: 'press', name: 'talk', twice: 200, gap: 2000 }],
+  'tapping on and on hangs up': [talks[0], { ...talks[1], gap: 400 }, { do: 'press', name: 'talk', gap: 300 }, { do: 'press', name: 'talk', gap: 1000 }],
+  'a later press on Connecting… still cancels': [{ do: 'link', is: 'timeout', gap: 0 }, talks[0], { do: 'press', name: 'talk', twice: 700, gap: 3000 }],
 };
 /** At least this often in every 200 orders. */
 const ENOUGH = {
-  'card: doorbell': 200, 'card: call': 150, 'card: critical': 120, 'card: gesture camera': 80, 'a card comes back': 200, 'timed out': 100, 'timed out unseen': 20, 'action reached Home Assistant': 25, dismissed: 100, cleared: 100, replaced: 80,
+  'card: doorbell': 200, 'card: call': 150, 'card: critical': 120, 'card: gesture camera': 80, 'a card comes back': 200, 'timed out': 100, 'timed out unseen': 20, 'action reached Home Assistant': 25, dismissed: 100, cleared: 100, replaced: 80, 'pushed out': 20, 'arrival pushed out': 5,
   'door: connected': 50, 'cleared while talking': 5, 'critical alert over a conversation': 3, 'connection lost while talking': 4, 'dark while talking': 4, 'reloaded while talking': 4, 'talk lost': 2,
   'call: pressed': 50, 'call: answered': 30, 'call: caller hung up': 5, 'call: called off': 25, 'call: declined': 12, 'call: rang out': 25, 'call: answered elsewhere': 15, 'call: too late': 8,
 };
@@ -602,7 +624,7 @@ test('no order of messages, presses, calls and faults leaves a card, a camera or
   t.diagnostic(`${ORDERS} orders, ${steps} steps: ${Object.entries(saw).sort().map(([what, times]) => `${what} ${times}`).join(', ')}`);
 });
 
-for (const [name, steps] of Object.entries(KNOWN)) test(name, { todo: 'a known fault of the card' }, async (t) => {
-  const page = await home(t), found = await page.evaluate((steps) => window.replay({ steps, strict: true }), steps);
+for (const [name, steps] of Object.entries(NAMED)) test(name, async (t) => {
+  const page = await home(t), found = await page.evaluate((steps) => window.replay({ steps }), steps);
   if (found.rule) assert.fail(told(found));
 });
