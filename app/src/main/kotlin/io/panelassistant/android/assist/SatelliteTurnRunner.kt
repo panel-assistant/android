@@ -53,7 +53,7 @@ internal class SatelliteTurnRunner(
             )
         val listenStartNs = nanoTime()
         var listenMs: Long? = null
-        var attachment: AutoCloseable? = attachAudio(measured(withoutChime(turn), request.heardAtNs))
+        var attachment: AutoCloseable? = null
         fun stopListening() {
             if (attachment != null && listenMs == null) listenMs = (nanoTime() - listenStartNs) / 1_000_000L
             attachment?.close()
@@ -70,6 +70,7 @@ internal class SatelliteTurnRunner(
         // Whether Home Assistant has heard that the panel is done speaking for this turn.
         var reported = false
         try {
+            attachment = attachAudio(measured(withoutChime(turn), request.heardAtNs))
             withTimeout(maxTurnMs) {
                 var listenDeadline: Long? = nanoTime() + maxListenMs * 1_000_000L
                 if (!withinStart(turn)) {

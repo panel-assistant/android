@@ -193,6 +193,24 @@ class SatelliteTurnRunnerTest {
         assertEquals(runId, link.sent.single { it.optString("type") == "unsubscribe_events" }.getLong("subscription"))
     }
 
+    @Test fun `a turn whose microphone is refused is cancelled at Home Assistant`() = runTest {
+        val link = link()
+        val refused = runCatching {
+            SatelliteTurnRunner(link.voice).run(
+                VoiceTurnRequest("okay_nabu"),
+                {
+                    link.pump() // the request is already on its way
+                    error("microphone source is shut down")
+                },
+                {},
+                {},
+            )
+        }
+        assertEquals("microphone source is shut down", refused.exceptionOrNull()?.message)
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        assertEquals(runId, link.sent.single { it.optString("type") == "unsubscribe_events" }.getLong("subscription"))
+    }
+
     @Test fun `a turn started within four seconds keeps every frame heard before it started`() = runTest {
         val link = link()
         var capture: PcmConsumer? = null
