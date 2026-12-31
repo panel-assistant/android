@@ -1,0 +1,118 @@
+{
+  "id": "shelly-wall-display-xl",
+  "evidence": "spec",
+  "source": "Recorded owner reports (GitHub #165) and firmware analysis (Shelly Wall Display XL / Blake)",
+  "facts": {
+    "model": "Blake",
+    "device": "Blake",
+    "productVersion": "2.8.5",
+    "buildDisplay": "RD2A.211001.002 release-keys",
+    "board": "rk30sdk",
+    "product": "Blake",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": true,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/class/strelay/relay1",
+      "initial": "1\n",
+      "access": "app_rw"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 260.0,
+    "proximity": {
+      "kind": "android_keys",
+      "deviceName": "gpio_keys",
+      "nearCode": 63,
+      "farCode": 64
+    }
+  },
+  "inputs": {
+    "androidKeys": [
+      {
+        "deviceName": "adc-keys",
+        "scanCode": 59,
+        "eventType": "KEYCODE_F1"
+      },
+      {
+        "deviceName": "adc-keys",
+        "scanCode": 60,
+        "eventType": "KEYCODE_F2"
+      },
+      {
+        "deviceName": "adc-keys",
+        "scanCode": 61,
+        "eventType": "KEYCODE_F3"
+      },
+      {
+        "deviceName": "adc-keys",
+        "scanCode": 62,
+        "eventType": "KEYCODE_F4"
+      },
+      {
+        "deviceName": "rk805 pwrkey",
+        "scanCode": 68,
+        "eventType": "KEYCODE_F10"
+      }
+    ]
+  },
+  "expect": {
+    "screenOffRoute": "vendor-rpc",
+    "screenOffMechanism": "vendor_rpc",
+    "screenOffNoRootRoute": "vendor-rpc",
+    "screenOffNoRootDiagStatus": "ok",
+    "brightnessMin": 1,
+    "brightnessRequest": 120,
+    "brightnessSettingWritten": 120,
+    "brightnessMinSettingWritten": 1,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 1,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/class/strelay/relay1"
+      ],
+      "initialStates": [
+        false
+      ],
+      "onWire": "0",
+      "offWire": "1",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 260,
+    "proximity": {
+      "present": true,
+      "kind": "android_keys",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

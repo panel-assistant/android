@@ -23,6 +23,10 @@ class FakeSensorManager(
     private val proximity: Sensor? = if (hasProximity) Sensor(Sensor.TYPE_PROXIMITY, Sensor.REPORTING_MODE_ON_CHANGE) else null
     private val temperature: Sensor? = if (hasTemperature) Sensor(Sensor.TYPE_AMBIENT_TEMPERATURE, Sensor.REPORTING_MODE_ON_CHANGE) else null
     private val humidity: Sensor? = if (hasHumidity) Sensor(Sensor.TYPE_RELATIVE_HUMIDITY, Sensor.REPORTING_MODE_ON_CHANGE) else null
+    private var lightListener: SensorEventListener? = null
+    private var lightHandler: Handler? = null
+    private var proximityListener: SensorEventListener? = null
+    private var proximityHandler: Handler? = null
     private var temperatureListener: SensorEventListener? = null
     private var temperatureHandler: Handler? = null
     private var humidityListener: SensorEventListener? = null
@@ -51,8 +55,20 @@ class FakeSensorManager(
         handler: Handler?,
     ): Boolean {
         when {
-            sensor === light -> lightRegistrations++
-            sensor === proximity -> proximityRegistrations++
+            sensor === light -> {
+                lightRegistrations++
+                if (activates) {
+                    lightListener = listener
+                    lightHandler = handler
+                }
+            }
+            sensor === proximity -> {
+                proximityRegistrations++
+                if (activates) {
+                    proximityListener = listener
+                    proximityHandler = handler
+                }
+            }
             sensor === temperature -> {
                 temperatureRegistrations++
                 if (activates) {
@@ -72,6 +88,14 @@ class FakeSensorManager(
     }
 
     override fun unregisterListener(listener: SensorEventListener?) {
+        if (lightListener === listener) {
+            lightListener = null
+            lightHandler = null
+        }
+        if (proximityListener === listener) {
+            proximityListener = null
+            proximityHandler = null
+        }
         if (temperatureListener === listener) {
             temperatureListener = null
             temperatureHandler = null
@@ -83,6 +107,14 @@ class FakeSensorManager(
     }
 
     override fun unregisterListener(listener: SensorEventListener?, sensor: Sensor?) {
+        if (sensor === light && lightListener === listener) {
+            lightListener = null
+            lightHandler = null
+        }
+        if (sensor === proximity && proximityListener === listener) {
+            proximityListener = null
+            proximityHandler = null
+        }
         if (sensor === temperature && temperatureListener === listener) {
             temperatureListener = null
             temperatureHandler = null
@@ -90,6 +122,32 @@ class FakeSensorManager(
         if (sensor === humidity && humidityListener === listener) {
             humidityListener = null
             humidityHandler = null
+        }
+    }
+
+    fun emitLight(lux: Float) {
+        val sensor = checkNotNull(exposedLight) { "light sensor not configured" }
+        val target = checkNotNull(lightListener) { "light listener not registered" }
+        val event = SensorEvent(sensor, lux, SystemClock.elapsedRealtimeNanos())
+        val handler = lightHandler
+        if (handler != null) {
+            check(handler.post { target.onSensorChanged(event) })
+            SystemClock.advanceSensorTest(0)
+        } else {
+            target.onSensorChanged(event)
+        }
+    }
+
+    fun emitProximity(raw: Float) {
+        val sensor = checkNotNull(proximity) { "proximity sensor not configured" }
+        val target = checkNotNull(proximityListener) { "proximity listener not registered" }
+        val event = SensorEvent(sensor, raw, SystemClock.elapsedRealtimeNanos())
+        val handler = proximityHandler
+        if (handler != null) {
+            check(handler.post { target.onSensorChanged(event) })
+            SystemClock.advanceSensorTest(0)
+        } else {
+            target.onSensorChanged(event)
         }
     }
 

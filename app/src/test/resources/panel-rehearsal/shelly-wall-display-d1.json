@@ -1,0 +1,74 @@
+{
+  "id": "shelly-wall-display-d1",
+  "evidence": "spec",
+  "source": "Firmware analysis (Shelly Wall Display D1 / Dayna SAWD-6A0XX0EU0)",
+  "facts": {
+    "model": "Dayna",
+    "device": "Dayna",
+    "productVersion": "2.8.5",
+    "buildDisplay": "vDayna.20aebe0",
+    "board": "rk30sdk",
+    "product": "Dayna",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": true,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 95.0,
+    "proximity": {
+      "kind": "hal_binary",
+      "clearRaw": 0.0,
+      "nearRaw": 1.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "vendor-rpc",
+    "screenOffMechanism": "vendor_rpc",
+    "screenOffNoRootRoute": "vendor-rpc",
+    "screenOffNoRootDiagStatus": "ok",
+    "brightnessMin": 3,
+    "brightnessRequest": 105,
+    "brightnessSettingWritten": 105,
+    "brightnessMinSettingWritten": 3,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 95,
+    "proximity": {
+      "present": true,
+      "kind": "hal_binary",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

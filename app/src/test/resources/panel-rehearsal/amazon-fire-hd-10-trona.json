@@ -1,0 +1,68 @@
+{
+  "id": "amazon-fire-hd-10-trona",
+  "evidence": "spec",
+  "source": "Recorded owner report and firmware analysis (Amazon Fire HD 10 11th Gen / trona)",
+  "facts": {
+    "model": "KFTRWI",
+    "device": "trona",
+    "productVersion": "",
+    "buildDisplay": "PS7331.4494N",
+    "board": "trona",
+    "product": "trona",
+    "hardware": "mt8183"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": false,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 15.0
+  },
+  "expect": {
+    "screenOffRoute": "screen-timeout",
+    "screenOffMechanism": "screen_timeout",
+    "screenOffNoRootRoute": "screen-timeout",
+    "screenOffNoRootDiagStatus": "ok",
+    "brightnessMin": 3,
+    "brightnessRequest": 77,
+    "brightnessSettingWritten": 77,
+    "brightnessMinSettingWritten": 3,
+    "firmwareDrivesNode": true,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 15,
+    "proximity": {
+      "present": false,
+      "kind": "absent"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

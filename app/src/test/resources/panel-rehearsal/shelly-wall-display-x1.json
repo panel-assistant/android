@@ -1,0 +1,89 @@
+{
+  "id": "shelly-wall-display-x1",
+  "evidence": "spec",
+  "source": "Firmware analysis (Shelly Wall Display X1 / Stargate SAWD-0A1XX10EU1)",
+  "facts": {
+    "model": "Stargate",
+    "device": "Stargate",
+    "productVersion": "",
+    "buildDisplay": "k400_mt6580_32_n-user 7.0",
+    "board": "mt6580",
+    "product": "Stargate",
+    "hardware": "mt6580"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/devices/platform/leds/red_enable",
+      "initial": "0\n",
+      "access": "app_rw"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": true,
+    "hasHumidity": true,
+    "lightLux": 130.0,
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempC": 21.5,
+      "androidHumidityPct": 52.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "brightness-zero",
+    "screenOffMechanism": "brightness_zero",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 1,
+    "brightnessRequest": 110,
+    "brightnessSettingWritten": 110,
+    "brightnessMinSettingWritten": 1,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 1,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/devices/platform/leds/red_enable"
+      ],
+      "initialStates": [
+        false
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 130,
+    "proximity": {
+      "present": false,
+      "kind": "absent"
+    },
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempReported": "21.5",
+      "androidHumidityReported": "52"
+    }
+  }
+}

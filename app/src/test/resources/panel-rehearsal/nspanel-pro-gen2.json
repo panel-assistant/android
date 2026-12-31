@@ -1,0 +1,95 @@
+{
+  "id": "nspanel-pro-gen2",
+  "evidence": "owner",
+  "source": "Recorded owner diagnostics and firmware analysis (NSPanel Pro Gen 2)",
+  "facts": {
+    "model": "PX30_Android11",
+    "device": "PX30_Android11",
+    "productVersion": "ns_relay_4.10.0",
+    "buildDisplay": "RD2A.211001.002",
+    "board": "rk30sdk",
+    "product": "PX30_Android11",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": true,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/class/st_relay/relay1",
+      "initial": "0\n",
+      "access": "app_ro"
+    },
+    {
+      "path": "/sys/class/st_relay/relay2",
+      "initial": "1\n",
+      "access": "app_ro"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 145.0,
+    "proximity": {
+      "kind": "hal_binary",
+      "clearRaw": 0.0,
+      "nearRaw": 1.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "brightness-zero",
+    "screenOffMechanism": "brightness_zero",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 150,
+    "brightnessSettingWritten": 150,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": true,
+    "relays": {
+      "count": 2,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/class/st_relay/relay1",
+        "/sys/class/st_relay/relay2"
+      ],
+      "initialStates": [
+        false,
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": false
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 145,
+    "proximity": {
+      "present": true,
+      "kind": "hal_binary",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "shelly-wall-display-x2i",
+  "evidence": "measured",
+  "source": "Measured bench hardware, recorded owner report, and firmware analysis (Shelly Wall Display X2i)",
+  "facts": {
+    "model": "Jenna",
+    "device": "Jenna",
+    "productVersion": "2.8.5",
+    "buildDisplay": "vJenna.add3b5b",
+    "board": "rk30sdk",
+    "product": "Jenna",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": true,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/class/strelay/relay1",
+      "initial": "0\n",
+      "access": "app_rw"
+    },
+    {
+      "path": "/sys/class/strelay/relay2",
+      "initial": "1\n",
+      "access": "app_rw"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 310.0,
+    "proximity": {
+      "kind": "hal_binary",
+      "clearRaw": 0.0,
+      "nearRaw": 1.0
+    }
+  },
+  "inputs": {
+    "relayInput": {
+      "deviceName": "relay detect",
+      "scanCode": 87,
+      "relay": 1
+    }
+  },
+  "expect": {
+    "screenOffRoute": "vendor-rpc",
+    "screenOffMechanism": "vendor_rpc",
+    "screenOffNoRootRoute": "vendor-rpc",
+    "screenOffNoRootDiagStatus": "ok",
+    "brightnessMin": 3,
+    "brightnessRequest": 140,
+    "brightnessSettingWritten": 140,
+    "brightnessMinSettingWritten": 3,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 2,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/class/strelay/relay1",
+        "/sys/class/strelay/relay2"
+      ],
+      "initialStates": [
+        false,
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 310,
+    "proximity": {
+      "present": true,
+      "kind": "hal_binary",
+      "polarity": "near_is_higher"
+    },
+    "climate": {
+      "kind": "none"
+    }
+  }
+}

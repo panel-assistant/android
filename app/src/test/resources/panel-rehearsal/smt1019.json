@@ -1,0 +1,99 @@
+{
+  "id": "smt1019",
+  "evidence": "spec",
+  "source": "Recorded owner diagnostics and firmware analysis (ZHICAI SMT1019 / RK3576)",
+  "facts": {
+    "model": "rk3576_u",
+    "device": "WF2489T",
+    "productVersion": "",
+    "buildDisplay": "ZX-SMT1019-R157-V2.0-10.1-GG-K2.15U-20260923",
+    "board": "rk30sdk",
+    "product": "WF2489T",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "ledjni",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "gpioControl": {
+    "available": true,
+    "initial": {
+      "2": false,
+      "3": true
+    }
+  },
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": false,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 410.0,
+    "proximity": {
+      "kind": "vi530x",
+      "clearReply": "D=1200 S=0 C=95",
+      "nearReply": "D=150 S=0 C=99"
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempCenti": 2190,
+      "helperHumidityCenti": 4500
+    }
+  },
+  "expect": {
+    "screenOffRoute": "daemon-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 180,
+    "brightnessSettingWritten": 180,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 2,
+      "kind": "gpio_control",
+      "gpioIndices": [
+        3,
+        2
+      ],
+      "initialStates": [
+        true,
+        false
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "socket_daemon",
+      "backend": "HELPER_LEDJNI",
+      "rgbWritten": "RGB 255 128 0"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 410,
+    "proximity": {
+      "present": true,
+      "kind": "vi530x"
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempReported": "21.9",
+      "helperHumidityReported": "45"
+    }
+  }
+}
