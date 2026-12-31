@@ -38,7 +38,8 @@ class LedCommandPolicyTest {
         )
 
         assertFalse(desired.on)
-        assertEquals("0,0,10,20,30", desired.storedColor())
+        assertEquals(0, desired.brightness)
+        assertEquals("0,255,10,20,30", desired.storedColor())
         assertEquals("", desired.storedEffect())
     }
 

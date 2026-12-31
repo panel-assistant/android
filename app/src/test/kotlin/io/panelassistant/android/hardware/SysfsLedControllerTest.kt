@@ -126,6 +126,13 @@ internal class SysfsLedControllerTest : PanelRuntimeRig() {
 
             submitNative(rig, "led", CommandValue.Light(on = true))
             assertSent("""{"on":true,"brightness":255,"color":{"r":10,"g":20,"b":30},"effect":"none"}""")
+
+            // Black is a colour too: it must not come back as the white of a panel that never chose one.
+            submitNative(rig, "led", CommandValue.Light(on = true, rgb = Triple(0, 0, 0)))
+            submitNative(rig, "led", CommandValue.Light(on = false))
+            assertSent("""{"on":false,"color":{"r":0,"g":0,"b":0}}""")
+            submitNative(rig, "led", CommandValue.Light(on = true))
+            assertSent("""{"on":true,"brightness":255,"color":{"r":0,"g":0,"b":0},"effect":"none"}""")
         } finally {
             rig.close()
         }

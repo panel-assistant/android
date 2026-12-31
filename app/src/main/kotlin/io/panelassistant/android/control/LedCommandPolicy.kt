@@ -14,7 +14,8 @@ internal object LedCommandPolicy {
         val blue: Int = 255,
         val effect: LedEffects.Effect? = null,
     ) {
-        fun storedColor(): String = "${if (on) 1 else 0},$brightness,$red,$green,$blue"
+        /** Off stores a full level, which nothing reads, so that black is not taken for the colourless off below. */
+        fun storedColor(): String = "${if (on) "1,$brightness" else "0,255"},$red,$green,$blue"
         fun storedEffect(): String = if (on) effect?.effectName.orEmpty() else ""
     }
 
