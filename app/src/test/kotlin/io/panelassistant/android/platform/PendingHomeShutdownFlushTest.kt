@@ -108,6 +108,8 @@ class PendingHomeShutdownFlushTest {
             try {
                 val reopened = Config(SqliteStatePreferences(JdbcStatePersistence(file), fresh))
                 if (reopened.homeTakeoverPending) return "after restart the acknowledged takeover is pending again"
+                // An empty namespace would also say the takeover is no longer pending.
+                if (reopened.prefs.all != preferences.all) return "the saved settings changed across restart"
             } finally { fresh.shutdownNow() }
             return null
         } finally {
