@@ -151,6 +151,7 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
     private var taking = Taking.AT_ONCE
     /** What Home Assistant still means to say, by the request it answers; a lost connection ends it all. */
     private val scripts = mutableMapOf<Long, Job>()
+    private val broadcasts = mutableSetOf<Long>()
     /** Whose sound arrives under each handler. */
     private val turns = mutableMapOf<Int, Long>()
     private val presses = mutableMapOf<Int, VoiceOwnerView.Press>()
@@ -269,8 +270,8 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
     private var ringing = false
 
     private fun announce(name: String, url: String, asks: Boolean, what: VoiceOwnerView.Says) {
-        // Home Assistant ends its own turn first.
-        scripts.values.forEach { it.cancel() }
+        // Home Assistant ends its own turn first; a broadcast goes on.
+        scripts.forEach { (id, script) -> if (id !in broadcasts) script.cancel() }
         announcing = name
         view.asked(name, what, asks)
         say(HELLO, "voice_announce", "announce_id" to name, "url" to url, "listen_after" to asks)
@@ -450,6 +451,7 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
         note("Panel Assistant is asked to take a broadcast: $taking")
         val how = taking
         view.pressAsked(press, refused = how != Taking.AT_ONCE && how != Taking.SLOWLY, slow = how == Taking.SLOWLY)
+        broadcasts += id
         script(id) {
             delay(if (how == Taking.SLOWLY) 1_200 else 30)
             if (how == Taking.NEVER) return@script
