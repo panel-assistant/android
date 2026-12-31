@@ -25,6 +25,7 @@ internal class MicrophoneMutedChip private constructor(
     private val onText: String,
 ) {
     private val chip: View get() = notice.view
+    private var generation = 0L
     private val settle = Runnable {
         chip.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(MOVE_MS).start()
     }
@@ -34,6 +35,7 @@ internal class MicrophoneMutedChip private constructor(
 
     /** Show [muted]; [announce] when it has just changed rather than being the state found on resume. */
     fun show(muted: Boolean, announce: Boolean) {
+        val current = ++generation
         chip.animate().cancel()
         chip.removeCallbacks(settle)
         chip.removeCallbacks(fade)
@@ -47,6 +49,7 @@ internal class MicrophoneMutedChip private constructor(
         chip.bringToFront()
         // Centre it once the new text has been measured, then hold before settling or fading.
         chip.doOnPreDraw {
+            if (current != generation) return@doOnPreDraw
             val parent = chip.parent as? View ?: return@doOnPreDraw
             chip.scaleX = PROMINENT_SCALE
             chip.scaleY = PROMINENT_SCALE
