@@ -731,19 +731,26 @@ object EntityLearningProtocol {
               return proxy;
           }
           // The states hub as its reader sees it. A read before the states have loaded says nothing about the
-          // entity. A reader that goes through every entity, or every changed one, uses none in particular: while
-          // it stands at an entity, reads of that entity are not recorded. All other reads are.
+          // entity. A reader that goes through a list of entities and asks for every one of them uses none in
+          // particular: once its task is done, as many reads as they all have are taken off. The rest are recorded.
           function hubProxy(hub$accessOwner){
-            const live=whileThisLoadLasts(),scans=new Set(),maps=new WeakMap();
+            const live=whileThisLoadLasts(),maps=new WeakMap();let walks=null,reads;
+            const record=id=>{if(live())recordAccess(id,hub.states.has(id)$accessOwner$hubRead)};
             const read=id=>{
               if(!validId(id)||!hub.ready)return;
-              for(const scan of scans)if(scan.id===id)return;
-              if(live())recordAccess(id,hub.states.has(id)$accessOwner$hubRead);
+              if(walks)reads.set(id,(reads.get(id)||0)+1);else record(id);
             };
+            function settle(){
+              for(const ids of walks){
+                let all=maxCount;for(const id of ids){all=Math.min(all,reads.get(id)||0);if(!all)break}
+                if(all)for(const id of ids)reads.set(id,reads.get(id)-all);
+              }
+              walks=null;reads.forEach((count,id)=>{while(count-->0)record(id)});
+            }
             function* walk(states,part){
-              const scan={};scans.add(scan);queueMicrotask(()=>scans.delete(scan));
-              try{for(const [id,state] of states){scan.id=id;yield part==='keys'?id:part==='values'?state:[id,state]}}
-              finally{scans.delete(scan)}
+              if(!walks){walks=[];reads=new Map();queueMicrotask(settle)}
+              const ids=[];walks.push(ids);
+              for(const [id,state] of states){ids.push(id);yield part==='keys'?id:part==='values'?state:[id,state]}
             }
             const map=states=>{
               let view=maps.get(states);if(view)return view;

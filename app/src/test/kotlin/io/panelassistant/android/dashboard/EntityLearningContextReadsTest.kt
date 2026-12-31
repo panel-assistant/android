@@ -279,6 +279,7 @@ class EntityLearningContextReadsTest {
             for(const run of microtasks.splice(0))run();
             let heard;seen.subscribe((_,change)=>{for(const id of change.changed.keys())heard=seen.states.get(id)});
             const off={state:'off'};hub.change('light.b',off);assert.equal(heard,off);
+            for(const run of microtasks.splice(0))run();
             flush();assert.deepEqual(messages,[]);
             seen.get('light.b');flush();assert.equal(messages.length,1,'a card asking for one entity afterwards still counts');
         """.trimIndent())
@@ -300,26 +301,27 @@ class EntityLearningContextReadsTest {
         assertEquals(output, 0, code)
     }
 
-    @Test fun lookingThroughTheHubHidesOnlyTheEntityBeingLookedAt() {
+    @Test fun lookingThroughTheHubHidesNoOtherRead() {
         Node.assumeAvailable()
         val script = EntityLearningProtocol.documentStartScript("https://ha.example")
         val (code, output) = Node.run(stdin = """
             $statesHub
             vm.runInContext(${JSONObject.quote(script)},context);poll();
             let seen;request('entityStatesHub',value=>{seen=value})(hub);
-            const reads=()=>{flush();return messages.length?JSON.parse(messages.pop()).payload:null};
+            const reads=()=>{for(const run of microtasks.splice(0))run();flush();return messages.length?JSON.parse(messages.pop()).payload:null};
             assert.deepEqual([...seen.states.keys()],['light.a','light.b']);
             assert.equal(root.hass.states['sensor.missing'],undefined);assert.equal(seen.get('sensor.another'),undefined);
             assert.equal(seen.get('light.a'),value);
-            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.missing','sensor.another']},'reads after the look count');
-            for(const id of seen.states.keys())if(id==='light.b'){seen.get('light.b');seen.get('light.a')}
-            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'and so do reads of another entity during it');
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.missing','sensor.another']},'reads after a list was made count');
+            // How the frontend finds the lights of a home: a list of every id, then a look at each, for each filter.
+            const ids=[...seen.states.keys()];for(let filter=0;filter<2;filter++)for(const id of ids)seen.states.get(id);
+            assert.equal(reads(),null,'asking for every entity in turn uses none in particular');
+            for(const id of seen.states.keys())seen.get(id);
+            seen.get('light.a');seen.get('sensor.another');
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.another']},'a card that asks for one of them in the same task still counts');
             for(const state of seen.states.values()){assert.equal(state,value);break}
-            seen.states.forEach((state,id)=>{if(id==='light.b')seen.states.has('light.a')});
-            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]});
-            const unfinished=seen.states.entries();assert.deepEqual([...unfinished.next().value],['light.a',value]);
-            for(const run of microtasks.splice(0))run();
-            seen.get('light.a');assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a look that was given up hides nothing');
+            seen.states.has('light.b');
+            assert.deepEqual(reads(),{accessed:{'light.b':1},missing:[]});
             seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id);now.get('light.a')});
             hub.change('light.b',{state:'on'});
             assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a listener is recorded for what it asks for by name');
