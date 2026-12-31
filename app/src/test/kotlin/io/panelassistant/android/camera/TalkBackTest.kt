@@ -43,13 +43,14 @@ class TalkBackTest {
     private val heard = Heard()
     private val now = java.util.concurrent.atomic.AtomicLong()
     private val servers = ArrayList<CameraRtspServer>()
+    private val panelSound = PanelSound { System.nanoTime() / 1_000L }
 
     private fun cameraPanel(audio: CameraAudioSource? = null, talkBack: TalkBack? = heard): Int =
         listen(CameraRtspServer(port = 0, source = { camera }, clockUs = now::get, audio = audio, talkBack = talkBack)).also { servers.last().onParameterSets(sets, attempt = 1L) }
 
     /** A panel that can be called, with its camera switched on or off. */
     private fun calledPanel(
-        sound: PanelSound = PanelSound { System.nanoTime() / 1_000L },
+        sound: PanelSound = panelSound,
         cameraOn: Boolean = false,
         room: CameraAudioSource? = null,
         places: Int = 1,
@@ -238,23 +239,61 @@ class TalkBackTest {
         assertNull("nor is its stream said to be served", servers.single().facts().port)
     }
 
-    /** Invariant: a call's room is heard by the caller, who connects after the answer, and by nobody who waited there. */
-    @Test fun whoeverWaitedOnThePanelBeforeACallHearsNothingOfIt() {
+    /** Invariant: a call's room is heard by the caller and by nobody else, before the caller joins, during the call and after. */
+    @Test fun onlyTheCallerHearsTheRoomWhoeverElseIsConnected() {
         val microphone = FakeMicrophoneSource()
-        val sound = PanelSound { System.nanoTime() / 1_000L }
-        val port = calledPanel(sound, places = 2)
-        Client(port).use { waiting ->
-            waiting.open(port, 1, address = "intercom")
-            waiting.unit()
-            microphone.lease(MicPurpose.INTERCOM, consumer = sound).use {
-                Client(port).use { caller ->
-                    caller.open(port, 1, 2, address = "intercom")
-                    repeat(20) { microphone.pushFrame(tone()) }
-                    var peak = 0
-                    while (peak < 8_000) peak = maxOf(peak, caller.unit().peak)
-                    waiting.socket.soTimeout = 300
-                    val overheard = generateSequence { runCatching { waiting.unit().peak }.getOrNull() }.toList()
-                    assertTrue("only silence reached it: $overheard", overheard.all { it == 0 })
+        val port = calledPanel(places = 3)
+        /** The room speaks while each of [clients] takes its sound; how loud it was for each. */
+        fun heardBy(vararg clients: Client, units: Int = 40): List<Int> {
+            val loudest = IntArray(clients.size)
+            repeat(units) {
+                microphone.pushFrame(tone())
+                clients.forEachIndexed { i, client -> loudest[i] = maxOf(loudest[i], client.unit().peak) }
+            }
+            return loudest.toList()
+        }
+        Client(port, from = "127.0.0.2").use { waiting ->
+            waiting.open(port, 1, 2, address = "intercom")
+            microphone.lease(MicPurpose.INTERCOM, consumer = panelSound).use {
+                assertEquals("answered, and the caller not there yet", listOf(0), heardBy(waiting))
+                val caller = Client(port)
+                caller.open(port, 1, 2, address = "intercom")
+                caller.say(5)
+                await("the caller is heard") { heard.voices.size == 1 }
+                val joined = heardBy(waiting, caller)
+                assertEquals("the one who waited", 0, joined[0])
+                assertTrue("the caller: $joined", joined[1] > 8_000)
+                Client(port, from = "127.0.0.3").use { late ->
+                    late.open(port, 1, 2, address = "intercom")
+                    val three = heardBy(waiting, caller, late)
+                    assertEquals("who waited, and who came late", listOf(0, 0), listOf(three[0], three[2]))
+                    assertTrue("the caller still: $three", three[1] > 8_000)
+                    caller.close()
+                    await("the caller has gone") { heard.stops.get() == 1 }
+                    heardBy(waiting, late, units = 5) // what was on its way
+                    assertEquals("after the caller has left", listOf(0, 0), heardBy(waiting, late))
+                }
+            }
+        }
+    }
+
+    /** go2rtc brings a voice over a connection of its own when it already has the sound open. */
+    @Test fun aCallerWhoseVoiceComesOverASecondConnectionHearsTheRoomUntilItFallsQuiet() {
+        val microphone = FakeMicrophoneSource()
+        val port = calledPanel(places = 3)
+        Client(port).use { ear ->
+            ear.open(port, 1, address = "intercom")
+            microphone.lease(MicPurpose.INTERCOM, consumer = panelSound).use {
+                fun loudest() = (1..40).maxOf { microphone.pushFrame(tone()); ear.unit().peak }
+                assertEquals("nobody talks to it yet", 0, loudest())
+                Client(port).use { voice ->
+                    voice.open(port, 2, address = "intercom")
+                    voice.say(5)
+                    await("the caller is heard") { heard.voices.size == 1 }
+                    assertTrue("the room", loudest() > 8_000)
+                    now.addAndGet(1_100_000L)
+                    repeat(5) { ear.unit() }
+                    assertEquals("one word does not keep the room open", 0, loudest())
                 }
             }
         }

@@ -121,8 +121,8 @@ class CameraRtspServerTest {
         assertNull("a stopped server is not listening", s.facts().port)
     }
 
-    internal class Client(port: Int) : AutoCloseable {
-        val socket = Socket("127.0.0.1", port).apply { soTimeout = 5_000 }
+    internal class Client(port: Int, from: String = "127.0.0.1") : AutoCloseable {
+        val socket = Socket("127.0.0.1", port, java.net.InetAddress.getByName(from), 0).apply { soTimeout = 5_000 }
         val input: InputStream = BufferedInputStream(socket.getInputStream())
         private var cseq = 0
 

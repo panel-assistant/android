@@ -25,6 +25,10 @@ internal class Callers(private val clockUs: () -> Long) {
         return true
     }
 
+    /** The connection the voice being played comes over; null when nobody has been heard for [QUIET_US]. */
+    @Synchronized
+    fun connection(): Any? = talkerFrom.takeIf { heardAt[talker]?.let { clockUs() - it <= QUIET_US } == true }
+
     /** The connection [from] has closed or paused: whether that ends the voice being played. */
     @Synchronized
     fun gone(from: Any): Boolean {
