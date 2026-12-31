@@ -122,6 +122,7 @@
     lastHeard, lastReply, lastResult].forEach(function (n) { root.appendChild(n); });
 
   async function post(action, owner) {
+    var startedWith = wizard;
     // A read begun before this action must not undo the session state its reply establishes.
     var resume = action !== "heartbeat" && watch;
     if (resume) { watch.close(); watch = null; }
@@ -139,6 +140,8 @@
     }
     // The reply leaves the last command out (only the GET family carries it), so keep the one already shown.
     // A reply for a wizard that has closed is left to the next poll, so it adds nothing to another wizard's step.
+    // Stop also carries the last wake count. Never score it against a later wizard.
+    if (action === "stop" && wizard !== startedWith) return;
     if (reply.result && typeof reply.result === "object" && owns(owner)) show(Object.assign({}, latest, reply.result));
     return reply.result;
   }
@@ -268,6 +271,7 @@
     stepTitle.textContent = stepText.textContent = stepProgress.textContent = "";
     sourceRow.hidden = nextButton.hidden = skipButton.hidden = saveButton.hidden = true;
     wizardBox.hidden = false;
+    paint();
     // Cancel can come while either reply is outstanding. Its Stop is then already on its way, so a late reply
     // must start nothing more: no wake-word test after Stop, and no step for a wizard that has closed.
     if (!(await act("level", w))) { if (owns(w)) await abandon(); return; }
