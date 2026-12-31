@@ -28,8 +28,8 @@ internal fun entitiesBody(strings: AppStrings, enabled: Boolean, managed: Boolea
             </div>
             <div id="entity-action-result" class="entity-action-result muted" role="status" aria-live="polite"></div>
             <fieldset class="entity-policy"><legend>${esc(strings.get("entities.policy.legend"))}</legend>
-              <label><input type="checkbox" id="entity-auto-static"> ${esc(strings.get("entities.policy.static"))}</label>
-              <label><input type="checkbox" id="entity-auto-runtime"> ${esc(strings.get("entities.policy.runtime"))}</label>
+              <label><input type="checkbox" id="entity-auto-static" disabled> ${esc(strings.get("entities.policy.static"))}</label>
+              <label><input type="checkbox" id="entity-auto-runtime" disabled> ${esc(strings.get("entities.policy.runtime"))}</label>
               <p class="muted">${esc(strings.get("entities.policy.note"))}</p>
             </fieldset>
           </div>

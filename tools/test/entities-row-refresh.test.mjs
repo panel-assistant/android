@@ -21,13 +21,13 @@ function table(id, filter) {
   </section>`;
 }
 
-function html() {
+function html({ mockFetch = true } = {}) {
   const status = { state: 'observing', sync_running: false, stream_entity_count: 1, stream_mode: 'filtered', catalog_count: 1, suggested_count: 0, blocking_issue_count: 0, ignored_issue_count: 0, unresolved_count: 0, last_sync_at: 0, db_bytes: 8, auto_static: true, auto_runtime: true, apply_required: false };
   const bootstrap = `window.__polls=[];window.__lists=0;window.__rate=1;window.__setTimeout=window.setTimeout;window.setTimeout=function(fn,ms){if(ms===5000){window.__polls.push(fn);return 0}return window.__setTimeout.apply(window,arguments)};
     window.fetch=async(url)=>{url=String(url);var body;if(url.includes('/entities/issues'))body=Object.assign({items:[],dashboard_issue_count:0,blocking_issue_count:0,ignored_issue_count:0,dynamic_expressions:[]},window.__issues);else if(url.includes('/entities?')&&url.includes('filter=')){window.__lists++;if(window.__listStatus)return new Response(JSON.stringify({message:'busy'}),{status:window.__listStatus,headers:{'content-type':'application/json'}});body={items:window.__items||[],total:window.__total||0}}else if(/dashboard\\/entities(\\?|$)/.test(url))body={items:[{entity_id:'sensor.a',rate:window.__rate}],total:1};else body=${JSON.stringify(status)};return new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}})};`;
   return `<!doctype html><html lang="en"><body>
     <script id="ha-i18n" type="application/json">{"locale":"en","strings":{},"languages":{}}</script>
-    <script>${keepFocusSource}</script><script>${i18nSource.replaceAll('</script>', '<\\/script>')}</script><script>${bootstrap.replaceAll('</script>', '<\\/script>')}</script><script>${transportSource.replaceAll('</script>', '<\\/script>')}</script>
+    <script>${keepFocusSource}</script><script>${i18nSource.replaceAll('</script>', '<\\/script>')}</script><script>${(mockFetch ? bootstrap : '').replaceAll('</script>', '<\\/script>')}</script><script>${transportSource.replaceAll('</script>', '<\\/script>')}</script>
     <div id="entity-status"></div><input id="entity-search"><div id="entity-search-status"></div>
     <button id="entity-sync"></button><button id="entity-activate"></button><button id="entity-reset"></button><div id="entity-action-result"></div>
     <input id="entity-auto-static" type="checkbox"><input id="entity-auto-runtime" type="checkbox">
@@ -89,6 +89,56 @@ test('Entities re-reads its lists when the family rows change and not otherwise'
 });
 
 for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome, args: ['--no-sandbox'] }], ['webkit', webkit, {}]]) {
+  test(`${engine}: promotion edits wait for the saved pair and preserve the other option across reloads`, { timeout: 30_000 }, async (t) => {
+    const browser = await type.launch(options);
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    const firstStatus = Promise.withResolvers();
+    let saved = { auto_static: true, auto_runtime: false };
+    const writes = [];
+    await page.route('http://panel.test/entities', route => route.fulfill({ contentType: 'text/html', body: html({ mockFetch: false }) }));
+    await page.route('**/api/v1/dashboard/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/sync')) {
+        await firstStatus.promise;
+        return route.fulfill({ json: { state: 'observing', stream_entity_count: 1, catalog_count: 1, ...saved } });
+      }
+      if (path.endsWith('/policy')) {
+        saved = route.request().postDataJSON();
+        writes.push(saved);
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { items: [], total: 0 } });
+    });
+
+    const boxes = page.locator('#entity-auto-static, #entity-auto-runtime');
+    const pending = page.waitForRequest('**/entities/sync');
+    await page.goto('http://panel.test/entities');
+    await pending;
+    const disabled = await boxes.evaluateAll(nodes => nodes.map(node => node.disabled));
+    firstStatus.resolve();
+    assert.deepEqual(disabled, [true, true], 'neither option can be edited before the panel reports both values');
+
+    async function checkPair(expected) {
+      await page.locator('#entity-auto-static:enabled').waitFor();
+      await page.locator('#entity-auto-runtime:enabled').waitFor();
+      assert.deepEqual(await boxes.evaluateAll(nodes => nodes.map(node => node.checked)), [expected.auto_static, expected.auto_runtime]);
+    }
+    let expected = { ...saved };
+    await checkPair(expected);
+    // Each option changes once with its sibling on and once with its sibling off.
+    for (const option of ['runtime', 'static', 'runtime', 'static']) {
+      const key = 'auto_' + option;
+      expected = { ...expected, [key]: !expected[key] };
+      await page.locator('#entity-auto-' + option).click();
+      await checkPair(expected);
+      assert.deepEqual(writes.splice(0), [expected]);
+      await page.reload();
+      await checkPair(expected);
+    }
+  });
+
   test(`${engine}: a keyboard user keeps their place in the entity rows`, { timeout: 30_000 }, async () => {
     const browser = await type.launch(options);
     try {
