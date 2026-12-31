@@ -575,7 +575,7 @@ object EntityLearningProtocol {
               if(!value||typeof value!=='object'||wrapped.has(value)$contextStopped)return value;
               let proxy=contextProxies.get(value);if(proxy)return proxy;
               $contextOwner
-              proxy=make(value$accessOwner);
+              proxy=make(value$accessOwner,whileThisLoadLasts());
               ${contextTarget}wrapped.add(proxy);contextProxies.set(value,proxy);
               return proxy;
             }catch(e){return value}
@@ -703,20 +703,17 @@ object EntityLearningProtocol {
           }
           ${if (observerPortName != null) "if(!observerStopped)accessTimer=" else ""}setInterval(flush,2000);
           $metricsAndSocketScript
-          // A proxy records only for the load it was made in. A hass that a card kept from an earlier load still
-          // reads the right states, but no longer counts.
           function whileThisLoadLasts(){const generation=contextGeneration;return ()=>generation===contextGeneration}
-          function statesProxy(s$accessOwner){
-              const live=whileThisLoadLasts();
+          function statesProxy(s$accessOwner,live){
               const proxy=new Proxy(s,{
                 ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
                 get(t,p,r){
-                  if(validId(p)&&!enumerating&&live()){$witnessRead$ordinaryRead
+                  if(validId(p)&&!enumerating&&(!live||live())){$witnessRead$ordinaryRead
                   }
                   return Reflect.get(t,p,r)
                 },
                 has(t,p){
-                  if(validId(p)&&!enumerating&&live()){
+                  if(validId(p)&&!enumerating&&(!live||live())){
                     recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
@@ -724,7 +721,7 @@ object EntityLearningProtocol {
                 // hasOwnProperty, as Home Assistant's kit for custom cards asks for an entity.
                 getOwnPropertyDescriptor(t,p){
                   const own=Reflect.getOwnPropertyDescriptor(t,p);
-                  if(validId(p)&&!enumerating&&live())recordAccess(p,!!own$accessOwner$witnessHas);
+                  if(validId(p)&&!enumerating&&(!live||live()))recordAccess(p,!!own$accessOwner$witnessHas);
                   return own
                 }
               });
@@ -733,8 +730,8 @@ object EntityLearningProtocol {
           // The states hub as its reader sees it. A read before the states have loaded says nothing about the
           // entity. A reader that goes through a list of entities and asks for every one of them uses none in
           // particular: once its task is done, as many reads as they all have are taken off. The rest are recorded.
-          function hubProxy(hub$accessOwner){
-            const live=whileThisLoadLasts(),maps=new WeakMap();let walks=null,reads;
+          function hubProxy(hub$accessOwner,live){
+            const maps=new WeakMap();let walks=null,reads;
             const record=id=>{if(live())recordAccess(id,hub.states.has(id)$accessOwner$hubRead)};
             const read=id=>{
               if(!validId(id)||!hub.ready)return;
@@ -780,12 +777,13 @@ object EntityLearningProtocol {
           const statesGetterOf=h=>{const d=h&&Object.getOwnPropertyDescriptor(h,'states');return d&&d.get};
           const isWrappedGetter=h=>stateSources.has(statesGetterOf(h));
           function statesGetter(h){const get=statesGetterOf(h);return get&&(stateSources.get(get)||get.bind(h))}
+          // A hass that a card kept from an earlier load still reads the right states, but no longer counts.
           function setLiveStates(root,h,source$accessOwner){
             const proxies=new WeakMap(),live=whileThisLoadLasts();
             function get(){
               const s=source();if(!s||typeof s!=='object'||!live()$liveStopped)return s;
               let proxy=proxies.get(s);
-              if(!proxy){proxy=statesProxy(s$accessOwner);${liveTarget}wrapped.add(proxy);proxies.set(s,proxy)}
+              if(!proxy){proxy=statesProxy(s$accessOwner,live);${liveTarget}wrapped.add(proxy);proxies.set(s,proxy)}
               return proxy;
             }
             stateSources.set(get,source);

@@ -119,7 +119,7 @@ class EntityLearningContextReadsTest {
         // Source-text reason: none read; the packaged load module is imported and executed as the real port.
         val load = java.io.File("src/main/assets/entity-observer-load.mjs").absoluteFile.toURI().toString()
         val (code, output) = Node.run(stdin = """
-            $setup
+            $liveStates
             (async()=>{
               const {installEntityObserverLoad}=await import(${JSONObject.quote(load)});
               host.location.pathname='/test/view';
