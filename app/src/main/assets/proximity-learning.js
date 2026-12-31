@@ -70,7 +70,7 @@
     if (available && phase === "ready" && typeof d.presenceSupported === "boolean" && typeof d.waveSupported === "boolean") {
       stateText = d.presenceSupported
         ? (d.waveSupported ? label("ready_both", "Presence and wave are ready") : label("ready_presence", "Presence is ready; wave is unavailable"))
-        : label("ready_wave", "Wave is ready; presence is unavailable");
+        : (d.waveSupported ? label("ready_wave", "Wave is ready; presence is unavailable") : label("unavailable", phases.source_unavailable[1]));
     }
     say(state, stateText);
     var mode = d.signalMode || d.mode;

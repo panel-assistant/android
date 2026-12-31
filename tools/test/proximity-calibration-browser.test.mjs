@@ -173,6 +173,7 @@ browserTest('ready status reports presence and wave capabilities independently',
     [true, true, 'Presence and wave are ready'],
     [true, false, 'Presence is ready; wave is unavailable'],
     [false, true, 'Wave is ready; presence is unavailable'],
+    [false, false, 'The proximity sensor is not giving usable readings'],
   ]) {
     const { page, setStatus, posts } = await fixture(t);
     assert.equal(await page.locator('.prox-learning-state').textContent(), 'Proximity is ready', 'older status without capability fields retains its fallback');

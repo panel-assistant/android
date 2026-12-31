@@ -47,9 +47,9 @@ internal class ServiceDiagnostics(
     private val core: PanelStateCore get() = runtime().current().core
     private var proximityWizard: ProximityWizardCoordinator? = null
     val lightPublisher = SensorLightPublisher(
-        publish = { lux ->
+        publish = {
             if (!teardownBoundary.isStopping) {
-                runCatching { core.publishLight(lux) }
+                runCatching { core.publishLight() }
                     .onFailure { Log.w(TAG, "light publication failed", it) }
             }
         },
@@ -151,6 +151,7 @@ internal class ServiceDiagnostics(
     fun startSensors() {
         sensors.start(
             onLux = { lux ->
+                core.rememberLight(lux)
                 submitIlluminanceIfExposed(
                     exposed = config().haExposed("illuminance"),
                     lux = lux,

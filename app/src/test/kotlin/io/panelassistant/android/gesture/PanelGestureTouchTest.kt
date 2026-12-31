@@ -42,8 +42,8 @@ class PanelGestureTouchTest {
         override fun wake() { calls += "wake" }
         override fun screenOff() { calls += "screen_off" }
         override fun brightness(up: Boolean) { calls += if (up) "brightness_up" else "brightness_down" }
-        override fun navbar() { calls += "navbar" }
-        override fun launcher() { calls += "launcher" }
+        override fun navbar(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "navbar" }
+        override fun launcher(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "launcher" }
         override fun lock() { calls += "lock" }
         override fun assist() { calls += "assist" }
         override fun assistStop() { calls += "assist_stop" }

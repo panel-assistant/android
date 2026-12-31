@@ -215,7 +215,8 @@ internal class ProximityCalibrationRuntime(
         view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite() && acquisitionTier.isScalar) {
             scalarProcessor.setSuspended(view.active)
-            val diag = scalarProcessor.observe(raw, now)
+            // A first clear during the touch guard cannot qualify an earlier hand withdrawal.
+            val diag = scalarProcessor.observe(raw, now, releaseArmed = wizard == null || view.wakeReady)
             lastScalarDiag = diag
             if (diag.needsPersist) persistScalarState(now)
         }
@@ -257,9 +258,28 @@ internal class ProximityCalibrationRuntime(
     /** Presence as last reported, null while not known: a clear reading still waiting out its hold is presence. */
     @Synchronized
     fun reportedPresence(): Boolean? = if (isPresenceReady()) reportGate.holdingClear || isPresenceNear() else null
-    fun isWaveReady(): Boolean = !closed && sourceProven && !saving && !view.active &&
-        lastScalarDiag.sensorHealth != ProximitySensorHealth.SATURATED &&
+    private enum class WaveSource { NONE, ENGINE, APPROACH, RELEASE }
+
+    /** A touch model can recognise presence before the scalar detector has learned a wave threshold. */
+    private fun waveSource(): WaveSource {
+        if (closed || !sourceProven || saving || view.active ||
+            lastScalarDiag.sensorHealth == ProximitySensorHealth.SATURATED) return WaveSource.NONE
+        if (!acquisitionTier.isScalar) return WaveSource.ENGINE
+        val wake = waveIsScreenWake()
+        val calibrated = isScalarPreTouchAuthoritative() || (wizard != null && view.waveSupported)
+        // Count-based wake uses the engine's noise check. Other actions wait for the post-release touch guard.
+        if (calibrated && scalarProcessor.effectiveWaveTriggerDelta() != null &&
+            !(wake && scalarProcessor.manualReadsCounts())) {
+            return if (wake) WaveSource.APPROACH else WaveSource.RELEASE
+        }
+        return if (wake && acquisitionTier == ProximityAcquisitionTier.ANDROID_SCALAR) WaveSource.ENGINE
+            else WaveSource.NONE
+    }
+
+    // Saved calibrations still need clear evidence before a first near reading can wake a dark panel.
+    fun isWaveReady(): Boolean = waveSource() != WaveSource.NONE &&
         (view.wakeReady || isScalarPreTouchAuthoritative())
+
     fun observedRanged(): Boolean = !closed && engine.observedRanged()
     /** The saved setup model's signal mode, or null when setup has saved nothing. */
     fun wizardMode(): ProximityCalibrationEngine.Mode? = wizard?.mode
@@ -621,7 +641,10 @@ internal class ProximityCalibrationRuntime(
             put("presenceReady", isPresenceReady())
             put("presenceSupported", state.presenceSupported)
             put("presenceStatus", state.presenceStatus.name.lowercase(Locale.ROOT))
-            put("waveSupported", state.waveSupported)
+            // During setup this field describes the candidate. A saved detector can still be awaiting clear.
+            put("waveSupported", if (phase == "ready") {
+                waveSource() != WaveSource.NONE && (state.waveSupported || isScalarPreTouchAuthoritative())
+            } else state.waveSupported)
             put("waveStatus", state.waveStatus.name.lowercase(Locale.ROOT))
             put("wavePattern", state.wavePattern?.name?.lowercase(Locale.ROOT) ?: JSONObject.NULL)
             put("cue", state.cue.name.lowercase(Locale.ROOT))
@@ -695,7 +718,6 @@ internal class ProximityCalibrationRuntime(
         rememberLearned()
         val state = view
         val scalar = lastScalarDiag
-        val scalarActive = acquisitionTier.isScalar && sourceProven && !saving && !state.active
         val scalarPreTouchAuthoritative = isScalarPreTouchAuthoritative() && sourceProven
         val near = when {
             scalarPreTouchAuthoritative -> scalar.near
@@ -705,26 +727,11 @@ internal class ProximityCalibrationRuntime(
             scalarPreTouchAuthoritative -> scalar.strengthPct?.let { if (!scalar.near) 0 else it }
             else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
         }
-        val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
-        // Every scalar tier (sysfs, I2C, ToF, AND Android HAL scalar) shares ONE wake/wave authority:
-        // - When wave wakes a dark screen: prelight immediately on inbound hand approach so the user
-        //   can see the button they are reaching to press.
-        // - When wave is assigned to a non-wake action: enforce the 400 ms post-release touch guard
-        //   across EVERY scalar tier (including saved Android HAL scalar models) so taps never fire it.
-        // Binary tiers keep their existing edge contract intact.
-        val isScreenWake = waveIsScreenWake()
-        val dedicatedScalarTier = acquisitionTier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
-            acquisitionTier == ProximityAcquisitionTier.I2C_STK_RO ||
-            acquisitionTier == ProximityAcquisitionTier.TOF_VI530X
-        val scalarWaveAllowed = scalarPreTouchAuthoritative || (wizard != null && state.waveSupported)
-        val gesture = when {
-            saturated -> false
-            // Counts wake through the engine, which waits out a single noisy reading.
-            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed &&
-                !(isScreenWake && scalarProcessor.manualReadsCounts()) ->
-                if (isScreenWake) scalar.approachWave else scalar.wave
-            scalarActive && (dedicatedScalarTier || !isScreenWake) -> false
-            else -> state.gesture && sourceProven && !saving
+        val gesture = when (waveSource()) {
+            WaveSource.NONE -> false
+            WaveSource.ENGINE -> state.gesture
+            WaveSource.APPROACH -> scalar.approachWave
+            WaveSource.RELEASE -> scalar.wave
         }
         if (gesture) gestureToken++
         val scalarApproach = scalarPreTouchAuthoritative && scalar.near && !lastScalarNear

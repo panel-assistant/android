@@ -110,6 +110,49 @@ class AutoSleepControllerTest {
         } finally { h.closeWithVirtualTime(::runCurrent) }
     }
 
+    @Test fun `an expired touch delay takes effect when the last visible hold ends`() = runTest {
+        val h = virtualHarness(source = "touch")
+        try {
+            h.start()
+            h.await { h.status().getBoolean("available") }
+            val identify = Any()
+            val setup = Any()
+            assertTrue(h.screen.acquireVisibleHold(identify))
+            assertTrue(h.screen.acquireVisibleHold(setup))
+            h.now.set(31_000L)
+            h.controller.advanceToForTest(h.now.get())
+            h.settle()
+            assertFalse("Identify still showing", h.screen.isIntendedOff())
+            h.screen.releaseVisibleHold(identify)
+            h.settle()
+            assertFalse("setup still showing", h.screen.isIntendedOff())
+            h.screen.releaseVisibleHold(setup)
+            h.settle()
+            assertTrue("no further touch is needed", h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
+    @Test fun `a touch during Identify keeps its full delay after release`() = runTest {
+        val h = virtualHarness(source = "touch")
+        try {
+            h.start()
+            h.await { h.status().getBoolean("available") }
+            val identify = Any()
+            assertTrue(h.screen.acquireVisibleHold(identify))
+            h.now.set(31_000L)
+            h.controller.advanceToForTest(h.now.get())
+            h.settle()
+            h.controller.noteTouchForTest(h.now.get(), null)
+            h.screen.releaseVisibleHold(identify)
+            h.settle()
+            assertFalse(h.screen.isIntendedOff())
+            h.now.set(61_000L)
+            h.controller.advanceToForTest(h.now.get())
+            h.settle()
+            assertTrue(h.screen.isIntendedOff())
+        } finally { h.closeWithVirtualTime(::runCurrent) }
+    }
+
     @Test fun `owner change to touch delay replaces the running deadline`() = runTest {
         val h = virtualHarness(source = "touch")
         try {

@@ -114,7 +114,7 @@ internal class AutoSleepController private constructor(
 ) {
     private enum class Slot {
         CONFIGURE, RESTORED, AGGREGATE, LIGHTS, TOUCH, TAP_WAKE, PROXIMITY, SCREEN_WAKE, DEADLINE, PRESENCE_GAP,
-        TERMINAL,
+        VISIBLE_HOLDS_RELEASED, TERMINAL,
     }
     private enum class Admission { OPEN, CLOSING, CLOSED }
     private data class Entry(val sequence: Long, val slot: Slot, val value: Any?)
@@ -251,6 +251,7 @@ internal class AutoSleepController private constructor(
     private val roomLights = roomLightsFactory(::noteRoomLights)
 
     fun start(): Boolean {
+        screen.onVisibleHoldsReleased = { admit(Slot.VISIBLE_HOLDS_RELEASED, Unit) }
         adoptionPending.set(true)
         return configureLatest()
     }
@@ -521,6 +522,7 @@ internal class AutoSleepController private constructor(
             }
         }
         if (first) {
+            screen.onVisibleHoldsReleased = null
             deadlineJob?.cancel()
             presenceGapJob?.cancel()
             touchSubscription?.close()
@@ -632,6 +634,10 @@ internal class AutoSleepController private constructor(
                     reduce(AutoSleepEvent.ScreenWoken((entry.value as ScreenWake).atMs, reason), actuate = false)
                 }
                 if (clearedSuppression && reduced == null) publishProjection()
+            }
+            Slot.VISIBLE_HOLDS_RELEASED -> {
+                // Retry only a still-current sleep decision. A touch during the hold has its own deadline.
+                decision?.takeIf { it.output == AutoSleepOutput.ALLOW_SLEEP }?.let(::actuate)
             }
             Slot.DEADLINE -> (entry.value as Deadline).let { deadline ->
                 if (deadline.token == deadlineToken) reduce(AutoSleepEvent.TimeAdvanced(deadline.atMs))
