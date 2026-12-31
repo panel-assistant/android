@@ -2052,6 +2052,41 @@ static void worker_loss_does_not_starve_supervisor_loop_test(void) {
     fixture_lease_ms = 600;
     prepare();
 }
+static void abandoned_recovery_stages_swept_test(void) {
+    prepare();
+    put("helper/.ensure-99999-1", "abandoned-ensure");
+    if (mkdir(fixture_path("helper/.retiring-99999-1"), 0700)) abort();
+    put("helper/.retiring-99999-1/helper", "abandoned-retiring");
+    const char *stale_dir = fixture_path("helper/.stage-0123456789abcdef0123456789abcdef");
+    if (mkdir(stale_dir, 0700)) abort();
+    put("helper/.stage-0123456789abcdef0123456789abcdef/helper", "stale-stage");
+    struct timespec old_ts[2];
+    clock_gettime(CLOCK_REALTIME, &old_ts[0]);
+    old_ts[0].tv_sec -= 180;
+    old_ts[1] = old_ts[0];
+    if (utimensat(AT_FDCWD, stale_dir, old_ts, 0) != 0) abort();
+    const char *fresh_dir = fixture_path("helper/.stage-fedcba9876543210fedcba9876543210");
+    if (mkdir(fresh_dir, 0700)) abort();
+    put("helper/.stage-fedcba9876543210fedcba9876543210/helper", "fresh-stage");
+    put("helper/.stage-foreign", "keep");
+
+    start();
+    CHECK(access(fixture_path("helper/.ensure-99999-1"), F_OK) != 0,
+          "owner_init sweeps abandoned .ensure-* stage files");
+    CHECK(access(fixture_path("helper/.retiring-99999-1"), F_OK) != 0,
+          "owner_init sweeps abandoned .retiring-* directories from dead PIDs");
+    CHECK(access(stale_dir, F_OK) != 0,
+          "owner_init sweeps stale .stage-<32hex> directories");
+    CHECK(access(fresh_dir, F_OK) == 0,
+          "owner_init preserves fresh in-progress .stage-<32hex> directories");
+    CHECK(access(fixture_path("helper/.stage-foreign"), F_OK) == 0,
+          "owner_init preserves unrelated .stage-foreign files");
+    stop();
+    unlink(fixture_path("helper/.stage-fedcba9876543210fedcba9876543210/helper"));
+    rmdir(fresh_dir);
+    unlink(fixture_path("helper/.stage-foreign"));
+    prepare();
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2214,6 +2249,7 @@ int main(int argc,char **argv) {
     retiring_receipt_prior_boot_and_self_test();
     secondary_uninstall_retirement_and_backoff_test();
     worker_loss_does_not_starve_supervisor_loop_test();
+    abandoned_recovery_stages_swept_test();
     start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);

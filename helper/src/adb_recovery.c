@@ -495,6 +495,7 @@ static int same_executable(int executable, int directory, const char *name, off_
     }
     close(file); return same;
 }
+static void sweep_abandoned_stages(int directory);
 static int acquire_custody_lock(int directory, long long limit);
 static int retire_files(void) {
     int directory = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -531,6 +532,7 @@ static int retire_files(void) {
     }
     if (unlinkat(directory, holder, AT_REMOVEDIR)) goto done;
     if (!helper_app_data_absent()) goto done;
+    sweep_abandoned_stages(directory);
     if (custody_lock >= 0) {
         struct stat held_st, named_st;
         if (!fstat(custody_lock, &held_st) &&
@@ -658,6 +660,9 @@ static int stale_processes(const struct stat *old) {
 #ifndef ADB_RECOVERY_BOOT_ID
 #define ADB_RECOVERY_BOOT_ID "/proc/sys/kernel/random/boot_id"
 #endif
+#ifndef ADB_RECOVERY_STAGE_STALE_SECONDS
+#define ADB_RECOVERY_STAGE_STALE_SECONDS 60
+#endif
 static int valid_boot_uuid(const char *s, size_t len) {
     if (len != 36) return 0;
     for (size_t i = 0; i < 36; i++) {
@@ -681,6 +686,87 @@ static int current_recovery_boot_id(char out[37]) {
     memcpy(out, raw, 36);
     out[36] = '\0';
     return 0;
+}
+static int hex32_exact(const char *s) {
+    for (size_t i = 0; i < 32; i++) {
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    return s[32] == '\0';
+}
+/* Sweep abandoned stage artifacts under the recovery directory lock without touching foreign
+ * names (such as .stage-foreign) or any inode still executed by a live process. */
+static void sweep_abandoned_stages(int directory) {
+    int dupfd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dupfd < 0) return;
+    DIR *stream = fdopendir(dupfd);
+    if (!stream) { close(dupfd); return; }
+    struct timespec wall;
+    int have_wall = clock_gettime(CLOCK_REALTIME, &wall) == 0;
+    int unlinked = 0;
+    pid_t self = getpid();
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        const char *name = entry->d_name;
+        struct stat st;
+        if (!strncmp(name, ".ensure-", 8)) {
+            const char *p = name + 8;
+            const char *dash = strchr(p, '-');
+            uint64_t pid = 0, seq = 0;
+            char pid_buf[24];
+            if (!dash || dash == p || (size_t)(dash - p) >= sizeof pid_buf) continue;
+            memcpy(pid_buf, p, (size_t)(dash - p));
+            pid_buf[dash - p] = '\0';
+            if (parse_u64(pid_buf, 1, INT_MAX, &pid) != 0 ||
+                parse_u64(dash + 1, 0, UINT64_MAX, &seq) != 0) continue;
+            if (fstatat(directory, name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+                !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_nlink != 1) continue;
+            if (stale_processes(&st) == 0 && unlinkat(directory, name, 0) == 0) unlinked = 1;
+        } else if (!strncmp(name, ".retiring-", 10)) {
+            const char *p = name + 10;
+            const char *dash = strchr(p, '-');
+            uint64_t pid = 0, stamp = 0;
+            char pid_buf[24];
+            if (!dash || dash == p || (size_t)(dash - p) >= sizeof pid_buf) continue;
+            memcpy(pid_buf, p, (size_t)(dash - p));
+            pid_buf[dash - p] = '\0';
+            if (parse_u64(pid_buf, 1, INT_MAX, &pid) != 0 ||
+                parse_u64(dash + 1, 0, UINT64_MAX, &stamp) != 0) continue;
+            if ((pid_t)pid == self || (kill((pid_t)pid, 0) == 0 || errno != ESRCH)) continue;
+            if (fstatat(directory, name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+                !S_ISDIR(st.st_mode) || st.st_uid != 0) continue;
+            int sub = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (sub < 0) continue;
+            struct stat hst;
+            int ok = 1;
+            if (fstatat(sub, "helper", &hst, AT_SYMLINK_NOFOLLOW) == 0) {
+                ok = S_ISREG(hst.st_mode) && hst.st_uid == 0 && hst.st_nlink == 1 &&
+                     stale_processes(&hst) == 0 && unlinkat(sub, "helper", 0) == 0;
+            } else if (errno != ENOENT) {
+                ok = 0;
+            }
+            close(sub);
+            if (ok && unlinkat(directory, name, AT_REMOVEDIR) == 0) unlinked = 1;
+        } else if (!strncmp(name, ".stage-", 7) && hex32_exact(name + 7)) {
+            if (!have_wall || fstatat(directory, name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+                !S_ISDIR(st.st_mode) || st.st_uid != 0) continue;
+            if (wall.tv_sec - st.st_mtim.tv_sec < ADB_RECOVERY_STAGE_STALE_SECONDS) continue;
+            int sub = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (sub < 0) continue;
+            struct stat hst;
+            int ok = 1;
+            if (fstatat(sub, "helper", &hst, AT_SYMLINK_NOFOLLOW) == 0) {
+                ok = S_ISREG(hst.st_mode) && hst.st_uid == 0 && hst.st_nlink == 1 &&
+                     stale_processes(&hst) == 0 && unlinkat(sub, "helper", 0) == 0;
+            } else if (errno != ENOENT) {
+                ok = 0;
+            }
+            close(sub);
+            if (ok && unlinkat(directory, name, AT_REMOVEDIR) == 0) unlinked = 1;
+        }
+    }
+    closedir(stream);
+    if (unlinked) (void)fsync(directory);
 }
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE 1U
@@ -1476,6 +1562,7 @@ static int owner_init(int standalone) {
             close(directory); close(server); return replaced == 1 ? 2 : 1;
         }
     }
+    sweep_abandoned_stages(directory);
     /* Every launcher, including a currently free bind, retains custody through publication. */
     if ((!standalone && acquire_custody_lock(directory, 0)) || listen(server, 8)) {
         refuse(custody_lock < 0 && !standalone ? (errno == EBUSY ? "custody_lock_held" : "custody_lock_refused") : "listen_failed");
