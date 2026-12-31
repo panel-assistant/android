@@ -3,6 +3,7 @@ package io.panelassistant.android
 import android.graphics.Typeface
 import android.os.Bundle
 import io.panelassistant.android.DashboardRendererRig.Companion.allocate
+import io.panelassistant.android.control.AppState
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
 import javax.tools.ToolProvider
@@ -12,6 +13,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -38,6 +41,37 @@ class SettingsPagePromptsTest {
 
         assertEquals("the screen's page is wired as on a panel", "SettingsPageClient", screen.pageClient())
         assertEquals("nothing the page asks for is silently dropped", emptyList<String>(), screen.dropped())
+    }
+
+    private fun reclaims() = shouldKioskReturnToDashboard(AppState.BG, KioskAdminUi.isVisible())
+
+    @Test fun lockedDashboardWaitsForThePickerEvenAfterSettingsStops() {
+        Screen().use { screen ->
+            screen.open()
+            screen.pick()
+            screen.stop()
+            assertFalse("the dashboard must not cover the picker", reclaims())
+            screen.cancel()
+            assertTrue("cancelling must release the picker", reclaims())
+        }
+        assertTrue(reclaims())
+    }
+
+    @Test fun destroyingSettingsOrFailingToLaunchDoesNotLeaveTheKioskSuspended() {
+        Screen().use { screen ->
+            screen.open()
+            screen.pick()
+            screen.stop()
+        }
+        assertTrue(reclaims())
+        for (failure in listOf(android.content.ActivityNotFoundException(), SecurityException("lock task"))) {
+            Screen().use { screen ->
+                screen.open()
+                screen.pick(failure)
+                screen.stop()
+                assertTrue(reclaims())
+            }
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -93,6 +127,19 @@ class SettingsPagePromptsTest {
         private val page: Any get() = type.getDeclaredField("web").apply { isAccessible = true }.get(activity)
         private fun ask(name: String): Any? = page.javaClass.getMethod(name).invoke(page)
 
+        fun pick(failure: RuntimeException? = null) {
+            type.getField("failure").set(activity, failure)
+            assertEquals(true, ask("pick"))
+            if (failure == null) assertTrue(type.getField("request").getInt(activity) >= 0)
+        }
+
+        fun stop() = lifecycle("onStop")
+
+        fun cancel() {
+            type.getDeclaredMethod("onActivityResult", Integer.TYPE, Integer.TYPE, loader.loadClass("android.content.Intent"))
+                .apply { isAccessible = true }.invoke(activity, type.getField("request").getInt(activity), 0, null)
+        }
+
         fun pageClient(): String? = ask("pageClient") as String?
         fun giveHandlers() { ask("giveHandlers") }
         fun dropped(): List<*> = ask("dropped") as List<*>
@@ -115,10 +162,36 @@ class SettingsPagePromptsTest {
 
     private companion object {
         val ANDROID = listOf(
+            "android.app.Activity" to """
+                package android.app;
+                public class Activity extends android.view.ContextThemeWrapper {
+                    public android.content.Intent getIntent() { return null; }
+                    public void setContentView(android.view.View view) {}
+                    protected void onCreate(android.os.Bundle state) {}
+                    protected void onStop() {}
+                    protected void onDestroy() {}
+                }
+            """.trimIndent(),
+            "android.content.Intent" to """
+                package android.content;
+                public class Intent {
+                    public Intent(String action) {}
+                    public Intent addCategory(String category) { return this; }
+                    public Intent setType(String type) { return this; }
+                    public String getStringExtra(String key) { return null; }
+                    public android.net.Uri getData() { return null; }
+                }
+            """.trimIndent(),
             "androidx.appcompat.app.AppCompatActivity" to """
                 package androidx.appcompat.app;
                 public class AppCompatActivity extends android.app.Activity {
                     private final android.content.res.Configuration configuration = new android.content.res.Configuration();
+                    public int request = -1;
+                    public RuntimeException failure;
+                    public void startActivityForResult(android.content.Intent intent, int code) {
+                        if (failure != null) throw failure;
+                        request = code;
+                    }
                     public ActionBar getSupportActionBar() { return null; }
                     @Override public String getString(int id) { return "text"; }
                     @Override public android.content.pm.ApplicationInfo getApplicationInfo() {
@@ -183,6 +256,17 @@ class SettingsPagePromptsTest {
                     public void setWebChromeClient(WebChromeClient chrome) { this.chrome = chrome; }
                     public void setDownloadListener(DownloadListener downloads) { this.downloads = downloads; }
                     public void destroy() {}
+                    public void evaluateJavascript(String script, ValueCallback<String> result) {}
+                    public boolean pick() {
+                        return chrome.onShowFileChooser(this, value -> {}, new WebChromeClient.FileChooserParams() {
+                            public int getMode() { return 0; }
+                            public String[] getAcceptTypes() { return new String[0]; }
+                            public boolean isCaptureEnabled() { return false; }
+                            public CharSequence getTitle() { return null; }
+                            public String getFilenameHint() { return null; }
+                            public android.content.Intent createIntent() { return null; }
+                        });
+                    }
 
                     public String pageClient() { return client == null ? null : client.getClass().getSimpleName(); }
 
@@ -214,6 +298,8 @@ class SettingsPagePromptsTest {
             """.trimIndent(),
         )
         val ISOLATED = ANDROID.map { it.first } +
-            listOf("io.panelassistant.android.ConfigActivity", "io.panelassistant.android.SettingsPageClient")
+            listOf("io.panelassistant.android.GuardDbActivityMaintenanceFence",
+                "io.panelassistant.android.GuardDbMaintenanceActivityKt", "io.panelassistant.android.ConfigActivity",
+                "io.panelassistant.android.SettingsPageClient")
     }
 }

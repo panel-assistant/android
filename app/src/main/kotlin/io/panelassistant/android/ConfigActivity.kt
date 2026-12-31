@@ -47,11 +47,14 @@ class ConfigActivity : AppCompatActivity() {
 
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var web: WebView
+    // The external picker stops this Activity, so it needs its own kiosk owner until the result.
+    private val pickerOwner = Any()
     private var pendingFile: ValueCallback<Array<Uri>>? = null
 
     private fun finishPicker(uri: Uri?) {
         val callback = pendingFile
         pendingFile = null
+        KioskAdminUi.setVisible(pickerOwner, false)
         callback?.onReceiveValue(uri?.takeIf { it.scheme == "content" }?.let { arrayOf(it) })
     }
 
@@ -130,12 +133,14 @@ class ConfigActivity : AppCompatActivity() {
                 override fun onShowFileChooser(view: WebView, file: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                     if (pendingFile != null) return false
                     pendingFile = file
+                    KioskAdminUi.setVisible(pickerOwner, true)
                     try {
                         // Backups and APKs can have vendor-specific or missing MIME types.
                         val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                         startActivityForResult(pick, PICK_FILE)
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (failure: RuntimeException) {
                         finishPicker(null)
+                        if (failure !is ActivityNotFoundException && failure !is SecurityException) throw failure
                         view.evaluateJavascript("alert(HaI18n.t('shell.file_picker_missing'))", null)
                     }
                     return true
