@@ -537,10 +537,11 @@ object EntityLearningProtocol {
               }
             })
           }
-          // The states hub as its reader sees it. A read before the states have loaded says nothing about the
-          // entity. A reader that goes through a list of entities and asks for every one of them uses none in
-          // particular: once its task, or the listener, is done, the reads they all have in common are taken off, at most
-          // one each for a list of changes or of a single entity. The rest are recorded.
+          // The states hub as one reader sees it. A read before the states have loaded says nothing about the
+          // entity. A reader that lists the ids and asks for every one of them uses none in particular: once its
+          // task, or the listener, is done, the reads they all have in common are taken off, at most one each for a
+          // list of changes or of a single entity. The rest are recorded. Each reader is judged alone, because on a
+          // filtered panel the cards together do read every entity there is.
           function hubProxy(hub){
             const maps=new WeakMap();let walks=null,reads;
             const record=id=>recordAccess(id,hub.states.has(id));
@@ -555,20 +556,14 @@ object EntityLearningProtocol {
               }
               walks=null;reads.forEach((count,id)=>{while(count-->0)record(id)});
             }
-            function* walk(states,part){
+            function* keys(states){
               if(!walks){walks=[];reads=new Map();queueMicrotask(settle)}
-              const ids=[];
-              for(const [id,state] of states){ids.push(id);yield part==='keys'?id:part==='values'?state:[id,state]}
+              const ids=[];for(const id of states.keys()){ids.push(id);yield id}
               if(walks)walks.push({ids,limit:states===hub.states&&ids.length>1?maxCount:1});
             }
             const map=states=>{
               let view=maps.get(states);if(view)return view;
-              const own={
-                get:id=>{read(id);return states.get(id)},has:id=>{read(id);return states.has(id)},
-                keys:()=>walk(states,'keys'),values:()=>walk(states,'values'),
-                entries:()=>walk(states),[Symbol.iterator]:()=>walk(states),
-                forEach:(fn,self)=>{for(const [id,state] of walk(states))fn.call(self,state,id,view)}
-              };
+              const own={get:id=>{read(id);return states.get(id)},has:id=>{read(id);return states.has(id)},keys:()=>keys(states)};
               view=new Proxy(states,{get(t,p){
                 if(Object.prototype.hasOwnProperty.call(own,p))return own[p];
                 const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
@@ -590,12 +585,14 @@ object EntityLearningProtocol {
           // the "states" context or, from 2027.1, one at a time from the hub in the "entityStatesHub" context, and
           // both are fed raw states. Wrapping the contexts' deliveries records those reads.
           const contextProxies=new WeakMap(),contextKinds=new Map([['states',{make:statesProxy,callbacks:new WeakMap()}],
-            ['entityStatesHub',{make:hubProxy,callbacks:new WeakMap()}]]);
-          function contextStates(value,make){
+            ['entityStatesHub',{make:hubProxy,perReader:true,callbacks:new WeakMap()}]]);
+          function contextStates(value,make,reader){
             try{
               if(!value||typeof value!=='object'||wrapped.has(value))return value;
-              let proxy=contextProxies.get(value);
-              if(!proxy){proxy=make(value);wrapped.add(proxy);contextProxies.set(value,proxy)}
+              let proxies=contextProxies;
+              if(reader){proxies=contextProxies.get(reader)||new WeakMap();contextProxies.set(reader,proxies)}
+              let proxy=proxies.get(value);
+              if(!proxy){proxy=make(value);wrapped.add(proxy);proxies.set(value,proxy)}
               return proxy;
             }catch(e){return value}
           }
@@ -606,7 +603,7 @@ object EntityLearningProtocol {
               const callback=event.callback;
               let wrapper=kind.callbacks.get(callback);
               if(!wrapper){
-                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,kind.make),unsubscribe)};
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,kind.make,kind.perReader&&callback),unsubscribe)};
                 kind.callbacks.set(callback,wrapper);
               }
               event.callback=wrapper;

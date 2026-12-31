@@ -171,11 +171,11 @@ class EntityLearningContextReadsTest {
             $statesHub
             vm.runInContext(${JSONObject.quote(script)},context);
             let seen;request('entityStatesHub',value=>{seen=value})(hub);
-            const ids=[];for(const [id] of seen.states)ids.push(seen.states.get(id)&&id);
+            const ids=[];for(const id of seen.states.keys())ids.push(seen.states.get(id)&&id);
             assert.deepEqual(ids,['light.a','light.b']);
             for(const run of microtasks.splice(0))run();
-            seen.states.forEach((state,id)=>assert.equal(seen.get(id),state));
-            for(const run of microtasks.splice(0))run();
+            let went=0;seen.states.forEach((state,id)=>went+=state===states[id]);for(const state of seen.states.values())went+=!!state;
+            assert.equal(went+[...seen.states].length,6);
             let heard;seen.subscribe((_,change)=>{for(const id of change.changed.keys())heard=seen.states.get(id)});
             const off={state:'off'};hub.change('light.b',off);assert.equal(heard,off);
             for(const run of microtasks.splice(0))run();
@@ -203,7 +203,7 @@ class EntityLearningContextReadsTest {
             for(const id of seen.states.keys())seen.get(id);
             seen.get('light.a');seen.get('sensor.another');
             assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.another']},'a card that asks for one of them in the same task still counts');
-            for(const state of seen.states.values()){assert.equal(state,value);break}
+            for(const id of seen.states.keys()){assert.equal(id,'light.a');break}
             seen.states.has('light.a');
             assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a look that stopped early is no look at every entity');
             seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id);now.get('light.a')});
@@ -228,6 +228,27 @@ class EntityLearningContextReadsTest {
             const got=[],both=value=>got.push(value);
             request('states',both)(states);request('entityStatesHub',both)(hub);
             assert.equal(got[0]['light.a'],value);assert.equal(got[1].get('light.a'),value);assert.equal(got[1].states.size,2);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun oneCardsLookThroughTheHubHidesNoOtherCard() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $statesHub
+            vm.runInContext(${JSONObject.quote(script)},context);
+            // A filtered panel receives only what its cards use, so together the cards read everything there is.
+            const cards=[0,1,2].map(()=>{let hub;return [request('entityStatesHub',value=>{hub=value}),()=>hub]});
+            for(const [deliver] of cards)deliver(hub);
+            const [lister,first,second]=cards.map(([,seen])=>seen());
+            assert.equal([...lister.states.keys()].length,2);first.get('light.a');second.get('light.b');
+            for(const run of microtasks.splice(0))run();
+            flush();assert.deepEqual(JSON.parse(messages.pop()).payload.accessed,{'light.a':1,'light.b':1});
+            assert.equal([...first.states.values()].length,2);first.get('light.a');first.get('light.b');
+            for(const run of microtasks.splice(0))run();
+            flush();assert.deepEqual(JSON.parse(messages.pop()).payload.accessed,{'light.a':1,'light.b':1},
+              'going through the states needs no look by name, so one is a use');
         """.trimIndent())
         assertEquals(output, 0, code)
     }
