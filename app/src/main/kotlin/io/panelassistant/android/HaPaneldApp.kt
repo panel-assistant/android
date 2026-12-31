@@ -39,6 +39,7 @@ class HaPaneldApp : Application() {
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
+        keepWebViewStatisticsInMemory(base.noBackupFilesDir)
     }
 
     override fun onCreate() {
