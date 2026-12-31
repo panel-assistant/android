@@ -61,12 +61,13 @@ internal object VoiceOverlays {
                 card.view.bringToFront()
             }
         }
-        VoiceAttention.listening = { active ->
+        VoiceAttention.haloChanged = {
             activity.runOnUiThread {
-                glow.bringToFront()
-                glow.setColor(VoiceAttention.color)
-                glow.setListening(active)
-                card.view.bringToFront()
+                if (broadcast === speaker) {
+                    glow.bringToFront()
+                    glow.show(VoiceAttention.halo)
+                    card.view.bringToFront()
+                }
             }
         }
         VoiceAttention.conversation.changed = { activity.runOnUiThread(card::render) }
@@ -74,8 +75,7 @@ internal object VoiceOverlays {
         VoiceAttention.broadcastShown = { activity.runOnUiThread { if (broadcast === speaker) renderBroadcast(activity, speaker) } }
         VoiceAttention.timers.changed = { activity.runOnUiThread(timer::render) }
         timer.render()
-        glow.setColor(VoiceAttention.color)
-        glow.setListening(VoiceAttention.attending)
+        glow.show(VoiceAttention.halo)
         mute.show(VoiceAttention.muted, announce = false)
         card.render()
         renderBroadcast(activity, speaker)
@@ -104,13 +104,14 @@ internal object VoiceOverlays {
     }
 
     fun hide() {
+        VoiceAttention.stopRinging()
         VoiceAttention.broadcastShown = null
         broadcast?.hide()
         broadcast = null
         VoiceAttention.conversation.changed = null
         VoiceAttention.timers.rest()
         VoiceAttention.ripple = null
-        VoiceAttention.listening = null
+        VoiceAttention.haloChanged = null
         VoiceAttention.muteShown = null
     }
 }

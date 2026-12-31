@@ -53,11 +53,17 @@ import org.junit.Test
 class SoundLinkTest {
     @Before fun openDashboard() {
         SystemClock.beginSensorTest()
+        VoiceAttention.haloChanged = {}
         VoiceAttention.microphoneOn = false
     }
 
     @After fun closeDashboard() {
         VoiceAttention.microphoneOn = false
+        VoiceAttention.haloChanged = null
+        VoiceAttention.stopRinging()
+        VoiceAttention.colors = emptyMap()
+        VoiceAttention.cue(null, chimeEnabled = false)
+        VoiceAttention.phase(VoiceState.OFF)
         SystemClock.endSensorTest()
     }
 
@@ -127,6 +133,64 @@ class SoundLinkTest {
         panel.reached()
         assertEquals(listOf(CALL_READY, callEnded("muted")), panel.heard)
         panel.assertReleased("muted")
+    }
+
+    private val person = VoiceAttention.Halo(0xFFFF8A00.toInt(), breathing = false)
+
+    @Test fun `a ring survives the next chime but ends on page loss or leaving the dashboard`() = runTest {
+        val panel = Panel(this)
+        panel.page("""{"type":"callRing"}""")
+        assertEquals(person, VoiceAttention.halo)
+        SystemClock.advanceSensorTest(3_000)
+        panel.page("""{"type":"callRing"}""")
+        SystemClock.advanceSensorTest(2_000)
+        assertEquals(person, VoiceAttention.halo)
+        SystemClock.advanceSensorTest(2_000)
+        assertNull(VoiceAttention.halo)
+        panel.page("""{"type":"callRing"}""")
+        assertEquals(person, VoiceAttention.halo)
+        panel.reload()
+        assertNull(VoiceAttention.halo)
+        panel.page("""{"type":"callRing"}""")
+        assertEquals(person, VoiceAttention.halo)
+        VoiceOverlays.hide()
+        panel.page("""{"type":"callRing"}""")
+        assertNull(VoiceAttention.halo)
+    }
+
+    @Test fun `ringing wins over a wake word and the ongoing turn returns when the caller gives up`() = runTest {
+        val panel = Panel(this)
+        panel.page("""{"type":"callRing"}""")
+        val blue = VoiceAttention.Halo(0xFF0066FF.toInt(), breathing = true)
+        VoiceAttention.colors = mapOf("okay_nabu" to blue.color)
+        VoiceAttention.cue("okay_nabu", chimeEnabled = false)
+        VoiceAttention.phase(VoiceState.LISTENING)
+        assertEquals(person, VoiceAttention.halo)
+        panel.page("""{"type":"callRingEnd"}""")
+        assertEquals(blue, VoiceAttention.halo)
+        VoiceAttention.phase(VoiceState.IDLE)
+        assertNull(VoiceAttention.halo)
+    }
+
+    @Test fun `a connected call has no halo of its own and a timer still uses the assistant colour`() = runTest {
+        val panel = Panel(this)
+        panel.page("""{"type":"callRing"}""")
+        assertEquals(person, VoiceAttention.halo)
+        panel.touch()
+        panel.page("""{"type":"callRingEnd"}""")
+        panel.page("""{"type":"callAnswer"}""")
+        assertEquals(CONNECTED, panel.heard.last())
+        assertNull(VoiceAttention.halo)
+        val bell = CompletableDeferred<Unit>()
+        panel.playback = { bell.await() }
+        panel.coordinator.announce(VoiceAnnouncement("/timer_finished.flac", null, listenAfter = false, done = {}))
+        panel.settle()
+        assertEquals(VoiceAttention.Halo(VoiceAttention.color, breathing = true), VoiceAttention.halo)
+        bell.complete(Unit)
+        panel.settle()
+        assertNull(VoiceAttention.halo)
+        assertTrue(panel.holdsMicrophone())
+        panel.page("""{"type":"talkStop"}""")
     }
 
     @Test fun `Answer lets the caller hear this room until it is over, and opens no link`() = runTest {
@@ -583,7 +647,9 @@ class SoundLinkTest {
             runnerFactory = { error("a conversation opens no turn") },
             playback = { playback() },
             foregroundMicrophone = { claim("voice", it) },
-            state = VoiceStateAuthority(),
+            state = VoiceStateAuthority().also { state ->
+                state.setChangeListener { VoiceAttention.phase(state.current()) }
+            },
         )
         val link = SoundLink(
             scope = scope.backgroundScope,

@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.webkit.WebViewFeature
 import io.panelassistant.android.assist.PanelBroadcast
 import io.panelassistant.android.assist.SoundLink
+import io.panelassistant.android.assist.VoiceAttention
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -587,7 +588,9 @@ internal class DashboardFrontendBridge(
             HaPaneldV2Protocol.Incoming.CallRing -> {
                 PanelNotificationRuntime.watched() // the screen stays lit while it rings
                 PanelNotificationRuntime.ring()
+                VoiceAttention.ring(main)
             }
+            HaPaneldV2Protocol.Incoming.CallRingEnd -> VoiceAttention.stopRinging()
             HaPaneldV2Protocol.Incoming.CallAnswer -> converse(
                 connected = { page(SoundLink.CONNECTED) }, ended = { page(SoundLink.ended(it)) },
             ) { answer(it) }
@@ -798,7 +801,7 @@ internal class DashboardFrontendBridge(
             is HaPaneldV2Protocol.Incoming.Broadcast, HaPaneldV2Protocol.Incoming.TalkQuery,
             is HaPaneldV2Protocol.Incoming.TalkStart, HaPaneldV2Protocol.Incoming.TalkStop,
             HaPaneldV2Protocol.Incoming.CallStart, is HaPaneldV2Protocol.Incoming.CallTalk,
-            HaPaneldV2Protocol.Incoming.CallRing, HaPaneldV2Protocol.Incoming.CallAnswer -> Unit // answered in [onPanelMessage], which holds the reply
+            HaPaneldV2Protocol.Incoming.CallRing, HaPaneldV2Protocol.Incoming.CallRingEnd, HaPaneldV2Protocol.Incoming.CallAnswer -> Unit // answered in [onPanelMessage], which holds the reply
         }
     }
 
@@ -849,6 +852,7 @@ internal class DashboardFrontendBridge(
 
     /** The document is going: nothing it asked the panel for outlives it. */
     private fun retirePage() {
+        VoiceAttention.stopRinging()
         retireNotifications()
         host.broadcast()?.close(PanelBroadcast.Cause.OVER)
         host.soundLink()?.left()

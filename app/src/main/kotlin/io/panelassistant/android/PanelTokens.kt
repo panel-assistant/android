@@ -146,6 +146,8 @@ internal object PanelTokens {
     object Overlay {
         /** The voice glow and wake ripple, unless Home Assistant names another. */
         const val VOICE_ATTENTION = 0xFF00FF88.toInt()
+        /** The steady edge while a call rings or a Broadcast plays. */
+        const val PERSON_ATTENTION = 0xFFFF8A00.toInt()
         const val CAMERA_RECORDING = 0xFFDC1E1E.toInt()
         /** Charcoal at about 76%: translucent but still reads solid. */
         const val NAVBAR_BAR = 0xC2282C34.toInt()

@@ -1,5 +1,7 @@
 package io.panelassistant.android.assist
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import io.panelassistant.android.audio.MicPurpose
@@ -53,6 +55,11 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
         VoiceAttention.microphoneOn = false
         try {
             build()
+            VoiceAttention.haloChanged = {}
+            state.setChangeListener { streamId ->
+                conversation.state(state.current())
+                VoiceAttention.phase(state.current(), streamId != null && stream.isBroadcast(streamId))
+            }
             connect()
             coordinator.start()
             pass(2_000)
@@ -66,6 +73,10 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
             return null
         } finally {
             job.cancel()
+            VoiceAttention.haloChanged = null
+            VoiceAttention.stopRinging()
+            VoiceAttention.broadcast(false, null)
+            VoiceAttention.phase(VoiceState.OFF)
             VoiceAttention.microphoneOn = false
             SystemClock.endSensorTest()
         }
@@ -115,7 +126,8 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
         return VoiceSeen(
             atMs = nowMs(),
             hearsCommand = open.any { it.purpose == MicPurpose.ASSIST },
-            glows = state.current().inTurn,
+            halo = VoiceAttention.halo,
+            lit = lit,
             card = card != null,
             cardLive = card?.live == true,
             thinkingSound = thinking,
@@ -304,6 +316,8 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
     private fun starts(name: String) { note("$name sounds"); view.soundStarts(name) }
     private fun ends(name: String, whole: Boolean) { note("$name ${if (whole) "ends" else "is cut off"}"); view.soundEnds(name, whole) }
 
+    override val stream by lazy { PanelAssistantVoiceStream(player, requireAcceptance = true, onBroadcast = VoiceAttention::broadcast) }
+
     override val player = object : PanelAssistantVoiceStreamPeer {
         override fun clientId() = "C".repeat(43)
         override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) = Unit
@@ -482,10 +496,11 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
         talkCard = TalkCard.IDLE
     }
 
-    // --- Calls. The card and Panel Assistant see to the ringing; the panel's own part begins with a press.
+    // --- Calls. The incoming card repeats its ring until it leaves or somebody answers.
+    private val main = Handler(Looper.getMainLooper())
 
     private inner class Ringing(val placedHere: Boolean) {
-        val seen = view.callBegins()
+        val seen = view.callBegins(placedHere)
         var talks = false
         val links = linksWork
         val ends = object : SoundLink.Listener {
@@ -550,7 +565,10 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
 
     private fun over(ended: Ringing) {
         lastCall = ended.seen
-        if (call === ended) call = null
+        if (call === ended) {
+            VoiceAttention.stopRinging()
+            call = null
+        }
         view.callOver(ended.seen)
     }
 
@@ -567,6 +585,7 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
 
     private fun chimes(ringing: Ringing) {
         if (call !== ringing || ringing.talks) return
+        VoiceAttention.ring(main)
         view.asked("chime", VoiceOwnerView.Says.CHIME)
         audio.submitNotification(this, null, critical = false) { true }
         later(3_000) { chimes(ringing) }
@@ -613,7 +632,12 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
             }
             is VoiceStep.Lit -> if (lit != step.yes) {
                 lit = step.yes
-                if (!lit) {
+                if (lit) {
+                    VoiceAttention.haloChanged = {}
+                    if (call?.let { !it.placedHere && !it.talks } == true) VoiceAttention.ring(main)
+                } else {
+                    VoiceAttention.haloChanged = null
+                    VoiceAttention.stopRinging()
                     landing = null
                     view.dashboardLeft(finger)
                     broadcast.fingerGone()
@@ -662,6 +686,7 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
                 letGo()
                 tap {
                     if (call !== it) return@tap
+                    VoiceAttention.stopRinging()
                     it.talks = true
                     view.callAnswered(it.seen, links = true)
                     ringing = false

@@ -34,8 +34,8 @@ import java.util.Base64
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
     private val requireAcceptance: Boolean = false,
-    /** Who is speaking on the stream playing now, or null once a stream that named someone is over. */
-    private val onSpeaker: (String?) -> Unit = {},
+    /** Whether a Broadcast is playing, and its optional speaker name. */
+    private val onBroadcast: (Boolean, String?) -> Unit = { _, _ -> },
     private val log: (String) -> Unit = {},
 ) : VoiceStreamPlayback {
     /** Signalled whenever a command is waiting for the session loop. */
@@ -60,7 +60,7 @@ internal class PanelAssistantVoiceStream(
         val revokeOutput: () -> Unit,
         val sender: Any?,
         val accepted: Boolean,
-        var from: String?,
+        var speaker: Speaker?,
         val activity: Channel<Unit> = Channel(Channel.CONFLATED),
     )
 
@@ -72,8 +72,11 @@ internal class PanelAssistantVoiceStream(
     // Retain recent senders across reconnect so queued requests cannot attach themselves to a new sender.
     private val accepted = LinkedHashMap<String, Accepted>()
 
-    /** The session [sender] an announcement came from, whether it is a [broadcast], and who is speaking in it. */
-    private class Accepted(val sender: Any, var from: String?, val broadcast: Boolean)
+    /** Only a Broadcast has a speaker. Its name may be absent. */
+    private class Speaker(val name: String?)
+    private class Accepted(val sender: Any, from: String?, val broadcast: Boolean) {
+        var speaker = if (broadcast) Speaker(from) else null
+    }
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -250,10 +253,10 @@ internal class PanelAssistantVoiceStream(
             }
             val owner = if (completed != null) completed.sender else mine
             // Taken once: a repeated command for a stream already played names nobody over silence.
-            val from = this.accepted[streamId]?.let { taken -> taken.from.also { taken.from = null } }.takeIf { playable }
-            Playback(waiting, drain, revokeOutput, owner, accepted, from).also {
+            val speaker = this.accepted[streamId]?.let { taken -> taken.speaker.also { taken.speaker = null } }.takeIf { playable }
+            Playback(waiting, drain, revokeOutput, owner, accepted, speaker).also {
                 playing[streamId] = it
-                if (from != null) showSpeaker()
+                if (speaker != null) showSpeaker()
                 if (mine != null && completed == null && grant?.speakerReady == true) {
                     enqueue(JSONObject().put("type", COMMAND_READY).put("stream_id", streamId))
                 }
@@ -281,12 +284,15 @@ internal class PanelAssistantVoiceStream(
     }
 
     /** Called under lock, so the newest playback's name is the last one told. */
-    private fun showSpeaker() = onSpeaker(playing.values.lastOrNull { it.from != null }?.from)
+    private fun showSpeaker() {
+        val speaker = playing.values.lastOrNull { it.speaker != null }?.speaker
+        onBroadcast(speaker != null, speaker?.name)
+    }
 
     /** Called under lock when [playback] is over, or silenced and only waiting for the speaker. */
     private fun hideSpeaker(playback: Playback) {
-        if (playback.from == null) return
-        playback.from = null
+        if (playback.speaker == null) return
+        playback.speaker = null
         showSpeaker()
     }
 

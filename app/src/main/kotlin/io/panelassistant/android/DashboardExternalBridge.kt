@@ -375,6 +375,7 @@ internal object HaPaneldV2Protocol {
         data class CallTalk(val camera: String) : Incoming
         /** A ringing call's card: it is on the screen and unanswered, and a press on Answer. */
         data object CallRing : Incoming
+        data object CallRingEnd : Incoming
         data object CallAnswer : Incoming
         /** The answer to a request to time the cards on the shown view. */
         data class CardCosts(val answer: io.panelassistant.android.dashboard.CardCosts.Answer) : Incoming
@@ -440,6 +441,7 @@ internal object HaPaneldV2Protocol {
             "callStart" -> Incoming.CallStart
             "callTalk" -> camera(envelope)?.let(Incoming::CallTalk) ?: Incoming.Malformed("invalid-call-camera")
             "callRing" -> Incoming.CallRing
+            "callRingEnd" -> Incoming.CallRingEnd
             "callAnswer" -> Incoming.CallAnswer
             else -> Incoming.Unknown(type.take(128))
         }

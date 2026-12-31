@@ -60,8 +60,9 @@ internal data class VoiceSeen(
     val atMs: Long,
     /** The microphone is open for a command. */
     val hearsCommand: Boolean,
-    /** The glow at the edges: the assistant listens, thinks or answers. */
-    val glows: Boolean,
+    /** The tint at the edges and whether the dashboard is showing. */
+    val halo: VoiceAttention.Halo?,
+    val lit: Boolean,
     /** The conversation card, and whether it says that something is still going on. */
     val card: Boolean,
     val cardLive: Boolean,
@@ -176,7 +177,7 @@ internal class VoiceOwnerView(private val now: () -> Long) {
     private var lastPress: Press? = null
 
     /** One call, placed here or arriving. */
-    class Call internal constructor() {
+    class Call internal constructor(internal val placedHere: Boolean) {
         internal var talksAt: Long? = null
         internal var overAt: Long? = null
         internal var fair = false
@@ -525,7 +526,7 @@ internal class VoiceOwnerView(private val now: () -> Long) {
 
     // --- A call.
 
-    fun callBegins(): Call = Call().also { call = it }
+    fun callBegins(placedHere: Boolean): Call = Call(placedHere).also { call = it }
 
     /** Somebody answers; [links] when the sound can get from one panel to the other. */
     fun callAnswered(answered: Call, links: Boolean) {
@@ -613,7 +614,11 @@ internal class VoiceOwnerView(private val now: () -> Long) {
         val holds = press != null || lastPress?.let { !after(it.liftedAt) } == true || call?.talksAt != null || lastCall?.let { it.talksAt != null && !after(it.overAt) } == true
         if (seen.othersHear && !holds) broke("the microphone closes soon after the last thing that needed it", "still open for others")
         if (seen.microphoneNotice != seen.othersHear) broke("the notice says when others hear this room", "$seen")
-        if (seen.glows && exchange == null && !someSound && at - lastExchangeOver > SOON_MS && at - mayBeOver > SOON_MS) broke("no sign outlives its cause", "the glow")
+        val ringing = seen.lit && call?.let { !it.placedHere && it.talksAt == null } == true
+        val person = ringing || sounding.any { it.what == Says.BROADCAST }
+        if (person && (seen.halo == null || seen.halo.breathing || seen.halo.color != 0xFFFF8A00.toInt())) broke("a Broadcast or ringing call shows steady orange", "$seen")
+        if (!person && seen.halo?.breathing == false) broke("the steady glow ends with the person", "$seen")
+        if (!ringing && seen.halo != null && exchange == null && !someSound && at - lastExchangeOver > SOON_MS && at - mayBeOver > SOON_MS) broke("no sign outlives its cause", "the glow")
         if (seen.cardLive && exchange == null && at - mayBeOver > SOON_MS && !someSound) broke("no sign outlives its cause", "the card still says that something goes on")
         if (seen.card && !seen.cardLive) { if (cardSince == null) cardSince = at } else cardSince = null
         if (cardSince?.let { at - it > CARD_LEAVES_MS } == true) broke("no sign outlives its cause", "the card stays")
