@@ -32,7 +32,7 @@ class ScreenControllerTest {
         // su could read bl_power too; the controller must never ask it (repeated reads are helper-only).
         val root = FakeRootShell(outputs = mapOf("bl_power" to "4"), runResult = suRuns)
         val replies = blPower?.let { mapOf("BLPOWER" to it) + daemon } ?: daemon
-        return ScreenController(backlight, power, root, FakeDaemon(replies), wakeTap, ScreenOff.DAEMON_BLPOWER) to root
+        return ScreenController(backlight, power, root, FakeDaemon(replies), wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {}) to root
     }
 
     private fun assertRendererWakeAfter(sc: ScreenController, physicalWakeComplete: () -> Boolean) {
@@ -438,7 +438,7 @@ class ScreenControllerTest {
 
     @Test fun observedPhysicalWakeClearsIntentAndInvalidatesQueuedGestureWithoutActuation() {
         val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK", "SCREEN ON" to "OK"))
-        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
         var completed = 0
         sc.onWakeCompleted = { completed++ }
         sc.sleep()
@@ -491,7 +491,7 @@ class ScreenControllerTest {
     @Test fun brightnessRouteDoesNotProbePrivilegedActuators() {
         val root = FakeRootShell(runResult = true)
         val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK"))
-        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.BRIGHTNESS_ZERO)
+        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.BRIGHTNESS_ZERO, nap = {})
 
         sc.sleep()
 
@@ -503,7 +503,7 @@ class ScreenControllerTest {
     @Test fun suBlPowerRouteAsksTheHelperBeforeSu() {
         val root = FakeRootShell(runResult = true)
         val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK"))
-        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.SU_BLPOWER)
+        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.SU_BLPOWER, nap = {})
 
         sc.sleep()
 
@@ -566,7 +566,7 @@ class ScreenControllerTest {
     @Test fun routeSelectionExplainsBrightnessZeroNeverProbesEvenWhenItMatchesTheDeclaredRoute() {
         val root = FakeRootShell(runResult = true)
         val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK"))
-        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.BRIGHTNESS_ZERO)
+        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.BRIGHTNESS_ZERO, nap = {})
 
         sc.sleep()
         val selection = sc.routeSelection()
@@ -582,7 +582,7 @@ class ScreenControllerTest {
         val replies = mutableMapOf("SCREEN OFF" to "OK", "SCREEN ON" to "OK")
         val root = FakeRootShell(outputs = mapOf("bl_power" to "4"), runResult = true)
         val daemon = FakeDaemon(replies)
-        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
 
         sc.sleep()
         assertEquals(ScreenOff.DAEMON_BLPOWER, sc.routeSelection().selected)
@@ -601,7 +601,7 @@ class ScreenControllerTest {
     @Test fun routeSelectionReturnsToTheDeclaredSuRouteWhenTheHelperDisappears() {
         val replies = mutableMapOf("SCREEN OFF" to "OK", "SCREEN ON" to "OK")
         val root = FakeRootShell(runResult = true)
-        val sc = ScreenController(backlight, power, root, FakeDaemon(replies), wakeTap, ScreenOff.SU_BLPOWER)
+        val sc = ScreenController(backlight, power, root, FakeDaemon(replies), wakeTap, ScreenOff.SU_BLPOWER, nap = {})
 
         sc.sleep()
         assertEquals(ScreenOff.DAEMON_BLPOWER, sc.routeSelection().selected)
@@ -637,7 +637,7 @@ class ScreenControllerTest {
 
     @Test fun routeSelectionRecordsTheRefusalReasonWhenAKeyeventSleepIsUnconfirmed() {
         val root = FakeRootShell(runResult = false)
-        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.KEYEVENT)
+        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.KEYEVENT, nap = {})
         sc.sleep()
         val selection = sc.routeSelection()
 
@@ -665,18 +665,18 @@ class ScreenControllerTest {
 
     @Test fun rendererIsNotifiedAfterDaemonWakeAndWakelockPulse() {
         val daemon = FakeDaemon(mapOf("SCREEN ON" to "OK"))
-        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
         assertRendererWakeAfter(sc) { daemon.sent.contains("SCREEN ON") }
     }
 
     @Test fun rendererIsNotifiedAfterRootWakeAndWakelockPulse() {
         val root = FakeRootShell(runResult = true)
-        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.SU_BLPOWER)
+        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.SU_BLPOWER, nap = {})
         assertRendererWakeAfter(sc) { root.ran.any { it.contains("bl_power") } }
     }
 
     @Test fun rendererIsNotifiedAfterBrightnessWakeAndWakelockPulse() {
-        val sc = ScreenController(backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.BRIGHTNESS_ZERO)
+        val sc = ScreenController(backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.BRIGHTNESS_ZERO, nap = {})
         assertRendererWakeAfter(sc) { backlight.calls.any { it.startsWith("set:") } }
     }
 
@@ -793,7 +793,7 @@ class ScreenControllerTest {
         wakeTap.armSucceeds = false
         val daemon = FakeDaemon(mapOf("BLPOWER" to "0", "SCREEN OFF" to "OK"))
         val root = FakeRootShell(runResult = true)
-        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, root, daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
 
         sc.sleep()
 
@@ -817,7 +817,7 @@ class ScreenControllerTest {
 
     @Test fun closeAdmissionRejectsLateScreenOffAndBrightnessMutation() {
         val daemon = FakeDaemon(mapOf("SCREEN OFF" to "OK"))
-        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
 
         sc.closeAdmission()
         sc.sleep()
@@ -859,7 +859,7 @@ class ScreenControllerTest {
 
     @Test fun concurrentWakeWaitsForTheInFlightSleepTransition() {
         val daemon = BlockingScreenDaemon()
-        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER)
+        val sc = ScreenController(backlight, power, FakeRootShell(), daemon, wakeTap, ScreenOff.DAEMON_BLPOWER, nap = {})
         val sleep = Thread({ sc.sleep() }, "test-screen-sleep").apply { start() }
         assertTrue(daemon.offEntered.await(1, TimeUnit.SECONDS))
         val wakeStarted = CountDownLatch(1)
@@ -934,7 +934,7 @@ class ScreenControllerTest {
     @Test fun neverBlankDoesNotProbeHardwareOnANonInteractiveDevice() {
         power.interactive = false
         val root = FakeRootShell(outputs = mapOf("bl_power" to "4"))
-        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.SU_BLPOWER)
+        val sc = ScreenController(backlight, power, root, FakeDaemon(), wakeTap, ScreenOff.SU_BLPOWER, nap = {})
         assertFalse("Android's own sleep is not ha-paneld's to undo", sc.recoverUnexpectedDark())
         assertTrue("a sleeping device must not be probed at all, got ${root.outputRan}", root.outputRan.isEmpty())
     }
@@ -1249,7 +1249,7 @@ class ScreenControllerTest {
     // --- ensureOn: a bare Home Assistant ON on a lit panel changes nothing ---
 
     private fun brightnessZero(backlight: Backlight = this.backlight) =
-        ScreenController(backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.BRIGHTNESS_ZERO)
+        ScreenController(backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.BRIGHTNESS_ZERO, nap = {})
 
     /** The reporter's panel: the last off remembered a tiny level, and every later wake floors it. */
     private fun cycleOffOnLeavingStaleSavedLevel(sc: ScreenController, staleLevel: Int) {
@@ -1730,7 +1730,7 @@ class ScreenControllerTest {
                     else if ("echo 0" in cmd) blPower = 0
                 },
             )
-            val sc = ScreenController(localBacklight, localPower, root, liveDaemon, localTap, route)
+            val sc = ScreenController(localBacklight, localPower, root, liveDaemon, localTap, route, nap = {})
 
             assertEquals(SleepOutcome.APPLIED, sc.sleep())
             assertEquals("$route: first off powers backlight down", 4, blPower)
@@ -1772,7 +1772,7 @@ class ScreenControllerTest {
                 override fun send(cmd: String): String? =
                     if (cmd == "BLPOWER") blPower.toString() else daemon.send(cmd)
             }
-            val sc = ScreenController(localBacklight, localPower, FakeRootShell(runResult = true), liveDaemon, localTap, route)
+            val sc = ScreenController(localBacklight, localPower, FakeRootShell(runResult = true), liveDaemon, localTap, route, nap = {})
 
             assertEquals(SleepOutcome.REFUSED, sc.sleep())
             assertFalse("$route: must not set intendedOff on an already-dark panel without a wake tap", sc.isIntendedOff())
@@ -1815,7 +1815,7 @@ class ScreenControllerTest {
                 override fun runOutput(cmd: String): String? = if (route == ScreenOff.SU_BLPOWER && !loseReply) "$blPower\n" else null
                 override fun runBytes(cmd: String): ByteArray? = null
             }
-            val sc = ScreenController(localBacklight, localPower, root, daemon, localTap, route)
+            val sc = ScreenController(localBacklight, localPower, root, daemon, localTap, route, nap = {})
 
             sc.sleep()
             assertEquals("$route: lost reply still powered backlight off", 4, blPower)
@@ -1857,7 +1857,7 @@ class ScreenControllerTest {
                 },
             )
             // Process 1: lost reply on off degrades to brightness-zero (setting=0, displacedOnLevel=150).
-            val sc1 = ScreenController(localBacklight, localPower, root, daemon, FakeWakeTap(), route, displacedTimeout = saved)
+            val sc1 = ScreenController(localBacklight, localPower, root, daemon, FakeWakeTap(), route, displacedTimeout = saved, nap = {})
             sc1.sleep()
             assertEquals(4, blPower)
             assertEquals(0, localBacklight.level)
@@ -1870,7 +1870,7 @@ class ScreenControllerTest {
 
             // Process 2 adopts the dark bl_power=4 screen with setting still at 0.
             val tap2 = FakeWakeTap()
-            val sc2 = ScreenController(localBacklight, localPower, root, daemon, tap2, route, displacedTimeout = saved)
+            val sc2 = ScreenController(localBacklight, localPower, root, daemon, tap2, route, displacedTimeout = saved, nap = {})
             sc2.adoptInheritedDark(automatic = false)
             assertTrue("$route: adopted inherited dark", sc2.isIntendedOff())
             assertEquals(4, blPower)

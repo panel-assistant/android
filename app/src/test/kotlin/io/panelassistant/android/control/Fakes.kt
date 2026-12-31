@@ -418,8 +418,14 @@ class FakeDreamAccessibility(
  */
 internal fun transitionGateFreeForAnotherThread(waitMs: Long = 2_000L): Boolean {
     val entered = java.util.concurrent.CountDownLatch(1)
-    Thread({ RemoteDebugSecurityTransitionGate.withLock { entered.countDown() } }, "gate-probe")
-        .apply { isDaemon = true }
-        .start()
-    return entered.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    val probe = Thread({ RemoteDebugSecurityTransitionGate.withLock { entered.countDown() } }, "gate-probe")
+        .apply { isDaemon = true; start() }
+    val deadline = System.nanoTime() + waitMs * 1_000_000L
+    var blocked = 0
+    // A probe still blocked on the gate 100 ms on has found it held.
+    while (blocked < 20 && System.nanoTime() < deadline) {
+        if (entered.await(5, java.util.concurrent.TimeUnit.MILLISECONDS)) return true
+        blocked = if (probe.state == Thread.State.BLOCKED) blocked + 1 else 0
+    }
+    return entered.count == 0L
 }

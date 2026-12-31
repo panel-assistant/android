@@ -1676,9 +1676,9 @@ internal class NetworkAdbOwnerSwitchSlowHelperTest : NetworkAdbOwnerSwitchRig() 
 /** The second review round's slowest cases: an ON whose exchanges run past the turn's wait is answered for what it did. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() {
-    /** r2c with each give-back exchange (1.5 s) slower than the turn's wait (1 s, shrunk from 5 s with the
+    /** r2c with each give-back exchange (0.75 s) slower than the turn's wait (0.5 s, shrunk from 5 s with the
      *  exchanges): an ON already running is answered for what it did. */
-    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120, pressWaitMs = 1_000) { rig, helper, runtime ->
+    @Test fun r2c_anOnThatRunsPastTheTurnsWaitIsAnsweredForWhatItDid() = panel(timeoutS = 120, pressWaitMs = 500) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         val answer = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
         var armed = true
@@ -1690,9 +1690,9 @@ internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() 
                 awaitWaiting(runtime, 1)
                 slow = true
             }
-            if (slow && name == "recover") Thread.sleep(1_500)
+            if (slow && name == "recover") Thread.sleep(750)
         }
-        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(1_500) }
+        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(750) }
         advanceTimeBy(30_000); runCurrent()
         slow = false
         helper.duringRequest = {}
@@ -1704,26 +1704,27 @@ internal class NetworkAdbOwnerSwitchSlowAnswerTest : NetworkAdbOwnerSwitchRig() 
     }
 
     /** r2f: the page's ON starts after waiting on the worker, then runs slowly and is refused by the helper: it is
-     *  answered for what it did, never pending with nothing queued. */
-    @Test fun r2f_aSlowRefusedPageOnIsAnsweredForWhatItDid() = panel(timeoutS = 120) { rig, helper, runtime ->
+     *  answered for what it did, never pending with nothing queued. The page's wait, the turn's and the exchanges
+     *  take a fifth of their real time, so both waits end while the ON runs. */
+    @Test fun r2f_aSlowRefusedPageOnIsAnsweredForWhatItDid() = panel(timeoutS = 120, pressWaitMs = 1_000) { rig, helper, runtime ->
         assertEquals(LiveSettingRequestOutcome.APPLIED, setting(rig, "adb_keep_off", "true"))
         val gate = blockWorker(rig)
         val page = java.util.concurrent.CompletableFuture<LiveSettingRequestOutcome>()
-        Thread { page.complete(setting(rig, "network_adb", "true")) }.start()
+        Thread { page.complete(pressNetworkAdbOn(rig.commands, CommandOrigin.peer("192.0.2.10"), startWaitMs = 2_000)) }.start()
         var armed = true
         var slow = false
         helper.duringRequest = { name ->
             if (armed && name == "beat") {
                 armed = false
-                Thread.sleep(1_000)
+                Thread.sleep(200)
                 gate.countDown()
                 awaitWaiting(runtime, 1)
                 slow = true
                 helper.refuseRecovery = true
             }
-            if (slow && name == "recover") Thread.sleep(3_000)
+            if (slow && name == "recover") Thread.sleep(600)
         }
-        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(3_000) }
+        stateHook = { if (slow && !rig.config.adbKeepOff) Thread.sleep(600) }
         advanceTimeBy(30_000); runCurrent()
         slow = false
         helper.duringRequest = {}

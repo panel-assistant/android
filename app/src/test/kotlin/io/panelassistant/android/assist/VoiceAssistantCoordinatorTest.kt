@@ -351,7 +351,7 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
         assertTrue(c.listening)
         c.resumeAfterPage()
-        settleUntil { heldLeases().size > 1 }
+        staysQuiet { heldLeases().size > 1 }
         assertEquals("a second resume arms nothing more", listOf(MicPurpose.WAKE_WORD), heldLeases())
     }
 
@@ -362,7 +362,7 @@ class VoiceAssistantCoordinatorTest {
         assertTrue(c.yieldToPage())
         assertTrue("a replaced dashboard's page and the new one", c.yieldToPage())
         c.resumeAfterPage()
-        settleUntil { c.listening }
+        staysQuiet { c.listening }
         assertEquals("one page still records", emptyList<MicPurpose>(), heldLeases())
         c.resumeAfterPage()
         settleUntil { c.listening }
@@ -427,6 +427,11 @@ class VoiceAssistantCoordinatorTest {
     /** Waits for a condition but never fails on it, so the assertion that follows reports the defect. */
     private fun settleUntil(condition: () -> Boolean) = runBlocking {
         withTimeoutOrNull(2_000) { while (!condition()) kotlinx.coroutines.delay(5) }
+    }
+
+    /** As [settleUntil], for something that must not happen: long enough for it to show, not to be waited out. */
+    private fun staysQuiet(unwanted: () -> Boolean) = runBlocking {
+        withTimeoutOrNull(300) { while (!unwanted()) kotlinx.coroutines.delay(5) }
     }
 
     /** Waits for the in-flight run to unwind, so a phase can be asserted rather than waited for. */
@@ -501,11 +506,11 @@ class VoiceAssistantCoordinatorTest {
             sounding?.complete(Unit)
             awaitRunFinished(c)
         }
-        settleUntil { c.listening }
+        if (live) settleUntil { c.listening } else staysQuiet { c.listening }
         val listening = c.listening
         // With no other start event, the owner saying the wake word is what has to start a turn.
         engines.lastOrNull()?.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
-        settleUntil { runners.isNotEmpty() }
+        if (live) settleUntil { runners.isNotEmpty() } else staysQuiet { runners.isNotEmpty() }
         return listening to runners.isNotEmpty()
     }
 
