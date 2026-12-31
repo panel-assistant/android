@@ -154,8 +154,17 @@ class SoundLinkTest {
         panel.page("""{"type":"callRing"}""")
         assertEquals(person, VoiceAttention.halo)
         VoiceOverlays.hide()
+        assertNull(VoiceAttention.halo)
+        SystemClock.advanceSensorTest(1_000)
+        VoiceAttention.haloChanged = {}
+        assertEquals("the same card is still ringing", person, VoiceAttention.halo)
+        SystemClock.advanceSensorTest(3_000)
+        assertNull("resume must not renew the deadline", VoiceAttention.halo)
+        VoiceOverlays.hide()
         panel.page("""{"type":"callRing"}""")
         assertNull(VoiceAttention.halo)
+        VoiceAttention.haloChanged = {}
+        assertEquals("first chime before overlays attached", person, VoiceAttention.halo)
     }
 
     @Test fun `ringing wins over a wake word and the ongoing turn returns when the caller gives up`() = runTest {

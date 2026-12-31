@@ -29,7 +29,13 @@ internal object VoiceAttention {
     data class Halo(val color: Int, val breathing: Boolean)
 
     /** The resumed dashboard reads the latest halo on its UI thread. */
-    @Volatile var haloChanged: (() -> Unit)? = null
+    @set:Synchronized var haloChanged: (() -> Unit)? = null
+        set(value) {
+            // A retained page can still be ringing on resume. Hiding never renews the deadline.
+            val previous = field
+            field = value
+            updateHalo(value ?: previous)
+        }
     @Volatile var halo: Halo? = null
         private set
 
@@ -38,20 +44,19 @@ internal object VoiceAttention {
     private var ringHandler: Handler? = null
     private val ringExpired = Runnable { stopRinging() }
 
-    private fun updateHalo() {
+    private fun updateHalo(changed: (() -> Unit)? = haloChanged) {
         val next = when {
-            ringHandler != null || playingBroadcast -> Halo(PanelTokens.Overlay.PERSON_ATTENTION, breathing = false)
+            playingBroadcast || (ringHandler != null && haloChanged != null) -> Halo(PanelTokens.Overlay.PERSON_ATTENTION, breathing = false)
             attending -> Halo(color, breathing = true)
             else -> null
         }
         if (halo == next) return
         halo = next
-        haloChanged?.invoke()
+        changed?.invoke()
     }
 
     /** The page repeats every three seconds. A lost page cannot leave the edges lit. */
     @Synchronized fun ring(main: Handler) {
-        if (haloChanged == null) return
         ringHandler?.removeCallbacks(ringExpired)
         ringHandler = if (main.postDelayed(ringExpired, 4_000L)) main else null
         updateHalo()

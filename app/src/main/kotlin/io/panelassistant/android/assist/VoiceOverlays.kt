@@ -104,14 +104,13 @@ internal object VoiceOverlays {
     }
 
     fun hide() {
-        VoiceAttention.stopRinging()
+        VoiceAttention.haloChanged = null
         VoiceAttention.broadcastShown = null
         broadcast?.hide()
         broadcast = null
         VoiceAttention.conversation.changed = null
         VoiceAttention.timers.rest()
         VoiceAttention.ripple = null
-        VoiceAttention.haloChanged = null
         VoiceAttention.muteShown = null
     }
 }

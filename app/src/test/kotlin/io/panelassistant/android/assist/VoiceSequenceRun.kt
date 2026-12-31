@@ -634,10 +634,8 @@ internal class VoiceSequenceRun(private val case: VoiceCase, private val trace: 
                 lit = step.yes
                 if (lit) {
                     VoiceAttention.haloChanged = {}
-                    if (call?.let { !it.placedHere && !it.talks } == true) VoiceAttention.ring(main)
                 } else {
                     VoiceAttention.haloChanged = null
-                    VoiceAttention.stopRinging()
                     landing = null
                     view.dashboardLeft(finger)
                     broadcast.fingerGone()
