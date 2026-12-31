@@ -575,7 +575,7 @@ internal object GuardDbMaintenanceProtocol {
 
     private val PUBLICATION_INDETERMINATE_DETAILS = setOf(
         "draft", "artifact", "journal", "capture_intent", "capture", "premigrate",
-        "restore", "terminal", "retirement",
+        "restore", "terminal", "retirement", "cancel",
     )
 
     private inline fun <reified T : Enum<T>> enumValueOrNull(value: String): T? =
