@@ -1926,10 +1926,19 @@ int adb_recovery_bootstrap(void) {
     if (build_ok && !matched && ensure_startup_current(directory)) {
         long long remaining = deadline - now_ms();
         if (remaining > 0) {
+            /* Release recovery-directory flock before triggering the canonical helper's
+             * self-replacement so the upgraded helper can acquire custody immediately. */
+            close(directory);
+            directory = -1;
             /* Canonical /data/local/hapaneld-helper upgrades only via its own Guard replacement. */
             if (!guard_maintenance_bootstrap_upgrade_app(
                     peer.pid, name, adb_recovery_network_listener_open, (unsigned)remaining)) {
-                close(fd); close(directory); return 0;
+                close(fd); return 0;
+            }
+            directory = replacement_directory();
+            if (directory < 0 || !ensure_startup_current(directory)) {
+                if (directory >= 0) close(directory);
+                close(fd); return 1;
             }
         }
     }

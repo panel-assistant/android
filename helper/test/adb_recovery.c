@@ -1573,6 +1573,10 @@ static void *canonical_standin_serve(void *arg) {
             if (n > 0) (void)write_all(fd, out, (size_t)n);
         } else if (!strcmp(line, "STATUS")) {
             if (st->upgraded) {
+                int dir = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                int unlocked = dir >= 0 && flock(dir, LOCK_EX | LOCK_NB) == 0;
+                if (dir >= 0) close(dir);
+                if (unlocked) put("recovery-dir-unlocked", "yes");
                 char out[128];
                 int n = snprintf(out, sizeof out, "READY 1 %s 0 0 0\n", st->new_build);
                 if (n > 0) (void)write_all(fd, out, (size_t)n);
@@ -1783,6 +1787,7 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         put("tcp6", "");
         unlink(fixture_path("retire-sent"));
         unlink(fixture_path("reconciled-ticket"));
+        unlink(fixture_path("recovery-dir-unlocked"));
         unlink(fixture_path("close-adb-when-staged"));
         static const char orphan_stage[] =
             GUARD_APP_HELPER_PARENT "/.hapaneld-helper.app-stage-"
@@ -1822,6 +1827,8 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         if (cases[i].expect_rc == 0) {
             CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 1000),
                   "upgraded canonical helper serves the new build id");
+            CHECK(access(fixture_path("recovery-dir-unlocked"), F_OK) == 0,
+                  "bootstrap releases recovery directory flock before upgraded canonical helper settles");
             if (!strcmp(cases[i].mode, "released-open")) {
                 CHECK(access(orphan_stage, F_OK) != 0,
                       "bootstrap_stage_self sweeps abandoned app-stage uploads from other builds");
