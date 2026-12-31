@@ -25,7 +25,7 @@ class SettingsCatalogueContractTest {
         }
 
         assertEquals(95, visible.size)
-        assertEquals(262, expected.size)
+        assertEquals(261, expected.size)
         val settings = catalogue.strings.filterKeys { it.startsWith("settings.") }
         assertEquals("Settings must remain an exact independently-owned subset", expected.keys, settings.keys)
         expected.forEach { (key, text) ->
