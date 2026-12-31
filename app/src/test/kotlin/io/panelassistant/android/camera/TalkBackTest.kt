@@ -52,9 +52,10 @@ class TalkBackTest {
         sound: PanelSound = PanelSound { System.nanoTime() / 1_000L },
         cameraOn: Boolean = false,
         room: CameraAudioSource? = null,
+        places: Int = 1,
     ): Int {
         this.cameraOn = cameraOn
-        val server = CameraRtspServer(port = 0, source = { camera }, maxClients = 1, clockUs = now::get, audio = room, sound = sound, talkBack = heard)
+        val server = CameraRtspServer(port = 0, source = { camera }, maxClients = places, clockUs = now::get, audio = room, sound = sound, talkBack = heard)
         servers += server
         server.serveSound()
         server.setListening(cameraOn)
@@ -235,6 +236,28 @@ class TalkBackTest {
         }
         assertEquals("no camera was opened", 0, leases.get())
         assertNull("nor is its stream said to be served", servers.single().facts().port)
+    }
+
+    /** Invariant: a call's room is heard by the caller, who connects after the answer, and by nobody who waited there. */
+    @Test fun whoeverWaitedOnThePanelBeforeACallHearsNothingOfIt() {
+        val microphone = FakeMicrophoneSource()
+        val sound = PanelSound { System.nanoTime() / 1_000L }
+        val port = calledPanel(sound, places = 2)
+        Client(port).use { waiting ->
+            waiting.open(port, 1, address = "intercom")
+            waiting.unit()
+            microphone.lease(MicPurpose.INTERCOM, consumer = sound).use {
+                Client(port).use { caller ->
+                    caller.open(port, 1, 2, address = "intercom")
+                    repeat(20) { microphone.pushFrame(tone()) }
+                    var peak = 0
+                    while (peak < 8_000) peak = maxOf(peak, caller.unit().peak)
+                    waiting.socket.soTimeout = 300
+                    val overheard = generateSequence { runCatching { waiting.unit().peak }.getOrNull() }.toList()
+                    assertTrue("only silence reached it: $overheard", overheard.all { it == 0 })
+                }
+            }
+        }
     }
 
     /** The two addresses share a port and a speaker, and nothing else. */

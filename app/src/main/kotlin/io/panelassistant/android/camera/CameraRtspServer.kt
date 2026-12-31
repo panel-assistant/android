@@ -73,7 +73,8 @@ class CameraRtspServer(
 
     /**
      * What one address serves. The two are independent: each has its own places, and one lease on its own room
-     * sound that all its viewers share, so neither starts, ends or crowds out the other.
+     * sound that all its viewers share, so neither starts, ends or crowds out the other. In a call only the last to
+     * connect hears the room: the caller connects once somebody has answered, so whoever waited there hears nothing.
      */
     private inner class Address(val source: () -> CameraStreamSource, val audio: CameraAudioSource?) {
         /** Clients between their capacity check and their lease, so two simultaneous DESCRIBEs cannot both pass. */
@@ -117,7 +118,7 @@ class CameraRtspServer(
                     delivered.set(true)
                     val targets = synchronized(lock) {
                         if (audioEpoch.get() == epoch) clients.filter { it.address === this && it.playing && it.session.audioRtpChannel != null } else emptyList()
-                    }
+                    }.let { if (this === soundOnly) it.takeLast(1) else it }
                     targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
                 }, {
                     retired.set(true)
