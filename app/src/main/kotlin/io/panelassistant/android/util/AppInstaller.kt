@@ -330,8 +330,9 @@ object AppInstaller {
     suspend fun installLocalApk(
         context: Context,
         apk: File,
+        recordSettings: () -> Boolean,
     ): InstallOutcome = if (GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
-        installLocalApkAdmitted(context, apk, component = "apk")
+        installLocalApkAdmitted(context, apk, component = "apk", recordSettings = recordSettings)
     } else {
         guardDbInstallBlocked("apk")
     }
@@ -352,6 +353,7 @@ object AppInstaller {
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
+        recordSettings: () -> Boolean = { false }, // Only a self-replacement takes a snapshot.
     ): InstallOutcome = withContext(Dispatchers.IO) {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
@@ -404,7 +406,7 @@ object AppInstaller {
             prepare = if (replacingSelf) {
                 {
                     prepareSelfReplace(
-                        snapshot = { ConfigUpgradeBackup.snapshot(context) },
+                        snapshot = recordSettings,
                         quiesce = { AppState.quiesceForSelfReplace(context, SELF_REPLACE_STATE_FLUSH_MS) },
                         warn = { Log.w(TAG, it) },
                     )

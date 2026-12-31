@@ -1,6 +1,5 @@
 package io.panelassistant.android.util
 
-import android.content.Context
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
@@ -12,8 +11,9 @@ import java.util.LinkedHashMap
 internal object ConfigUpgradeBackup {
     private const val MAX_REVISIONS = 20
 
-    fun snapshot(context: Context): Boolean = runCatching {
-        writeSnapshot(Config(context), context.filesDir)
+    /** Use the running configuration so unset values still inherit the panel's profile. */
+    fun snapshot(config: Config, filesDir: File): Boolean = runCatching {
+        writeSnapshot(config, filesDir)
         true
     }.getOrDefault(false)
 

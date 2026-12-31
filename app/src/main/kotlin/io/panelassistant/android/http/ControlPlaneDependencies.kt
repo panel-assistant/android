@@ -8,6 +8,7 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallProgress
@@ -66,7 +67,11 @@ internal fun controlPlaneDependencies(
                 val result = runCatching {
                     installUploadedApk(
                         claimed,
-                        install = { AppInstaller.installLocalApk(appContext, it) },
+                        install = { file ->
+                            AppInstaller.installLocalApk(appContext, file) {
+                                ConfigUpgradeBackup.snapshot(config, appContext.filesDir)
+                            }
+                        },
                     )
                 }.getOrElse {
                     apk.delete()
